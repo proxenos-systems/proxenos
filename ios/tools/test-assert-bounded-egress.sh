@@ -285,9 +285,8 @@ m73() {
 # moves aside and a relative symlink takes its place. Every byte is
 # unchanged and HEAD and the index are untouched. The other checks' Swift
 # walks start at the app directory, below the link, so they still reach every
-# Swift file; check 2's plist count (`find ios/ProxenosRoot`) starts AT the
-# link and does not descend through it, so it counts none, the same as the
-# real tree's count today (owed/release-readiness/t9/81).
+# Swift file; check 2's plist count reads git's index, so the link does not
+# change it (owed/release-readiness/t9/81).
 m74() {
   mv ios/ProxenosRoot ios/ProxenosRoot.real \
     && ln -s ProxenosRoot.real ios/ProxenosRoot

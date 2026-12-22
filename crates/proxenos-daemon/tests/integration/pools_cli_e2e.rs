@@ -125,7 +125,7 @@ async fn pool_management_through_cli() -> Result<()> {
         );
         return Ok(());
     }
-    // The harness owns the daemon subprocess (its `Drop` SIGKILLs it); we drive
+    // The harness owns the daemon subprocess (dropping it SIGKILLs and reaps proxd); we drive
     // everything through the CLI subprocess + a side DB pool, so `conn` is unused.
     let d = LiveDaemon::spawn().await?;
     let state_dir = d.state_dir.path().to_path_buf();

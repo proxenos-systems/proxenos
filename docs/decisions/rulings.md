@@ -6946,7 +6946,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** arbiter
-- **Status:** partly superseded by rr-join-j2-identity-1
+- **Status:** partly superseded by rr-join-j2-identity-1; rr-join-record-place-1
 - **Question:** The plan of the join base part (the first build of the join design: the daemon's join, leave and identity commands) beyond the early lock and the three
   phone contracts (the join code, the pasted block, the identity file): the install record's form and custody; what the join command
   prints about a coordinator and its relay; whether `identity` takes the early
@@ -7075,7 +7075,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-test-temp-1
 - **Question:** The Windows CI runner's temp folder (owed t9/38) will refill its disk. Which stopgap should run until the cause is fixed: a scheduled cleanup on the runner, a CI-side temp folder, both, or none?
 - **Decision:** None. No scheduled cleanup and no CI change, as long as the cause is tracked and investigated.
 - **Why:** The disk had taken a long time to fill, so tracking and investigating the cause was enough.

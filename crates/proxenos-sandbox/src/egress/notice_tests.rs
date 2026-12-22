@@ -202,6 +202,69 @@ async fn two_concurrent_refusals_keep_both_lines() {
     assert_eq!(groups, ["group=python", "group=unlisted"], "{content}");
 }
 
+/// owed/release-readiness/t13/54: `unregister_sandbox_policy` returns only
+/// once no notice is being written (the held writer stands for a publish in
+/// progress), and nothing is written after it: neither by a refusal that was
+/// already waiting, whose answer names its reason and no file, nor by a later
+/// one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unregistering_waits_for_a_running_notice_and_ends_the_rest() {
+    let rig = rig(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let notice = EgressNotice::control_dir(dir.path().to_path_buf());
+    let a = armed(&rig, notice.clone()).await;
+
+    let hold = notice.hold_writer().expect("a container notice");
+    let (mut client, task) = start(&rig, a.sandbox, "evil.example", 443).await;
+    // The denied row precedes the notice, so the refusal has its own clone of
+    // the entry by now.
+    tokio::time::timeout(PATIENCE, async {
+        while denial_reasons(&rig, a.sandbox).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the refusal writes its denied row");
+
+    let proxy = rig.proxy.clone();
+    let sandbox = a.sandbox;
+    let mut unregister =
+        tokio::spawn(async move { proxy.unregister_sandbox_policy(sandbox).await });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut unregister)
+            .await
+            .is_err(),
+        "unregister must wait for the notice being written"
+    );
+    assert!(!rig.proxy.is_registered(sandbox).await);
+    drop(hold);
+    tokio::time::timeout(PATIENCE, unregister)
+        .await
+        .expect("released, unregister returns")
+        .unwrap();
+
+    let mut answer = Vec::new();
+    tokio::time::timeout(PATIENCE, client.read_to_end(&mut answer))
+        .await
+        .expect("the waiting refusal is still answered")
+        .unwrap();
+    settled(task).await;
+    let answer = String::from_utf8(answer).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy)\r\n"),
+        "{answer}"
+    );
+    assert_eq!(
+        notice.refused("pypi.org", 443, "internal").await.unwrap(),
+        None
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "nothing is written once the sandbox is unregistered"
+    );
+}
+
 fn conn_pair() -> (Connection, Connection) {
     let (a, b) = tokio::net::UnixStream::pair().unwrap();
     (

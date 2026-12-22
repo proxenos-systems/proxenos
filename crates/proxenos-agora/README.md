@@ -39,10 +39,17 @@ identity-free names (counts, outcomes, agora's own configuration, its own
 `coordinator_id` and its own certificate's dates). A device or slot id
 (`peer`, `endpoint_id`, `slot`, …) is never listed, so no field carries one
 into the journal, nor does a field a future line adds until someone lists it
-(an id written into a message's text is not caught, `future/0188`). Access
-events also trace at `debug`. Changing any of this is a rebuild: there is no
-runtime override, by design (the identifying build for the operator's own
-relays is release-readiness T8.6's).
+(an id written into a message's text is not caught, `future/0188`). Of other
+crates' `error` lines, most of those a stranger can cause at will are dropped,
+since enough of them could push agora's own lines past the system journal's
+rate limit: iroh-relay's `failed to handle connection`, which it still counts,
+and iroh's lines about a mapped address it does not know. With the last goes one
+rare `RemoteStateActor panicked` line. An accept failure, such as running out of
+file descriptors, still prints. So does `Failed to serve connection` from a TLS
+relay's plain-HTTP port, which a stranger can also cause: the filter cannot
+tell it from a certificate order's error. Access events also trace at `debug`.
+Changing any of this is a rebuild: there is no runtime override, by design (the
+identifying build for the operator's own relays is release-readiness T8.6's).
 
 **The box clock must be synced before agora starts.** Every install verifies
 each member cert against this box's clock. That check refuses:
@@ -69,7 +76,36 @@ never warms. Recovery from a clock that was ahead is one of two things:
 - deploy a boot file with a GREATER epoch, then SIGHUP.
 
 A SIGHUP of the same file does nothing: identical bytes are already current.
-The box contract that prevents both:
+
+**A membership also ends between installs, when its certificate does.** Agora
+judges every member against this box's clock at each new connection, at each
+coordinator request and on each sweep, with no skew allowance; the last second
+of the certificate still counts. A lapsed member is refused as a non-member,
+its relay connections close at the next sweep, and the directory stops listing
+it. A single-mesh coordinator session that is idle at the lapse stays open,
+served nothing, until its next request or the next install. So a clock that
+jumps ahead after an install closes members at once. They are admitted again
+when the clock is right, unless a list was installed or a pending ceiling heal
+ran in between. On a clock that cannot be read, no member is served.
+
+**When every member of a hosted mesh has lapsed, the relay is closed to that
+mesh,** the renewed list included: no member is left to publish it, and a
+filled slot does not warm again. While one member is still current, that member
+can publish. The ways back (read from the code, not run):
+- for any mesh but the boot-seeded one, restart agora: that mesh's slot starts
+  empty, so a machine with a current voucher and the renewed list, which must
+  name it, can publish the list during the warming window. Every other mesh's
+  connections drop too, and every epoch floor is cleared;
+- for the boot-seeded mesh, deploy the renewed list as the boot file, then
+  SIGHUP (which clears the epoch floors as well). A restart alone does not help:
+  its slot never warms;
+- if the snapshot door below is on, submit the renewed list there from a
+  machine that list names, with a current voucher.
+
+Each machine of such a mesh needs the renewed list copied onto it in any case:
+the machines refuse one another too.
+
+The box contract that prevents a wrong clock:
 - agora's system unit orders `After=` and `Wants=time-sync.target`;
 - a wait unit is enabled, so that the target means "synced":
   `systemd-time-wait-sync.service` for systemd-timesyncd, or
@@ -261,13 +297,14 @@ the relay's public name and port 443 at least daily and alerts at the same
 points. Without one of them the lines can only be read after the fact.
 
 A checker that disconnects right after the TLS handshake, without sending a
-request, can make iroh-relay write a `failed to handle connection` error line.
-A proof run of this change measured such a connection counted as errored:
-splice S7 in owed t8/16 drops the request, and under it iroh-relay's errored
-count read 1 (`20261127-003734Z-40278-000000`). The line itself is read in
-iroh-relay's source, not seen in a journal, and a checker that closes TLS
-cleanly was not tried. Run the checker once, read the relay's journal, and keep
-any alert on error lines from firing on it.
+request, can be counted by iroh-relay as an errored connection. One was
+measured: splice S7 in owed t8/16 drops the request, and under it that count
+read 1 (`20261127-003734Z-40278-000000`). A checker that closes TLS cleanly was
+not tried. The `failed to handle connection` line that goes with the count stays
+out of agora's journal, so an alert on error lines does not fire on such a
+checker. That is tested on a plain-HTTP listener. For a TLS one it is read in
+iroh-relay 1.7.0, which writes the line in one place for both, so run the
+checker once and read the journal.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and

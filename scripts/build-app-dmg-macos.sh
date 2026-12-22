@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
 # Build the Proxenos control-plane app into a macOS DMG (v1.0/8.6).
 #
 # Bundles the daemon (`proxd`) inside the .app as a Tauri externalBin
@@ -35,6 +38,21 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
+# app-frontend job, owed release-readiness t13/78). It needs licence texts made
+# from that same build, because this host's package list describes another one.
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]] \
+    && [[ ! -s "${PROXENOS_PREBUILT_APP_DIST}/index.html" || -z "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_PREBUILT_APP_DIST=${PROXENOS_PREBUILT_APP_DIST} needs an index.html there and PROXENOS_THIRD_PARTY_LICENCES set" >&2
+    exit 1
+fi
+# The other way round: licence texts made elsewhere describe a frontend built
+# elsewhere, not the one tauri would build here.
+if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" && -z "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_THIRD_PARTY_LICENCES is set and PROXENOS_PREBUILT_APP_DIST is not: those licence texts are not for a frontend built here" >&2
+    exit 1
+fi
+
 # 0. The app is built with the bun CI pins and the lockfile as committed
 #    (owed release-readiness t13/99), checked before any build starts.
 #    Every line here and in step 3 that reaches bun is pinned, line for line,
@@ -45,6 +63,12 @@ if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
     echo "build-app-dmg-macos.sh: bun on PATH is ${BUN_HAVE:-missing}; .bun-version pins ${BUN_PIN}: install bun ${BUN_PIN} first on PATH" >&2
     exit 1
 fi
+# A version says nothing about the bytes: every step below runs a fresh copy
+# checked against .bun-version.sha256 (owed release-readiness t9/36).
+CHECKED_DIR="$(mktemp -d)"
+trap 'rm -rf "${CHECKED_DIR}"' EXIT
+"${REPO_ROOT}/scripts/install-bun.sh" "${CHECKED_DIR}"
+export PATH="${CHECKED_DIR}:${PATH}"
 echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
 ( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
     echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2
@@ -119,7 +143,8 @@ cp "${REPO_ROOT}/target/release/proxd" \
 
 # 3. Build the .app (unsigned — Tauri has no signingIdentity configured;
 #    we sign manually below). `tauri build` runs beforeBuildCommand
-#    (bun run build → vite) itself. externalBin is injected HERE via
+#    (bun run build → vite) itself, unless PROXENOS_PREBUILT_APP_DIST
+#    names a built frontend. externalBin is injected HERE via
 #    --config rather than the committed tauri.conf.json: tauri-build
 #    validates externalBin existence at *compile* time, so keeping it out
 #    of the committed config lets `cargo build`/CI compile proxenos-app
@@ -136,6 +161,16 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
     # — release builds otherwise hard-error on http. Test-only: the
     # committed config has neither the override nor this flag.
     TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+if [[ -n "${PROXENOS_PREBUILT_APP_DIST:-}" ]]; then
+    echo "    frontend: ${PROXENOS_PREBUILT_APP_DIST} (tauri builds none)"
+    # app/dist itself is used as it is: the copy below would delete it first.
+    if [[ ! "${PROXENOS_PREBUILT_APP_DIST}" -ef "${REPO_ROOT}/app/dist" ]]; then
+        rm -rf "${REPO_ROOT}/app/dist"
+        cp -R "${PROXENOS_PREBUILT_APP_DIST}" "${REPO_ROOT}/app/dist"
+    fi
+    # tauri-cli skips an empty hook.
+    TAURI_CFG="${TAURI_CFG},\"build\":{\"beforeBuildCommand\":\"\"}"
 fi
 TAURI_CFG="${TAURI_CFG}}"
 # `--features desktop`: v1.0/10.2 moved the Tauri runtime half from a
@@ -213,7 +248,7 @@ notarize_app
 #    symlink (the conventional drag-to-install layout).
 echo "==> building DMG"
 STAGING="$(mktemp -d)"
-trap 'rm -rf "${STAGING}"' EXIT
+trap 'rm -rf "${STAGING}" "${CHECKED_DIR}"' EXIT
 cp -R "${APP}" "${STAGING}/"
 ln -s /Applications "${STAGING}/Applications"
 mkdir -p "${OUT_DIR}"

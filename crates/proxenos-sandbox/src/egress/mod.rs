@@ -132,13 +132,13 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
 /// lookups in flight never exceed that cap. They are not the pool's only
 /// tenant on this path: since `future/0214` a container-tier refusal also
-/// takes one blocking thread to publish its notice line while it holds the
-/// same permit, so a flood of stalled names can briefly hold up to
-/// 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking threads — the runtime's whole
-/// pool, shared with the VM backends (owed/release-readiness/t13/53). The
-/// value is
-/// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
-/// rr-main-findings-2).
+/// takes a blocking thread to publish its notice line, but only ONE at a time
+/// for each sandbox (the notice's lock is taken first), so one sandbox's flood
+/// of stalled names holds at most `MAX_INFLIGHT_EGRESS` + 1 = 257 of the
+/// runtime's 512 blocking threads, which the VM backends share. Each further
+/// sandbox refused at the same time adds one, so 256 container sandboxes at
+/// once can still hold all 512. The value is `HEAD_READ_DEADLINE`'s (the #786
+/// review's F6; the operator's ruling rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Upper bound on egress connections served concurrently across every
@@ -402,9 +402,16 @@ impl EgressProxy {
         self.registry.get(sandbox_id).await
     }
 
-    /// Drop a sandbox's egress policy at destroy time. Idempotent.
+    /// Drop a sandbox's egress policy at destroy time. Idempotent. On the
+    /// container tier the call that drops the entry also ends the sandbox's
+    /// refusal notice: no write of it starts any more, and this waits, 5 s at
+    /// most, for one that has started. That caller removes the control
+    /// directory next (owed/release-readiness/t13/54). A call that finds no
+    /// entry does not wait.
     pub async fn unregister_sandbox_policy(&self, sandbox_id: SandboxId) {
-        self.registry.unregister(sandbox_id).await;
+        if let Some(entry) = self.registry.unregister(sandbox_id).await {
+            entry.notice.close().await;
+        }
     }
 
     /// Whether `sandbox_id` currently has a registered egress policy.

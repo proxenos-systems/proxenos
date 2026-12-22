@@ -129,6 +129,8 @@ The build host needs:
   `docker.io`.
 - The `x86_64-unknown-linux-musl` rust-std target. Install with
   `rustup target add x86_64-unknown-linux-musl`.
+- `rust-lld`, which links the entrypoint: rustup's toolchain carries it (no
+  distro toolchain was tried).
 - `tar`, `zstd`, `bash` (universally present).
 
 `build.rs` checks for podman/docker and the musl target before
@@ -181,9 +183,12 @@ consumers:
   against this commit's guest, and its Firecracker live step unpacks it once
   into `RUNNER_TEMP` and boots its two files.
 
-The job caches `vmlinux` under a key made of the doc-baseline sha below plus
-the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and
-only `main` saves, only a kernel whose sha matches the baseline. With a real
+In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` under a key made
+of the doc-baseline sha below plus the hashes of `build-kernel.sh` and
+`build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
+only a kernel whose sha matches the baseline. `release.yml` restores nothing:
+it builds the kernel on every tag, and a sha that differs from the baseline is
+a warning. With a real
 guest embedded, every proxd-spawning test would unpack ~540 MB into its own
 state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
 byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash
@@ -222,7 +227,7 @@ hours gave one sha (§Reproducibility). What moves it: an image input; and,
 inferred rather than measured CI against CI, the trixie mirror between two cold
 CI builds (the apt layers are not snapshot-pinned; curl and libexpat differ
 between the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
-pair). A change in the hosted runner's own tools (`cc`, `tar`, `zstd`, podman)
+pair). A change in the hosted runner's own tools (`tar`, `zstd`, podman)
 is unmeasured (`owed/release-readiness/t9/03`).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
@@ -262,8 +267,10 @@ baseline check is what notices a toolchain that moved the kernel's bytes.
 What is measured (release-readiness/T9, 2026-10-16/17) is the claim: same
 host, same commit, same toolchain, within one mirror state, with a warm layer
 cache — except hosted CI's Firecracker guest, which was measured stable cold.
-A cold macOS guest build is not reproducible (the table). Across hosts nothing
-is claimed.
+One result is newer than T9: the macOS guest is stable cold on one Mac
+(2026-12-21; the hashes are in that date's block under "Verifying a rebuild").
+Across hosts, one pair is measured (after the table); nothing more is claimed,
+two Macs included.
 
 | Image | Host | Result |
 |---|---|---|
@@ -271,15 +278,38 @@ is claimed.
 | Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical in three builds, with `no_copy_xattrs` (without it, every build differed) |
 | Windows HCS guest | Odin, layer cache warm | raw ext4 identical in three builds, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
 | Linux rootfs | Odin, layer cache warm | archive identical in three builds |
-| macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair differs (`/etc/machine-id`, the initrd's cpio inode numbers; `owed/release-readiness/t9/02`) |
+| macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair identical too with the recipe of `c059d1e9` (the 2026-12-21 block under "Verifying a rebuild"). With the recipe before it a cold pair differs in `/etc/machine-id` and the initrd's cpio inode numbers |
 
-Not reproducible across hosts, measured: an Odin build and a CI build of one
-commit differ in the entrypoint (the x86_64 musl link goes through the host
-`cc`, so the GOT and `.eh_frame` layout follow the host linker), in an empty
-`/etc/hosts` that the CI runner's podman export adds, and in whatever apt
-packages the mirror moved between the two builds. A build with an empty
-layer cache picks up the mirror's current packages, so two such builds days
-apart can differ (`owed/release-readiness/t9/03`).
+The rows for the Linux-built images are T9's, on the recipe before `1a057c92`
+(`rust-lld`, the `/etc/hosts` scrub). With that change, a pair of each image on
+Odin matched again (the 2026-12-21 block of those images under "Verifying a
+rebuild").
+
+Across hosts, two causes are fixed and two are open
+(`owed/release-readiness/t9/03`). Measured 2026-12-21, one commit, before the
+fix: an Odin and a CI Firecracker rootdisk with equal package versions differed
+in the entrypoint alone (paths and file contents compared), because the x86_64
+musl link went through the host's `cc`. Linked with `rust-lld`, the entrypoint
+is one binary on Odin (GCC 16) and in a Debian container there (GCC 14).
+
+The linker fix is shown on one pair, built the same evening with equal package
+versions: the Firecracker guest CI built for #1005 and an Odin build of the
+same commit are byte-identical, archive included. The kernel in Odin's was a
+copy of a CI artifact, so the pair shows nothing new about the kernel. The
+Linux rootfs and the Windows guest are not compared across hosts. The other
+fixed cause, an empty `/etc/hosts` that some container engines add on export,
+is scrubbed.
+
+Two known causes stay open. A build with an empty layer cache picks up the apt
+mirror's current packages, so two such builds days apart can differ. And a
+toolchain with the `rust-src` component puts other std source paths into the
+entrypoint (seen on a Mac, not in Odin's or CI's binary).
+
+Compare images built with the same container engine. Odin and CI use podman;
+the scripts fall back to docker where podman is absent, and a docker export
+changes more than the scrub covers: it also adds `/.dockerenv`, an `/etc/mtab`
+link and entries under `/dev`, and empties `/etc/hostname` and
+`/etc/resolv.conf` (measured with Docker 29.10.2 on the pinned base image).
 
 Reproducibility levers:
 
@@ -292,13 +322,17 @@ Reproducibility levers:
   RUSTC_WORKSPACE_WRAPPER RUSTC_WRAPPER`) so a wrapping `cargo clippy`/
   sccache can't change the binary. Without these the musl binary varies
   build-to-build (parallel-codegen ordering + leaked absolute paths) and
-  by itself defeats reproducibility. The comment block in `build.sh`
-  explains why each piece is needed.
+  by itself defeats reproducibility. It is linked with the pinned
+  toolchain's `rust-lld`, so the host's `cc` does not decide its layout.
+  The comment block in `build.sh` explains why each piece is needed.
 - **Artifact scrub** — `/var/log/**` and `/var/cache/ldconfig/aux-cache`
   are removed from the staged rootfs before the re-tar; they carry apt
   install timestamps and host-specific scan ordering. (The Containerfile's
   `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
-  logs would otherwise leak through.)
+  logs would otherwise leak through.) The macOS guest also loses
+  `/etc/machine-id`, a random ID the systemd package writes when it is
+  installed. The Linux-built images also lose the empty `/etc/hosts` that
+  some container engines add on export.
 - **No copied xattrs** (the Firecracker and Windows rootdisks) —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
   builder's `/stage` carries the container's label, whose MCS categories are
@@ -306,7 +340,9 @@ Reproducibility levers:
   (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
   there is to copy.
 - **`SOURCE_DATE_EPOCH=1`** — fixes mtimes in the deterministic
-  re-tar step.
+  re-tar step. The macOS guest's Containerfile also sets it for the apt
+  install: `mkinitramfs` then writes a reproducible initrd, and the account
+  systemd creates carries no build day in `/etc/shadow`.
 - **`tar --sort=name --owner=0 --group=0 --numeric-owner`** —
   byte-stable directory ordering, no host-uid metadata.
 - **PAX header tweak** (`exthdr.name=...delete=atime,delete=ctime`)
@@ -325,6 +361,51 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Linux-built images linked with rust-lld (2026-12-21) — the recipe of
+# `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin
+# by build.sh (podman 6.2.1, rustc 1.98.0); the second build had an empty
+# /etc/hosts planted in its podman export. The state of the layer cache is not
+# recorded here. Both builds of a pair gave:
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst):
+#       archive        e1f1ae3a22be52e269c5fcd5847a31dd6b192adbde797a9e122a9e3b456774f1
+#                      132,468,641 bytes
+#       rootdisk.ext4  9b456220c2c8d79b08eabbc086f48b69e0ea1e6da63d15cfc44fb8e539ccaf73
+#     So did CI's artifact for PR #1005 (`guest-image-firecracker`, run
+#     50979139074) and an Odin build of the commit that run checked out,
+#     591b9ddf05ab42ec919c8e41888583da071df437 (`ed3fcfef` merged into main at
+#     `3806e903`). Each of the two ran its own package install.
+#     vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin:
+#     CI compiled it, Odin's builds packed a copy of an earlier CI artifact's.
+#
+#   * Windows HCS guest: rootdisk.raw (ext4), the anchor, NOT shipped:
+#       3f537a577f3ef0fa33f0b4ca9b04e6f18a82f199b2f7b32080053348a37bdd6c
+#     NOT booted, and packed with a stand-in for the kernel, so no archive hash
+#     is recorded.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst):
+#       a75e5ae9f8f01828ebcdbc81a5f0033f5131d1bcd11aa0ed4dbc9b191f84d726
+#       125,998,493 bytes
+#
+# All three hold one entrypoint:
+#       28216e910c794a5babeb2e65cce24f66cddab408fdedbeaa0cd643757bec795b
+#
+# macOS AVF guest, two cold builds (2026-12-21) — the recipe of `c059d1e9`
+# (owed/release-readiness/t9/02), on `38fd8cd1`. Built on thor (Apple
+# Silicon, native arm64) by build.sh, made cold by a `docker` wrapper that adds
+# `--no-cache` to `docker build`: Docker 29.10.2, rustc 1.98.0, zstd 1.6.0.
+# Both builds gave:
+#     archive       675e9b6d4378a1a024cbf711e374e364b3c61d5e90ced21633d7721876cec065
+#                   165,481,356 bytes
+#     vmlinuz       9a2e391bedc400db518c981af74177c59afb6698bb64a9f4e4d6e6e4db0ca87d
+#     initrd.img    dd48433adad0cab6d64456b5ece79e349cdcadf533ce06661ba7550837aaddb2
+#     rootdisk.raw  83cccb97e472c43eed85cc16be0334abff5bffb5060d99c729aa920e90316e0e
+# The recipe before it, the same day on the same Mac, gave two archives:
+#     3aca7724f1a605826671da5328811aff58750a400b36a3c1a5187a0093579a78
+#     f7da6c5749be51faf066c0bc9ee639ebae3aa2baf5639c363fa656c3ad8a484d
+# All four builds hold the same 144 packages at the same versions. NOT shown:
+# another Mac, builds on different days, or a CI build.
+#
 # release-readiness Bun 1.4.4 (2026-11-19) — the guest images at
 # `ad9a6a9a`: the Bun donor oven/bun:1.4.4-debian (`93d5032f…`), and no
 # BUN_G3_EXCEPTION in assets/guest-trust-check.sh. The Firecracker
@@ -811,8 +892,7 @@ byte-reproducible on one host within one mirror state (§Reproducibility), so
 this value is a baseline future PRs can diff against: a same-host rebuild that
 differs means one of the inputs (Containerfile digest, entrypoint sources,
 package set, or a toolchain version) changed, or the mirror moved. A build on
-another host is expected to differ (`owed/release-readiness/t9/03`), and so is
-a cold macOS guest build (`owed/release-readiness/t9/02`).
+another host can differ (`owed/release-readiness/t9/03`).
 
 ## Why this isn't committed to the repo
 

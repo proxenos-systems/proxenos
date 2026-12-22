@@ -131,6 +131,7 @@ It installs nothing, and changes nothing, when:
   first.
 
 If a join stops part-way, run `proxd leave` to clean up, then join again.
+If `proxd leave` refuses, it removes nothing and tells you what to do by hand.
 
 ## Leaving a mesh
 

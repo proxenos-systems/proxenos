@@ -103,10 +103,10 @@ pub const ANSWER_INSTALLED: u8 = 0x01;
 /// The answer byte for "already current" (wire, permanent).
 pub const ANSWER_ALREADY_CURRENT: u8 = 0x02;
 
-/// How long `serve` waits for its endpoint's close. Provisional and
-/// unmeasured: the library's own comment puts its probe timeout at "usually
-/// 3 seconds" (owed t9/96).
-const ENDPOINT_CLOSE_BOUND: Duration = Duration::from_secs(3);
+/// How long the door's `serve`, and the coordinator's two loops, wait for
+/// their endpoint's close. Provisional and unmeasured: the library's own
+/// comment puts its probe timeout at "usually 3 seconds" (owed t9/96).
+pub(crate) const ENDPOINT_CLOSE_BOUND: Duration = Duration::from_secs(3);
 
 /// The step a refusal came from. Counts only, never returned on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -663,8 +663,8 @@ impl SnapshotDoor {
 }
 
 /// Awaits `close` for at most `bound`, then returns whether or not it
-/// finished: `serve`'s endpoint close, whose own wait has no bound.
-async fn close_within(bound: Duration, close: impl std::future::Future<Output = ()>) {
+/// finished: an endpoint's close, whose own wait has no bound.
+pub(crate) async fn close_within(bound: Duration, close: impl std::future::Future<Output = ()>) {
     let _ = tokio::time::timeout(bound, close).await;
 }
 

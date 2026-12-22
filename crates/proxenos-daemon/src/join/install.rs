@@ -28,12 +28,16 @@
 //! is read (c1). On Windows it judges the file's owner and DACL on the read
 //! handle, and its directory.
 //!
-//! **No replace.** A trust file, and the first record, go in by
-//! `hard_link(temp, destination)`, which fails if the destination exists on
-//! both platforms: a file that appears after the checks (a courier, a person)
-//! is never replaced (c2). A file system with no hard links (FAT, exFAT)
-//! refuses the join by name at its first link, the record's, before anything
-//! is installed; it never falls back to a rename or a copy (c3).
+//! **No replace.** A trust file goes in by `hard_link(temp, destination)`,
+//! which fails if the destination exists on both platforms. The first record
+//! goes in the same way on Unix; on Windows it goes in by a rename that refuses
+//! a taken name, because Windows can refuse to replace a freshly hard-linked
+//! file while antivirus scans it. A file that appears after the checks (a
+//! courier, a person) is never replaced (c2). A file system with no hard links
+//! (FAT, exFAT) refuses the join by name at its first link: the record's on
+//! Unix, before anything is installed; the root key's on Windows, when only the
+//! join's own record and the root key's temp file are in place, which `proxd
+//! leave` removes. A trust file never falls back to a rename or a copy (c3).
 //!
 //! **Ownership** (G(b)): the root is the join's while its bytes equal the
 //! recorded root; the snapshot is the join's while it verifies under the
@@ -169,8 +173,9 @@ pub enum Point {
     SnapshotTempRemoved,
 }
 
-/// The install's three seams: the link that places a trust file, the write
-/// that fills and syncs each new file, and a call after each [`Point`].
+/// The install's three seams: the link that places a trust file (and, except
+/// on Windows, the first record), the write that fills and syncs each new
+/// file, and a call after each [`Point`].
 /// [`Seams::real`] is the join's; tests substitute one to stop the install at
 /// a point, to change what the link meets, or to fail a write as a full disk
 /// does.
@@ -477,22 +482,28 @@ fn write_record(
     if first {
         // The first record never replaces a file: one written after the
         // checks is someone else's.
-        {
-            if let Err(e) = (seams.link)(&paths.record_temp, &paths.record) {
-                let err = if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    anyhow::anyhow!(
-                        "{} appeared after this join's checks (another program wrote it); it was \
-                         not replaced. If it is not needed, move it away, then join again",
-                        paths.record.display()
-                    )
-                } else {
-                    no_link(e, &paths.record_temp, &paths.record)
-                };
-                return Err(remove_after_failure(&paths.record_temp, err));
-            }
-            std::fs::remove_file(&paths.record_temp)
-                .with_context(|| format!("remove {}", paths.record_temp.display()))?;
+        if let Err(e) = place_first_record(paths, seams) {
+            let err = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow::anyhow!(
+                    "{} appeared after this join's checks (another program wrote it); it was \
+                     not replaced. If it is not needed, move it away, then join again",
+                    paths.record.display()
+                )
+            } else if cfg!(windows) {
+                anyhow::Error::new(e).context(format!(
+                    "rename {} to {}",
+                    paths.record_temp.display(),
+                    paths.record.display()
+                ))
+            } else {
+                no_link(e, &paths.record_temp, &paths.record)
+            };
+            return Err(remove_after_failure(&paths.record_temp, err));
         }
+        // A link leaves the temp's name behind; the rename took it.
+        #[cfg(not(windows))]
+        std::fs::remove_file(&paths.record_temp)
+            .with_context(|| format!("remove {}", paths.record_temp.display()))?;
     } else {
         // Later writes replace only the join's own record.
         std::fs::rename(&paths.record_temp, &paths.record)
@@ -501,6 +512,18 @@ fn write_record(
     sync_dir(&paths.record)?;
     (seams.after)(points[1])?;
     Ok(())
+}
+
+/// Give the first record its name, never replacing a file there (the module
+/// docs say why the platforms differ).
+#[cfg(not(windows))]
+fn place_first_record(paths: &Paths, seams: &mut Seams<'_>) -> std::io::Result<()> {
+    (seams.link)(&paths.record_temp, &paths.record)
+}
+
+#[cfg(windows)]
+fn place_first_record(paths: &Paths, _seams: &mut Seams<'_>) -> std::io::Result<()> {
+    proxenos_ipc::rename_new(&paths.record_temp, &paths.record)
 }
 
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`,
@@ -617,7 +640,7 @@ pub fn leave(
         }
     }
     let Some(bytes) = read_in_custody(&paths.record)? else {
-        // Stopped before its first record was linked: the join's own temp,
+        // Stopped before its first record was placed: the join's own temp,
         // judged by its content (this build's first record, nothing marked),
         // is all it can have left, so leave removes that and nothing else.
         let others = [
@@ -696,8 +719,8 @@ pub fn leave(
             .and_then(|b| parse_record(&b).ok())
             .is_some_and(|t| {
                 // The record's own temp (the first record, stopped between its
-                // link and the temp's removal) or its next step: never an
-                // earlier one, which no rewrite leaves.
+                // link and the temp's removal; on Windows one rename does both)
+                // or its next step: never an earlier one, which no rewrite leaves.
                 t.root_pub_hex == record.root_pub_hex
                     && t.endpoint_id_hex == record.endpoint_id_hex
                     && step(&t)

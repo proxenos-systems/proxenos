@@ -60,6 +60,7 @@ use crate::backend::control_host::{
 };
 use crate::backend::fc_api::FcApiClient;
 use crate::backend::gate::ExitGate;
+use crate::backend::host_posture::{self, VMM_PIDFD_REQUIREMENT};
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::backend::native_linux::DESTROY_KILL_BOUND;
 use crate::backend::supervisor_task::read_proc_stat;
@@ -143,15 +144,20 @@ pub enum FirecrackerProbeError {
         /// The underlying spawn error.
         detail: String,
     },
-    /// The host cannot open or wait on a pidfd, which `destroy` signals and
-    /// observes the VMM through (owed/release-readiness/t11/01).
-    #[error(
-        "pidfd unavailable: {detail} (the micro-VM tier needs Linux 5.10 or later and a \
-         seccomp profile that allows pidfd_open and waitid)"
-    )]
+    /// The host cannot open, wait on or signal through a pidfd, which
+    /// `destroy` signals and observes the VMM through
+    /// (owed/release-readiness/t11/01).
+    #[error("pidfd unavailable: {detail} ({VMM_PIDFD_REQUIREMENT})")]
     Pidfd {
         /// The failing call and its error.
         detail: String,
+    },
+    /// The state directory is too long for a sandbox's sockets
+    /// (owed/release-readiness/t7/07).
+    #[error("{refusal}")]
+    SocketPath {
+        /// [`host_posture::socket_path_refusal`]'s text.
+        refusal: String,
     },
     /// The binary runs but reports a version outside the pinned line, or
     /// below its floor.
@@ -180,18 +186,20 @@ pub enum TierDecision {
     Absent(String),
 }
 
-/// The tier decision over the four startup checks. Pure, so every
+/// The tier decision over the five startup checks. Pure, so every
 /// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
 /// `/dev/kvm` opens read-write AND the pinned binary answers AND the host
-/// supports pidfds AND the embedded guest unpacked. Absence is never a
+/// supports pidfds AND the state directory leaves room for a sandbox's
+/// sockets AND the embedded guest unpacked. Absence is never a
 /// silent container downgrade (ADR 0008: degraded hosts are observable).
 pub fn tier_decision(
     kvm: Result<(), FirecrackerProbeError>,
     binary: Result<(), FirecrackerProbeError>,
     pidfd: Result<(), FirecrackerProbeError>,
+    socket_path: Result<(), FirecrackerProbeError>,
     image_ready: bool,
 ) -> TierDecision {
-    let mut reasons: Vec<String> = [kvm.err(), binary.err(), pidfd.err()]
+    let mut reasons: Vec<String> = [kvm.err(), binary.err(), pidfd.err(), socket_path.err()]
         .into_iter()
         .flatten()
         .map(|e| e.to_string())
@@ -233,30 +241,28 @@ pub fn probe_kvm() -> Result<(), FirecrackerProbeError> {
     }
 }
 
-/// The host lets proxd open a non-blocking pidfd (`pidfd_open` with
-/// `PIDFD_NONBLOCK`, Linux 5.10, the flag spawn opens the VMM's with) and
-/// wait on one without reaping (`waitid(P_PIDFD)`, 5.4). `destroy` signals
-/// and observes the VMM only through its pidfd, so a host without them gets
-/// no tier. Neither `pidfd_send_signal` nor the pidfd's readability is
-/// probed (`owed/release-readiness/t11/04`).
+/// The host allows the pidfd calls `destroy` stops a VMM with: open one
+/// (non-blocking, the flag spawn opens the VMM's with), wait on it without
+/// reaping, and signal through it. `destroy` reaches the VMM only that way,
+/// so a host without them gets no tier. Readability is not probed
+/// ([`host_posture::probe::vmm_pidfd`] says why).
 pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
-    use rustix::process::{PidfdFlags, WaitId, WaitIdOptions, getpid, pidfd_open, waitid};
-    let pidfd =
-        pidfd_open(getpid(), PidfdFlags::NONBLOCK).map_err(|e| FirecrackerProbeError::Pidfd {
-            detail: format!("pidfd_open: {e}"),
-        })?;
-    // proxd is never its own child, so a kernel that knows `P_PIDFD`
-    // answers `ECHILD`; one that does not answers `EINVAL`.
-    match waitid(
-        WaitId::PidFd(std::os::fd::AsFd::as_fd(&pidfd)),
-        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-    ) {
-        Ok(_) | Err(rustix::io::Errno::CHILD) => Ok(()),
-        Err(e) => Err(FirecrackerProbeError::Pidfd {
-            detail: format!("waitid(P_PIDFD): {e}"),
-        }),
+    host_posture::probe::vmm_pidfd().map_err(|detail| FirecrackerProbeError::Pidfd { detail })
+}
+
+/// Every socket a sandbox under `state_dir` binds fits Linux's limit. The nil
+/// id stands in for a sandbox's.
+pub fn probe_socket_path(state_dir: &Path) -> Result<(), FirecrackerProbeError> {
+    match host_posture::micro_vm_socket_refusal(state_dir, &Uuid::nil().to_string()) {
+        None => Ok(()),
+        Some(refusal) => Err(FirecrackerProbeError::SocketPath { refusal }),
     }
 }
+
+/// The socket path the state-directory check measures is the longest one: the
+/// mux socket of the highest port this backend binds. Every mux port is 5
+/// digits, so the other muxes' names are as long.
+const _: () = assert!(FirecrackerBackend::MAX_MUX_PORT == host_posture::MICRO_VM_MAX_MUX_PORT);
 
 /// The pinned `firecracker` binary runs and reports a version the floor
 /// accepts ([`version_line_matches_pin`]).
@@ -680,9 +686,8 @@ impl FirecrackerBackend {
         memory_bytes.div_ceil(1024 * 1024).max(1)
     }
 
-    /// The per-sandbox socket dir: `${state_dir}/fc/<sandbox_id>`.
     fn sandbox_dir(&self, sandbox_id: SandboxId) -> PathBuf {
-        self.state_dir.join("fc").join(sandbox_id.to_string())
+        host_posture::micro_vm_socket_dir(&self.state_dir, &sandbox_id.to_string())
     }
 
     /// Create a Firecracker micro-VM sandbox. Byte-for-byte the VM
@@ -885,24 +890,15 @@ impl FirecrackerBackend {
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
         // VMM exists (plain UDS paths need no VM — even simpler than
-        // HCS's create-then-bind). `sun_path` is 108 bytes; refuse a
-        // too-deep state dir with a typed error rather than a cryptic
-        // bind failure.
+        // HCS's create-then-bind). The startup probe already leaves the
+        // tier absent on a state dir too long for them; this is its backstop.
         let dir = self.sandbox_dir(sandbox_id);
         let api_sock = dir.join("api.sock");
         let vsock_uds = dir.join("v.sock");
-        // The longest mux socket name is the highest port ever bound —
-        // `MAX_MUX_PORT` (`v.sock_52007`, the agent mux, above the 9p
-        // plane's 52006 since gortyn/3.3); every mux port is 5 digits, so
-        // this is the same length as the trio's — an exact,
-        // self-documenting upper bound on the AF_UNIX path.
-        let longest = dir.join(format!("v.sock_{}", Self::MAX_MUX_PORT));
-        if longest.as_os_str().len() > 107 {
-            return Err(SandboxError::Backend(format!(
-                "state dir too deep for the per-sandbox vsock mux socket: {} exceeds the \
-                 108-byte AF_UNIX path limit — shorten --state-dir",
-                longest.display()
-            )));
+        if let Some(reason) =
+            host_posture::micro_vm_socket_refusal(&self.state_dir, &sandbox_id.to_string())
+        {
+            return Err(SandboxError::TierUnavailable(reason));
         }
         std::fs::create_dir_all(&dir)
             .map_err(|e| SandboxError::Backend(format!("create sandbox dir: {e}")))?;
@@ -2196,7 +2192,8 @@ mod tests {
     use super::*;
 
     /// `future/0185`: the decision names EVERY missing prerequisite, in
-    /// check order, over all eight (kvm × binary × image) combinations. The
+    /// check order, over all eight (kvm × binary × image) combinations, and
+    /// the pidfd and socket-path checks alone and with every other. The
     /// old `probe_kvm()?` short-circuit and the image arm reached only on a
     /// passing probe each drop a reason from the multi-failure rows.
     #[test]
@@ -2212,24 +2209,30 @@ mod tests {
         let kvm = kvm_err().to_string();
         let bin = bin_err().to_string();
         let pidfd = pidfd_err().to_string();
+        let sock_err = || FirecrackerProbeError::SocketPath {
+            refusal: "the state directory's path is too long".into(),
+        };
+        let sock = sock_err().to_string();
         let img = EMPTY_GUEST_IMAGE_REASON;
         let absent = |s: String| TierDecision::Absent(s);
         // Literal expectations, row by row: the format is pinned here, not
         // re-derived from production code.
-        let rows: [(bool, bool, bool, bool, TierDecision); 10] = [
-            (true, true, true, true, TierDecision::Offered),
-            (true, true, true, false, absent(img.to_string())),
-            (true, false, true, true, absent(bin.clone())),
+        let rows: [(bool, bool, bool, bool, bool, TierDecision); 11] = [
+            (true, true, true, true, true, TierDecision::Offered),
+            (true, true, true, true, false, absent(img.to_string())),
+            (true, false, true, true, true, absent(bin.clone())),
             (
                 true,
                 false,
+                true,
                 true,
                 false,
                 absent(format!("2 prerequisites missing: (1) {bin} | (2) {img}")),
             ),
-            (false, true, true, true, absent(kvm.clone())),
+            (false, true, true, true, true, absent(kvm.clone())),
             (
                 false,
+                true,
                 true,
                 true,
                 false,
@@ -2240,38 +2243,117 @@ mod tests {
                 false,
                 true,
                 true,
+                true,
                 absent(format!("2 prerequisites missing: (1) {kvm} | (2) {bin}")),
             ),
             (
                 false,
                 false,
                 true,
+                true,
                 false,
                 absent(format!(
                     "3 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {img}"
                 )),
             ),
-            (true, true, false, true, absent(pidfd.clone())),
+            (true, true, false, true, true, absent(pidfd.clone())),
+            (true, true, true, false, true, absent(sock.clone())),
             (
                 false,
                 false,
                 false,
                 false,
+                false,
                 absent(format!(
-                    "4 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {pidfd} | (4) {img}"
+                    "5 prerequisites missing: (1) {kvm} | (2) {bin} | (3) {pidfd} | (4) {sock} \
+                     | (5) {img}"
                 )),
             ),
         ];
-        for (kvm_ok, bin_ok, pidfd_ok, image_ready, expected) in rows {
+        for (kvm_ok, bin_ok, pidfd_ok, sock_ok, image_ready, expected) in rows {
             let kvm_r = if kvm_ok { Ok(()) } else { Err(kvm_err()) };
             let bin_r = if bin_ok { Ok(()) } else { Err(bin_err()) };
             let pidfd_r = if pidfd_ok { Ok(()) } else { Err(pidfd_err()) };
+            let sock_r = if sock_ok { Ok(()) } else { Err(sock_err()) };
             assert_eq!(
-                tier_decision(kvm_r, bin_r, pidfd_r, image_ready),
+                tier_decision(kvm_r, bin_r, pidfd_r, sock_r, image_ready),
                 expected,
-                "kvm_ok={kvm_ok} bin_ok={bin_ok} pidfd_ok={pidfd_ok} image_ready={image_ready}"
+                "kvm_ok={kvm_ok} bin_ok={bin_ok} pidfd_ok={pidfd_ok} sock_ok={sock_ok} \
+                 image_ready={image_ready}"
             );
         }
+    }
+
+    /// owed/release-readiness/t7/07: a state directory of 54 bytes leaves room
+    /// for the longest mux socket, and one of 55 does not.
+    #[test]
+    fn a_state_dir_too_long_for_a_mux_socket_fails_the_startup_probe() {
+        let state_dir = |bytes: usize| PathBuf::from(format!("/{}", "s".repeat(bytes - 1)));
+        assert!(probe_socket_path(&state_dir(54)).is_ok());
+        let refused = probe_socket_path(&state_dir(55)).unwrap_err().to_string();
+        assert!(
+            refused.contains("/v.sock_52007 is 108 bytes")
+                && refused.ends_with("Fix: start proxd with a shorter --state-dir."),
+            "{refused}"
+        );
+    }
+
+    /// The backstop behind that probe: a create over the limit refuses
+    /// `TierUnavailable` with the same text, before its directory exists.
+    #[tokio::test]
+    async fn a_create_over_the_socket_path_limit_is_tier_unavailable() {
+        let BackendRig {
+            mut backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let state_dir = tmp.path().join("s".repeat(60));
+        Arc::get_mut(&mut backend).expect("sole owner").state_dir = state_dir.clone();
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: crate::spec::ResourceLimits {
+                memory_bytes: 128 * 1024 * 1024,
+                cpu_millicores: 100,
+                pids_max: Some(32),
+                wall_time: std::time::Duration::from_secs(5),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: crate::spec::WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "t7-07".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "t7-07".into(),
+        };
+        let err = backend
+            .create(
+                pass,
+                spec,
+                user,
+                None,
+                session,
+                crate::EgressCapabilities::default(),
+            )
+            .await
+            .expect_err("the path is over the limit");
+        assert!(
+            matches!(&err, SandboxError::TierUnavailable(m)
+                if m.contains("Linux accepts at most 107. Fix: ")),
+            "{err:?}"
+        );
+        assert!(!state_dir.exists(), "nothing allocated");
     }
 
     /// Each reason names a remedy an operator can act on from a bundle
@@ -2967,6 +3049,78 @@ mod tests {
     fn probe_pidfd_passes_on_this_host() {
         if let Err(e) = probe_pidfd() {
             panic!("pidfd probe failed on a supported host: {e}");
+        }
+    }
+
+    /// Run `f` on its own thread, under a seccomp filter that answers
+    /// `ENOSYS` to the `blocked` call, as a kernel without it does. The
+    /// filter binds that thread alone and ends with it.
+    fn with_blocked_call<T: Send + 'static>(
+        blocked: Option<i64>,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        use seccompiler::{BpfProgram, SeccompAction, SeccompFilter};
+        std::thread::spawn(move || {
+            if let Some(call) = blocked {
+                let program: BpfProgram = SeccompFilter::new(
+                    [(call, vec![])].into(),
+                    SeccompAction::Allow,
+                    SeccompAction::Errno(libc::ENOSYS as u32),
+                    std::env::consts::ARCH.try_into().expect("a known arch"),
+                )
+                .and_then(TryInto::try_into)
+                .expect("the filter assembles");
+                seccompiler::apply_filter(&program).expect("the filter arms");
+            }
+            f()
+        })
+        .join()
+        .expect("the probe thread")
+    }
+
+    /// owed/release-readiness/t11/03 and t11/04: each pidfd call a tier
+    /// depends on fails its probe when the host blocks it, and the error
+    /// names that call.
+    #[test]
+    fn the_pidfd_probes_name_the_blocked_call() {
+        // (the blocked call, the container probe fails, the VMM probe fails)
+        let rows = [
+            ("none", None, false, false),
+            ("pidfd_open", Some(libc::SYS_pidfd_open), true, true),
+            ("waitid", Some(libc::SYS_waitid), false, true),
+            (
+                "pidfd_send_signal",
+                Some(libc::SYS_pidfd_send_signal),
+                false,
+                true,
+            ),
+        ];
+        for (name, blocked, container_fails, vmm_fails) in rows {
+            let (own, vmm) = with_blocked_call(blocked, || {
+                (
+                    host_posture::probe::own_pidfd().map(drop),
+                    host_posture::probe::vmm_pidfd(),
+                )
+            });
+            for (probe, got, fails) in [("own", own, container_fails), ("vmm", vmm, vmm_fails)] {
+                match got {
+                    Ok(()) => assert!(!fails, "{name} blocked: the {probe} probe passed"),
+                    Err(e) => assert!(
+                        fails && e.starts_with(name),
+                        "{name} blocked: the {probe} probe said {e:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    /// owed/release-readiness/t11/03: the container tier's facts carry what
+    /// the probe found, so a host that blocks `pidfd_open` is refused.
+    #[test]
+    fn host_facts_reads_the_pidfd_probe() {
+        for (blocked, want) in [(None, true), (Some(libc::SYS_pidfd_open), false)] {
+            let facts = with_blocked_call(blocked, || host_posture::probe::host_facts(false));
+            assert_eq!(facts.pidfd, want, "blocked: {blocked:?}");
         }
     }
 

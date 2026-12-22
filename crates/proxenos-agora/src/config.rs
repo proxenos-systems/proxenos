@@ -37,16 +37,16 @@ pub struct Config {
     /// in RAM) and the sweep — boot-file re-reads are SIGHUP-driven.
     #[serde(default = "default_sweep_secs")]
     pub sweep_secs: u64,
-    /// The operational event stream (JSONL), deployment-configurable — a
-    /// strict-ZDR deployment ships it off-box or leaves it unset. Never the
-    /// seat's tamper-evident chain.
+    /// The operational event stream (JSONL), deployment-configurable. When
+    /// set, it records device ids and, on a hosted relay, each tenant's
+    /// `root_pub_hash`, so a strict-ZDR deployment leaves it unset or ships
+    /// it off-box. Never the seat's tamper-evident chain.
     ///
-    /// Unsetting it is only half the mitigation: every event is ALSO traced
-    /// regardless of this sink. Slot-attributed events (the ones carrying a
-    /// tenant `root_pub_hash`) trace at `debug`, so the default `info` filter
-    /// keeps them off a hosted box's journal — but a deployment that widens
-    /// `RUST_LOG` to `debug` puts the paying roster back on disk with this
-    /// unset. See `events.rs`.
+    /// Every event is ALSO traced, set or unset: at `debug`, slot or no slot
+    /// (`future/0188`), so the default `info` filter keeps it off the journal.
+    /// With `RUST_LOG` widened to `debug` the line prints without those ids:
+    /// the journal's field allow-list (`JOURNAL_FIELDS` in `logging.rs`)
+    /// drops them at every level.
     pub events_jsonl: Option<PathBuf>,
     /// The relay role. Absent = relay off.
     pub relay: Option<RelaySection>,

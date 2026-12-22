@@ -65,6 +65,9 @@ mod sandbox_e2e;
 // Only a Linux proxd embeds, and unpacks, a base image.
 #[cfg(target_os = "linux")]
 mod shared_base_image;
+// Only a Linux proxd has a container tier.
+#[cfg(target_os = "linux")]
+mod container_tier_line;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
 mod serve_ssh_agent_e2e;

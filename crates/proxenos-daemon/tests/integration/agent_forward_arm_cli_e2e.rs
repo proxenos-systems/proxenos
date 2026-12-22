@@ -252,8 +252,9 @@ async fn arming_the_host_agent_door_through_cli() -> Result<()> {
         assert_eq!(p.expires_at, "", "the halves carry no expiry");
     }
 
-    // `LiveDaemon`'s Drop SIGKILLs the child; the audit above was read from a
-    // side pool on the live WAL, so nothing here needs a graceful stop.
+    // Dropping `LiveDaemon` SIGKILLs and reaps the child; the audit above was
+    // read from a side pool on the live WAL, so nothing here needs a graceful
+    // stop.
     drop(d);
     Ok(())
 }

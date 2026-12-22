@@ -40,9 +40,10 @@
 #      firecracker_guest_image.rs .hash sentinel).
 #
 # Reproducibility (best-effort): trixie-slim pinned by digest; deterministic
-# entrypoint (-Ccodegen-units=1 + --remap-path-prefix); scrub of apt/ldconfig
-# artifacts; mkfs.ext4 fixed superblock time (SOURCE_DATE_EPOCH) + -U clear +
-# fixed hash_seed + no_copy_xattrs + 16MB-rounded disk size.
+# entrypoint (-Ccodegen-units=1 + --remap-path-prefix, linked with rust-lld);
+# scrub of apt/ldconfig artifacts and /etc/hosts; mkfs.ext4 fixed superblock time
+# (SOURCE_DATE_EPOCH) + -U clear + fixed hash_seed + no_copy_xattrs +
+# 16MB-rounded disk size.
 
 set -euo pipefail
 
@@ -62,7 +63,8 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # Deterministic build (see assets/base-image/build.sh for the full rationale):
 # -Ccodegen-units=1 removes codegen-order nondeterminism; --remap-path-prefix
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
-# cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy.
+# cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
+# rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
 ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
 _add_remap() {
     ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
@@ -78,6 +80,7 @@ _add_remap "$HOME/.cargo" /cargo-home
 _add_remap "$(rustc --print sysroot)" /rustc-sysroot
 _add_remap "$ENTRYPOINT_TARGET_DIR" /build
 env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
     RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
     -p proxenos-agent-entrypoint \
@@ -141,9 +144,10 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
-        # Scrub volatile artifacts (apt/ldconfig) so the rootdisk is stable.
+        # Scrub volatile artifacts (apt/ldconfig) so the rootdisk is stable, and
+        # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true
-        rm -f /stage/var/cache/ldconfig/aux-cache
+        rm -f /stage/var/cache/ldconfig/aux-cache /stage/etc/hosts
         # Reproducible disk size: du --apparent-size (file bytes, not block
         # allocation) + 64MB headroom, rounded up to a 16MB boundary so residual
         # KB jitter cannot shift the image size. Empty ext4 space compresses to

@@ -252,6 +252,7 @@ struct TestAgora {
     state: Arc<AgoraState>,
     id: [u8; 32],
     hints: Vec<std::net::SocketAddr>,
+    transport: Arc<IrohTransport>,
     token: CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
@@ -276,12 +277,14 @@ impl TestAgora {
             .await
             .unwrap();
         let hints = transport.transport().bound_sockets();
+        let kept = transport.transport().clone();
         let token = CancellationToken::new();
         let task = tokio::spawn(serve(state.clone(), transport, token.child_token()));
         Self {
             state,
             id,
             hints,
+            transport: kept,
             token,
             task,
         }
@@ -424,6 +427,41 @@ async fn the_single_mesh_coordinator_admits_a_keyless_member() {
         other => panic!("expected newer, got {other:?}"),
     }
     agora.stop().await;
+}
+
+/// Owed t9/109: the loop closes its endpoint before it returns. Left to its
+/// last handle's drop, the endpoint is aborted, and the shutdown closes just
+/// queued can be lost. The test's own handle keeps the endpoint alive, so that
+/// loss itself is not observed here; the hosted twin is
+/// `hosted_multitenant::the_hosted_coordinator_closes_its_endpoint_when_it_stops`.
+#[tokio::test]
+async fn the_single_mesh_coordinator_closes_its_endpoint_when_it_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_m = *secret(1).public().as_bytes();
+    let members = [
+        (id_m, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+    let (_t, conn) = member_conn(1, set_from(&snap1, &authority), &agora).await;
+    request(&conn, fetch(&authority, 0)).await;
+
+    let transport = agora.transport.clone();
+    assert!(!transport.is_closed(), "the control");
+    tokio::time::timeout(PATIENCE, agora.stop())
+        .await
+        .expect("the loop ends");
+    assert!(transport.is_closed(), "the endpoint was left open");
+    let cause = tokio::time::timeout(PATIENCE, conn.closed())
+        .await
+        .expect("the member sees a close");
+    assert!(
+        matches!(&cause, CloseCause::Peer { code: 0, reason } if reason == b"shutdown"),
+        "the member reads the loop's own close, not the endpoint's: {cause:?}"
+    );
 }
 
 #[tokio::test]
@@ -1400,6 +1438,7 @@ mod hosted_multitenant {
         registry: Arc<SlotRegistry>,
         id: [u8; 32],
         hints: Vec<std::net::SocketAddr>,
+        transport: Arc<IrohTransport>,
         token: CancellationToken,
         task: tokio::task::JoinHandle<()>,
     }
@@ -1438,6 +1477,7 @@ mod hosted_multitenant {
             .await
             .unwrap();
             let hints = transport.transport().bound_sockets();
+            let kept = transport.transport().clone();
             let token = CancellationToken::new();
             let task = tokio::spawn(serve_hosted(
                 registry.clone(),
@@ -1448,6 +1488,7 @@ mod hosted_multitenant {
                 registry,
                 id,
                 hints,
+                transport: kept,
                 token,
                 task,
             }
@@ -1533,6 +1574,19 @@ mod hosted_multitenant {
             Some(coord_response::Body::NotNewer(_))
         ));
         agora.stop().await;
+    }
+
+    /// The hosted half of the single-mesh pin of the same name (owed t9/109).
+    #[tokio::test]
+    async fn the_hosted_coordinator_closes_its_endpoint_when_it_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let transport = agora.transport.clone();
+        assert!(!transport.is_closed(), "the control");
+        tokio::time::timeout(PATIENCE, agora.stop())
+            .await
+            .expect("the loop ends");
+        assert!(transport.is_closed(), "the endpoint was left open");
     }
 
     #[tokio::test]

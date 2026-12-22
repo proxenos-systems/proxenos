@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
-use sqlx::{Row as _, SqliteConnection, SqlitePool};
+use sqlx::{Connection as _, Row as _, SqliteConnection, SqlitePool};
 
 use crate::appstore::fold::{NotificationEvent, RowMutation, decide};
 use crate::appstore::model::Environment;
@@ -613,7 +613,34 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
         // set here, on the one door every pooled connection comes through.
         // The write-ahead log is the other copy: see `truncate_wal`.
         .pragma("secure_delete", "ON");
-    let pool = SqlitePoolOptions::new().connect_with(opts).await?;
+    let pool = SqlitePoolOptions::new()
+        // A connection still inside a transaction must not go back into the
+        // pool: it holds the write lock, so every other connection's writes
+        // fail until it closes. sqlx 0.8 leaves one there when a `begin_with`
+        // is dropped after its BEGIN was acknowledged and before it returns the
+        // `Transaction` that would roll back, as a dropped request can do.
+        .after_release(|conn, _| {
+            Box::pin(async move {
+                // This reads sqlx's own count, so it does not see a BEGIN run
+                // as a plain query.
+                if !conn.is_in_transaction() {
+                    return Ok(true);
+                }
+                // An ordinary dropped `Transaction` can still read as open: its
+                // rollback is only queued. The ping waits for it.
+                conn.ping().await?;
+                if !conn.is_in_transaction() {
+                    return Ok(true);
+                }
+                tracing::warn!(
+                    "a database connection came back to the pool counted as inside a \
+                     transaction; closing it, which rolls back any transaction still open"
+                );
+                Ok(false)
+            })
+        })
+        .connect_with(opts)
+        .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
@@ -1603,6 +1630,48 @@ mod tests {
             .await
             .expect("rows for b");
         assert_eq!(rows[0].rebind_count, 1, "b's write committed too");
+    }
+
+    /// The pool closes a connection only if it is still inside a transaction
+    /// after its queued rollback has run: an ordinary transaction that is
+    /// dropped, as every refusal's is, costs no connection.
+    #[tokio::test]
+    async fn a_dropped_transaction_keeps_its_connection() {
+        let (_dir, repo) = temp_repo().await;
+        let pool = repo.pool();
+        let size = settled_size(pool).await;
+        for round in 0..50 {
+            drop(pool.begin_with("BEGIN IMMEDIATE").await.expect("begin"));
+            assert_eq!(settled_size(pool).await, size, "round {round}");
+        }
+    }
+
+    /// The other side: a connection given back with its transaction still open
+    /// is closed, and the write lock is free again.
+    #[tokio::test]
+    async fn a_connection_given_back_inside_a_transaction_is_closed() {
+        let (_dir, repo) = temp_repo().await;
+        let pool = repo.pool();
+        let size = settled_size(pool).await;
+        let mut conn = pool.acquire().await.expect("a connection");
+        // Forgotten, not dropped: a drop would queue the rollback.
+        std::mem::forget(conn.begin_with("BEGIN IMMEDIATE").await.expect("begin"));
+        drop(conn);
+        assert_eq!(settled_size(pool).await, size - 1);
+        pool.begin_with("BEGIN IMMEDIATE")
+            .await
+            .expect("the write lock is free");
+    }
+
+    /// The pool's size once every connection is idle: each one given back
+    /// before is in the pool again, or closed.
+    async fn settled_size(pool: &SqlitePool) -> u32 {
+        let start = std::time::Instant::now();
+        while pool.num_idle() != pool.size() as usize {
+            assert!(start.elapsed().as_secs() < 10, "never idle");
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        pool.size()
     }
 
     /// The first-bind guard, at its own layer.

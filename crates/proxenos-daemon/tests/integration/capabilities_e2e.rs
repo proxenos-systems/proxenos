@@ -7,6 +7,8 @@
 //! directly via the store and confirms the calling session cannot see
 //! or touch the other user's capabilities.
 
+use crate::common::attach_spawned;
+use crate::isolated::ReapOnDrop;
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
@@ -18,13 +20,12 @@ use proxenos_store::Store;
 use proxenos_types::CapabilityId;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Pool, Sqlite};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::process::{Child, Command};
-use tokio::time::Instant;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -43,7 +44,7 @@ async fn capability_lifecycle_through_ipc() -> Result<()> {
     // the daemon would exit before writing its discovery file.
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
     crate::common::link_shared_images(state_dir.path())?;
-    let mut child = Command::new(daemon_bin)
+    let child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
@@ -58,16 +59,10 @@ async fn capability_lifecycle_through_ipc() -> Result<()> {
         .stderr(Stdio::inherit())
         .spawn()
         .context("spawn proxd")?;
+    let mut child = ReapOnDrop(child);
     let pid = child.id().context("daemon child has no pid")?;
 
-    let outcome = run_lifecycle(state_dir.path(), &mut child, pid).await;
-
-    if outcome.is_err() {
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    outcome
+    run_lifecycle(state_dir.path(), &mut child, pid).await
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
@@ -78,11 +73,7 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     // 30s is generous headroom; the bottleneck is the test machine's
     // disk write speed, not anything in the daemon's hot path.
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
-
-    let mut conn = Connection::connect(&socket_path)
-        .await
-        .with_context(|| format!("connect to {}", socket_path.display()))?;
+    let mut conn = attach_spawned(child, &discovery, Duration::from_secs(30)).await?;
 
     // ---- Open session (auto-creates user A on first connection) ----
     let open_resp = send_open_session(&mut conn, 1).await?;
@@ -419,20 +410,6 @@ async fn pre_seed_user_b(state_dir: &Path) -> Result<CapabilityId> {
 // =============================================================================
 // IPC helpers
 // =============================================================================
-
-async fn wait_for_discovery_file(path: &Path, timeout: Duration) -> Result<PathBuf> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if path.exists() {
-            let raw = std::fs::read_to_string(path)?;
-            return Ok(PathBuf::from(raw.trim()));
-        }
-        if Instant::now() >= deadline {
-            return Err(anyhow!("discovery file did not appear in {timeout:?}"));
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
 
 async fn send_open_session(
     conn: &mut Connection,

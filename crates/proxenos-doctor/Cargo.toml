@@ -25,9 +25,11 @@ uuid.workspace = true
 # it), so this is graph-neutral. This binary is deliberately
 # backend-crate-free (the Windows-arm precedent), so it compiles
 # `proxenos-sandbox`'s `backend/host_posture.rs` in via `#[path]` rather than
-# depending on the crate; that file's probes need `landlock`.
+# depending on the crate; that file's probes need `landlock`, and `rustix` for
+# the pidfd calls (also already a workspace dependency).
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
+rustix.workspace = true
 # Reads `firecracker_binary` from the daemon's `<state_dir>/config.toml`, so
 # the VMM resolves exactly as the daemon resolves it. Already a workspace
 # dependency (the daemon parses the same file with it); Linux-only like the

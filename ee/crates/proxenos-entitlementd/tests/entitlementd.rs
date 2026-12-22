@@ -1684,6 +1684,91 @@ async fn subscribed(h: &Harness, seed: u8, transaction_id: &str) -> (SigningKey,
     (root, encode_hex(&root_pub))
 }
 
+/// A request dropped just as its write begins, as when the client goes away,
+/// must not keep the database's write lock: the next write would fail, and so
+/// would every one after it until that connection closed.
+///
+/// sqlx's `begin_with` waits twice, for the BEGIN and then for a look at the
+/// connection, and only after both is there a `Transaction` that rolls back on
+/// drop. This drops the request in the second wait.
+#[tokio::test]
+async fn a_request_dropped_as_its_write_begins_leaves_the_service_writable() {
+    use std::task::{Context, Wake, Waker};
+    use std::time::{Duration, Instant};
+
+    use sqlx::Connection as _;
+
+    /// Counts its wakes, so the request is polled only when it has news.
+    #[derive(Default)]
+    struct Wakes(AtomicUsize);
+    impl Wake for Wakes {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let h = rail_harness().await;
+    let txn = "2000000000000501";
+    subscribed(&h, 0xb1, txn).await;
+    let inner = transaction_jws(txn, EVENT_SIGNED_MS, EXPIRES_MS + 1_000);
+    let renewal = notification_jws("DID_RENEW", None, EVENT_SIGNED_MS, Some(&inner));
+
+    // A connection outside the pool that never waits for a lock.
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(h._dir.path().join("test.db"))
+        .busy_timeout(Duration::ZERO);
+    let mut other = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .expect("the other connection");
+
+    let wakes = Arc::new(Wakes::default());
+    let woken_since = async |count: usize| {
+        let start = Instant::now();
+        while wakes.0.load(Ordering::SeqCst) == count {
+            assert!(start.elapsed() < Duration::from_secs(10), "never woken");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    {
+        let waker = Waker::from(wakes.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut request = std::pin::pin!(post_notification(&h.router, &renewal));
+        let mut given_back = 0;
+        loop {
+            // The write lock is taken before the poll and given back after it,
+            // so the request's BEGIN never runs during one. Once the lock
+            // cannot be taken, that BEGIN has run, and the first wake since the
+            // lock was given back is its acknowledgement: the poll after it
+            // goes on to the second wait, which never ends in the same poll.
+            // Rarely that wake is instead a late one from the pool's ping, whose
+            // answer the poll before had already read: the drop can then fall in
+            // the first wait, which sqlx cleans up, and that run passes even
+            // without the fix.
+            let taken = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
+            if let Err(error) = &taken {
+                assert!(error.to_string().contains("database is locked"), "{error}");
+                woken_since(given_back).await;
+            }
+            let before = wakes.0.load(Ordering::SeqCst);
+            let poll = request.as_mut().poll(&mut cx);
+            assert!(poll.is_pending(), "the request finished: {poll:?}");
+            if taken.is_err() {
+                break;
+            }
+            given_back = wakes.0.load(Ordering::SeqCst);
+            sqlx::query("ROLLBACK")
+                .execute(&mut other)
+                .await
+                .expect("the lock is given back");
+            woken_since(before).await;
+        }
+    }
+
+    let (status, body) = post_notification(&h.router, &renewal).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "renewed");
+}
+
 /// **The milestone's point.** A cancellation reaches the service as an EXPIRED
 /// notification, and the very next voucher request is refused. Without this
 /// endpoint the row would keep minting until its stale `current_period_end`
