@@ -293,7 +293,7 @@ fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
 /// Remove an older install `folder`, which may hold the helper's exe and
 /// nothing else; that is judged before anything is deleted. A link in its
 /// place is removed as a link, and what it leads to is left alone. While a
-/// service runs from the older exe Windows refuses to delete it, and so does
+/// helper runs from the older exe Windows refuses to delete it, and so does
 /// this. Anything that is not a folder is left for `create_dir` to refuse.
 fn clear_install_folder(folder: &Path) -> anyhow::Result<()> {
     let kind = match std::fs::symlink_metadata(folder) {
@@ -302,7 +302,6 @@ fn clear_install_folder(folder: &Path) -> anyhow::Result<()> {
         Err(e) => return Err(e).with_context(|| format!("look at {}", folder.display())),
     };
     if kind.is_dir() {
-        let mut older = None;
         for entry in
             std::fs::read_dir(folder).with_context(|| format!("list {}", folder.display()))?
         {
@@ -314,20 +313,22 @@ fn clear_install_folder(folder: &Path) -> anyhow::Result<()> {
                     entry.file_name().display()
                 );
             }
-            older = Some(entry.path());
         }
-        if let Some(older) = older {
-            std::fs::remove_file(&older).with_context(|| {
-                format!(
-                    "replace {} (if the helper service is running, run uninstall-service first)",
-                    older.display()
-                )
-            })?;
-        }
-    } else if !kind.is_symlink_dir() {
-        return Ok(());
+        // One call, because it follows no link: the folder may be one a user
+        // can change, who could put a link in its place after the look above
+        // (std documents the call as safe against that on Windows). A file
+        // added since the look goes with the folder.
+        std::fs::remove_dir_all(folder).with_context(|| {
+            format!(
+                "remove the older {} (if the helper service is running, run uninstall-service first)",
+                folder.display()
+            )
+        })
+    } else if kind.is_symlink_dir() {
+        std::fs::remove_dir(folder).with_context(|| format!("remove the link {}", folder.display()))
+    } else {
+        Ok(())
     }
-    std::fs::remove_dir(folder).with_context(|| format!("remove the older {}", folder.display()))
 }
 
 /// Copy `source` into `folder` and describe the service that runs the copy.
@@ -749,6 +750,62 @@ mod tests {
         for name in [INSTALLED_EXE, "proxd.exe"] {
             assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"older");
         }
+    }
+
+    /// A process, ended when the test ends.
+    struct Running(std::process::Child);
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Not a check: the helper that the next test runs, until it is ended or
+    /// its input closes.
+    #[test]
+    #[ignore = "run by an_install_over_a_running_helper_is_refused, as its helper"]
+    fn a_helper_that_waits() {
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+
+    /// Windows does not delete an exe that runs, so the install is refused, says
+    /// what to do, and leaves the exe where it is.
+    #[test]
+    fn an_install_over_a_running_helper_is_refused() {
+        let (_downloads, source) = download("proxenos-t9-20-running-source");
+        let root = Folder::new("proxenos-t9-20-running");
+        let folder = root.0.join("Proxenos");
+        std::fs::create_dir(&folder).unwrap();
+        let older = folder.join(INSTALLED_EXE);
+        std::fs::copy(std::env::current_exe().unwrap(), &older).unwrap();
+        let mut running = Running(
+            Command::new(&older)
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "service::tests::a_helper_that_waits",
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("INSTRUMENT: the older helper runs"),
+        );
+
+        let refusal = prepare(&source, &folder).expect_err("refused").to_string();
+        assert!(
+            running.0.try_wait().unwrap().is_none(),
+            "INSTRUMENT: the older helper still runs"
+        );
+        assert_eq!(
+            refusal,
+            format!(
+                "remove the older {} (if the helper service is running, run uninstall-service first)",
+                folder.display()
+            )
+        );
+        assert!(older.exists(), "the running helper's exe is gone");
     }
 
     /// A link in the folder's place goes, and what it leads to stays: the
