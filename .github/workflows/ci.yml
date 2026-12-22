@@ -466,15 +466,19 @@ jobs:
       - name: Build this commit's Firecracker guest image (self-hosted only)
         # For this job's tests only: a bundle embeds the hosted job's image.
         # Every job installs the Debian packages of its day: BUILDAH_LAYERS
-        # keeps podman from taking a layer an earlier build left. build.sh
-        # removes its images when it ends, but a cancelled job can be killed
-        # first, and no sweep collects a tagged image: the step removes those,
-        # for the disk. That is safe only because each guest has one runner,
-        # which runs one job at a time.
+        # keeps podman from taking a layer an earlier build left. The builds
+        # clean up when they end, but a cancelled job can be killed first: its
+        # tagged images and its containers stay, no sweep collects them, and a
+        # kernel build can even run on. So the step first removes every
+        # container, a killed image build's (--external) too, and the guest's
+        # images. That is safe only because each guest has one runner, which
+        # runs one job at a time, and so one podman store per job.
         #
         # The kernel takes minutes to compile, so the runner keeps one in its
-        # persistent tool cache, named after the pin and the two scripts that
-        # make it. Pull-request code can write there, so the copy taken from it
+        # persistent tool cache, named after the pin and build-kernel.sh, which
+        # alone decides its bytes: the step runs that script itself, and build.sh
+        # then finds the kernel there. It is kept at once, before anything else
+        # can fail. Pull-request code can write there, so the copy taken from it
         # is checked against the pin on every run. A fresh kernel that misses
         # the pin is used and not kept, as in guest-image-firecracker. That
         # job's Actions cache cannot serve here: an entry's version holds the
@@ -483,13 +487,15 @@ jobs:
         env:
           # As in guest-image-firecracker, whose comment names every copy.
           FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
-          KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+          KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh') }}
           OUT_DIR: ${{ runner.temp }}/fc-guest
           WORKSPACE_DIR: ${{ github.workspace }}
           SOURCE_DATE_EPOCH: "1"
           BUILDAH_LAYERS: "false"
         run: |
           set -euo pipefail
+          podman ps --all --external --quiet | xargs --no-run-if-empty podman rm --force --time 0 \
+            || echo "::warning::could not remove the containers a cancelled job left"
           podman images --quiet --filter 'reference=localhost/proxenos-firecracker-guest-*' | sort -u \
             | xargs --no-run-if-empty podman rmi --force \
             || echo "::warning::could not remove the guest images a cancelled job left"
@@ -508,18 +514,22 @@ jobs:
             fi
           fi
           start=$(date +%s)
+          if [ "$kernel" = built ]; then
+            assets/firecracker-guest/build-kernel.sh
+            if pinned; then
+              # One kernel is kept. Renamed into place, so a cancelled job leaves
+              # no partial file under its name.
+              rm -rf -- "$kernels"
+              mkdir -p "$kernels"
+              cp "$OUT_DIR/vmlinux" "$kept.partial"
+              mv -f "$kept.partial" "$kept"
+            else
+              echo "::warning::freshly built vmlinux does not match FCGUEST_VMLINUX_SHA256; using it, not keeping it (reconcile the pin with docs/build/base-image.md)"
+            fi
+            echo "guest kernel: $(( $(date +%s) - start ))s"
+          fi
           assets/firecracker-guest/build.sh
           echo "guest image: $(( $(date +%s) - start ))s, kernel ${kernel}"
-          if ! pinned; then
-            echo "::warning::freshly built vmlinux does not match FCGUEST_VMLINUX_SHA256; using it, not keeping it (reconcile the pin with docs/build/base-image.md)"
-          elif [ "$kernel" = built ]; then
-            # One kernel is kept. Renamed into place, so a cancelled job leaves
-            # no partial file under its name.
-            rm -rf -- "$kernels"
-            mkdir -p "$kernels"
-            cp "$OUT_DIR/vmlinux" "$kept.partial"
-            mv -f "$kept.partial" "$kept"
-          fi
           # Both are in the archive, which the steps below use.
           rm -f "$OUT_DIR/vmlinux" "$OUT_DIR/rootdisk.ext4"
       - name: Embed this commit's Firecracker guest (self-hosted only)

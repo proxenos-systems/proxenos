@@ -305,13 +305,24 @@ is `/usr/local/bin/firecracker` on the guests. (The job used to wait for the
 hosted `guest-image-firecracker` job and download its image. That job still
 builds the guest on every run, and `ci-gate` needs it.)
 
+So the lane tests a guest of its own making, not the hosted build. Both jobs print
+the archive's sha256, and equal sums mean the same guest: they were equal in run
+51184347895 (2026-12-22). Nothing in CI boots the image that a dispatched bundle or
+a release carries, and nothing did before (`owed/release-readiness/t9/164`).
+
+The build takes no layer from an earlier one, so the packages are installed twice in
+a job, once for each of the two images `build.sh` makes: 18 s more on `hlin` in that
+run. The guests have no mirror: a base image that is not in a runner's store comes
+from Docker Hub, and a failed pull stops the job. That run pulled none.
+
 The kernel is what takes minutes, so each runner keeps one at
 `$RUNNER_TOOL_CACHE/proxenos-fc-kernel/`, named after `FCGUEST_VMLINUX_SHA256` and
-the hash of `build-kernel.sh` and `build.sh`. The step checks its copy against the
-pin on every run. A change to either script or to the pin, or a new runner, costs
-a kernel build. A new kernel that matches the pin replaces the kept one, so the next
-job there without that change builds its own again. One that misses the pin is used
-and not kept, with a warning. If the image does not build, the job stops there.
+the hash of `build-kernel.sh`. The step checks its copy against the pin on every run.
+A change to that script or to the pin, or a new runner, costs a kernel build, 196 s
+on `hlin`. A new kernel that matches the pin is kept as soon as it is built and
+replaces the kept one, so the next job there without that change builds its own again.
+One that misses the pin is used and not kept, with a warning. If the image does not
+build, the job stops there.
 
 The by-hand build this replaced (`assets/firecracker-guest/build.sh`, 7m37s
 on frigg) left one reproducibility datum worth recording: frigg's `vmlinux` came out
@@ -1058,7 +1069,9 @@ soak completes — and the flip itself deliberately did NOT wait for the soak
 The second instance (milestone 7) waits for the 5900XT
 upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
-projection: ~51–61 GB steady state).
+projection: ~51–61 GB steady state). Before a second instance shares a podman
+store, the `linux` job's clean-up of left-over containers and images (`ci.yml`)
+has to go: it would end the neighbour's build.
 
 ### Nightly cache refresh — the Linux lanes
 
