@@ -275,7 +275,7 @@ plain-HTTP relay serves no address discovery.
 **Keep the coordinator's port closed.** A hosted relay box admits no inbound
 UDP but port 7842, and the snapshot door's port while a door runs. Its config
 sets `lan_discovery = false` under `[coordinator]`. The coordinator listens on
-a UDP port that changes at each start, and no seat is given that port: a
+a UDP port that changes at each start, and no seat's settings name that port: a
 seat's first dial comes by relay. Before another UDP port is opened, or LAN
 discovery is turned on, the coordinator needs a measured bound on direct
 dials.
