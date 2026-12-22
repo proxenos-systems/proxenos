@@ -3505,6 +3505,10 @@ jobs:
         # committed sha256 list. A real build downloads the right files, so the
         # refusals fire only here. Hermetic: a fake curl, no network.
         run: scripts/test-appimage-tooling.sh
+      - name: bun install refusal table (scripts/test-install-bun.sh)
+        # The same for the bun this workflow and release.yml install. Hermetic: a
+        # fake curl, unzip and uname, no network.
+        run: scripts/test-install-bun.sh
       - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
         # The doctest discriminate suite's endings, against a fake cargo: an
         # instrument fault exits 3 with no counts file (panoptest's declared
