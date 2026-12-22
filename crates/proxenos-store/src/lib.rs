@@ -63,8 +63,8 @@ pub enum StoreError {
          protected DACL whose two entries files and subfolders inherit; proxd sets that on \
          a directory it creates. Migrate this one by hand: make {account} its owner and \
          replace its DACL with a protected one granting {account} and SYSTEM full control, \
-         inherited by files and subfolders (icacls <dir> /setowner *{account}, then \
-         icacls <dir> /inheritance:r /grant:r *{account}:(OI)(CI)F *S-1-5-18:(OI)(CI)F), \
+         inherited by files and subfolders (icacls \"<dir>\" /setowner *{account}, then \
+         icacls \"<dir>\" /inheritance:r /grant:r *{account}:(OI)(CI)F *S-1-5-18:(OI)(CI)F), \
          then check that state.db, its -wal, -shm and -journal files and config.toml carry \
          no other entry. Refusing to start on a store another account could have written.",
         path.display()
@@ -856,6 +856,24 @@ fn crlf_checksum(m: &Migration) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Owed release-readiness/t9/140: a state directory's path can hold a
+    /// space, so both commands the refusal prints quote the folder.
+    #[test]
+    fn the_custody_refusal_quotes_the_folder_in_both_commands() {
+        let text = StoreError::Custody {
+            path: PathBuf::from(r"D:\proxenos state"),
+            found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)".to_string(),
+            account: "S-1-5-21-1-2-3-1001".to_string(),
+        }
+        .to_string();
+        for command in [
+            r#"(icacls "<dir>" /setowner *S-1-5-21-1-2-3-1001, then"#,
+            r#"then icacls "<dir>" /inheritance:r /grant:r *S-1-5-21-1-2-3-1001:(OI)(CI)F *S-1-5-18:(OI)(CI)F)"#,
+        ] {
+            assert!(text.contains(command), "missing {command}: {text}");
+        }
+    }
 
     #[test]
     fn rfc3339_round_trips_with_z_suffix() {
