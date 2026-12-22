@@ -784,13 +784,15 @@ mod tests {
     /// BEGIN run and acknowledged but no `Transaction` returned yet, so nothing
     /// rolls it back on drop. The store's pool must not keep that connection:
     /// left there, it holds the write lock and every later append fails.
-    /// `proxenos-store`'s `pool_transaction` tests pin the pool itself, and say
-    /// why the last poll below always stops there.
+    /// `proxenos-store`'s `pool_transaction` tests pin the pool itself. They say
+    /// why the probe keeps the write lock through a poll, why the last poll
+    /// always stops there, and which late wake can still make this test pass
+    /// without testing the pool. The steps here are the same.
     #[tokio::test]
     async fn an_append_dropped_inside_its_begin_leaves_the_log_writable() {
         use sqlx::Connection;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::task::{Context, Poll, Wake, Waker};
+        use std::task::{Context, Wake, Waker};
         use std::time::Duration;
 
         #[derive(Default)]
@@ -798,6 +800,23 @@ mod tests {
         impl Wake for Wakes {
             fn wake(self: std::sync::Arc<Self>) {
                 self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        impl Wakes {
+            fn count(&self) -> usize {
+                self.0.load(Ordering::SeqCst)
+            }
+
+            /// Wait for a wake after the first `seen`; return the new count.
+            async fn past(&self, seen: usize) -> usize {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while self.count() == seen {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("the append makes progress");
+                self.count()
             }
         }
 
@@ -813,31 +832,32 @@ mod tests {
             let waker = Waker::from(wakes.clone());
             let mut cx = Context::from_waker(&waker);
             let mut append = std::pin::pin!(log.append(sample_event("dropped")));
-            let mut seen = 0;
+            let (mut seen, mut given_back) = (0, 0);
             loop {
                 // The BEGIN has run once the probe cannot take the write lock.
+                // Until then the probe keeps the lock through the poll, so that
+                // no poll goes past the BEGIN unseen.
                 let begun = match sqlx::query("BEGIN IMMEDIATE").execute(&mut probe).await {
-                    Ok(_) => {
-                        sqlx::query("ROLLBACK").execute(&mut probe).await.unwrap();
-                        false
-                    }
+                    Ok(_) => false,
                     Err(e) => {
                         assert!(e.to_string().contains("database is locked"), "{e}");
                         true
                     }
                 };
-                assert!(matches!(append.as_mut().poll(&mut cx), Poll::Pending));
+                if begun {
+                    // Its acknowledgement: the BEGIN ran after this count.
+                    wakes.past(given_back).await;
+                }
+                let pending = append.as_mut().poll(&mut cx).is_pending();
+                if !begun {
+                    given_back = wakes.count();
+                    sqlx::query("ROLLBACK").execute(&mut probe).await.unwrap();
+                }
+                assert!(pending, "the append finished before it could be dropped");
                 if begun {
                     break;
                 }
-                tokio::time::timeout(Duration::from_secs(10), async {
-                    while wakes.0.load(Ordering::SeqCst) == seen {
-                        tokio::time::sleep(Duration::from_millis(1)).await;
-                    }
-                })
-                .await
-                .expect("the append makes progress");
-                seen = wakes.0.load(Ordering::SeqCst);
+                seen = wakes.past(seen).await;
             }
         }
 

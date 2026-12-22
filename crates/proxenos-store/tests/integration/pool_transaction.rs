@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Context, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use proxenos_store::Store;
@@ -27,6 +27,22 @@ impl Wake for Wakes {
     }
 }
 
+impl Wakes {
+    fn count(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Wait for a wake after the first `seen`, and return the new count.
+    async fn past(&self, seen: usize) -> usize {
+        let since = Instant::now();
+        while self.count() == seen {
+            assert!(since.elapsed() < Duration::from_secs(10), "never woken");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        self.count()
+    }
+}
+
 /// A connection outside the pool that never waits for a lock.
 async fn probe(dir: &TempDir) -> SqliteConnection {
     let opts = SqliteConnectOptions::new()
@@ -35,18 +51,29 @@ async fn probe(dir: &TempDir) -> SqliteConnection {
     SqliteConnection::connect_with(&opts).await.unwrap()
 }
 
-/// Whether `probe` can take the write lock now.
-async fn can_write(probe: &mut SqliteConnection) -> bool {
-    match sqlx::query("BEGIN IMMEDIATE").execute(&mut *probe).await {
-        Ok(_) => {
-            sqlx::query("ROLLBACK").execute(&mut *probe).await.unwrap();
-            true
-        }
+/// Take the write lock on `probe`, if it is free.
+async fn take_write_lock(probe: &mut SqliteConnection) -> bool {
+    match sqlx::query("BEGIN IMMEDIATE").execute(probe).await {
+        Ok(_) => true,
         Err(e) => {
             assert!(e.to_string().contains("database is locked"), "{e}");
             false
         }
     }
+}
+
+/// Give back the write lock that `probe` took.
+async fn give_write_lock_back(probe: &mut SqliteConnection) {
+    sqlx::query("ROLLBACK").execute(probe).await.unwrap();
+}
+
+/// Whether `probe` can take the write lock now.
+async fn can_write(probe: &mut SqliteConnection) -> bool {
+    let free = take_write_lock(probe).await;
+    if free {
+        give_write_lock_back(probe).await;
+    }
+    free
 }
 
 /// Start `begin_with` on `pool` and drop it after its BEGIN has run and been
@@ -56,27 +83,39 @@ async fn can_write(probe: &mut SqliteConnection) -> bool {
 /// connection. Its own rollback covers only the first wait. The poll that takes
 /// the acknowledgement always goes on to the second and stops there: it queues
 /// for the connection before it asks the worker to let go of it.
+///
+/// So the drop must follow that poll. `probe` tries for the write lock before
+/// each poll and keeps it until the poll is over. While it has the lock the
+/// BEGIN cannot run, so no such poll can take the acknowledgement. When it
+/// cannot get the lock, the BEGIN has run, and the last poll waits for a wake
+/// that came after the lock was given back: the acknowledgement's.
+///
+/// One gap stays. An older wake, for the answer that let the BEGIN be sent, can
+/// come late enough to be taken for that one. If the acknowledgement is not in
+/// by then, the drop falls in the first wait and sqlx rolls back by itself. So
+/// a rare trial can pass on a pool that keeps the transaction. The gap never
+/// makes one fail on a pool that does not.
 async fn drop_begin_in_its_second_wait(pool: &SqlitePool, probe: &mut SqliteConnection) {
     let wakes = Arc::new(Wakes::default());
     let waker = Waker::from(Arc::clone(&wakes));
     let mut cx = Context::from_waker(&waker);
     let mut begin = pin!(pool.begin_with("BEGIN IMMEDIATE"));
-    let mut seen = 0;
+    let (mut seen, mut given_back) = (0, 0);
     loop {
-        let begun = !can_write(probe).await;
-        assert!(
-            matches!(begin.as_mut().poll(&mut cx), Poll::Pending),
-            "the begin finished before it could be dropped"
-        );
+        let begun = !take_write_lock(probe).await;
+        if begun {
+            wakes.past(given_back).await;
+        }
+        let pending = begin.as_mut().poll(&mut cx).is_pending();
+        if !begun {
+            given_back = wakes.count();
+            give_write_lock_back(probe).await;
+        }
+        assert!(pending, "the begin finished before it could be dropped");
         if begun {
             return;
         }
-        let since = Instant::now();
-        while wakes.0.load(Ordering::SeqCst) == seen {
-            assert!(since.elapsed() < Duration::from_secs(10), "never woken");
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        seen = wakes.0.load(Ordering::SeqCst);
+        seen = wakes.past(seen).await;
     }
 }
 
