@@ -2,7 +2,8 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** **Track ux-phone (T3)** of the release-readiness PRD
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track ux-phone (T3) of
+> the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). A dead root key
 > fails loudly at Sign, and the recovery works: erase the device, set it up as
 > new, and run the ADR 0014 re-pair (`tools/fleet/test-mesh.md`). That recovery

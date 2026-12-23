@@ -137,6 +137,11 @@ Before you approve, open the run's `guest-image-firecracker` job too. A warning 
 Firecracker kernel differs from the committed sha256: reject the deployment, or approve it knowing the
 kernel is not the baseline.
 
+Check by hand that no advisory names `p9`, our vendored copy that the daily scan cannot see
+(`future/0172`): `gh api repos/RustSec/advisory-db/contents/crates/p9` must answer 404, and
+`gh api '/advisories?ecosystem=rust&affects=p9' --jq length` must print 0. If not, reject the
+deployment until the advisory has been read against `third_party/p9`.
+
 ## 2. Before publishing the draft
 
 In a new, empty directory:
