@@ -28,6 +28,9 @@ VM is released, but no timeout fires.
 - A dispatch returning after its timeout labels the stop the wall clock's:
   `a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks` (row 86). That is the
   dispatch half, and the rig scripts `late_sent`.
+- The destroy's record (`owed/release-readiness/t11/06`), from the stop on: `record_destroy_stop_table`
+  and `a_late_destroy_dispatch_leaves_the_destroys_record`. Nothing pins that `destroy()` gives its
+  record to `stop_vm_async`, or that this passes it on.
 
 Nothing joins them: `stop_vm_classified`'s `Err(_) => classify_stop_error(AvfError::HandlerTimedOut)` arm
 is reached by no test, hermetic or live.
@@ -39,7 +42,8 @@ Live, under `PROXENOS_LIVE_AVF_TESTS`, with a guest fixture that refuses to stop
 1. Create a sandbox over the fixture and wait for the handshake.
 2. Call `destroy`, and let the 12 s budget lapse with the handler unanswered. `destroy` returns the
    unconfirmed error, the row stays ACTIVE and `destroy_signalled` is set.
-3. Let the fixture stop. The supervisor observes `Stopped` and closes the row `Killed { 9 }`.
+3. Let the fixture stop. The supervisor observes `Stopped` and closes the row `Killed { 9 }`. The event is
+   `sandbox.destroyed`, with that destroy's capability and reason.
 4. Settle to the descriptor and `proxenos-vm-console-*` thread baseline, with no crash report.
 
 A wall-clock variant reads `WallClockExceeded` at step 3. A splice on the timer arm then proves the test

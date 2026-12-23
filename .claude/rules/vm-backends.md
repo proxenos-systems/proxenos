@@ -84,6 +84,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
+- The Windows helper starts Windows' own programs by full path and takes DLLs
+  from the system folder only, never from beside itself.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
   placeholder is retired — an unreadable credential drops the client.

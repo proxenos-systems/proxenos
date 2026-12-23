@@ -4,6 +4,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-09 — #910's freeze sheet (its splice S13), by the operator's pick (rr-910-s13-1);
 > number assigned by the orchestrator
 

@@ -70,6 +70,9 @@ triages: the PR-open review of a T1 PR (its default, which the operator
 can still change), or an extra local pass the author
 asks for. `low` is never used, and `/review` refuses it: at CLI 2.1.345 it ends
 in plain lines, not in the list that the Report step reads.
+(2026-12-22: the `medium` and `high` recipes of 2.1.345 have been read since, in
+`owed/release-readiness/t9/138`. Both words send the same request, with no
+verify step. The rule above is unchanged until that item settles it.)
 
 **The severity floor**, in every pre-check and (with S2) every `delta`:
 report only behaviour, security or documented-contract defects; wording, line

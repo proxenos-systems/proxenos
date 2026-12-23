@@ -26,9 +26,12 @@ W2 (2026-11-10 and 11) built the beta ring on two new Debian 13 hosts in
 Hetzner's US West location, not on the existing entitlement host and not on
 fsn1: `proxenos-entitlement-beta-1` for Part A and `proxenos-relay-beta-1`
 for Part B (B0a). Read Part A with these differences:
-- **Which host.** Part A's commands name the existing entitlement host by
-  the `<production entitlement host>` placeholder, not its address; W2 ran each of them on `proxenos-entitlement-beta-1`, and B4's
-  issuer-key copy reads from that host too (`<beta entitlement host>`).
+- **Which host.** A2's commands already name the beta host
+  (`<beta entitlement host>`), `proxenos-entitlement-beta-1`. The rest of
+  Part A's commands still name the existing entitlement host, by the
+  `<production entitlement host>` placeholder, not its address: W2 ran each of
+  them on `proxenos-entitlement-beta-1`, and B4's issuer-key copy reads from
+  that host too (`<beta entitlement host>`).
 - **What a dedicated entitlement host does not have.** There is no
   production beside the beta, so the lines that guard production do not
   apply: the second compose project's naming rule still holds but nothing
@@ -42,7 +45,7 @@ for Part B (B0a). Read Part A with these differences:
   `ssh_pwauth: false` at create), and an `sshd_config.d` drop-in keeps sshd
   key-only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`,
   `PermitRootLogin prohibit-password`), checked with `sshd -T`.
-- **Memory for A2's on-host build:** the smallest host type needed a
+- **Memory for W2's on-host build:** the smallest host type needed a
   temporary swapfile for the build. It was removed, and read back as gone,
   before A3's `keygen`, so no swap holds the issuer key's pages.
 - **The entitlement host's journal** is set like B5's (memory only, seven
@@ -86,20 +89,46 @@ the same as production's record. Check it from outside the homelab resolver:
 
 Expect `<production entitlement host address>`. **Undo:** delete the record.
 
-### A2. Build the image on the host
+### A2. Build the image, and send it to the host
 
-Build it from a pushed, CI-green `release-readiness/beta-2` head, and record the
-sha (`<sha>` below). The Dockerfile copies only the paths below, and `.dockerignore` allows
-only these.
+Build it on your Mac, not on the host. A build needs far more memory than the
+service, and swap added for it could take in the keys of a service that already
+runs there. (W2 built it on the host.) Build from a pushed, CI-green commit on
+`main`, and record its sha (`<sha>` below). Its Dockerfile must have no cache
+mount for `ee/target`: older commits have one, and it can put another commit's
+program in the image. The Dockerfile copies only the paths below, and
+`.dockerignore` allows only these.
 
 ```
-! git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | ssh root@<production entitlement host> 'mkdir -p /srv/build/proxenos-beta && tar -x -C /srv/build/proxenos-beta'
-! ssh root@<production entitlement host> 'cd /srv/build/proxenos-beta && DOCKER_BUILDKIT=1 docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta -t proxenos-entitlementd:beta-<sha> .'
+! mkdir ~/entitlementd-<sha> && git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | tar -x -C ~/entitlementd-<sha>
+! cd ~/entitlementd-<sha> && docker build --platform linux/amd64 --provenance=false -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta-<sha> .
+! docker save proxenos-entitlementd:beta-<sha> | gzip | ssh root@<beta entitlement host> 'gunzip | docker load'
+! docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta-<sha> | shasum -a 256
+! ssh root@<beta entitlement host> "docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta-<sha> | sha256sum"
 ```
 
-BuildKit is required: stock Debian `docker build` refuses `RUN --mount`
-(byzantion/10.6a, attempt 1). **Undo:** `docker image rm
-proxenos-entitlementd:beta proxenos-entitlementd:beta-<sha>`. Production
+The last two lines must print the same hash, and neither may print an error
+(two missing images print the same hash too). The host then has the same files
+as the image you built, the program among them. The check does not compare the
+image's settings, such as its start command. `linux/amd64` is the hosts' kind
+of processor (`uname -m` there prints `x86_64`).
+
+Only when both are true, make it the beta's image:
+
+```
+! ssh root@<beta entitlement host> 'docker tag proxenos-entitlementd:beta-<sha> proxenos-entitlementd:beta'
+```
+
+**Undo:** on your Mac, delete `~/entitlementd-<sha>` and run
+`docker image rm proxenos-entitlementd:beta-<sha>`. On a host with no earlier
+beta image, do A6's undo first if the service has started, then
+`docker image rm proxenos-entitlementd:beta proxenos-entitlementd:beta-<sha>`.
+If the beta service already ran there from an earlier image, don't remove
+`beta`: A6 and A6b's weekly recreate start from that tag. Point it back with
+`docker tag proxenos-entitlementd:beta-<earlier sha> proxenos-entitlementd:beta`,
+and run A6's `up -d` again if the new image had started. In that case it works
+only if `ee/crates/proxenos-entitlementd/migrations` is the same at both shas:
+an older program refuses a database that a newer one has migrated. Production
 runs a different tag, so its image is not affected.
 
 ### A3. The beta issuer key
@@ -297,7 +326,9 @@ with it, and so does the tester map in your notes.
 The weekly recreate goes first: left in place, its next run would start
 the ring again, and Docker would create the missing key paths as empty
 directories. Expect `0` from the second line, and the last line to list
-only production's image tags.
+only production's image tags. A host set up by today's A2 has no
+`/srv/build/proxenos-beta`: that part prints an error there, and nothing is
+wrong.
 
 Then take the beta block out of `/etc/caddy/Caddyfile` by hand. Production
 may have changed since A7, so don't restore the A7 copy over it. Then
@@ -320,7 +351,9 @@ keeps its data under `/var/lib/caddy`:
 Expect the removed directory's path, then `0`.
 
 Finally delete the DNS record and revoke the beta ASC key in App Store
-Connect. There is no undo: the beta ring is gone, which is the point.
+Connect. On your Mac, delete each `~/entitlementd-<sha>` folder and its
+`proxenos-entitlementd:beta-<sha>` image. There is no undo: the beta ring is
+gone, which is the point.
 
 ---
 
@@ -341,8 +374,12 @@ the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
 
 A small Debian 13 box (W2: Hetzner `cpx11` in US West), named (and so with hostname)
 `proxenos-relay-beta-1`: B5 checks that name before it deletes anything.
-Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
-`proxenos`, with no login shell:
+Its firewall admits tcp/22, tcp/443, the `http_bind` port and udp/7842 (QUIC
+address discovery, with a per-source limit on new flows, whose numbers are not
+in this repository), and no other UDP
+port: the coordinator's stays closed (`crates/proxenos-agora/README.md`, the
+paragraph on UDP port 7842 and "Keep the coordinator's port closed").
+Create user `proxenos`, with no login shell:
 
 ```
 ! ssh root@<beta relay IP> 'useradd --system --create-home --shell /usr/sbin/nologin proxenos && install -d -m 0755 -o proxenos -g proxenos /home/proxenos/bin && install -d -m 0750 -o root -g proxenos /etc/proxenos-agora-beta'
@@ -601,13 +638,28 @@ dead time service agora would never start.
 ! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
 ```
 
-The diff should show only names and paths. Expect all of these:
+The diff should show only names, paths, the restart delay, and what
+production carries as drop-ins: the time-sync target and the memory limit.
+Expect all of these:
 - `issuer pin loaded issuer_key_id=<the BETA id from A3>`, and exactly one
   such line;
 - `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
   policy=Production`, where N is the test mesh's seats plus agora-beta;
 - no `ZERO authorized endpoints` warning;
 - the ACME certificate for `usw1-1.relay.beta.proxenos.systems`.
+
+Read the memory limit back:
+
+```
+! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p MemoryMax -p MemorySwapMax; free -b | head -2'
+```
+
+`MemoryMax` is a number of bytes, half of the box's total unless another
+limit was set on that box, and `MemorySwapMax` is `0`. `infinity` means that
+there is no limit: stop, and look at the unit. A relay that hits the limit
+restarts, with what every restart brings: its connections drop, and until
+the members hand their lists in again it knows only the one in its boot
+file, which can be older (owed release-readiness/t13/48).
 
 Then, from the Mac:
 

@@ -24,6 +24,7 @@
 - **Decision:** The cap stays off. A hosted relay box admits no inbound UDP but port 7842, and the snapshot door's port while a door runs, and its coordinator does not use LAN discovery. Before another UDP port is opened, or LAN discovery is turned on, the coordinator needs a measured bound on direct dials. t9/43 closes with this rule in place of the cap. The texts for `crates/proxenos-agora/README.md` and ADR 0028's door amendment, rule 7, were approved word for word.
 - **Why:** The operator accepted the recommendation. The reasons shown with it: the cap guards a way in that the firewall already closes, and it can turn away a relay's own members. In the runs of 2026-12-22, on loopback, 100 members at one address each fetched once, by relay and directly at once, from a fresh endpoint: with a share of 16, 36 of the 100 failed, with no flood at all. Members that dial by relay only were served in every arm.
 - **Supersedes:** none
+- **Correction (2026-12-22):** This entry supersedes two older ones in part: rr-join-r2-flood-1, that the cap also covers the coordinator endpoint; and rr-owed-bulk-1117-1, that the cap closes owed t9/43.
 
 ### rr-hosted-lan-default-1 — LAN discovery is off by default on a hosted relay
 

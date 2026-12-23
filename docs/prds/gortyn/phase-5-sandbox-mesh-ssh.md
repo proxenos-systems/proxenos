@@ -1689,7 +1689,9 @@ each run failed exactly the tests it selected. The splices are scripted in
     longer the mesh leg's only. It ends every tunnel, plain or `.mesh`, and a
     connect, a dial or a status line still in progress. The test
     `a_live_mesh_tunnel_ends_at_daemon_shutdown` changed in its doc comment
-    only.*
+    only. It needed no ruling: this part was found in-build, beyond the
+    spec, and what it promises, that a live `.mesh` tunnel ends when proxd
+    stops, still holds.*
 - **P5-4 — attribution.** Shipped (`557d2704`): `SshDialer::open_ssh` takes
   one `SshDialActor { user, session, sandbox }`; the branch passes (owner,
   registered session, sandbox) and the host door no sandbox, so the dialer's

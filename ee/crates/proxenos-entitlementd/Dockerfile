@@ -29,17 +29,17 @@ COPY ee/Cargo.toml ee/Cargo.lock ee/
 COPY ee/crates ee/crates
 
 # `--locked` because `ee/Cargo.lock` is committed and the deploy must build the
-# resolved graph the gate tested, never a fresher one. The binary is copied out
-# INSIDE the RUN: cache mounts do not survive into the layer.
+# resolved graph the gate tested, never a fresher one. Only the registry is a
+# cache mount, never `ee/target`: Cargo goes by file times, so a target folder
+# kept from a newer commit's build can pass that program off as an older one's.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/ee/target \
     cargo build --manifest-path ee/Cargo.toml --release --locked \
  && cp ee/target/release/proxenos-entitlementd /usr/local/bin/proxenos-entitlementd
 
-# The house-pinned Debian base (assets/base-image/Containerfile carries the same
-# digest — pinned by digest, never by tag, so the shipped layer is the reviewed
-# one).
-FROM docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS runtime
+# The house-pinned Debian base: pinned by digest, never by tag, so the shipped
+# layer is the reviewed one. The guests' base in assets/ has a pin of its own.
+# This one moves with this server's own updates, so the two can differ.
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # The ONLY runtime dependency is the CA bundle, for the outbound App Store
 # Server API calls: rustls means no OpenSSL, and sqlx's bundled SQLite means no

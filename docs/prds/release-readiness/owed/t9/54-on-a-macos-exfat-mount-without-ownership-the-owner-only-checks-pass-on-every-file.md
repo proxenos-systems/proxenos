@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-11-25 — join-j2, from #856's second outside read (its finding 7), on the operator's ruling rr-exfat-custody-1; number assigned by proxenos-cf on 2026-11-17, file added in #856's scoped-review round
 
 ## The gap
