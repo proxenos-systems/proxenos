@@ -28,8 +28,8 @@
 #     scripts/build-app-dmg-macos.sh                     # real-signed app
 #   APP_ONLY=1 scripts/build-app-dmg-macos.sh            # stop at the unsigned .app
 #
-# APP_ONLY=1 is release.yml's: it signs in a later step, so that no build
-# script here runs with a signing secret in its environment (owed
+# APP_ONLY=1 is release.yml's: it signs in another job, so that no build
+# script here runs on a machine that holds a signing secret (owed
 # release-readiness t9/161).
 #
 # Output: target/dmg/Proxenos.dmg (override dir with OUT_DIR=…); with APP_ONLY=1,
@@ -44,12 +44,15 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The updater key has no use here: the updater's file is signed after the DMG is
-# made (docs/build/updater.md). Refused, or every build script below would have it
-# in its environment.
-for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+# None of these has a use here. Refused, or every build script below would have
+# them in its environment. The updater's file is signed after the DMG is made
+# (docs/build/updater.md). The APPLE_* names are what tauri itself reads to sign and
+# notarize on macOS (tauri-cli 2.12.3); sign-app-dmg-macos.sh signs over that.
+for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+         APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+         APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME; do
     if [[ -n "${!v:-}" ]]; then
-        echo "build-app-dmg-macos.sh: this script does not sign for the updater: unset ${v}" >&2
+        echo "build-app-dmg-macos.sh: this script does not use ${v}: unset it. SIGN_IDENTITY names the identity to sign with; the updater's file is signed separately (docs/build/updater.md)" >&2
         exit 1
     fi
 done
@@ -57,12 +60,8 @@ done
 # With APP_ONLY=1 a signing setting is refused, not ignored: it would sit in the
 # environment of every build script below. Otherwise the signing script checks its
 # settings now, so that a missing one costs seconds, not a release compile.
-# TAURI_APPLE: what tauri itself also reads to sign and notarize on macOS
-# (tauri-cli 2.12.3). No script here uses these.
-TAURI_APPLE=(APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
-             APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME)
 if [[ "${APP_ONLY:-0}" == "1" ]]; then
-    for v in SIGN_IDENTITY NOTARIZE NOTARY_PROFILE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID "${TAURI_APPLE[@]}"; do
+    for v in SIGN_IDENTITY NOTARIZE NOTARY_PROFILE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
         if [[ -n "${!v:-}" ]]; then
             echo "build-app-dmg-macos.sh: APP_ONLY=1 builds without signing (scripts/sign-app-dmg-macos.sh signs): unset ${v}" >&2
             exit 1
@@ -73,8 +72,7 @@ else
 fi
 # The one-command build may be given the Apple credentials. They stay in this shell
 # and out of the environment of every build step below; step 4 exports them again.
-# tauri's own names go too, for good: tauri would sign with them, before step 4 does.
-export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID "${TAURI_APPLE[@]}"
+export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -226,7 +224,7 @@ else
 fi
 
 # 4. Sign, notarize and make the DMG: a script of its own, so that release.yml can
-#    run it as a later step.
+#    run it in another job.
 if [[ "${APP_ONLY:-0}" == "1" ]]; then
     echo "build-app-dmg-macos.sh: done, unsigned -> ${APP}"
     exit 0
