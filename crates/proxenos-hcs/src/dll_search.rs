@@ -30,6 +30,7 @@ pub fn load_dlls_from_system_dir_only() -> io::Result<()> {
 mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::{ERROR_BAD_EXE_FORMAT, ERROR_MOD_NOT_FOUND};
+    use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
     use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 
     /// Load `name`, which is no DLL, and return Windows' error.
@@ -52,6 +53,10 @@ mod tests {
             eprintln!("skipping: it needs nextest's one process per test (.config/nextest.toml)");
             return;
         }
+        // Else Windows may show an error box for the planted file and wait for someone
+        // to close it.
+        // SAFETY: takes one flag by value; no memory of ours is involved.
+        unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
         const NAME: &str = "proxenos-planted-t9-156.dll";
         let folder = std::env::temp_dir().join(format!("proxenos-t9-156-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
