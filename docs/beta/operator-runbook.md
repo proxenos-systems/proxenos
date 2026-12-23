@@ -42,7 +42,7 @@ for Part B (B0a). Read Part A with these differences:
   `ssh_pwauth: false` at create), and an `sshd_config.d` drop-in keeps sshd
   key-only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`,
   `PermitRootLogin prohibit-password`), checked with `sshd -T`.
-- **Memory for A2's on-host build:** the smallest host type needed a
+- **Memory for W2's on-host build:** the smallest host type needed a
   temporary swapfile for the build. It was removed, and read back as gone,
   before A3's `keygen`, so no swap holds the issuer key's pages.
 - **The entitlement host's journal** is set like B5's (memory only, seven
@@ -86,21 +86,27 @@ the same as production's record. Check it from outside the homelab resolver:
 
 Expect `<production entitlement host address>`. **Undo:** delete the record.
 
-### A2. Build the image on the host
+### A2. Build the image, and send it to the host
 
-Build it from a pushed, CI-green `release-readiness/beta-2` head, and record the
-sha (`<sha>` below). The Dockerfile copies only the paths below, and `.dockerignore` allows
-only these.
+Build it on your Mac, not on the host. A build needs far more memory than the
+service, and swap added for it could take in the keys of a service that already
+runs there. (W2 built it on the host.) Build from a pushed, CI-green commit on
+`main`, and record its sha (`<sha>` below). The Dockerfile copies only the paths
+below, and `.dockerignore` allows only these.
 
 ```
-! git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | ssh root@<production entitlement host> 'mkdir -p /srv/build/proxenos-beta && tar -x -C /srv/build/proxenos-beta'
-! ssh root@<production entitlement host> 'cd /srv/build/proxenos-beta && DOCKER_BUILDKIT=1 docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta -t proxenos-entitlementd:beta-<sha> .'
+! mkdir ~/entitlementd-<sha> && git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | tar -x -C ~/entitlementd-<sha>
+! cd ~/entitlementd-<sha> && docker build --platform linux/amd64 --provenance=false -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd:beta-<sha> .
+! docker save proxenos-entitlementd:beta-<sha> | gzip | ssh root@<production entitlement host> 'gunzip | docker load && docker tag proxenos-entitlementd:beta-<sha> proxenos-entitlementd:beta'
+! docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta-<sha> | shasum -a 256
+! ssh root@<production entitlement host> "docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta | sha256sum"
 ```
 
-BuildKit is required: stock Debian `docker build` refuses `RUN --mount`
-(byzantion/10.6a, attempt 1). **Undo:** `docker image rm
-proxenos-entitlementd:beta proxenos-entitlementd:beta-<sha>`. Production
-runs a different tag, so its image is not affected.
+The last two lines must print the same hash: the host then has the image you
+built. `linux/amd64` is the hosts' kind of processor (`uname -m` there prints
+`x86_64`). **Undo:** on the host, `docker image rm proxenos-entitlementd:beta
+proxenos-entitlementd:beta-<sha>`. Production runs a different tag, so its image
+is not affected.
 
 ### A3. The beta issuer key
 
@@ -297,7 +303,9 @@ with it, and so does the tester map in your notes.
 The weekly recreate goes first: left in place, its next run would start
 the ring again, and Docker would create the missing key paths as empty
 directories. Expect `0` from the second line, and the last line to list
-only production's image tags.
+only production's image tags. A host set up by today's A2 has no
+`/srv/build/proxenos-beta`: that part prints an error there, and nothing is
+wrong.
 
 Then take the beta block out of `/etc/caddy/Caddyfile` by hand. Production
 may have changed since A7, so don't restore the A7 copy over it. Then

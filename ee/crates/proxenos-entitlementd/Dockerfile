@@ -36,10 +36,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --manifest-path ee/Cargo.toml --release --locked \
  && cp ee/target/release/proxenos-entitlementd /usr/local/bin/proxenos-entitlementd
 
-# The house-pinned Debian base (assets/base-image/Containerfile carries the same
-# digest — pinned by digest, never by tag, so the shipped layer is the reviewed
-# one).
-FROM docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS runtime
+# The house-pinned Debian base: pinned by digest, never by tag, so the shipped
+# layer is the reviewed one. It moves with this server's own updates, so it can
+# be older than the guests' in assets/.
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # The ONLY runtime dependency is the CA bundle, for the outbound App Store
 # Server API calls: rustls means no OpenSSL, and sqlx's bundled SQLite means no
