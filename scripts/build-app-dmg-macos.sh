@@ -220,6 +220,21 @@ else
     echo "build-app-dmg-macos.sh: WARNING: no third-party licence texts; this DMG must not leave the PBC (t13/59)" >&2
 fi
 
+# 3d. The macOS guest image's licence texts and package list (owed
+#     release-readiness t13/72), from beside the archive that
+#     PROXENOS_PREBUILT_MACOS_GUEST_IMAGE names. A guest that build.rs builds
+#     leaves them in a cargo directory with no fixed name, so a DMG that testers
+#     get needs the prebuilt one.
+if [[ -n "${PROXENOS_PREBUILT_MACOS_GUEST_IMAGE:-}" ]]; then
+    "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${APP}/Contents/Resources" \
+        "${PROXENOS_PREBUILT_MACOS_GUEST_IMAGE}"
+elif [[ "${NOTARIZE}" == "1" || "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    echo "build-app-dmg-macos.sh: a notarized DMG ships its guest image's licence texts: build the guest first (OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/macos-guest/build.sh) and set PROXENOS_PREBUILT_MACOS_GUEST_IMAGE to its archive" >&2
+    exit 1
+else
+    echo "build-app-dmg-macos.sh: WARNING: no guest image's licence texts; this DMG must not leave the PBC (t13/72)" >&2
+fi
+
 # 4. Inside-out signing: nested proxd (with its entitlements) FIRST, then
 #    re-seal the app wrapper over it (no --deep — that would re-sign proxd
 #    WITHOUT the entitlements, the exact bug we are avoiding).

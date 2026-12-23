@@ -48,8 +48,8 @@ every license their source carries:
 Third-party binaries in Proxenos distribution artifacts
 ================================================================================
 
-These are NOT part of this repository's source. Linux proxd bundles and the
-release AppImage redistribute them unmodified, each with its license texts:
+These are NOT part of this repository's source. Proxenos's release files carry
+them, each with its license texts:
 
 - firecracker  (assets/firecracker-vmm)
   The Firecracker micro-VM monitor, upstream x86_64 release binary, version
@@ -65,6 +65,28 @@ release AppImage redistribute them unmodified, each with its license texts:
             assets/firecracker-vmm/THIRD-PARTY
             (shipped as licenses/firecracker/ in a proxd bundle and as
             usr/share/licenses/firecracker/ in the AppImage)
+  Linux proxd bundles and the AppImage carry it unmodified.
+
+- the sandbox guest images  (assets/base-image, assets/firecracker-guest,
+  assets/macos-guest)
+  Debian packages, a Linux kernel, Node.js and Bun, embedded in proxd, and the
+  musl C library, linked into the guest agent.
+  License:  each component's own, several of them under the GNU GPL or LGPL
+  Texts:    GUEST-LICENSES.txt, beside THIRD-PARTY-LICENSES.txt
+  Source:   the source-* archives among the same release's files: every Debian
+            package at the version used, the Firecracker guest's kernel with
+            its configuration, Node.js, and Bun with the WebKit and TinyCC
+            sources it is built from
+
+- the libraries inside the AppImage
+  Ubuntu packages (WebKitGTK, GTK and the libraries they need), and three parts
+  that come from no package: the AppRun launcher, the GTK start-up script
+  (linuxdeploy-plugin-gtk.sh) and the AppImage runtime.
+  License:  each component's own, several of them under the GNU GPL or LGPL
+  Texts:    the packages': usr/share/doc/<package>/copyright inside the AppImage;
+            the three other parts': APPIMAGE-LICENSES.txt in
+            usr/share/licenses/proxenos/, beside THIRD-PARTY-LICENSES.txt
+  Source:   the source-appimage archive among the same release's files
 
 ================================================================================
 Third-party data

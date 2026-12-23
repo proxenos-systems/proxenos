@@ -88,7 +88,7 @@
 
 **[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
-**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
+**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Accepted · hardening · later-phase. Accepted: "The close" below, with its bounds — the operator's decision, 2026-12-22 (rr-t9-43-coordinator-cap-1): the coordinator's cap stays off, and the protection is that a hosted box's firewall keeps the coordinator's port closed
 
 **[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Fixed · hardening · cost. Fixed: PR #942 (2026-12-15) — shipped: `scripts/discriminate-{doc,shim,vitest,ios}.sh` write `{"run": N, "failed": M}` to panoptest's `declared` parser (`expect = "fail"`), and `discriminate-doc.sh` and `discriminate-shim.sh` refuse a selected ignored test as an instrument fault (e4a33136); deviation: an instrument fault now exits 3 with no counts instead of killing itself, a direct call exits as a test runner does (0 no failure, 1 a failure), and the vitest and ios table suites keep their own self-kill when their interpreter is missing; pins, one cited batch at b78287ca with its predictions frozen first: discriminate-doc `20261215-103022Z-24849-000000` MET 1 run, 1 failed (a splice that makes `CapabilityCheckPass`'s fields public) and its control `20261215-103036Z-25793-000000` VIOLATED 1 run, 0 failed; discriminate-ios `20261215-103117Z-28820-000000` MET 1 run, 1 failed and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed, each verdict's counts equal to the script's `selected N, failed M` line; an ignored doctest `20261215-103036Z-26010-000000` instrument_error (unparseable output, no counts); the tables `discriminate-doc-table` `20261215-102822Z-45893-000000` and `discriminate-ios-table` `20261215-102825Z-47123-000000` MET
 
@@ -320,9 +320,9 @@
 
 <!-- owed/release-readiness/t9/158: unfiled -->
 
-<!-- owed/release-readiness/t9/159: unfiled -->
+**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/160: unfiled -->
+**[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/161: unfiled -->
 
@@ -330,7 +330,7 @@
 
 <!-- owed/release-readiness/t9/163: unfiled -->
 
-<!-- owed/release-readiness/t9/164: unfiled -->
+**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/165: unfiled -->
 
@@ -340,8 +340,28 @@
 
 <!-- owed/release-readiness/t9/168: unfiled -->
 
-<!-- owed/release-readiness/t9/169: unfiled -->
+**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/170: unfiled -->
+
+<!-- owed/release-readiness/t9/171: unfiled -->
+
+<!-- owed/release-readiness/t9/172: unfiled -->
+
+<!-- owed/release-readiness/t9/173: unfiled -->
+
+<!-- owed/release-readiness/t9/174: unfiled -->
+
+<!-- owed/release-readiness/t9/175: unfiled -->
+
+<!-- owed/release-readiness/t9/176: unfiled -->
+
+<!-- owed/release-readiness/t9/177: unfiled -->
+
+<!-- owed/release-readiness/t9/178: unfiled -->
+
+<!-- owed/release-readiness/t9/179: unfiled -->
+
+<!-- owed/release-readiness/t9/180: unfiled -->
 
 <!-- tracker:index:end -->

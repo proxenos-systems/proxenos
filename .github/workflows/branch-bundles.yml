@@ -29,12 +29,13 @@ name: Branch bundles
 #      keeps restore + verify but has no save and no gh-cache-delete eviction
 #      (so no `actions: write`) — a branch dispatch must not write shared
 #      cache state main's runs depend on;
-#   4. guest-image-firecracker's upload has no event condition: this workflow
-#      never runs on a push;
+#   4. no step of licence-texts and guest-image-firecracker has an event
+#      condition: this workflow only runs on a dispatch;
 #   5. the summary names the branch and prints the
 #      `--from run:<id> --accept-unattested` install command instead of
 #      `--from latest`;
-#   6. licence-texts keeps its GENERATION steps only: no bun or Vite build
+#   6. licence-texts keeps its GENERATION steps, the packing of source-runtimes
+#      among them, only: no bun or Vite build
 #      and no `licences.mjs check` (ci.yml's copy is also the PR check; a
 #      branch dispatch only feeds its producers, and `generate` fails as
 #      `check` does for the artifact it writes), and its cargo-about cache is
@@ -121,6 +122,7 @@ jobs:
       PROXENOS_LICENCES_OFFLINE: "1"
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -150,11 +152,36 @@ jobs:
           cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
       - name: Generate the proxd bundles' licence texts
         run: |
-          mkdir -p "${RUNNER_TEMP}/licence-texts"
+          mkdir -p "${RUNNER_TEMP}/licence-texts" "${RUNNER_TEMP}/crates"
           for artifact in proxd-linux proxd-macos proxd-windows; do
             node tools/licences/licences.mjs generate --artifact "$artifact" \
-              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
+              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt" \
+              --crates "${RUNNER_TEMP}/crates/${artifact}"
           done
+          # The crates whose source we publish, each once.
+          LC_ALL=C sort -u "${RUNNER_TEMP}/crates"/* >"${RUNNER_TEMP}/mpl-crates.jsonl"
+      - name: Fetch, pack and check the sources that every bundle shares
+        # Bun, Node.js and the MPL-2.0 crates (owed release-readiness t13/72).
+        # Here, because this job makes the crates' list, and the guest images,
+        # which hold Bun and Node.js, wait for it: whoever is signed in to GitHub
+        # can download an artifact as soon as it is up. The fetching runs in a
+        # container that gets one fresh folder and no environment
+        # (tools/licences/source-archive.sh).
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-runtimes "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/mpl-crates.jsonl"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-runtimes
+          path: ${{ runner.temp }}/sources/source-runtimes.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
@@ -168,22 +195,32 @@ jobs:
           retention-days: 1
 
   guest-image-firecracker:
-    # Copy of ci.yml's guest-image-firecracker (see its header for the two
-    # consumers and the kernel-cache design). Branch-lane deltas are in the
-    # DRIFT CONTRACT at the top of this file — here specifically: the kernel
-    # cache is READ-ONLY (restore + verify from main's default-branch entry;
+    # Copy of ci.yml's guest-image-firecracker (see its header for the
+    # kernel-cache design). Branch-lane deltas are in the DRIFT CONTRACT at the
+    # top of this file — here specifically: the kernel cache is READ-ONLY (restore + verify from main's default-branch entry;
     # no save), which ci.yml's copy already is on every non-main ref.
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
       # guest kernel"), part of the cache key. A kernel repin updates this
-      # constant, ci.yml's and release.yml's copies, and the doc baseline in
+      # constant, ci.yml's two copies, release.yml's, and the doc baseline in
       # the same commit.
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Restore the kernel cache (vmlinux)
         # Same key as ci.yml's producer, so a branch run restores MAIN's
@@ -195,7 +232,10 @@ jobs:
         id: kernel-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/guest/vmlinux
+          # The configuration goes into the source archive of a bundle.
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
           key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
       - name: Verify the restored vmlinux against the doc baseline
         if: steps.kernel-cache.outputs.cache-hit == 'true'
@@ -203,10 +243,10 @@ jobs:
           KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
           OUT_DIR: ${{ runner.temp }}/guest
         run: |
-          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c && [ -s "${OUT_DIR}/vmlinux.config" ]; then
             echo "restored vmlinux matches the doc-baseline sha"
           else
-            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
+            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256, or came without its configuration; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
             rm -f "${OUT_DIR}/vmlinux"
           fi
       - name: Rust toolchain (rust-toolchain.toml)
@@ -229,11 +269,52 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/firecracker-guest/build.sh
+      - name: Build the base image
+        # Here and not in the bundle's job: one archive holds the sources of both
+        # images, and it goes up before either of them. -s, not -f: an empty archive
+        # would ship a proxd with no container image.
+        env:
+          OUT_DIR: ${{ runner.temp }}/base-image
+          WORKSPACE_DIR: ${{ github.workspace }}
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/base-image/build.sh
+          img="${OUT_DIR}/proxenos-base-image.tar.zst"
+          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
+      - name: Fetch, pack and check the sources of both images
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-linux-guests "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/base-image/proxenos-base-image-packages.jsonl" \
+            --image "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-firecracker-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" \
+            --build assets/firecracker-guest/build-kernel.sh \
+            --build "${RUNNER_TEMP}/guest/vmlinux.config"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-linux-guests
+          path: ${{ runner.temp }}/sources/source-linux-guests.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: firecracker-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          name: linux-guest-images
+          # In the artifact: guest/ and base-image/.
+          path: |
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
+            ${{ runner.temp }}/base-image/proxenos-base-image.tar.zst
+            ${{ runner.temp }}/base-image/proxenos-base-image-LICENSES.txt
+            ${{ runner.temp }}/base-image/proxenos-base-image-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -245,8 +326,20 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-firecracker.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - name: Free up runner disk
-        # The real base image is built and embedded here, so this job carries
+        # The real base image is embedded here, so this job carries
         # the same target/ weight as the linux lane that ENOSPC'd on the stock
         # runner volume.
         run: |
@@ -255,8 +348,7 @@ jobs:
           df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
-        # Pins the compiler AND the musl target build.rs needs to cross-compile
-        # the base-image entrypoint.
+        # Pins the compiler.
         run: |
           rustup --version
           rustup show active-toolchain || rustup toolchain install
@@ -283,27 +375,30 @@ jobs:
           SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
           LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
         run: ': "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
-      - name: Fetch the real Firecracker guest image
+      - name: Fetch the real guest images (the Firecracker guest and the base image)
         # Without it build.rs embeds the empty placeholder and every seat
         # installing this bundle comes up with the micro-VM tier ABSENT — the
         # silent capability downgrade the macOS/Windows producers refuse.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
-          path: ${{ runner.temp }}/guest
-      - name: Point the prebuilt hatch at the image
+          path: ${{ runner.temp }}/guests
+      - name: Point the prebuilt hatches at the images
         # -s, not -f: an EMPTY file is exactly the degraded hatch this step
         # exists to avoid, so refuse it as loudly as a missing one. This job
         # runs no tests, so the job-wide export cannot reach the ENOSPC trap
         # (every proxd-spawning test unpacking the guest into /tmp).
         run: |
-          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
-          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
-          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+          guest="${RUNNER_TEMP}/guests/guest/proxenos-firecracker-guest.tar.zst"
+          base="${RUNNER_TEMP}/guests/base-image/proxenos-base-image.tar.zst"
+          for img in "$guest" "$base"; do
+            [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          done
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$guest" >> "$GITHUB_ENV"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$base" >> "$GITHUB_ENV"
       - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
-        # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
-        # via Docker (preinstalled here), so the published proxd can create
-        # sandboxes.
+        # The REAL base image, from guest-image-firecracker, so the published proxd can
+        # create sandboxes.
         #
         # proxenos-test-client is not optional packaging garnish: selfhost's
         # register_backend is guarded on it being executable, so a bundle
@@ -352,6 +447,8 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
+            --guest "$PROXENOS_PREBUILT_BASE_IMAGE" \
+            --guest "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-factor \
@@ -378,6 +475,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-linux-guests\` and \`source-runtimes\`, artifacts of this run |"
             echo "| branch | \`${{ github.ref_name }}\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| bundle | \`$(basename "$bundle")\` |"
@@ -401,11 +499,22 @@ jobs:
     # Copy of ci.yml's guest-image-macos (see its header for why this builds
     # on a LINUX runner with binfmt emulation). Branch-lane deltas are in the
     # DRIFT CONTRACT at the top of this file.
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # build.sh cross-compiles proxenos-agent-entrypoint to
@@ -439,11 +548,32 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
+      - name: Fetch, pack and check the sources of its packages
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-macos-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-macos-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-macos-guest
+          path: ${{ runner.temp }}/sources/source-macos-guest.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: macos-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-macos-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-macos-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -455,6 +585,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-macos.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         run: |
@@ -530,6 +672,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-macos.txt" \
+            --guest "$PROXENOS_PREBUILT_MACOS_GUEST_IMAGE" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -555,6 +698,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-macos-guest\` and \`source-runtimes\`, artifacts of this run |"
             echo "| branch | \`${{ github.ref_name }}\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| bundle | \`$(basename "$bundle")\` |"
@@ -576,6 +720,7 @@ jobs:
     # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file —
     # here specifically: the kernel cache is READ-ONLY (restore + verify from
     # main's default-branch cache; no save, no eviction, no actions:write).
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -586,7 +731,17 @@ jobs:
       WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Restore the kernel cache (bzImage)
         # Same key as ci.yml's producer, so a branch run restores MAIN's
@@ -599,7 +754,10 @@ jobs:
         id: kernel-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/guest/bzImage
+          # The configuration goes into the source archive.
+          path: |
+            ${{ runner.temp }}/guest/bzImage
+            ${{ runner.temp }}/guest/bzImage.config
           key: winguest-kernel-${{ runner.os }}-${{ hashFiles('assets/windows-guest/build-kernel.sh') }}
       - name: Verify the restored bzImage against the doc baseline
         # Unlike ci.yml's copy, a mismatch here does NOT evict the shared
@@ -611,10 +769,10 @@ jobs:
         env:
           OUT_DIR: ${{ runner.temp }}/guest
         run: |
-          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c; then
+          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c && [ -s "${OUT_DIR}/bzImage.config" ]; then
             echo "restored bzImage matches the doc-baseline sha"
           else
-            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256; discarding the local copy and rebuilding from source (branch lane never evicts the shared entry)"
+            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256, or came without its configuration; discarding the local copy and rebuilding from source (branch lane never evicts the shared entry)"
             rm -f "${OUT_DIR}/bzImage"
           fi
       - name: Rust toolchain (rust-toolchain.toml)
@@ -637,11 +795,34 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/windows-guest/build.sh
+      - name: Fetch, pack and check the sources of its packages and its kernel
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-windows-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-windows-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst" \
+            --build assets/windows-guest/build-kernel.sh \
+            --build "${RUNNER_TEMP}/guest/bzImage.config"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-windows-guest
+          path: ${{ runner.temp }}/sources/source-windows-guest.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: windows-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-windows-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-windows-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -654,6 +835,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        shell: bash
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-windows.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
@@ -729,6 +923,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
+            --guest "$PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
@@ -755,6 +950,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-windows-guest\` and \`source-runtimes\`, artifacts of this run |"
             echo "| branch | \`${{ github.ref_name }}\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| bundle | \`$(basename "$bundle")\` |"

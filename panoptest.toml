@@ -189,6 +189,34 @@ expect = "fail"
 timeout = "1m"
 description = "discriminate for an appimage-tooling-table pin"
 
+[suite.appimage-licences-table]
+cmd = ["scripts/test-appimage-licences.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "appimage-licences.py refuses a bundled file nothing accounts for"
+
+[suite.discriminate-appimage-licences]
+cmd = ["scripts/test-appimage-licences.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for an appimage-licences-table pin"
+
+[suite.source-archive-table]
+cmd = ["scripts/test-source-archive.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "2m"
+description = "source-archive.py refuses an archive that lacks a source"
+
+[suite.discriminate-source-archive]
+cmd = ["scripts/test-source-archive.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a source-archive-table pin"
+
 [suite.install-bun-table]
 cmd = ["scripts/test-install-bun.sh"]
 parser = "declared"
@@ -239,7 +267,7 @@ cmd = ["python3", "-I", "tools/review/test_probe_record.py"]
 parser = "declared"
 expect = "pass"
 timeout = "2m"
-description = "probe-permissions.py's redacted record line for a failed probe"
+description = "probe-permissions.py's redacted record line for a failed probe; the /review parse script"
 
 # The splice proof for a probe-record-table pin: the same run, MET when a
 # test failed (the counts format: the file's header).
@@ -250,13 +278,23 @@ expect = "fail"
 timeout = "2m"
 description = "discriminate for a probe-record-table pin"
 
-# CI runs it unfiltered in agent-hooks.
+# CI runs it unfiltered in agent-hooks; a splice proof runs the
+# discriminate-report-step twin below.
 [suite.report-step-table]
 cmd = ["python3", "-I", "tools/review/test_report.py"]
-parser = "generic"
+parser = "declared"
 expect = "pass"
 timeout = "2m"
 description = "the review workflow's Report step (tools/review/report.py)"
+
+# The splice proof for a report-step-table pin: the same run, MET when a test
+# failed (the counts format: the file's header).
+[suite.discriminate-report-step]
+cmd = ["python3", "-I", "tools/review/test_report.py"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a report-step-table pin"
 
 [suite.changelog-table]
 cmd = ["node", "--test", "tools/release/changelog.test.mjs"]

@@ -106,6 +106,9 @@ comment shapes 1 2 "$B" 2026-10-09T09:00:00Z "**Claude review did not complete**
 comment shapes 1 2 "$B" 2026-10-09T10:00:00Z "**Claude review did not complete** for \`1234567\` · [run]($U/16)\n\nThe Report step failed."
 comment shapes 1 2 "$B" 2026-10-09T11:00:00Z "**Claude review** of \`2345678\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/17)\n\nCoverage certified.\n\nThe prose quotes yield.sh: \`delta\` had no certified review on this PR to start from, so this reviewed the whole PR."
 comment shapes 1 2 "$B" 2026-10-09T12:00:00Z "**Claude review withheld** for \`3456789\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/18)\n\nThe session's final message holds the review's OAuth token or a string shaped like a credential."
+comment shapes 1 2 "$B" 2026-12-23T01:00:00Z "**Claude review** of \`4567890\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · no inline findings · 3 listed in the summary · [run]($U/19)"
+comment shapes 1 2 "$B" 2026-12-23T02:00:00Z "**Claude review incomplete** for \`5678901\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · findings not read · [run]($U/20)"
+comment shapes 1 2 "$B" 2026-12-23T03:00:00Z "**Claude review withheld** for \`6789012\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · findings withheld · [run]($U/22)"
 thread shapes 1 11/1 2 true
 thread shapes 1 11/2 2 false
 thread shapes 1 11/3 1 false
@@ -122,8 +125,11 @@ row shapes 0 '1' \
   '| #1 | 16 | 2026-10-09 10:00Z | - | `1234567` | - | - | did not complete | - | - | - | - | - |' \
   '| #1 | 17 | 2026-10-09 11:00Z | whole PR | `2345678` | claude-opus-5-5 | medium | certified | 0 | 0 | - | - | - |' \
   '| #1 | 18 | 2026-10-09 12:00Z | whole PR | `3456789` | claude-opus-5-5 | medium | withheld | 0 | 0 | - | - | - |' \
+  '| #1 | 19 | 2026-12-23 01:00Z | whole PR | `4567890` | claude-opus-5-5 | medium | certified | - | 3 | - | - | - |' \
+  '| #1 | 20 | 2026-12-23 02:00Z | whole PR | `5678901` | claude-opus-5-5 | medium | incomplete | - | - | - | - | - |' \
+  '| #1 | 22 | 2026-12-23 03:00Z | whole PR | `6789012` | claude-opus-5-5 | medium | withheld | - | - | - | - | - |' \
   '| PR | rounds | certified | incomplete | did not complete | withheld |' \
-  '| #1 | 8 | 4 | 1 | 2 | 1 |' \
+  '| #1 | 11 | 5 | 2 | 2 | 2 |' \
   '!| 99 |' '!| 98 |' '!| 97 |'
 
 # --- two PRs, one with no runs -----------------------------------------------

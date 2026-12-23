@@ -139,10 +139,15 @@ thread() {
 }
 # status <scenario> <comment id> <login> <run id> [inline count|-] [run the
 # body's prose links]: an issue comment naming that run on its first line, as
-# the Report step's do; `-` (the default) leaves the inline count out.
+# the Report step's do; `-` (the default) leaves the inline count out, and
+# words stand as they are.
 status() {
   local prose="Summary." count=""
-  [ "${5:--}" = - ] || count=" · $5 inline finding(s)"
+  case "${5:--}" in
+    -) ;;
+    *[!0-9]*) count=" · $5" ;;
+    *) count=" · $5 inline finding(s)" ;;
+  esac
   [ -z "${6:-}" ] || prose="Summary; see the earlier [run](https://github.com/o/r/actions/runs/$6)."
   jq --argjson id "$2" --arg who "$3" --arg run "$4" --arg count "$count" --arg prose "$prose" \
     '. + [{id: $id, node_id: ("IC_" + ($id|tostring)), user: {login: $who},
@@ -263,7 +268,68 @@ row close-no-markers 2 'close-round 1 79' 'run 79 posted 3 inline finding(s) and
 
 scenario close-no-markers-no-count
 status close-no-markers-no-count 905 'github-actions[bot]' 82
-row close-no-markers-no-count 2 'close-round 1 82' 'run 82 posted an unknown number of inline finding(s)'
+row close-no-markers-no-count 2 'close-round 1 82' 'a status comment of run 82 gives no inline count'
+
+# A re-run keeps the run id: every status comment of it counts, in either order.
+scenario close-rerun-not-read
+status close-rerun-not-read 905 'github-actions[bot]' 82 0
+status close-rerun-not-read 906 'github-actions[bot]' 82 'findings not read'
+row close-rerun-not-read 2 'close-round 1 82' 'a status comment of run 82 gives no inline count' '--legacy closes it'
+
+scenario close-rerun-read-later
+status close-rerun-read-later 905 'github-actions[bot]' 82 'findings not read'
+status close-rerun-read-later 906 'github-actions[bot]' 82 0
+row close-rerun-read-later 2 'close-round 1 82' 'a status comment of run 82 gives no inline count'
+
+scenario close-rerun-unmarked
+status close-rerun-unmarked 905 'github-actions[bot]' 82 0
+status close-rerun-unmarked 906 'github-actions[bot]' 82 3
+status close-rerun-unmarked 907 'github-actions[bot]' 82 0
+row close-rerun-unmarked 2 'close-round 1 82' 'run 82 posted 3 inline finding(s) and none carries its finding marker'
+
+scenario close-rerun-zero
+status close-rerun-zero 905 'github-actions[bot]' 82 0
+status close-rerun-zero 906 'github-actions[bot]' 82 0
+put close-rerun-zero want_minimized '905\n906\n'
+row close-rerun-zero 0 'close-round 1 82' 'round 82 closed: 0 marked finding(s) answered'
+
+# The Report step crashed after it had posted: both threads are answered, and
+# findings that had none are lost.
+for flag in '' ' --legacy'; do
+  name="close-crashed-report${flag// --/-}"
+  scenario "$name"
+  put "$name" perm.op 'write'
+  thread "$name" PRRT_a 101 77/1 src/a.rs 12 12 false false op:fixed github-actions 'Finding one'
+  thread "$name" PRRT_b 102 77/2 src/b.rs null 40 true false op:not github-actions 'Finding two'
+  status "$name" 901 'github-actions[bot]' 77
+  if [ -z "$flag" ]; then
+    row "$name" 2 'close-round 1 77' 'a status comment of run 77 gives no inline count' '--legacy closes it'
+  else
+    put "$name" want_minimized '901\n'
+    row "$name" 0 "close-round 1 77$flag" 'round 77 closed: 2 marked finding(s) answered'
+  fi
+done
+
+# More findings than report.py handles: every thread is answered, and the rest
+# are only in the final message.
+scenario close-over-cap
+put close-over-cap perm.op 'write'
+thread close-over-cap PRRT_a 101 77/1 src/a.rs 12 12 false false op:fixed github-actions 'Finding one'
+status close-over-cap 901 'github-actions[bot]' 77 '40 findings reported, inline findings for the first 32 at most'
+row close-over-cap 2 'close-round 1 77' 'a status comment of run 77 gives no inline count' \
+  'or more were reported than are handled and the rest are only in its final message' '--legacy closes it'
+
+# report.py's three first lines for findings that have no thread at all.
+for words in 'findings not read' 'findings withheld' 'no inline findings · 3 listed in the summary'; do
+  name="close-${words%% ·*}"; name="${name// /-}"
+  scenario "$name"
+  status "$name" 905 'github-actions[bot]' 82 "$words"
+  row "$name" 2 'close-round 1 82' 'its findings could not be read or were withheld, or none got a thread (all outside the diff, or refused by GitHub)' '--legacy closes it'
+  scenario "$name-legacy"
+  status "$name-legacy" 905 'github-actions[bot]' 82 "$words"
+  put "$name-legacy" want_minimized '905\n558\n'
+  row "$name-legacy" 0 'close-round 1 82 558 --legacy' 'round 82 closed'
+done
 
 scenario close-zero-inline
 status close-zero-inline 906 'github-actions[bot]' 81 0
