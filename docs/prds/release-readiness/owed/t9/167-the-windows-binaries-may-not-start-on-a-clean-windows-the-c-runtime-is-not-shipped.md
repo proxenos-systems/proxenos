@@ -29,4 +29,4 @@ Both are needed, and neither is done.
 1. The first Windows build that we publish says README's words on its release page and in its bundle. The bundle holds no notes for its user today, and there is no Windows release page yet.
 2. One check on a clean Windows 11: the programs do not start, the package is installed, then they do.
 
-Building the runtime into our programs is not taken (rr-windows-crt-1).
+Building the runtime into our programs is not taken (rr-windows-crt-1). An open request on Microsoft's developer site is about this: [11178855](https://developercommunity.visualstudio.com/t/11178855).
