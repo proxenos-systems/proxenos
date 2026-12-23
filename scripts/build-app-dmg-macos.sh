@@ -5,11 +5,11 @@
 # Build the Proxenos control-plane app into a macOS DMG (v1.0/8.6).
 #
 # Bundles the daemon (`proxd`) inside the .app as a Tauri externalBin
-# sidecar (Contents/MacOS/proxd) and signs the bundle INSIDE-OUT, which
-# is the milestone's known papercut: `codesign --deep` does NOT propagate
-# a nested binary's entitlements, so `proxd` — which needs
-# `com.apple.security.virtualization` for AVF — must be signed on its own
-# first, then the app re-sealed over it.
+# sidecar (Contents/MacOS/proxd). At its end scripts/sign-app-dmg-macos.sh signs
+# the bundle INSIDE-OUT and makes the DMG. Inside-out is the milestone's known
+# papercut: `codesign --deep` does NOT propagate a nested binary's
+# entitlements, so `proxd` — which needs `com.apple.security.virtualization`
+# for AVF — must be signed on its own first, then the app re-sealed over it.
 #
 # The runtime-approval helper (`proxenos-approval`, gortyn/phase-6) rides
 # beside proxd at Contents/MacOS/proxenos-approval — proxd finds it beside its
@@ -26,8 +26,14 @@
 #   scripts/build-app-dmg-macos.sh                       # ad-hoc DMG
 #   SIGN_IDENTITY="Developer ID Application: … (TEAMID)" \
 #     scripts/build-app-dmg-macos.sh                     # real-signed app
+#   APP_ONLY=1 scripts/build-app-dmg-macos.sh            # stop at the unsigned .app
 #
-# Output: target/dmg/Proxenos.dmg (override dir with OUT_DIR=…).
+# APP_ONLY=1 is release.yml's: it signs in a later step, so that no build
+# script here runs with a signing secret in its environment (owed
+# release-readiness t9/161).
+#
+# Output: target/dmg/Proxenos.dmg (override dir with OUT_DIR=…); with APP_ONLY=1,
+# target/release/bundle/macos/Proxenos.app.
 
 set -euo pipefail
 
@@ -37,6 +43,20 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# With APP_ONLY=1 a signing setting is refused, not ignored: it would sit in the
+# environment of every build script below. Otherwise the signing script checks its
+# settings now, so that a missing one costs seconds, not a release compile.
+if [[ "${APP_ONLY:-0}" == "1" ]]; then
+    for v in SIGN_IDENTITY NOTARIZE NOTARY_PROFILE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+        if [[ -n "${!v:-}" ]]; then
+            echo "build-app-dmg-macos.sh: APP_ONLY=1 builds without signing: unset ${v} and give it to scripts/sign-app-dmg-macos.sh" >&2
+            exit 1
+        fi
+    done
+else
+    "${REPO_ROOT}/scripts/sign-app-dmg-macos.sh" --check
+fi
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -75,57 +95,9 @@ echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
     exit 1
 }
 
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
-OUT_DIR="${OUT_DIR:-${REPO_ROOT}/target/dmg}"
-ENTITLEMENTS="${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements"
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
-
 NOTARIZE="${NOTARIZE:-0}"
-mkdir -p "${OUT_DIR}"
-
-echo "build-app-dmg-macos.sh: identity=${SIGN_IDENTITY} triple=${TRIPLE} notarize=${NOTARIZE}"
-
-# Notarization (NOTARIZE=1) needs a real Developer ID identity + App Store
-# Connect credentials — either a stored notarytool keychain profile
-# (NOTARY_PROFILE, preferred: no secret on the command line, the
-# founder/local path) or the APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID triple
-# (the release-CI path, fed from secrets). The ad-hoc default path
-# (NOTARIZE unset) is untouched by the notarize_* helpers (they no-op).
-NOTARY_PROFILE="${NOTARY_PROFILE:-}"
-NOTARY_AUTH=()
-if [[ "${NOTARIZE}" == "1" ]]; then
-    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-        echo "build-app-dmg-macos.sh: NOTARIZE=1 needs a real Developer ID SIGN_IDENTITY (not ad-hoc)" >&2
-        exit 1
-    fi
-    if [[ -n "${NOTARY_PROFILE}" ]]; then
-        NOTARY_AUTH=(--keychain-profile "${NOTARY_PROFILE}")
-    else
-        : "${APPLE_ID:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_ID}"
-        : "${APPLE_PASSWORD:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_PASSWORD (app-specific)}"
-        : "${APPLE_TEAM_ID:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_TEAM_ID}"
-        NOTARY_AUTH=(--apple-id "${APPLE_ID}" --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}")
-    fi
-fi
-
-# Notarize + staple the .app (submitted as a zip) / the .dmg. Both no-op
-# unless NOTARIZE=1. Stapling makes Gatekeeper accept the artifact
-# offline on a clean machine (acceptance #7).
-notarize_app() {
-    [[ "${NOTARIZE}" == "1" ]] || return 0
-    echo "==> notarizing the app"
-    local zip="${OUT_DIR}/Proxenos.app.zip"
-    /usr/bin/ditto -c -k --keepParent "${APP}" "${zip}"
-    xcrun notarytool submit "${zip}" "${NOTARY_AUTH[@]}" --wait
-    xcrun stapler staple "${APP}"
-    rm -f "${zip}"
-}
-notarize_dmg() {
-    [[ "${NOTARIZE}" == "1" ]] || return 0
-    echo "==> notarizing the DMG"
-    xcrun notarytool submit "${DMG}" "${NOTARY_AUTH[@]}" --wait
-    xcrun stapler staple "${DMG}"
-}
+echo "build-app-dmg-macos.sh: triple=${TRIPLE}"
 
 # 1. Build proxd (release). On this host build.rs embeds the real macOS
 #    guest image; for a true release DMG ensure the image is current
@@ -142,7 +114,7 @@ cp "${REPO_ROOT}/target/release/proxd" \
    "${REPO_ROOT}/app/src-tauri/binaries/proxd-${TRIPLE}"
 
 # 3. Build the .app (unsigned — Tauri has no signingIdentity configured;
-#    we sign manually below). `tauri build` runs beforeBuildCommand
+#    step 4 signs). `tauri build` runs beforeBuildCommand
 #    (bun run build → vite) itself, unless PROXENOS_PREBUILT_APP_DIST
 #    names a built frontend. externalBin is injected HERE via
 #    --config rather than the committed tauri.conf.json: tauri-build
@@ -235,44 +207,10 @@ else
     echo "build-app-dmg-macos.sh: WARNING: no guest image's licence texts; this DMG must not leave the PBC (t13/72)" >&2
 fi
 
-# 4. Inside-out signing: nested proxd (with its entitlements) FIRST, then
-#    re-seal the app wrapper over it (no --deep — that would re-sign proxd
-#    WITHOUT the entitlements, the exact bug we are avoiding).
-echo "==> signing proxd (virtualization entitlement)"
-# --identifier proxd: what the path gives it anyway, pinned so it stays in
-# lockstep with scripts/codesign-proxd-macos.sh (one app to the keychain).
-codesign --force --options runtime --entitlements "${ENTITLEMENTS}" \
-         --identifier proxd -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxd"
-echo "==> signing proxenos-approval (no entitlements)"
-codesign --force --options runtime --identifier proxenos-approval \
-         -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxenos-approval"
-"${REPO_ROOT}/scripts/check-approval-helper-macos.sh" "${APP}/Contents/MacOS/proxenos-approval"
-echo "==> re-sealing the app bundle"
-codesign --force --options runtime -s "${SIGN_IDENTITY}" "${APP}"
-echo "==> verifying the bundle seal"
-codesign --verify --deep --strict --verbose=2 "${APP}"
-codesign -d --entitlements - "${APP}/Contents/MacOS/proxd" 2>&1 \
-    | grep -F com.apple.security.virtualization >/dev/null \
-    && echo "    proxd carries com.apple.security.virtualization"
-
-# 4b. Notarize + staple the app BEFORE wrapping it in the DMG, so the
-#     ticket travels inside the image (no-op unless NOTARIZE=1).
-notarize_app
-
-# 5. DMG via hdiutil: a staging dir holding the app + an /Applications
-#    symlink (the conventional drag-to-install layout).
-echo "==> building DMG"
-STAGING="$(mktemp -d)"
-trap 'rm -rf "${STAGING}" "${CHECKED_DIR}"' EXIT
-cp -R "${APP}" "${STAGING}/"
-ln -s /Applications "${STAGING}/Applications"
-mkdir -p "${OUT_DIR}"
-DMG="${OUT_DIR}/Proxenos.dmg"
-rm -f "${DMG}"
-hdiutil create -volname Proxenos -srcfolder "${STAGING}" -ov -format UDZO "${DMG}"
-codesign --force -s "${SIGN_IDENTITY}" "${DMG}"
-
-# 6. Notarize + staple the DMG itself (no-op unless NOTARIZE=1).
-notarize_dmg
-
-echo "build-app-dmg-macos.sh: done -> ${DMG}"
+# 4. Sign, notarize and make the DMG: a script of its own, so that release.yml can
+#    run it as a later step.
+if [[ "${APP_ONLY:-0}" == "1" ]]; then
+    echo "build-app-dmg-macos.sh: done, unsigned -> ${APP}"
+    exit 0
+fi
+"${REPO_ROOT}/scripts/sign-app-dmg-macos.sh" "${APP}"

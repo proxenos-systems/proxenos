@@ -123,9 +123,12 @@ in dispatch assumes the app is the caller:
 The app ships as a signed **DMG** with `proxd` bundled inside as a Tauri
 `externalBin` sidecar (`Contents/MacOS/proxd`). The build is
 [`scripts/build-app-dmg-macos.sh`](../../scripts/build-app-dmg-macos.sh):
-it builds `proxd` (release, embedding the real AVF guest image), bundles
-the `.app`, and signs **inside-out** — the milestone's known papercut,
-because `codesign --deep` does **not** propagate a nested binary's
+it builds `proxd` (release, embedding the real AVF guest image) and bundles
+the `.app`. At its end
+[`scripts/sign-app-dmg-macos.sh`](../../scripts/sign-app-dmg-macos.sh), a
+later step of its own in `release.yml`, makes the DMG and signs
+**inside-out** — the milestone's known papercut, because
+`codesign --deep` does **not** propagate a nested binary's
 entitlements, so `proxd` is signed first with its
 `com.apple.security.virtualization` entitlement and the app wrapper
 re-sealed over it. `SIGN_IDENTITY` defaults to ad-hoc (the local proof

@@ -470,6 +470,33 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
+      - name: Build the app (unsigned)
+        # No signing secret in this step's environment and no keychain open yet:
+        # cargo, tauri and every build script they run come before both (owed
+        # release-readiness t9/161). APP_ONLY=1 refuses a signing setting here.
+        env:
+          APP_ONLY: "1"
+          PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          # The DMG's third-party licence texts, from licence-texts (no
+          # cargo-about in a job that holds signing secrets).
+          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
+          PROXENOS_REQUIRE_LICENCES: "1"
+          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
+          # base image on a non-Linux target, so this macOS job never invokes
+          # assets/base-image/build.sh and the level has nothing to act on.
+          # It is pinned anyway so the release path does not silently start
+          # shipping the fast-default (level 12, +13.5 MB) artifact if that
+          # short-circuit ever changes — a shipped-artifact size regression is
+          # exactly the kind of thing that would go unnoticed.
+          # NOTE: this does NOT govern the AVF guest image
+          # (assets/macos-guest/build.sh has its own zstd invocation, built in
+          # the separate `guest-image` job).
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
+          # app-frontend's build, so tauri builds none of its own.
+          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
+          # Keeps the dev-only Critic pane out of any frontend this step would build.
+          VITE_PROXENOS_CRITIC: "0"
+        run: scripts/build-app-dmg-macos.sh
       - name: Import Developer ID signing certificate
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -489,34 +516,14 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" \
             $(security list-keychains -d user | sed 's/"//g')
           rm -f "$RUNNER_TEMP/cert.p12"
-      - name: Build + sign + notarize the DMG
+      - name: Sign + notarize the app and the DMG
         env:
-          PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
-          # The DMG's third-party licence texts, from licence-texts (no
-          # cargo-about in a job that holds signing secrets).
-          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
-          PROXENOS_REQUIRE_LICENCES: "1"
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           NOTARIZE: "1"
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
-          # base image on a non-Linux target, so this macOS job never invokes
-          # assets/base-image/build.sh and the level has nothing to act on.
-          # It is pinned anyway so the release path does not silently start
-          # shipping the fast-default (level 12, +13.5 MB) artifact if that
-          # short-circuit ever changes — a shipped-artifact size regression is
-          # exactly the kind of thing that would go unnoticed.
-          # NOTE: this does NOT govern the AVF guest image
-          # (assets/macos-guest/build.sh has its own zstd invocation, built in
-          # the separate `guest-image` job).
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-          # app-frontend's build, so tauri builds none of its own.
-          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
-          # Keeps the dev-only Critic pane out of any frontend this step would build.
-          VITE_PROXENOS_CRITIC: "0"
-        run: scripts/build-app-dmg-macos.sh
+        run: scripts/sign-app-dmg-macos.sh target/release/bundle/macos/Proxenos.app
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: dmg
