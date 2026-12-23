@@ -81,7 +81,7 @@ FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f42036375
 Debian digest (13.8, made 2026-12-18) captured 2026-12-22 via `docker buildx
 imagetools inspect debian:trixie-slim` (was 13.4, `cedb1ef4…`, captured
 2026-05-07). Node donor digest (multi-arch index;
-Node v24.24.0, the Active LTS) captured 2026-12-22 via `docker buildx
+Node v24.24.0, an LTS line) captured 2026-12-22 via `docker buildx
 imagetools inspect node:24-trixie-slim` (was Node v24.22.1, `43b9ba11…`,
 captured 2026-10-21; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
 index; Bun 1.4.4, matching `.bun-version`) captured 2026-11-17 via
@@ -414,18 +414,21 @@ change):
 ```
 # A newer Debian image and Node.js 24.24.0 (2026-12-22): `faa19aad…` in place of
 # `cedb1ef4…`, and `fc3d17e5…` in place of `43b9ba11…`. The two kernels in the next
-# block were built in the older Debian image. No guest image has been measured
-# again: every image hash below is of an older recipe.
+# block were built in the older Debian image first, then once more in this one, on a
+# Mac (Docker) and on a GitHub x86_64 runner (podman): the same bytes each time. No
+# guest image has been measured again: every image hash below is of an older recipe.
 #
 # The two self-built guest kernels, linux-6.18.70 (2026-12-22) — the Firecracker
 # guest's and the Windows guest's moved from 6.6.87 together
 # (owed/release-readiness/t9/165). Each was built on a Mac (Docker 29.10.2, x86_64
 # emulated) and on a GitHub x86_64 runner (Docker 29.4.2), with Debian's packages
 # as of 2026-12-15 (gcc 14.2.0-19, GNU ld 2.44). Both machines gave:
-#     vmlinux  6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
-#              52,862,456 bytes, FCGUEST_VMLINUX_SHA256
-#     bzImage  a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
-#              14,513,152 bytes, WINGUEST_BZIMAGE_SHA256
+#   * Firecracker guest kernel (vmlinux), 52,862,456 bytes, FCGUEST_VMLINUX_SHA256:
+#       6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+#   * Windows HCS guest kernel (bzImage), 14,513,152 bytes, WINGUEST_BZIMAGE_SHA256:
+#       a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
+# Both have booted: vmlinux in the live Firecracker tests on one native-Linux
+# machine, bzImage in two live tests on one Windows machine.
 # linux-6.18.70.tar.xz is 92226180…, from kernel.org's signed sha256sums.asc. A
 # d3ecb779… or e224dcfb… in the blocks below is 6.6.87.
 #

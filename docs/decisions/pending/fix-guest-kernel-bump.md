@@ -24,7 +24,7 @@
 - **Question:** invariants.md gave, in three places, a reason that stopped being true on 2026-10-13 (future/0182): that a program in a Firecracker sandbox keeps every capability. The kernel bump rewrites one of the three. Are all three corrected with it?
 - **Decision:** Yes. On the terminal ioctls the text now says, twice, that a Firecracker exec holds no capability either; on the `clone` namespace flags the reason is dropped. No rule changes: the seccomp filter refuses the same calls as before. Five code comments that said the same are corrected in the same commit.
 - **Why:** The operator gave no reason. Facts at the time: the guest agent drops every capability before it serves, and a live test on the Firecracker tier reads all five sets as empty.
-- **Supersedes:** none
+- **Supersedes:** rr-seccomp-12 (in part: in point 2, the reason that an exec in the guest keeps every capability)
 
 ### rr-guest-node-2424-1 — the guests' Node.js moves to 24.24.0
 

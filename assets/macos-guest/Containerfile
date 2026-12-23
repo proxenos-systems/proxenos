@@ -26,7 +26,7 @@
 # decision 4 — every first-class harness is Node; layering refinement
 # tracked in docs/future/0015). Same multi-arch index digest as
 # `assets/base-image/Containerfile`'s donor stage (captured 2026-12-22;
-# Node v24.24.0, Active LTS until 2028-04) — Docker resolves the arm64
+# Node v24.24.0, an LTS line until 2028-04) — Docker resolves the arm64
 # manifest under `--platform linux/arm64`; bump both pins in lockstep.
 # Donor-only, COPY'd below — trixie's packaged nodejs is 20.x (past
 # upstream EOL), and the donor's trixie userland means the binary's
