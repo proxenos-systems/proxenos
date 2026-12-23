@@ -9,7 +9,7 @@
 - **Status:** in force
 - **Question:** The Windows programs do not start without `VCRUNTIME140.dll`, a file of Microsoft's Visual C++ package that Windows does not seem to
   bring (t9/167). Do we build that part into our programs, ship Microsoft's file or its installer, or tell users to install the package?
-- **Decision:** We ship nothing of Microsoft's. README tells Windows users to install the package, in the words shown. t9/167 stays open, with its gate,
+- **Decision:** We ship nothing of Microsoft's. README's "Getting started" tells Windows users to install the package. t9/167 stays open, with its gate,
   until the first published Windows build says the same on its page and in its bundle, and one check on a clean Windows has passed.
 - **Why:** No Windows build is published yet, so the words are enough for now.
 - **Supersedes:** none

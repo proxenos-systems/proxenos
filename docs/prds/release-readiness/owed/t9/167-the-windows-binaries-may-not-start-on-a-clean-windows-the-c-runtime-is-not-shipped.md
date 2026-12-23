@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
-> **Blocking:** **The first signed Windows binary** (operator, 2026-12-22): fixed before it ships.
+> **Blocking:** **The first published Windows build, signed or not** (operator, 2026-12-23): fixed before it ships.
 > **Filed:** 2026-12-22 — windows-helper, from the arbiter's question on `t9/156`'s fix
 
 ## The gap
@@ -29,4 +29,4 @@ Both are needed, and neither is done.
 1. The first Windows build that we publish says README's words on its release page and in its bundle. The bundle holds no notes for its user today, and there is no Windows release page yet.
 2. One check on a clean Windows 11: the programs do not start, the package is installed, then they do.
 
-Building the runtime into our programs is not taken (rr-windows-crt-1). An open request on Microsoft's developer site is about this: [11178855](https://developercommunity.visualstudio.com/t/11178855).
+Building the runtime into our programs is not taken (rr-windows-crt-1). An open request on Microsoft's developer site asks whether programs built that way may be distributed: [11178855](https://developercommunity.visualstudio.com/t/11178855). An answer can reopen this.

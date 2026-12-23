@@ -272,7 +272,13 @@ so a clone and a source build is the way in. Roughly:
    entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
    an ad-hoc signature is enough). On Linux, the default micro-VM tier also needs the
    `firecracker` binary, `/dev/kvm` and a Firecracker guest image you build yourself
-   ([below](#sandbox-images)). On Windows, install the helper service once from an
+   ([below](#sandbox-images)). On Windows the programs need Microsoft's free Visual C++
+   package, which Windows itself does not seem to bring. Microsoft's build tools do, so the
+   machine you build on has it. On any other machine install the latest one first, with
+   administrator rights: [`vc_redist.x64.exe`](https://aka.ms/vc14/vc_redist.x64.exe) from
+   Microsoft, or `winget install --id Microsoft.VCRedist.2015+.x64 -e`. Without it Windows
+   does not start them; at the desktop it may show an error that names `VCRUNTIME140.dll`.
+   On Windows, install the helper service once from an
    elevated prompt (`proxenos-hcs-helper install-service --allow-sid <your user's SID>`)
    and supply a guest image built on a Linux machine. The command copies the helper to
    `C:\Program Files\Proxenos` and the service runs that copy. Before you run it,
@@ -283,13 +289,7 @@ so a clone and a source build is the way in. Roughly:
    `uninstall-service`, delete that `Proxenos` folder by hand, then run `install-service`
    from the new build: it refuses while the folder is there.
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
-   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`). On Windows the
-   programs need Microsoft's free Visual C++ package, which Windows itself does not bring.
-   Microsoft's build tools do, so the machine you build on has it. On any other machine
-   install the latest one first, with administrator rights:
-   [`vc_redist.x64.exe`](https://aka.ms/vc14/vc_redist.x64.exe) from Microsoft, or
-   `winget install --id Microsoft.VCRedist.2015+.x64 -e`. Without it Windows does not start
-   them; at the desktop it shows an error that names `VCRUNTIME140.dll`.
+   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
 4. **Add a backend:** register a local engine with `proxenos-test-client backend
    register`. A hosted provider also needs its key enrolled and the hosted opt-in
    ([`docs/architecture/backends.md`](docs/architecture/backends.md),
@@ -371,7 +371,7 @@ be free for testers); a signed, notarized app or published bundles; and the
 | openSUSE | `sudo zypper install protobuf-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
 | Alpine | `sudo apk add protoc libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
 | macOS | `brew install protobuf` (and `xcode-select --install` for `swiftc`) |
-| Windows | `protoc` on `PATH` |
+| Windows | `protoc` on `PATH`, and Microsoft's C++ Build Tools (Rust's default Windows toolchain links with them) |
 
 **For the prover's SMT tests only: `libz3`.** `proxenos-prover`'s SMT model and its
 differential test sit behind its `smt` feature, off by default, so `cargo build --workspace`
