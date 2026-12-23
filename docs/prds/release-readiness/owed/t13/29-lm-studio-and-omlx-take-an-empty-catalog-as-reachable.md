@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/29 — LM Studio and oMLX take an empty catalog as a reachable probe with no pools
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
@@ -10,6 +10,25 @@
 > CLAUDE.md and the closed v1.0/phase-9 PRD each claim a guard the code does not have
 > (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-29 — rr-endpoint-503 (future/0194). The plan's adversarial reader found it; the PR's first local review round dropped its fix (arbiter ruling, provisional while the operator was away); number reserved by proxenos-cf
+> **Fixed:** PR #1024 (2026-12-22) — shipped: both adapters refuse an empty model list as a failed
+> check, read before the generative filter (`probe` in `crates/proxenos-backends/src/lmstudio.rs`,
+> `fetch_models_status` in `mlx.rs`, afa4881b), so the pools stay and a request for one of those
+> models by name gets the 503 with `Retry-After`; `invariants.md` names both adapters, CLAUDE.md's
+> headline is true as it stands, and the closed v1.0/phase-9 PRD has a dated note; deviation: a
+> user who deletes every model, or runs an engine with none yet, reads the engine as unreachable
+> until it has a model or is removed, a cost the operator accepted (rr-empty-model-list-1);
+> whether either engine answers empty while it restarts was not measured, and the operator dropped
+> that measurement; the tests use a mock server; pins, one cited batch at 51cacc10 on macOS with
+> its predictions frozen first, each a `discriminate-package` run read MET with 1 run, 1 failed:
+> LM Studio's check removed (`33c5a721a10e94c0`),
+> `lmstudio_wiremock_e2e::an_empty_model_list_marks_unreachable_and_keeps_pools`:
+> `20261223-033739Z-97529-000000`; oMLX's removed (`92e9d290d2e9a167`),
+> `wiremock_e2e::an_empty_model_list_marks_unreachable_and_keeps_pools`:
+> `20261223-033745Z-1867-000000`; LM Studio's check moved behind the filter (`2dd470d97b6afa49`),
+> `lmstudio_wiremock_e2e::a_list_of_only_embedding_models_is_reachable_and_removes_pools`:
+> `20261223-033749Z-3661-000000`; oMLX's moved behind it (`057226eac31bb4bc`),
+> `wiremock_e2e::a_list_of_only_embedding_models_is_reachable_and_removes_pools`:
+> `20261223-033754Z-5642-000000`; control VIOLATED, all 4 passed: `20261223-033821Z-17827-000000`
 
 ## The gap
 
@@ -44,9 +63,11 @@ really answers empty during a restart is UNMEASURED**; the gap is read from the 
 
 ## Bounds
 
-- It predates future/0194's fix: a 200-empty answer has always removed the pools, and the next
-  healthy probe upserts them again.
-- A user who really deletes every model gets the right answer today: pools removed, 404.
+- It predates future/0194's fix: until PR #1024 a 200-empty answer always removed the pools, and
+  the next healthy probe upserted them again.
+- Before the fix, a user who really deleted every model got the right answer: pools removed, 404.
+  Since PR #1024 (2026-12-22) the pools stay, and a request for one of them by name gets the 503
+  until a model is added or the engine is removed (rr-empty-model-list-1).
 
 ## Candidate fixes (unverified)
 

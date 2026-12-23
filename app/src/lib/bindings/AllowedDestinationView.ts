@@ -24,8 +24,7 @@ protocols: Array<string>,
 /**
  * The private-address opt-in (future/0158): `true` lets the egress
  * proxy dial a PRIVATE address this row's name resolves to. Absent =
- * false. Carried verbatim — the editor has no control for it yet
- * (owed/release-readiness/t13/27) — so a save never drops it; a row the
- * editor adds leaves it absent.
+ * false: the editor's Private address box writes `true` or removes the
+ * field, so a row turned on and off again saves as it was.
  */
 allow_private_addresses?: boolean, };

@@ -90,9 +90,9 @@ impl MlxAdapter {
 
     /// `GET {origin}/v1/models/status` → the per-model snapshot. Once liveness
     /// has passed this is **mandatory**: any failure (transport, non-success
-    /// status, or unparseable body) is an `Err`, never an empty result — see
-    /// [`MlxAdapter::probe`] for why returning reachable-with-no-pools would be
-    /// destructive.
+    /// status, unparseable body, or an empty list) is an `Err`, never an empty
+    /// result — see [`MlxAdapter::probe`] for why returning
+    /// reachable-with-no-pools would be destructive.
     async fn fetch_models_status(&self, origin: &str) -> Result<ModelsStatus, AdapterError> {
         const ENDPOINT: &str = "/v1/models/status";
         let malformed = |detail: String| AdapterError::MalformedResponse {
@@ -107,9 +107,19 @@ impl MlxAdapter {
             .map_err(|e| malformed(format!("request failed: {e}")))?
             .error_for_status()
             .map_err(|e| malformed(format!("non-success status: {e}")))?;
-        resp.json::<ModelsStatus>()
+        let status = resp
+            .json::<ModelsStatus>()
             .await
-            .map_err(|e| malformed(format!("invalid JSON: {e}")))
+            .map_err(|e| malformed(format!("invalid JSON: {e}")))?;
+        // The RAW list: `models` is `#[serde(default)]`, so any 200 JSON body
+        // (`{}`, an error envelope) parses to no models. A list that names only
+        // non-generative models is a complete answer and passes.
+        if status.models.is_empty() {
+            return Err(malformed(
+                "reachable but listed no models; refusing to report an empty pool set".to_string(),
+            ));
+        }
+        Ok(status)
     }
 
     /// `POST {origin}/admin/api/bench/start` → the `bench_id`. The body is the
@@ -264,9 +274,9 @@ impl BackendAdapter for MlxAdapter {
         }
         // Version is best-effort: a garbled /openapi.json never fails the probe.
         let backend_version = self.fetch_version(&origin).await;
-        // Once liveness passes, /v1/models/status is required. An unreadable
-        // status is a fault (Err), never an empty pool set: a reachable probe
-        // with no pools would make the reconcile remove EVERY pool on the
+        // Once liveness passes, /v1/models/status is required. An unreadable or
+        // empty status is a fault (Err), never an empty pool set: a reachable
+        // probe with no pools would make the reconcile remove EVERY pool on the
         // backend over a transient blip. The Err routes through
         // record_backend_probe(_, false, …), which preserves the pools.
         let status = self.fetch_models_status(&origin).await?;
