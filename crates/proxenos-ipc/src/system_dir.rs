@@ -23,7 +23,7 @@ pub fn system_dir() -> io::Result<PathBuf> {
     match path.get(..len) {
         Some([]) => Err(io::Error::last_os_error()),
         Some(units) => Ok(PathBuf::from(OsString::from_wide(units))),
-        // Too long for the buffer: the call wrote nothing and returned the size it needs.
+        // Too long for the buffer: the call returned the size that the path needs.
         None => Err(io::Error::other(format!(
             "the Windows system folder's path takes {len} units"
         ))),
