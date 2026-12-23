@@ -584,17 +584,27 @@ async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx
     Ok(false)
 }
 
-/// A read's result, with Windows' "file not found" (code 2), and no other
-/// error, as `None`. Not every [`std::io::ErrorKind::NotFound`]: that is also
-/// a path, a drive or a share that was not found, which does not say that the
-/// file is gone. Outside [`windows_custody`], its one user, so that its table
-/// runs on every lane.
+/// A trusted file's read, or `None` when the file is gone: only if it is one
+/// that `may_go`, the read failed with Windows' "file not found" (code 2), and
+/// a second look at the name says code 2 as well. In every other case the
+/// read's own error stands. Not every [`std::io::ErrorKind::NotFound`]: that is
+/// also a path, a drive or a share that was not found, which does not say that
+/// the file is gone. Outside [`windows_custody`], its one user, so that its
+/// table runs on every lane.
 #[cfg(any(windows, test))]
-fn unless_absent<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
+fn unless_gone<T, L>(
+    read: std::io::Result<T>,
+    may_go: bool,
+    look_again: impl FnOnce() -> std::io::Result<L>,
+) -> std::io::Result<Option<T>> {
+    let not_found = |e: &std::io::Error| e.raw_os_error() == Some(2);
     match read {
         Ok(read) => Ok(Some(read)),
-        Err(e) if e.raw_os_error() == Some(2) => Ok(None),
-        Err(e) => Err(e),
+        Err(e) => {
+            let gone =
+                may_go && not_found(&e) && look_again().is_err_and(|again| not_found(&again));
+            if gone { Ok(None) } else { Err(e) }
+        }
     }
 }
 
@@ -621,6 +631,11 @@ mod windows_custody {
         "state.db-journal",
         "config.toml",
     ];
+
+    /// The two of [`CHECKED_FILES`] that SQLite removes when the last
+    /// connection to the store closes, so that a start beside a closing store
+    /// can see one and then not find it.
+    const REMOVED_ON_CLOSE: [&str; 2] = ["state.db-wal", "state.db-shm"];
 
     /// Create `state_dir` in custody, adopt an empty untouched one, or check
     /// an existing one; then check each of [`CHECKED_FILES`] that exists. The
@@ -706,10 +721,10 @@ mod windows_custody {
             }
             #[cfg(test)]
             rig::after_look(name, &file);
-            // It can go away after the look, as SQLite's `-wal` and `-shm` do
-            // when another process closes the store.
-            let Some(read) = super::unless_absent(proxenos_ipc::read_object_security(&file))?
-            else {
+            let may_go = REMOVED_ON_CLOSE.contains(&name);
+            let read = proxenos_ipc::read_object_security(&file);
+            let look_again = || std::fs::symlink_metadata(&file);
+            let Some(read) = super::unless_gone(read, may_go, look_again)? else {
                 continue;
             };
             state_custody(read.security(), &account, StateObject::File)
@@ -1233,9 +1248,9 @@ mod tests {
     /// source is not): the trusted-file walk skips a file only when the look
     /// at it, or the read of its security after that, says it is absent; any
     /// other failure refuses the open. This test holds the look.
-    /// `only_file_not_found_reads_as_absent_table` holds the function the read
-    /// goes through, not that the walk calls it. The scrape reads code only, so
-    /// a commented-out arm cannot satisfy it.
+    /// `only_a_file_that_may_go_and_is_gone_is_skipped_table` holds the function
+    /// the read goes through, not that the walk calls it. The scrape reads code
+    /// only, so a commented-out arm cannot satisfy it.
     #[test]
     fn the_trusted_file_walk_skips_only_an_absent_file() {
         let code: String = include_str!("lib.rs")
@@ -1268,22 +1283,38 @@ mod tests {
         assert_eq!(body.matches("=>").count(), 3, "exactly three arms: {body}");
     }
 
-    /// Owed release-readiness/t9/170: only code 2, "file not found", reads as
-    /// absent. Every other error stays one: path not found (3), access denied
-    /// (5), a drive (15) or a share (53, 67) not found, and a "not found" that
-    /// carries no code.
+    /// Owed release-readiness/t9/170: a file is skipped only when it may go,
+    /// the read says code 2 ("file not found") and the second look says code 2
+    /// too. Otherwise the read's own error stands: for another file, for path
+    /// not found (3), access denied (5), a drive (15) or a share (53, 67) not
+    /// found, for a "not found" without a code, and when the second look finds
+    /// the name or fails in another way. The second look runs only when it can
+    /// decide.
     #[test]
-    fn only_file_not_found_reads_as_absent_table() {
-        use std::io::{Error, ErrorKind};
-        assert_eq!(unless_absent(Ok(7)).unwrap(), Some(7));
-        let gone = unless_absent::<u8>(Err(Error::from_raw_os_error(2)));
-        assert_eq!(gone.unwrap(), None);
-        for code in [3, 5, 15, 53, 67] {
-            let kept = unless_absent::<u8>(Err(Error::from_raw_os_error(code))).unwrap_err();
-            assert_eq!(kept.raw_os_error(), Some(code));
+    fn only_a_file_that_may_go_and_is_gone_is_skipped_table() {
+        use std::io::{Error, ErrorKind, Result};
+        let code = |code: i32| Error::from_raw_os_error(code);
+        let unused = || -> Result<()> { panic!("no second look here") };
+        let read = unless_gone(Ok(7), true, unused).unwrap();
+        assert_eq!(read, Some(7));
+        let skipped = unless_gone::<u8, ()>(Err(code(2)), true, || Err(code(2)));
+        assert_eq!(skipped.unwrap(), None);
+
+        let kept = unless_gone::<u8, ()>(Err(code(2)), false, unused);
+        assert_eq!(kept.unwrap_err().raw_os_error(), Some(2));
+        for other in [3, 5, 15, 53, 67] {
+            let kept = unless_gone::<u8, ()>(Err(code(other)), true, unused);
+            assert_eq!(kept.unwrap_err().raw_os_error(), Some(other));
         }
-        let kept = unless_absent::<u8>(Err(ErrorKind::NotFound.into())).unwrap_err();
-        assert_eq!(kept.kind(), ErrorKind::NotFound);
+        let kept = unless_gone::<u8, ()>(Err(ErrorKind::NotFound.into()), true, unused);
+        assert_eq!(kept.unwrap_err().raw_os_error(), None);
+
+        let kept = unless_gone::<u8, ()>(Err(code(2)), true, || Ok(()));
+        assert_eq!(kept.unwrap_err().raw_os_error(), Some(2));
+        for again in [3, 5] {
+            let kept = unless_gone::<u8, ()>(Err(code(2)), true, || Err(code(again)));
+            assert_eq!(kept.unwrap_err().raw_os_error(), Some(2));
+        }
     }
 
     /// W44's Windows pins. `icacls` adds the extra entry: its `*SID` input is
@@ -1484,16 +1515,22 @@ mod tests {
         );
     }
 
-    /// Owed release-readiness/t9/170: a trusted file that goes away between
-    /// the look at it and the read of its security is absent, as one missing
-    /// at the look is, and the open goes on. SQLite removes `-wal` and `-shm`
-    /// so when another process closes the store. A row per file.
+    /// Owed release-readiness/t9/170: a trusted file goes away between the look
+    /// at it and the read of its security. `-wal` and `-shm`, which SQLite
+    /// removes when another process closes the store, are absent then, and the
+    /// open goes on. Any other one refuses the open, with the read's error.
     #[cfg(windows)]
     #[tokio::test]
-    async fn a_trusted_file_that_goes_away_during_the_check_is_absent_table() {
+    async fn a_trusted_file_that_goes_away_during_the_check_table() {
         let account = proxenos_ipc::current_process_user_sid().unwrap();
-        let mut refused = Vec::new();
-        for name in windows_custody::CHECKED_FILES {
+        let mut wrong = Vec::new();
+        for (name, opens) in [
+            ("state.db", false),
+            ("state.db-wal", true),
+            ("state.db-shm", true),
+            ("state.db-journal", false),
+            ("config.toml", false),
+        ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");
             proxenos_ipc::create_owner_only_dir(&dir, &account).unwrap();
@@ -1507,13 +1544,19 @@ mod tests {
             let opened = Store::open(&dir).await;
             assert!(gone.get(), "INSTRUMENT: {name}: the window was reached");
             match opened {
-                Ok(store) => store.close().await,
-                Err(e) => refused.push(format!("{name}: {e}")),
+                Ok(store) => {
+                    store.close().await;
+                    if !opens {
+                        wrong.push(format!("{name}: opened"));
+                    }
+                }
+                Err(StoreError::Io(e)) if !opens && e.raw_os_error() == Some(2) => {}
+                Err(e) => wrong.push(format!("{name}: {e}")),
             }
         }
         assert!(
-            refused.is_empty(),
-            "a file that went away refused the open: {refused:#?}"
+            wrong.is_empty(),
+            "a file that went away was judged wrongly: {wrong:#?}"
         );
     }
 
