@@ -67,9 +67,9 @@
 
 **[32](./32-a-failed-create-can-leave-a-container-or-its-folders-that-no-row-names.md)** A failed create can leave a container, or its folders, that no row names — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/33: unfiled -->
+**[33](./33-a-captured-exec-has-no-limit-on-its-output.md)** a captured exec has no limit on its output — Fixed · defect · medium · second-opinion. Fixed: 2f9ebe34 and b91af447 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/kept_output.rs::KeptOutput; deviation very long start commands can still make the job list too large (owed t7/34), and the pins play the guest and start no VM; pin proxenos-sandbox::a_flood_of_output_is_cut_at_its_start_and_the_report_says_so; run 20261223-222232Z-64234-000000 MET 0/1; applies when always
 
-<!-- owed/release-readiness/t7/34: unfiled -->
+**[34](./34-very-long-recipe-start-commands-can-still-make-the-job-list-too-large.md)** very long recipe start commands can still make the job list too large — Owed · limitation · low · cost.
 
 <!-- owed/release-readiness/t7/35: unfiled -->
 
