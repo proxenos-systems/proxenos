@@ -36,5 +36,5 @@ When this merges, this item's row in `docs/security-posture.md` has to be narrow
 
 None of these is verified.
 
-1. Start the four by their full path. `proxenos_hcs::system_dir` asks Windows for the folder, as the helper does. The doctor already builds a `System32` path a few lines below its first call, but from the `SystemRoot` variable, which an account can set for itself.
+1. Start the four by their full path. **Done in the code on 2026-12-23,** see the note above: `proxd` asks through `proxenos_hcs::system_dir`, the doctor through `proxenos_ipc::system_dir` and never through `proxenos-hcs`.
 2. Give the other Windows programs the helper's linker settings and its call in `main`. First see that each still starts: with them a DLL beside the exe is no longer found.

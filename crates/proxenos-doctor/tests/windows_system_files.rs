@@ -47,6 +47,10 @@ fn report(case: &str, prepare: impl FnOnce(&Path, &mut Command)) -> String {
         std::thread::sleep(Duration::from_millis(50));
     };
     let text = String::from_utf8_lossy(&std::fs::read(&written).unwrap()).into_owned();
+    // Before the asserts, and a failure is let go: after the deadline a program that
+    // the doctor started can still hold the report open, and that must not hide what
+    // the report says.
+    let _ = std::fs::remove_dir_all(&folder);
     // The first line, a component's line and the last check's line.
     for part in ["capability probe", "computecore.dll", "  token"] {
         assert!(
@@ -54,9 +58,6 @@ fn report(case: &str, prepare: impl FnOnce(&Path, &mut Command)) -> String {
             "no report ({part:?} is missing), ended {ended:?}: {text}"
         );
     }
-    // Last, and a failure is let go: after the deadline a program that the doctor
-    // started can still hold the report open, and that must not hide the report.
-    let _ = std::fs::remove_dir_all(&folder);
     text
 }
 
