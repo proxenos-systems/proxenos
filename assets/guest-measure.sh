@@ -8,7 +8,7 @@
 #   assets/guest-measure.sh --compare DIR_A DIR_B
 #   assets/guest-measure.sh --runner       -> gate-out/runner.txt: does it offer KVM?
 # IMAGE: macos, firecracker, container, windows, compile (the agent alone), or
-# kernels (both self-built kernels at the version they are to move to, 6.6.166).
+# kernels (both self-built kernels at the version they are to move to, 6.18.70).
 # LABEL "ordinary" builds without the switch. Env: GUEST_MEASURE_ENGINE
 # (docker or podman), GUEST_MEASURE_DATE, GUEST_MEASURE_NO_CACHE.
 set -euo pipefail
@@ -37,7 +37,9 @@ if [[ "${1:-}" == --runner ]]; then
     {
         echo "image ${ImageOS:-unknown} ${ImageVersion:-unknown} $(uname -m)"
         ls -l /dev/kvm 2>/dev/null || echo "/dev/kvm is absent"
-        if (: 3<>/dev/kvm) 2>/dev/null; then
+        if [[ ! -c /dev/kvm ]]; then
+            :  # <> would create a missing file
+        elif (: 3<>/dev/kvm) 2>/dev/null; then
             echo "the runner user can open it for reading and writing"
         else
             echo "the runner user cannot open it"
@@ -76,9 +78,9 @@ case "$image" in
     kernels)
         ENGINE="$engine"
         DEBIAN_SNAPSHOT="$(cat assets/guest-snapshot)"
-        KERNEL_VERSION=6.6.166
+        KERNEL_VERSION=6.18.70
         # From kernel.org's sha256sums.asc, its signature checked.
-        KERNEL_TARBALL_SHA256=b8711627ab54b5bb81f62125a1d811b935640822151b6fa4e9e2598142e974e8
+        KERNEL_TARBALL_SHA256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
         export ENGINE DEBIAN_SNAPSHOT KERNEL_VERSION KERNEL_TARBALL_SHA256
         OUT_DIR="$work/firecracker" bash assets/firecracker-guest/build-kernel.sh
         OUT_DIR="$work/windows" bash assets/windows-guest/build-kernel.sh

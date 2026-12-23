@@ -264,6 +264,9 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         else
             [ ! -e /proxenos-build/rootfs/etc/apt/debian.sources.live ]
         fi
+        # What the last step of the rootfs stage makes: an engine can lose it.
+        [ -x /proxenos-build/rootfs/sbin/proxenos-init ] \
+            || { echo "the exported rootfs has no init; not packing it" >&2; exit 1; }
 
         # Reproducibility (mirrors assets/base-image/build.sh):
         #   (B) scrub/normalize non-deterministic artifacts the

@@ -169,9 +169,15 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
         # switch did not reach this stage, and the build stops.
         if [ -n "$DEBIAN_SNAPSHOT" ]; then
             mv /stage/etc/apt/debian.sources.live /stage/etc/apt/sources.list.d/debian.sources
+            # Rosetta, which runs x86_64 steps on a Mac, leaves this behind.
+            rm -rf /stage/root/.cache/rosetta
+            [ ! -d /stage/root/.cache ] || rmdir --ignore-fail-on-non-empty /stage/root/.cache
         else
             [ ! -e /stage/etc/apt/debian.sources.live ]
         fi
+        # What the last step of the rootfs stage makes: an engine can lose it.
+        [ -x /stage/sbin/proxenos-init ] \
+            || { echo "the exported rootfs has no init; not packing it" >&2; exit 1; }
         # Scrub volatile artifacts (apt/ldconfig) so the rootdisk is stable, and
         # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true

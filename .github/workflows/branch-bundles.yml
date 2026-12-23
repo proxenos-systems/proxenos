@@ -21,8 +21,6 @@ jobs:
       matrix:
         include:
           - {image: macos, engine: docker}
-          - {image: macos, engine: podman}
-          - {image: compile, engine: docker}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -46,12 +44,8 @@ jobs:
       matrix:
         include:
           - {image: firecracker, engine: docker, label: x86-docker}
-          - {image: firecracker, engine: podman, label: x86-podman}
           - {image: container, engine: docker, label: x86-docker}
-          - {image: container, engine: podman, label: x86-podman}
           - {image: windows, engine: docker, label: x86-docker}
-          - {image: windows, engine: podman, label: x86-podman}
-          - {image: compile, engine: docker, label: x86-qemu}
           - {image: kernels, engine: docker, label: x86-docker}
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -70,28 +64,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: text-${{ matrix.label }}-${{ matrix.image }}
-          path: gate-out/**/*.txt
-          retention-days: 3
-          if-no-files-found: error
-
-  ordinary:
-    # The container-tier image as it is built today, for R6.
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      GUEST_MEASURE_ENGINE: podman
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Does this runner offer KVM? (boots nothing)
-        run: assets/guest-measure.sh --runner
-      - name: Rust toolchain (rust-toolchain.toml), zstd and protoc
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
-      - run: assets/guest-measure.sh container ordinary
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: text-ordinary-container
           path: gate-out/**/*.txt
           retention-days: 3
           if-no-files-found: error

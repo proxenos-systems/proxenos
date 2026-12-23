@@ -29,14 +29,12 @@ guest_release_start() {
     if [[ -e "$OUT_DIR/vmlinux" || -e "$OUT_DIR/bzImage" ]]; then
         guest_release_stop "$OUT_DIR already holds a kernel; use an empty folder"
     fi
-    if [[ -n "${GUEST_MEASURE_ENGINE:-}" ]]; then
-        ENGINE="$GUEST_MEASURE_ENGINE"
-    elif command -v docker >/dev/null 2>&1; then
-        ENGINE=docker
-    elif command -v podman >/dev/null 2>&1; then
-        ENGINE=podman
-    else
-        guest_release_stop "neither docker nor podman in PATH"
+    # Docker only. podman 5.7.0 wrote three images without what their last step
+    # makes, the Firecracker guest's init among it, and reported success.
+    ENGINE=docker
+    command -v docker >/dev/null 2>&1 || guest_release_stop "needs Docker, and there is no docker in PATH"
+    if [[ "${GUEST_MEASURE_ENGINE:-docker}" != docker || "$(docker --version 2>&1)" == *[Pp]odman* ]]; then
+        guest_release_stop "needs Docker; podman does not work here"
     fi
     GUEST_BUILD_ARGS=(--build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT")
     if [[ -n "${GUEST_MEASURE_NO_CACHE:-}" ]]; then GUEST_BUILD_ARGS+=(--no-cache); fi

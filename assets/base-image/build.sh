@@ -184,6 +184,12 @@ if [[ -n "$GUEST_RELEASE" ]]; then
         mkdir /stage
         tar --no-same-owner --no-same-permissions -C /stage -xf /out/rootfs-raw.tar
         mv /stage/etc/apt/debian.sources.live /stage/etc/apt/sources.list.d/debian.sources
+        # Rosetta, which runs x86_64 steps on a Mac, leaves this behind.
+        rm -rf /stage/root/.cache/rosetta
+        [ ! -d /stage/root/.cache ] || rmdir --ignore-fail-on-non-empty /stage/root/.cache
+        # What the last steps of the image make: an engine can lose them.
+        [ -x /stage/usr/local/bin/proxenos-agent-entrypoint ] && [ -d /stage/run/proxenos ] \
+            || { echo "the exported rootfs lacks its last steps; not packing it" >&2; exit 1; }
         find /stage/var/log -type f -delete
         rm -f /stage/var/cache/ldconfig/aux-cache /stage/etc/hosts
         tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner \
@@ -207,6 +213,11 @@ rm -rf "$ROOTFS_STAGE"
 mkdir -p "$ROOTFS_STAGE"
 tar -xf "$OUT_DIR/rootfs-raw.tar" -C "$ROOTFS_STAGE"
 rm -f "$OUT_DIR/rootfs-raw.tar"
+# What the last steps of the image make: an engine can lose them.
+if [[ ! -x "$ROOTFS_STAGE/usr/local/bin/proxenos-agent-entrypoint" || ! -d "$ROOTFS_STAGE/run/proxenos" ]]; then
+    echo "build-base-image: the exported rootfs lacks its last steps; not packing it" >&2
+    exit 1
+fi
 
 # Scrub non-deterministic runtime artifacts that survive the
 # Containerfile cleanup. Each varies run-to-run by wall-clock time or
