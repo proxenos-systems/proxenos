@@ -532,7 +532,11 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   libcontainer 0.7.0 takes protobuf 3.7.2). The pair's other mask,
   RUSTSEC-2024-0436 (paste), is unmaintained-only and survives the bump:
   libcontainer 0.7.0 and iroh's netwatch both stay on netlink-packet-core
-  0.8 (T9, 2026-10-12; `future/0244`).
+  0.8 (T9, 2026-10-12; `future/0244`). *Superseded in part by
+  rr-t7-03-plan-1, 2026-12-23: the pair ships at 0.7.0, which clears
+  RUSTSEC-2024-0437 (`owed/release-readiness/t7/03`). iroh's netwatch 0.20.3
+  is on netlink-packet-core 0.9 now, so libcontainer alone keeps
+  RUSTSEC-2024-0436.*
 - **0214's egress default is a separate egress file**, because curl
   already drops the in-band reason (observed). It names no host: one line
   per (host group, reason), keyed by 0093's closed vocabulary or
@@ -2058,7 +2062,13 @@ items above keep their own shape.)*
   and 0.20.2 and advisory-db 6ec1da01: the root and `ee/` checks read
   `advisories ok` with no `advisory-not-detected` warning, and with the ignore
   lists emptied the root check fails on exactly the eight accepted IDs and the
-  `ee/` check on exactly the two.) Record: `results/T9.jsonl`.
+  `ee/` check on exactly the two.) (Reading note, 2026-12-23: libcontainer
+  0.7.0 cleared RUSTSEC-2024-0437, and #1041 removed its root mask, outside this
+  record: ruling rr-t7-03-plan-1, owed/release-readiness/t7/03. Re-measured on
+  #1041 at 172bcf8d, outside any record, with cargo-deny 0.19.8 and advisory-db
+  6c06395c: the root check reads `advisories ok` with no
+  `advisory-not-detected` warning, and with the ignore list emptied it fails on
+  exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
@@ -2245,6 +2255,9 @@ registered in `results/evidence-registry.json`.)*
     youki's own remount, is deferred to before release
     (`owed/release-readiness/t7/03`). Both by the operator's ruling of
     2026-10-18.
+    Superseded in part by rr-t7-03-plan-1, 2026-12-23: the bump is made, to
+    0.7.0. The bind stays, because 0.7.0's own remount is not measured
+    rootless.
   - **Pinned by**, each red under the verifier's splice on odin:
     `a_sandbox_cannot_change_the_shared_rootfs` and
     `the_rootfs_refuses_xattr_and_inode_flag_writes` (bind removed; with the

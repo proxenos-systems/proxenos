@@ -412,10 +412,11 @@ Why:
   needs a Secret Service on a bus a system unit does not have, and a system unit
   has no `XDG_RUNTIME_DIR`, where `proxd` puts its IPC socket.
 - **Root create is unproven.** The one root container create on record failed
-  at youki's exec stage: a live test binary run under `sudo` on odin, with its
-  bundle under `/tmp`. A real root `proxd` has never been run
-  (`docs/future/0248`). The likely cause, unmeasured, is the bare read-only
-  remount described in the table above.
+  at youki's exec stage, on libcontainer 0.6.0: a live test binary run under
+  `sudo` on odin, with its bundle under `/tmp`. A real root `proxd` has never
+  been run (`docs/future/0248`). The likely cause, unmeasured, was 0.6.0's bare
+  read-only remount. It is gone from the code of 0.7.0, which restates the
+  mount's flags (the table above), but no root run has been made on 0.7.0.
 
 The way back is `docs/future/0248` (the failure) and `docs/future/0276` (a
 privileged CI lane). The root code paths stay in the tree and are reported,

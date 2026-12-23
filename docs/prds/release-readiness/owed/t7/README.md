@@ -61,9 +61,9 @@
 
 **[29](./29-libcontainer-to-0-9-or-later.md)** Move libcontainer and libcgroups from 0.7.0 to 0.9.x or later — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t7/30: unfiled -->
+**[30](./30-libcontainer-changes-proxds-working-directory-during-a-create.md)** libcontainer changes proxd's working directory during a create, and nothing keeps two creates apart — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t7/31: unfiled -->
+**[31](./31-proxd-never-collects-the-first-process-of-an-ended-container.md)** proxd never collects the first process of an ended container — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t7/32: unfiled -->
 
@@ -82,5 +82,25 @@
 <!-- owed/release-readiness/t7/39: unfiled -->
 
 <!-- owed/release-readiness/t7/40: unfiled -->
+
+<!-- owed/release-readiness/t7/41: unfiled -->
+
+<!-- owed/release-readiness/t7/42: unfiled -->
+
+<!-- owed/release-readiness/t7/43: unfiled -->
+
+<!-- owed/release-readiness/t7/44: unfiled -->
+
+<!-- owed/release-readiness/t7/45: unfiled -->
+
+<!-- owed/release-readiness/t7/46: unfiled -->
+
+<!-- owed/release-readiness/t7/47: unfiled -->
+
+<!-- owed/release-readiness/t7/48: unfiled -->
+
+<!-- owed/release-readiness/t7/49: unfiled -->
+
+<!-- owed/release-readiness/t7/50: unfiled -->
 
 <!-- tracker:index:end -->
