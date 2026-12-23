@@ -2674,15 +2674,24 @@ async fn wait_for_handshake_within(
     id: SandboxId,
     limit: Duration,
 ) -> Result<(), MissedHandshake> {
-    let vmm_pid = fx
-        .store
-        .get_sandbox(id)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|record| FcHandle::parse(record.backend_handle.as_deref()?))
-        .map(|handle| handle.pid);
-    let before = machine_state(vmm_pid);
+    let reading = std::time::Instant::now();
+    let vmm = match fx.store.get_sandbox(id).await {
+        Ok(Some(record)) => record
+            .backend_handle
+            .as_deref()
+            .and_then(FcHandle::parse)
+            .map(|handle| handle.pid)
+            .ok_or_else(|| format!("its record's handle is {:?}", record.backend_handle)),
+        Ok(None) => Err("the store has no record of it".to_string()),
+        Err(e) => Err(format!("the store could not be read: {e}")),
+    };
+    let before = machine_state(&vmm);
+    // Not part of the limit: on a slow machine it would come out of the guest's
+    // time. It is part of what a test measures from create on, so it is printed.
+    eprintln!(
+        "the machine's figures before the wait took {:?} to read",
+        reading.elapsed()
+    );
     let deadline = std::time::Instant::now() + limit;
     while std::time::Instant::now() < deadline {
         if fx.backend.has_live_control_channel(id).await {
@@ -2690,7 +2699,7 @@ async fn wait_for_handshake_within(
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    let after = machine_state(vmm_pid);
+    let after = machine_state(&vmm);
     Err(MissedHandshake {
         error: format!(
             "guest did not complete the vsock handshake within {limit:?} (sandbox_id={id})"
@@ -2707,7 +2716,7 @@ async fn wait_for_handshake_within(
 /// `stat` and `schedstat` of each thread of the VMM. `stat` holds a thread's
 /// state and its user, system and guest time, `schedstat` its nanoseconds run and
 /// its nanoseconds waiting for a CPU. A file that cannot be read says why.
-fn machine_state(vmm_pid: Option<i32>) -> String {
+fn machine_state(vmm: &Result<i32, String>) -> String {
     let read =
         |path: &str| std::fs::read_to_string(path).unwrap_or_else(|e| format!("unreadable: {e}\n"));
     let mut out = format!("{}\n", OffsetDateTime::now_utc());
@@ -2724,9 +2733,12 @@ fn machine_state(vmm_pid: Option<i32>) -> String {
         "/proc/stat: {}\n",
         stat.lines().next().unwrap_or_default()
     ));
-    let Some(pid) = vmm_pid else {
-        out.push_str("the sandbox's record names no VMM\n");
-        return out;
+    let pid = match vmm {
+        Ok(pid) => pid,
+        Err(why) => {
+            out.push_str(&format!("no VMM process is known for the sandbox: {why}\n"));
+            return out;
+        }
     };
     let tasks = format!("/proc/{pid}/task");
     match std::fs::read_dir(&tasks) {
@@ -2793,6 +2805,25 @@ async fn a_missed_handshake_shows_the_machine_and_the_vmm_threads() {
             "want {want:?} twice in:\n{}",
             missed.machine
         );
+    }
+    let unknown = machine_state(&Err("no such row".into()));
+    assert!(
+        unknown.contains("no such row"),
+        "want the reason in:\n{unknown}"
+    );
+    // These must be figures. A kernel may lack the pressure files, so those may
+    // say why instead.
+    for label in [
+        "/proc/loadavg: ".to_string(),
+        format!("{main_thread}/schedstat: "),
+    ] {
+        for figures in missed.machine.split(&label).skip(1) {
+            assert!(
+                figures.starts_with(|c: char| c.is_ascii_digit()),
+                "want figures after {label:?} in:\n{}",
+                missed.machine
+            );
+        }
     }
 }
 
@@ -2881,13 +2912,6 @@ fn err(r: &ExecutionReport) -> String {
 /// the 9.4 `proxenos.mount9p` entrypoint branch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_writable_bind_roundtrip() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_test_writer()
-        .try_init();
     let Some(fx) = build_live_fixture().await else {
         return;
     };
@@ -3062,16 +3086,6 @@ async fn live_fc_writable_bind_roundtrip() {
 /// is the expensive part). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_boot_handshake_exec_and_mac_stack() {
-    // Surface the guest serial console (the backend logs it via
-    // `tracing::info!(… "guest console: …")`). Run with --no-capture to see it.
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_test_writer()
-        .try_init();
-
     let Some(fx) = build_live_fixture().await else {
         return;
     };
@@ -3325,13 +3339,6 @@ async fn live_fc_carries_a_non_ascii_env_literal() {
 /// host. Additionally gated on `PROXENOS_LIVE_INTERNET_TESTS`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_egress_git_clone_allow_and_deny() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_test_writer()
-        .try_init();
     let Some(fx) = build_live_fixture().await else {
         return;
     };
@@ -3605,13 +3612,6 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
 /// pass like the S8 probe. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_share_link_semantics_and_installers() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_test_writer()
-        .try_init();
     let Some(fx) = build_live_fixture().await else {
         return;
     };

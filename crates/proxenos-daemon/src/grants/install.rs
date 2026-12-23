@@ -1219,7 +1219,7 @@ mod tests {
         /// panic) when its `try_init` finds another subscriber installed, so
         /// the race can refuse the measurement but never pass it.
         const ALLOWED: &[(&str, usize)] = &[
-            ("proxenos-sandbox/tests/integration/firecracker.rs", 5),
+            ("proxenos-sandbox/tests/integration/firecracker.rs", 1),
             ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 2),
             ("proxenos-sandbox/tests/integration/native_windows_vm.rs", 1),
         ];
