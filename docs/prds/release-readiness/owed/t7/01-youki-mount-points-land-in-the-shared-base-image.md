@@ -20,6 +20,8 @@ path that the image does not ship leaves a permanent empty directory or file in
 the shared image. Every later sandbox sees it, and the path's name is visible
 to every other sandbox owner.
 
+0.7.0, which `owed/release-readiness/t7/03` pins, makes them the same way (read, not run).
+
 ## Bounds
 
 - Who chooses the path: the create caller (a capability holder, or a recipe),

@@ -23,7 +23,7 @@
   or tmpfs over `/etc/mtab` would target a proc file. It is expected to fail
   at boot, but that is not observed.
 - **Container tier:** libcontainer resolves a mount destination inside the
-  rootfs, following symlinks (`libcontainer-0.6.0`, `src/rootfs/mount.rs`). A
+  rootfs, following symlinks (`libcontainer` 0.6.0 and 0.7.0, `src/rootfs/mount.rs`). A
   regular-file Bind is supported there. Its effect on `/etc/mtab`, given the
   runtime's own procfs mount order, has not been tested.
 

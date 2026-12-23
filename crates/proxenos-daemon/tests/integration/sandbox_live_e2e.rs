@@ -896,8 +896,8 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
 //
 // Proves youki-0010 resolved: a `DnsAllowList` sandbox CREATES (the shared
 // egress socket rides in via the hard-linked control directory, not a
-// socket-file bind youki rejects), `lo` comes up in the sandbox netns, the
-// in-guest relay reaches the daemon egress proxy, and the proxy enforces
+// socket-file bind, which youki 0.6.0 refused), `lo` comes up in the sandbox
+// netns, the in-guest relay reaches the daemon egress proxy, and the proxy enforces
 // policy. Two tests drive a real `curl` through `HTTPS_PROXY` and assert the
 // audit log:
 //   * `..._denies`: an OUT-of-policy destination -> `destination_not_in_policy`

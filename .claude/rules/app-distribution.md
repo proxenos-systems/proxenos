@@ -50,7 +50,7 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   VMM beside `proxd`, never the jailer; the VMM resolves env ▸ config ▸
   beside-the-executable ▸ PATH in the daemon and the doctor alike.
 - The container-tier image a release embeds is built in the Firecracker guest's
-  job, not in the signing job, so its package manifest reaches the source
+  job, not in the AppImage's job, so its package manifest reaches the source
   archives.
 - The shipped AppImage is REPACKED to exclude bundled
   `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed

@@ -218,7 +218,7 @@ rpassword = "7"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }
 # Phase 4.4: native Linux sandbox backend. Pinned to exact-version
-# (=0.6.0) per PRD line 854 ("pin to a specific commit hash"); the
+# (=0.7.0) per PRD line 854 ("pin to a specific commit hash"); the
 # crates.io tagged release is the modern equivalent. youki's API is
 # pre-1.0; revisit on each minor bump.
 #
@@ -233,14 +233,14 @@ zstd = { version = "0.13", default-features = false }
 # `libseccomp-devel` headers required at build, `libseccomp.so.2`
 # required on hosts running the daemon.
 # Circle-back note (2026-08-07 dep audit): rust-criu (checkpoint/restore —
-# proxenos never calls it) is NON-optional at 0.6.0 and still at upstream
-# HEAD, dragging ~6–8 crates incl. a second protobuf stack
+# proxenos never calls it) is NON-optional at 0.6.0, and still at 0.7.0 and
+# 0.9.0 (read 2026-12-23), dragging ~6–8 crates incl. a second protobuf stack
 # (protobuf-codegen/-parse, beside our prost). If that surface ever matters,
 # the path is an upstream feature-gate PR, harvested at the next reviewed
 # version bump. The youki pair's total unique footprint measured 35 crates
 # (~9% of the Linux proxd graph) at the 2026-08-07 audit.
-libcontainer = { version = "=0.6.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
-libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
+libcontainer = { version = "=0.7.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
+libcgroups = { version = "=0.7.0", default-features = false, features = ["v2", "systemd"] }
 # byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
 # declaration the PRD deps rider requires — `libcgroups`'s public
 # `CgroupManager::add_task` takes `nix::unistd::Pid` (not re-exported;
@@ -249,7 +249,7 @@ libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "
 # Pinned `=0.29.0` to libcgroups' own pin so the types unify; already
 # in Cargo.lock via libcgroups — zero new compiled code.
 nix = { version = "=0.29.0", default-features = false }
-oci-spec = { version = "=0.9.0", default-features = false, features = ["runtime"] }
+oci-spec = { version = "=0.10.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"
 # byzantion/8.2 (Firecracker micro-VM tier): in-guest seccomp-bpf filter

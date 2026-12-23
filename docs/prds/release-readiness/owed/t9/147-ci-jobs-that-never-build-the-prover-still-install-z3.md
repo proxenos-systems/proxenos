@@ -18,7 +18,7 @@ change either:
 
 - ci.yml: `linux-app-check`, `linux-app-build`, `proxd-artifact-linux`,
   `proxd-artifact-macos`;
-- release.yml: `release`, `appimage-linux`;
+- release.yml: `build-app-macos`, `appimage-linux`;
 - branch-bundles.yml: `proxd-artifact-linux`, `proxd-artifact-macos`;
 - `scripts/ci-app-image/Containerfile` (the app lanes' container): `libz3-dev`.
 

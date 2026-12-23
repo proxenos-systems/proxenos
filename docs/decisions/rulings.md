@@ -9457,7 +9457,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-1039-tagrule-2
 - **Question:** Where do the release workflow's nine signing secrets live, so that only a release build can read them?
 - **Decision:** Operator: in a GitHub environment that only `v*` tags may deploy to, with the operator as required reviewer; all nine are environment secrets and none is a repository secret.
   1. The operator named the environment `desktop-release`, since the nine secrets sign the desktop app only (the Developer ID DMG, notarization and the updater key); a later iOS upload or a beta desktop ring gets its own environment.
