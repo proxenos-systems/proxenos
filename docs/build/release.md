@@ -30,11 +30,11 @@ and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
 AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of four things in release.yml: its licence wiring
+The first `vX.Y.Z-rc.N` tag is the first run of five things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, and its
-source archives (below). Before publishing
-that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
+build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, its
+source archives (below), and its signing steps, which come after the build in both signing jobs.
+Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
 `appimage-packages.jsonl` are there too.

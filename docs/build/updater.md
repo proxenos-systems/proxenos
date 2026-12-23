@@ -111,10 +111,10 @@ in v1.0 → just `darwin-aarch64`.)
 
 `release.yml` runs on a `v*` tag only. Its two signing jobs, `release` (the macOS DMG
 and `Proxenos.app.tar.gz`) and `appimage-linux`, run in the `desktop-release`
-environment, sign with `--app-version`, and upload their outputs as workflow
-ARTIFACTS only: neither can write the Release (`contents: read`). The secret-less
-`updater-manifest` job builds `latest.json` and makes the workflow's one Release
-write, a draft, with every asset. The operator checks the draft and publishes it
+environment, sign with `--app-version` in steps that come after the build, and upload
+their outputs as workflow ARTIFACTS only: neither can write the Release
+(`contents: read`). The secret-less `updater-manifest` job builds `latest.json` and
+makes the workflow's one Release write, a draft, with every asset. The operator checks the draft and publishes it
 (`docs/build/release.md`). A new release asset is added to `updater-manifest`'s
 `files:` list, never as an upload step in a signing job;
 `scripts/ci-gate-table.py`'s release rows refuse the latter.

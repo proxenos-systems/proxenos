@@ -844,19 +844,15 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
-      - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
-        # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
-        # Linux half of latest.json); tauri auto-signs via the env key. The
-        # base image is the real one, from guest-image-firecracker, so the
-        # bundled proxd can create sandboxes.
+      - name: Build the AppImage (real embedded base image + Firecracker guest)
+        # The base image is the real one, from guest-image-firecracker, so the
+        # bundled proxd can create sandboxes. The updater key is not in this
+        # step's environment: the signing is this job's last step but one.
         env:
-          CREATE_UPDATER_ARTIFACTS: "1"
           # The AppImage's third-party licence texts, from licence-texts (no
           # cargo-about in a job that holds signing secrets or an id-token).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/appimage.txt
           PROXENOS_REQUIRE_LICENCES: "1"
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
@@ -867,10 +863,9 @@ jobs:
       - name: Fetch, pack and check the sources of the AppImage's libraries
         # Here, because the list exists only once the AppImage is built, and before
         # the first upload, so that nothing of this job is public without its
-        # sources. The updater key is in the env of the step above alone; this one
-        # names no secret, runs after the signing, and makes nothing that goes into
-        # a signed file. The fetching runs in a container that gets one fresh folder
-        # and no environment (tools/licences/source-archive.sh).
+        # sources. It names no secret and makes nothing that goes into a signed
+        # file. The fetching runs in a container that gets one fresh folder and no
+        # environment (tools/licences/source-archive.sh).
         timeout-minutes: 60
         run: |
           mkdir "${RUNNER_TEMP}/sources"
@@ -950,6 +945,25 @@ jobs:
             ${{ env.PROXD_BUNDLE }}.sha256
           retention-days: 12
           if-no-files-found: error
+      - name: Sign the Linux updater artifact (.AppImage.tar.gz)
+        # The Linux half of latest.json. After every step of this job that
+        # compiles, fetches or packs, so that none of them runs with the updater
+        # key in its environment (owed release-readiness t9/161). The AppImage is
+        # the repacked one, so the signature matches the shipped bytes; tauri's own
+        # createUpdaterArtifacts would sign the one before the repack.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find "$PWD/target/release/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage')"
+          [ -f "$APPIMAGE" ] || { echo "expected exactly one AppImage, got: ${APPIMAGE}"; exit 1; }
+          tar -czf "${APPIMAGE}.tar.gz" -C "$(dirname "$APPIMAGE")" "$(basename "$APPIMAGE")"
+          # --app-version binds the signature to this release, as in the macOS job;
+          # the same source as latest.json's version (owed t13/60).
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          # No -f, as in the macOS job: the key comes from this step's environment.
+          ( cd app && bun tauri signer sign --app-version "$VERSION" "${APPIMAGE}.tar.gz" )
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: appimage-upload
