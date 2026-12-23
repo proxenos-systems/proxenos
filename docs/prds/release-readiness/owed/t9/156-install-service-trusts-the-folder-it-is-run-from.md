@@ -4,7 +4,7 @@
 > **Kind:** hardening
 > **Severity:** medium
 > **Owed-because:** later-phase
-> **Blocking:** **The first signed Windows binary** (operator, 2026-12-21): fixed before it ships. On a Windows seat with a standard user, an administrator who runs `install-service` from a folder that user can change gives them a path to SYSTEM.
+> **Blocking:** **The first published Windows build, signed or not** (operator, 2026-12-21, wider since 2026-12-23): fixed before it ships. Every published Windows build that contains the helper has it signed, a beta included. On a Windows seat with a standard user, an administrator who runs `install-service` from a folder that user can change gives them a path to SYSTEM.
 > **Filed:** 2026-12-22 — windows-helper, what `t9/20`'s fix leaves
 
 ## The gap
@@ -27,7 +27,7 @@ Why medium: as for `t9/20`, on a seat with a standard user this is a step from t
 - Until 2026-12-23 a `--proxd` that is not a full path was registered as it was typed. Microsoft's page for `schtasks /create` says that a program without a path is taken to be in the `System32` folder, so with a bare file name the task would not have started the file that was meant. A relative path that names a folder depended on the folder that the task starts in. Neither was tried.
 - The refusals that both commands got on 2026-12-23 are one look, when the command runs. Not seen: a `proxd.exe` that somebody changed before they lost the right to change it; a file or folder that they opened before that; a helper that is swapped between its start and the moment it opens itself, if whoever did it has given up every right to the file and the folders by then; other files that already lie beside `proxd.exe`; and a task that is registered already: a later run looks at the `proxd.exe` it is given then, and if it refuses, the old task stays. Nor an account that may write past every access list because it holds the right to restore files (Microsoft's page on privilege constants, `SeRestorePrivilege`; not tried).
 - A disk that can be taken out: whoever puts another in its place, under the same drive letter, decides what the logon task starts. A `proxd.exe` on such a disk is not refused, because Windows may report an external disk as a fixed one (not measured).
-- Refused although nobody else can change the program (read, not measured): one on a drive whose root lets everyone delete, even when its own folder is locked. Also one whose access list names `OWNER RIGHTS`, although its owner is admitted.
+- Refused although nobody else can change the program (read, not measured): one whose access list names `OWNER RIGHTS`, although its owner is admitted.
 - A release build of the same code, run once by hand in its console form with admin rights, created, started and stopped one VM. About 5 seconds after the VM's start it had 23 DLLs loaded, all from the Windows system folder: one look, not a record of the whole run. Not measured: the installed service as LocalSystem with the DLL settings, and what `install-service` loads.
 - `uninstall-service` needs the same rights, and the README's update steps run it, so a swapped helper reaches it too.
 - An administrator can turn redirection back on for the whole machine: by `<exe>.local` (`DevOverrideEnable`) or by `<exe>.manifest` (`PreferExternalManifest`). A DLL that is loaded by its full path, or with search flags of its own, is not limited.
