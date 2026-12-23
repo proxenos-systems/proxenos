@@ -182,9 +182,10 @@ The last job makes the draft first and then uploads its files, more than 2 GB wi
 If an upload fails, a draft with only some of the files stays behind. Nobody has seen a draft,
 so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
-prints nothing, then repeat §1's checks, and only then Re-run jobs: when only the last job failed, its
-re-run asks for no approval. A signing job that runs again waits for the `desktop-release` approval
-again. `release.yml` has no manual dispatch.
+prints nothing, then repeat §1's checks, and only then Re-run jobs. Repeat those checks before every
+re-run, and start none if one fails: when only `attest-proxd` or the last job failed, **Re-run failed
+jobs** asks for no approval and goes on to the draft. A signing job that runs again waits for the
+`desktop-release` approval again. `release.yml` has no manual dispatch.
 
 Jobs hand files over by artifact id, and a download stops when the run holds another artifact of the
 same name with a higher id. A re-run adds second copies, and ids do not follow the order of upload. So,
@@ -200,12 +201,12 @@ worked out from the download action's source and not tried yet:
 
 What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
 failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
-The guest images, the licence texts and the unsigned macOS app are kept for one day only
-(`retention-days: 1`). What `release` signs is kept for 11 days and the Linux files for 12. The sources,
-uploaded first, are kept for 14, so no file outlives its sources, even when each of those days is used
-to its end. If you approve the deployment, or re-run a job that needs one of the files kept for a day,
-later than that, the job stops at a download: use **Re-run all jobs**, as above, which builds everything
-again.
+The guest images, the frontend, the SBOM, the licence texts and the unsigned macOS app are kept for one
+day only (`retention-days: 1`), each from its own upload; a re-run of a later job does not renew it.
+What `release` signs is kept for 11 days and the Linux files for 12. The sources, uploaded first,
+are kept for 14, so no file outlives its sources, even when each of those days is used to its end. If you
+approve the deployment, or re-run a job that needs one of the files kept for a day, later than that, the
+job stops at a download: use **Re-run all jobs**, as above, which builds everything again.
 
 If a job still stops at a download with "None of the provided artifact IDs were found", list the run's
 artifacts and find out which job and attempt uploaded each of the two of that name. If an earlier
