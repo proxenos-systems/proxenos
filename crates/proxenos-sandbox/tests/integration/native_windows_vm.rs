@@ -930,13 +930,18 @@ touch /workspace/w2 2>&1; echo RC2=$?
         let options = field(place);
         assert!(
             options.starts_with("rw,"),
-            "{place}: the guest itself still holds the share read-only: {options}"
+            "{place}: findmnt does not show the share writable in the guest: {options:?}"
         );
     }
     eprintln!("HCS-9P-A2: remounted rw, for the mount and for the file system");
     assert_ne!(
         rc2, "0",
         "Windows let a write to the ro share through; the host dir: {entries:?}"
+    );
+    // Not any failure will do: with the share gone, the write would fail too.
+    assert!(
+        o.contains("touch: cannot touch '/workspace/w2': Read-only file system"),
+        "the write failed, but not as a read-only share refuses it:\n{o}"
     );
     eprintln!("HCS-9P-A2: write refused post-remount (rc={rc2}), layer=host-vp9fs");
     assert_eq!(

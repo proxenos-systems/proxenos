@@ -444,6 +444,10 @@ change):
 # test no longer reached Windows' own refusal. The new one asks without the old
 # options and fails unless the guest's own side is writable. With the share's
 # ReadOnly flag taken out it fails, because the write lands in the host folder.
+# These two were one hand run each, not panoptest runs: 1 passed, 0 failed; and,
+# with `PLAN9_FLAG_READ_ONLY & 0` in crates/proxenos-hcs/src/document.rs, 0 passed,
+# 1 failed. The check of the write's error text came after them; it was tried on
+# their recorded output, not in a VM.
 # linux-6.18.70.tar.xz is 92226180…, from kernel.org's signed sha256sums.asc. A
 # d3ecb779… or e224dcfb… in the blocks below is 6.6.87.
 #
