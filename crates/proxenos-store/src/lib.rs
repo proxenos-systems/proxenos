@@ -584,6 +584,17 @@ async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx
     Ok(false)
 }
 
+/// A read's result, with "not found", and no other error, as `None`. Outside
+/// [`windows_custody`], its one user, so that its table runs on every lane.
+#[cfg(any(windows, test))]
+fn unless_absent<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The Windows state directory's custody (gortyn/phase-8 review W44): the
 /// glue between `Store::open` and `proxenos-ipc`'s ACL read/create/adopt. The
 /// rule itself is `proxenos_ipc::state_custody`, platform-neutral and
@@ -690,7 +701,14 @@ mod windows_custody {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e.into()),
             }
-            let read = proxenos_ipc::read_object_security(&file)?;
+            #[cfg(test)]
+            rig::after_look(name, &file);
+            // It can go away after the look, as SQLite's `-wal` and `-shm` do
+            // when another process closes the store.
+            let Some(read) = super::unless_absent(proxenos_ipc::read_object_security(&file))?
+            else {
+                continue;
+            };
             state_custody(read.security(), &account, StateObject::File)
                 .map_err(|violation| refused(&file, read.describe(&violation)))?;
         }
@@ -729,9 +747,11 @@ mod windows_custody {
         Ok(std::fs::read_dir(dir)?.next().is_none())
     }
 
-    /// The window a second opener races through (review #667 #10), opened
-    /// on demand by a rig: whatever is armed runs once, right after this
-    /// thread's open adopts a directory and before it re-checks emptiness.
+    /// Two windows another process can race through, opened on demand by a
+    /// rig; whatever is armed runs once, on this thread. One is right after
+    /// the open adopts a directory and before it re-checks emptiness (review
+    /// #667 #10). The other is between the look at a trusted file and the read
+    /// of its security (owed release-readiness/t9/170).
     #[cfg(test)]
     pub(super) mod rig {
         use std::cell::RefCell;
@@ -741,6 +761,8 @@ mod windows_custody {
 
         thread_local! {
             static AFTER_ADOPTION: RefCell<Option<Hook>> = const { RefCell::new(None) };
+            static AFTER_LOOK: RefCell<Option<(&'static str, Hook)>> =
+                const { RefCell::new(None) };
         }
 
         /// Run `hook` once, after the next adoption on this thread.
@@ -751,6 +773,23 @@ mod windows_custody {
         pub(crate) fn after_adoption(state_dir: &Path) {
             if let Some(hook) = AFTER_ADOPTION.with(|slot| slot.borrow_mut().take()) {
                 hook(state_dir);
+            }
+        }
+
+        /// Run `hook` once with the path of the trusted file `name`, when the
+        /// walk on this thread has seen that it is there.
+        pub(crate) fn arm_after_look(name: &'static str, hook: impl FnOnce(&Path) + 'static) {
+            AFTER_LOOK.with(|slot| *slot.borrow_mut() = Some((name, Box::new(hook))));
+        }
+
+        pub(crate) fn after_look(name: &str, file: &Path) {
+            let hook = AFTER_LOOK.with(|slot| {
+                slot.borrow_mut()
+                    .take_if(|(armed, _)| *armed == name)
+                    .map(|(_, hook)| hook)
+            });
+            if let Some(hook) = hook {
+                hook(file);
             }
         }
     }
@@ -1188,9 +1227,11 @@ mod tests {
     }
 
     /// Astra review A8-01, on every lane (the glue is Windows-only, its
-    /// source is not): the trusted-file walk skips a file only when its
-    /// metadata read says it is absent; any other failure refuses the open.
-    /// The scrape reads code only, so a commented-out arm cannot satisfy it.
+    /// source is not): the trusted-file walk skips a file only when the look
+    /// at it, or the read of its security after that, says it is absent; any
+    /// other failure refuses the open. This test holds the look, and
+    /// `only_not_found_reads_as_absent_table` holds the read. The scrape reads
+    /// code only, so a commented-out arm cannot satisfy it.
     #[test]
     fn the_trusted_file_walk_skips_only_an_absent_file() {
         let code: String = include_str!("lib.rs")
@@ -1221,6 +1262,27 @@ mod tests {
         }
         assert!(!body.contains(".is_ok()"), "{body}");
         assert_eq!(body.matches("=>").count(), 3, "exactly three arms: {body}");
+    }
+
+    /// Owed release-readiness/t9/170: only "not found" reads as absent; every
+    /// other error stays one, "access denied" included.
+    #[test]
+    fn only_not_found_reads_as_absent_table() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(unless_absent(Ok(7)).unwrap(), Some(7));
+        assert_eq!(
+            unless_absent::<u8>(Err(ErrorKind::NotFound.into())).unwrap(),
+            None
+        );
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Interrupted,
+            ErrorKind::InvalidInput,
+            ErrorKind::Other,
+        ] {
+            let kept = unless_absent::<u8>(Err(Error::from(kind))).unwrap_err();
+            assert_eq!(kept.kind(), kind);
+        }
     }
 
     /// W44's Windows pins. `icacls` adds the extra entry: its `*SID` input is
@@ -1418,6 +1480,39 @@ mod tests {
                 "state.db-journal",
                 "config.toml"
             ]
+        );
+    }
+
+    /// Owed release-readiness/t9/170: a trusted file that goes away between
+    /// the look at it and the read of its security is absent, as one missing
+    /// at the look is, and the open goes on. SQLite removes `-wal` and `-shm`
+    /// so when another process closes the store. A row per file.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_trusted_file_that_goes_away_during_the_check_is_absent_table() {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        let mut refused = Vec::new();
+        for name in windows_custody::CHECKED_FILES {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let dir = tmp.path().join("state");
+            proxenos_ipc::create_owner_only_dir(&dir, &account).unwrap();
+            std::fs::write(dir.join(name), b"").unwrap();
+            let gone = std::rc::Rc::new(std::cell::Cell::new(false));
+            let slot = gone.clone();
+            windows_custody::rig::arm_after_look(name, move |file| {
+                std::fs::remove_file(file).expect("INSTRUMENT: the file is removed");
+                slot.set(true);
+            });
+            let opened = Store::open(&dir).await;
+            assert!(gone.get(), "INSTRUMENT: {name}: the window was reached");
+            match opened {
+                Ok(store) => store.close().await,
+                Err(e) => refused.push(format!("{name}: {e}")),
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "a file that went away refused the open: {refused:#?}"
         );
     }
 
