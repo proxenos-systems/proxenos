@@ -13,8 +13,9 @@
 #
 # Each call names a --from that does not exist: without the refusal the
 # script dies there instead, with another message, and each row's control
-# (the same call with the helper) proves the call reaches that point. Nothing
-# is built or packaged. PACKAGE_UNDER_TEST overrides the script (a splice).
+# (the same call with the helper) proves the call reaches that point. Nothing is
+# built, and only the row on the .sha256 file packages, a made-up file.
+# PACKAGE_UNDER_TEST overrides the script (a splice).
 # Run by ci.yml's agent-hooks job; registered in panoptest.toml.
 set -uo pipefail
 
@@ -93,6 +94,52 @@ stage stage-empty-texts 1 'three-LICENSES.txt: missing or empty' "$tmp/one.tar.z
 rm "$tmp/two-packages.jsonl"
 stage stage-no-package-list 1 'two-packages.jsonl: missing or empty' "$tmp/two.tar.zst"
 stage stage-nothing-named 1 'no guest archive named'
+
+# The .sha256 beside a bundle is its hash alone, also when the bundle's path holds
+# a backslash, as on a Windows runner (owed release-readiness t13/182). The one
+# row that packages: a made-up proxd.exe, from a scratch repository, since the
+# script packages a clean commit only.
+sha256_file_row() {
+  local name=sha256-file-is-the-bare-hash repo="$tmp/repo" out="$tmp/a\\b" bundle got want probe
+  mkdir -p "$repo/scripts" "$repo/tools/selfhost" "$tmp/bin" "$tmp/release" "$out"
+  cp "$PACKAGE" "$repo/scripts/package-proxd-bundle.sh"
+  printf '[workspace.package]\nversion = "0.0.0"\n' >"$repo/Cargo.toml"
+  touch "$repo/Cargo.lock" "$repo/NOTICE" "$repo/tools/selfhost/selfhost"
+  echo made-up >"$tmp/release/proxd.exe"
+  if ! { git init -q "$repo" && git -C "$repo" add -A \
+    && git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+      -c core.hooksPath=/dev/null commit -qm base; }; then
+    echo "FAIL  $name (no scratch repository)"; fails=$((fails + 1)); return
+  fi
+  # The fault is GNU sha256sum's, and perl's shasum has it too; macOS's own
+  # sha256sum does not, so there shasum stands in for it.
+  echo probe >"$out/probe"
+  probe="$(sha256sum "$out/probe" 2>/dev/null)"
+  if [ "${probe:0:1}" != "\\" ]; then
+    printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"$tmp/bin/sha256sum"
+    chmod +x "$tmp/bin/sha256sum"
+    probe="$(PATH="$tmp/bin:$PATH" sha256sum "$out/probe")"
+  fi
+  [ "${probe:0:1}" = "\\" ] \
+    || { echo "FAIL  $name (no sha256sum here shows the fault)"; fails=$((fails + 1)); return; }
+  rm "$out/probe"
+  if ! PATH="$tmp/bin:$PATH" CARGO_ABOUT="$tmp/absent" PROXENOS_ALLOW_NO_LICENCES=1 \
+    "$BASH" "$repo/scripts/package-proxd-bundle.sh" --os windows --arch x86_64 \
+    --binary proxd.exe --from "$tmp/release" --out "$out" >"$tmp/out.log" 2>"$tmp/err"; then
+    echo "FAIL  $name (not packaged)"; fails=$((fails + 1))
+    while IFS= read -r l; do printf '    | %s\n' "$l"; done <"$tmp/err"
+    return
+  fi
+  for bundle in "$out"/*.tar.zst; do :; done
+  got="$(cat "$bundle.sha256")"
+  want="$(shasum -a 256 <"$bundle")"
+  if [ "$got" = "${want%% *}" ] && [ "${#got}" -eq 64 ]; then
+    printf 'PASS  %s\n' "$name"
+  else
+    printf 'FAIL  %s (the file holds: %s)\n' "$name" "$got"; fails=$((fails + 1))
+  fi
+}
+sha256_file_row
 
 if [ -e "$tmp/out" ]; then echo "FAIL  nothing-written ($tmp/out exists)"; fails=$((fails + 1)); fi
 if [ "$fails" -ne 0 ]; then echo "test-package-bundle-helpers: $fails row(s) FAILED"; exit 1; fi

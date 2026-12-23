@@ -3863,7 +3863,8 @@ jobs:
         # gortyn/7 secreview S23 (F4max-4): every bundle producer passes its
         # approval helper, so the packaging script's refusal of a Linux bundle
         # without proxenos-factor (or a macOS one without proxenos-approval)
-        # fires only here. Hermetic: nothing is built or packaged.
+        # fires only here. Hermetic: nothing is built, and one row packages a
+        # made-up file (its .sha256 file, owed release-readiness t13/182).
         run: scripts/test-package-bundle-helpers.sh
       - name: AppImage tooling refusal table (scripts/test-appimage-tooling.sh)
         # The AppImage build downloads its tooling and refuses a file off the
