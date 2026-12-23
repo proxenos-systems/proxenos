@@ -29,7 +29,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
-use crate::backend::kept_output::{KeptOutput, OutputStream};
+use crate::backend::kept_output::{FinishedOutput, KeptOutput, OutputStream};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -826,7 +826,7 @@ impl ControlHost {
                     return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
                 }
                 let elapsed = started_at.elapsed();
-                let output = output_collector.await.unwrap_or_default();
+                let output = collected_output(sandbox_id, output_collector.await);
                 self.audit_exec_failed(
                     sandbox_id,
                     &argv_hash,
@@ -859,7 +859,7 @@ impl ControlHost {
         };
 
         let elapsed = started_at.elapsed();
-        let output = output_collector.await.unwrap_or_default();
+        let output = collected_output(sandbox_id, output_collector.await);
 
         let (exit_code_opt, termination) = if exit_frame.signal != 0 {
             (
@@ -1020,6 +1020,18 @@ const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 /// always fits its frame. Without it the command decides how much proxd holds,
 /// and an answer over the frame cap ends the caller's connection instead.
 const EXEC_OUTPUT_LIMIT: usize = proxenos_ipc::MAX_FRAME_BYTES - 64 * 1024;
+
+/// What the collector task of one exec kept. The task fails only on a fault of
+/// proxd's own; the report then has no output, and the log says why.
+fn collected_output(
+    sandbox_id: SandboxId,
+    collected: Result<FinishedOutput, tokio::task::JoinError>,
+) -> FinishedOutput {
+    collected.unwrap_or_else(|error| {
+        tracing::error!(%sandbox_id, %error, "an exec's captured output is lost: its collector failed");
+        FinishedOutput::default()
+    })
+}
 
 /// Stop an exec past its wall time, or whose caller is gone:
 /// `SignalRequest{exec_id}` with SIGTERM,

@@ -137,8 +137,8 @@ pub struct ExecutionReport {
     /// Captured stdout if `ExecCommand::capture_stdout` was set: its end, when
     /// the output was over proxd's limit.
     pub stdout: Option<Vec<u8>>,
-    /// Bytes of stdout that proxd left out before `stdout`; `Some(0)` when it is
-    /// whole, `None` when it was not captured or the sender cannot say.
+    /// Bytes of stdout that proxd left out before `stdout`; `Some(0)` when nothing
+    /// is missing there, `None` when it was not captured or the sender cannot say.
     pub stdout_left_out: Option<u64>,
     /// Captured stderr if `ExecCommand::capture_stderr` was set, as `stdout`.
     pub stderr: Option<Vec<u8>>,
@@ -154,7 +154,8 @@ pub struct ExecutionReport {
 
 impl ExecutionReport {
     /// Keep at most `budget` bytes of the captured output, the way the capture
-    /// itself does ([`KeptOutput`]), and add what goes to the counts.
+    /// itself does ([`KeptOutput`]), and add what goes to the counts. A count
+    /// the sender did not give stays unknown.
     pub fn keep_output_within(&mut self, budget: usize) {
         let mut kept = KeptOutput::new(budget);
         kept.push(
@@ -168,11 +169,15 @@ impl ExecutionReport {
         let kept = kept.finish();
         if let Some(stdout) = &mut self.stdout {
             *stdout = kept.stdout;
-            *self.stdout_left_out.get_or_insert(0) += kept.stdout_left_out;
+            if let Some(count) = &mut self.stdout_left_out {
+                *count += kept.stdout_left_out;
+            }
         }
         if let Some(stderr) = &mut self.stderr {
             *stderr = kept.stderr;
-            *self.stderr_left_out.get_or_insert(0) += kept.stderr_left_out;
+            if let Some(count) = &mut self.stderr_left_out {
+                *count += kept.stderr_left_out;
+            }
         }
     }
 }
@@ -235,5 +240,37 @@ mod tests {
         assert_eq!(report.stdout.as_deref(), Some(&b"cdef"[..]));
         assert_eq!(report.stdout_left_out, Some(102));
         assert_eq!((report.stderr, report.stderr_left_out), (None, None));
+    }
+
+    /// An older proxd's report has output and no count. A second cut does not
+    /// make one up: 0 would say that nothing is missing.
+    #[test]
+    fn a_second_cut_leaves_an_unknown_count_unknown() {
+        for (budget, want) in [(100, &b"abcdef"[..]), (4, &b"cdef"[..])] {
+            for is_stdout in [true, false] {
+                let output = Some(b"abcdef".to_vec());
+                let mut report = ExecutionReport {
+                    exit_code: Some(0),
+                    termination: None,
+                    stdout: output.clone().filter(|_| is_stdout),
+                    stdout_left_out: None,
+                    stderr: output.filter(|_| !is_stdout),
+                    stderr_left_out: None,
+                    wall_time_elapsed: Duration::ZERO,
+                    peak_memory_bytes: 0,
+                };
+                report.keep_output_within(budget);
+                assert_eq!(
+                    (report.stdout_left_out, report.stderr_left_out),
+                    (None, None)
+                );
+                let kept = if is_stdout {
+                    report.stdout
+                } else {
+                    report.stderr
+                };
+                assert_eq!(kept.as_deref(), Some(want));
+            }
+        }
     }
 }

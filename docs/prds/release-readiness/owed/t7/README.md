@@ -71,7 +71,7 @@
 
 **[34](./34-very-long-recipe-start-commands-can-still-make-the-job-list-too-large.md)** very long recipe start commands can still make the job list too large — Owed · limitation · low · cost.
 
-<!-- owed/release-readiness/t7/35: unfiled -->
+**[35](./35-many-captured-execs-at-once-have-no-limit-together.md)** many captured execs at once have no limit together — Owed · limitation · low · second-opinion.
 
 <!-- owed/release-readiness/t7/36: unfiled -->
 

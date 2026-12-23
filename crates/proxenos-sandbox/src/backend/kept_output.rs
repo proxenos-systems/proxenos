@@ -8,6 +8,9 @@
 //! each stream stays and a stream of up to half the budget is always whole: a
 //! flood on stdout cannot push out the error that stderr printed before it.
 //! What is left out is counted, never silent.
+//!
+//! The budget counts kept bytes. The memory behind them can be a few times as
+//! much, and is bounded too: a ring grows in steps and gives nothing back.
 
 use std::collections::VecDeque;
 
@@ -67,7 +70,7 @@ impl KeptOutput {
         }
     }
 
-    /// Append `piece` to `stream`. Room is made first, so the buffer holds at
+    /// Append `piece` to `stream`. Room is made first, so the buffer keeps at
     /// most the budget at every moment.
     pub fn push(&mut self, stream: OutputStream, piece: &[u8]) {
         let half = self.budget / 2;

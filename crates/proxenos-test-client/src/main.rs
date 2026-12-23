@@ -4282,7 +4282,9 @@ fn exec_step_argv(step: &str) -> Vec<String> {
 
 /// One step's record: the argv as run, the report (or the error that
 /// replaced it) and the host-side bracket, in Unix ns. stdout/stderr stay
-/// base64 — `sandbox exec`'s contract, and lossless for stream-json.
+/// base64, `sandbox exec`'s contract: no byte of the report is changed. Of a
+/// very long output the report holds the end, and the two `left_out` keys say
+/// how much is missing before it.
 fn exec_step_to_json(
     argv: &[String],
     outcome: Result<&sbx::ExecutionReportProto, &String>,
@@ -4298,6 +4300,8 @@ fn exec_step_to_json(
             "stderr_base64": Value::Null,
             "wall_time_elapsed_ms": Value::Null,
             "peak_memory_bytes": Value::Null,
+            "stdout_left_out_bytes": Value::Null,
+            "stderr_left_out_bytes": Value::Null,
         }),
     };
     record["argv"] = json!(argv);
@@ -5589,7 +5593,14 @@ mod exec_driver_tests {
         assert!(v["error"].is_null(), "{v}");
 
         let err = "daemon error: code=not_found message=gone".to_string();
-        let v = exec_step_to_json(&argv, Err(&err), 5, 9);
+        let failed = exec_step_to_json(&argv, Err(&err), 5, 9);
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(
+            keys(&failed),
+            keys(&v),
+            "a failed step's record has every key"
+        );
+        let v = failed;
         assert!(v["exit_code"].is_null(), "{v}");
         assert!(v["stdout_base64"].is_null(), "{v}");
         assert_eq!(v["error"], err);

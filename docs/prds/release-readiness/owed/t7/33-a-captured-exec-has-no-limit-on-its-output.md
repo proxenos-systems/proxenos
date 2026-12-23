@@ -25,6 +25,7 @@ its result in one frame, so two launches with 9 MiB of setup output each were en
 - An exec's wall time, when it has one, ends the growth. A setup command has 600 s.
 - The closed connection on a list that is too long is shown by a test; for a single exec it is read in the code.
 - Left after the fix: a recipe whose own start command is very long can still make the list too large (`owed/release-readiness/t7/34`).
+- The limit is for one exec. Many at once have none together (`owed/release-readiness/t7/35`).
 - Not measured: how much setup commands print in practice.
 
 ## Candidate fix
