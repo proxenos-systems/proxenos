@@ -3,8 +3,9 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** **Gate RELEASE** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2). It was **Gate RELEASE** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). Was recorded as
 > not blocking a release, but it blocks the plain `recipe launch` → `sandbox
 > exec` workflow from being usable for any harness that needs the network, which
 > is every seeded one. The sandbox survives the launching process; its

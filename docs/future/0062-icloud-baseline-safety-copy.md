@@ -2,7 +2,8 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** **Track ux-phone (T3, pass 2)** of the release-readiness PRD
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track ux-phone (T3,
+> pass 2) of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-08). Was recorded as
 > not blocking — post-B4 (the epoch-18 transition, ADR 0030),
 > baseline loss WITHOUT root loss costs a full fleet re-enrollment: the
