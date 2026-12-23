@@ -55,8 +55,11 @@ body:
     attributes:
       label: Relevant log lines
       description: |
-        The lines of proxd's log around the problem. Check them first for
-        tokens, keys and home paths, and replace each with a placeholder.
+        The lines of proxd's log around the problem, if you want to share them.
+        This issue is public, and the log can name machines, network addresses,
+        sites and files. Check the lines first, and replace tokens, keys and
+        anything else you don't want public with a placeholder. You can also
+        email them to support@proxenos.systems.
       render: text
   - type: textarea
     id: extra

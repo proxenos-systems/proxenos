@@ -393,6 +393,10 @@ Check these in order.
    journalctl --user --since "-10min" | grep approval
    ```
 
+   On a Mac, look for `approval` in `~/Library/Logs/Proxenos/proxd.log`.
+   [The daemon's log on a Mac](daemon-log-on-a-mac.md) says what to do if that
+   folder isn't there.
+
    proxd names a factor file it cannot use and why (`an approval enrollment
    entry is not usable; asks skip it until it is fixed`). When a factor fails
    before its prompt and another enrolled factor is tried next, proxd logs
