@@ -333,9 +333,10 @@ re-verifies.
   failed. Name the pin by an anchored regex (`test(/(^|::)<name>$/)`; a bare
   `<name>$` also selects a `…_<name>` sibling, whose failure would read MET) or
   by its full path (`test(=<module>::tests::<name>)`). A feature-gated
-  crate's pin takes `discriminate-package`. A pin in `ee/` (its own
-  workspace) takes `discriminate-ee`. Name the failing test
-  from `panoptest output`, not `verdict.violations`.
+  crate's pin takes `discriminate-package`. An `#[ignore]`d pin takes
+  `discriminate-ignored`, or `discriminate-ignored-package` in a feature-gated
+  crate. A pin in `ee/` (its own workspace) takes `discriminate-ee`. Name the
+  failing test from `panoptest output`, not `verdict.violations`.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
   `discriminate-doc --param package=<crate> --param filter=<token>`: ONE
   non-empty, whitespace-free token, a substring of the doctest name
