@@ -14,7 +14,7 @@
 # dominate; the leaner-base + per-harness-layer refinement is tracked
 # in docs/future/0015). Donor-only — we COPY the runtime out rather
 # than apt-install, because trixie's packaged nodejs is 20.x (past
-# upstream EOL) while harnesses target the active LTS.
+# upstream EOL) while harnesses target a supported LTS line.
 #
 # Pinning: multi-arch index digest captured 2026-12-22 via
 #   `docker buildx imagetools inspect node:24-trixie-slim`

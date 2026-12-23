@@ -332,7 +332,7 @@
 
 **[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/165: unfiled -->
+**[165](./165-the-two-guest-kernels-we-compile-are-79-stable-releases-old-and-nobody-is-told-to-update-them.md)** the two guest kernels we compile are 79 stable releases old, and nobody is told to update them — Fixed · hardening · cost. Fixed: PR #1033 (2026-12-23) — shipped assets/windows-guest/build-kernel.sh::KERNEL_VERSION; deviation both kernels moved to 6.18.70 and not inside the 6.6 line (operator ruling rr-guest-kernel-618-1), and before the change that makes a release's guest images rebuildable, not after it; pin none a kernel's version is a build input, so a test could only repeat the pin, and whether it is current is read at kernel.org by a person; run none; applies when always
 
 **[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
 
@@ -340,7 +340,7 @@
 
 **[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Owed · hardening · low · later-phase.
 
-**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
+**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that Bun's pinned commit is the one of its version — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/170: unfiled -->
 

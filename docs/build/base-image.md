@@ -428,7 +428,22 @@ change):
 #   * Windows HCS guest kernel (bzImage), 14,513,152 bytes, WINGUEST_BZIMAGE_SHA256:
 #       a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
 # Both have booted: vmlinux in the live Firecracker tests on one native-Linux
-# machine, bzImage in two live tests on one Windows machine.
+# machine, bzImage on one Windows machine in all nine live tests of
+# native_windows_vm.rs:
+#   vm_create_exec_destroy_round_trip
+#   vm_registry_create_exec_destroy_round_trip
+#   live_hcs_workspace_share_roundtrip
+#   live_hcs_ro_share_host_enforcement
+#   live_hcs_share_semantics_matrix
+#   live_hcs_vhdx_rootdisk_boot
+#   live_hcs_per_exec_wall_clock
+#   live_hcs_exec_caller_stop
+#   live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file
+# live_hcs_ro_share_host_enforcement passed twice: as it was, and made stricter. Its
+# old remount fails on 6.18 inside the guest (9p refuses its own cache=0x5), so the
+# test no longer reached Windows' own refusal. The new one asks without the old
+# options and fails unless the guest's own side is writable. With the share's
+# ReadOnly flag taken out it fails, because the write lands in the host folder.
 # linux-6.18.70.tar.xz is 92226180…, from kernel.org's signed sha256sums.asc. A
 # d3ecb779… or e224dcfb… in the blocks below is 6.6.87.
 #

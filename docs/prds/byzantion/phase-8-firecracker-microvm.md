@@ -239,6 +239,8 @@ tmpfs via the existing `proxenos.tmpfs.<i>` tokens. Embed/validate via a
 sentinel, wipe-and-reunpack on drift). x86_64 only (aarch64-linux
 named-deferred, `future/0051`).
 
+*As-built note, 2026-12-22 (#1033): the kernel is `linux-6.18.70` now, no longer from the 6.6 series (`rr-guest-kernel-618-1`). Nothing else in this decision changes.*
+
 **6 — We own the kernel pin; the config carries the Landlock ratchet.**
 `build-kernel.sh` adapted from the windows-guest script (virtio delta for
 hv_sock; `vmlinux` for bzImage; same pinned-version + deterministic-KBUILD
