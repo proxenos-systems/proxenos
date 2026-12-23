@@ -78,11 +78,12 @@ for that review.
 **State, 2026-12-22.** PR #1025 built both steps, and the item stays Owed. The first build on demand after it,
 `ci.yml` on main, run 51251856065 at 350021ac0e38206ffe304024f15847cc0d052532, shows them for the three
 `proxd` bundles. Each bundle carries `GUEST-LICENSES.txt` and the package list of each guest image in it.
-These archives were packed and checked, and each went up before the image built from it, for the same 3 days:
+These archives were packed and checked, and each went up before the image built from it, for 3 days, as long as the
+bundles:
 
 | Archive | Debian source packages | Packing step, of 30 min | Its whole job | Size |
 |---|---|---|---|---|
-| `source-runtimes` | none | 3 min 5 s | 14 min 1 s of 30 | 422 MB |
+| `source-runtimes` | none | 3 min 5 s, no limit of its own | 14 min 1 s of 30 | 422 MB |
 | `source-linux-guests` | 153 | 3 min 4 s | 9 min 24 s of 60, kernel from the cache | 623 MB |
 | `source-macos-guest` | 160 | 3 min 34 s | 10 min 1 s of 90 | 645 MB |
 | `source-windows-guest` | 144 | 2 min 7 s | 17 min 19 s of 90, kernel built | 611 MB |
@@ -94,5 +95,6 @@ Not shown yet:
 - The release's own path, which runs only at a tag: `source-appimage` packed on a CI runner, the AppImage and
   the DMG that `release.yml` builds with their texts, and the draft with its four archives. The item closes when
   one tag's run has shown it.
-- The first hit of the Windows kernel's cache. The run saved the entry with the kernel's configuration; only the
-  next build on demand can restore it.
+- The first hit of the Windows kernel's cache. The run saved an entry with the kernel's configuration, but for 6.6.87.
+  PR #1033 changed the build script, whose hash is the cache's key, so that entry no longer matches: one build on
+  demand has to build 6.18.70 and save it before a later one can restore it.

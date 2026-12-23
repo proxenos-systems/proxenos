@@ -27,8 +27,8 @@ one test missed on both tries: the first red job.
 
 ## Bounds
 
-- The cause is not known. In the one boot that was read, the time went before init started; the other seven failed
-  boots were not read.
+- The cause is not known. For the first count one boot was read, and in it the time went before init started; the
+  other seven failed boots were not read then. The boots read since are under "Candidate fix".
 - The count says nothing about older runs: 212 more jobs since 2026-12-08 have no readable log, among them all 26
   on GitHub's own runners. It was not compared with the load on the machines.
 - Seen in CI only. Whether a real host can boot a guest this slowly was not looked at. The 10 s is the tests' own

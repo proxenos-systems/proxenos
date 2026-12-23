@@ -90,8 +90,9 @@ Two ways, both by reading:
 - The abort drops a destroy that is still waiting after the drain's 30 s. One destroy alone is bounded below that
   on Linux and macOS (5 s and 12 s for the stop, 2 s for a harness image's flush), so it has to wait behind others
   for the same sandbox. On Windows a helper call has no time limit (`future/0090`).
-- A destroy that gave up leaves its capability and reason in memory, for the supervisor that sees the exit later.
-  proxd's stop does not wait for the supervisors, so a stop that comes first loses them.
+- On Linux and macOS a destroy that gave up after its stop was sent leaves its capability and reason in memory, for
+  the supervisor that sees the exit later. proxd's stop does not wait for the supervisors, so a stop that comes
+  first loses them. On Windows such a destroy leaves neither, whether proxd stops or not.
 
 Either way no `sandbox.destroyed` names who asked and why. The next start's reconcile closes a row that is still
 active, as its own finding and not as that destroy.
@@ -108,7 +109,8 @@ active, as its own finding and not as that destroy.
   sandbox (`owed/release-readiness/t13/183`).
 - What is wrong is the record: the audit log shows a session that never
   closed and grants that were never revoked, and the store agrees.
-- Needs a request in flight past the 30 s drain.
+- Needs a request in flight past the 30 s drain, except for a destroy that gave up. There, on Linux and macOS, it is
+  enough that proxd stops before the sandbox's supervisor has recorded the exit; on Windows it needs no stop of proxd.
 
 ## Candidate fixes (unverified)
 
