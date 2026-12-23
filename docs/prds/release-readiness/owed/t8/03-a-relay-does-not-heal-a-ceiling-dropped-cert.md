@@ -25,10 +25,13 @@
 > 9 passed, this pin among them). The Fixed field above stays true of 5f8ebe69.
 >
 > As of #1026 (2026-12-22), the sentence below that the box clock is synced before agora starts is
-> no longer the whole contract. On Linux agora itself waits for that at its start, for 5 minutes at
-> most, and then starts anyway with a warning (owed t8/05). So where the time service is dead and
-> the clock is far ahead, the relay starts and drops every member as expired. That does not heal:
-> agora must be restarted once the clock is right. The Fixed field above stays true of 5f8ebe69.
+> no longer the whole contract. On Linux agora itself asks for that at its start (owed t8/05). While
+> the answer is no, it waits, for 5 minutes at most, and then starts anyway with a warning. Where
+> the box refuses the question (a service unit's system-call filter, or `ProtectClock=yes`), it
+> starts at once with a warning. On macOS and Windows there is no check. So a relay whose clock is
+> far ahead can still start, and it then drops every member as expired. That does not heal on its
+> own. The README names the two ways back: a restart once the clock is right, or a boot file with a
+> greater epoch and a SIGHUP. The Fixed field above stays true of 5f8ebe69.
 
 T8.3's ceiling reaches the agora relay through `verify_cert`
 (`crates/proxenos-agora/src/boot.rs`, `verify_snapshot_bytes`). Suppose a
