@@ -3357,8 +3357,9 @@ Capabilities above; this section covers the app + the distribution build.)
   of another account — strict SID equality, `LocalSystem` refused, the Unix uid
   rule. Session is not a boundary: pipe names are machine-global. An upstream
   that names the door pipe, compared as `CreateFileW` opens it (through Win32's
-  path rewrite, ignoring case), refuses startup. A name another account takes
-  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  path rewrite, ignoring case), refuses startup.
+  While the listener lives, no account outside the pipe's access list can
+  take the name (§ "Every Windows host IPC pipe is scoped at construction").
   On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
   standard
   before it points ssh at it, judged from outside by `lstat` and never by a
@@ -3705,7 +3706,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   caller can request the OS default DACL.** `Listener::bind_pipe` resolves the
   daemon process's user SID and applies owner + `LocalSystem` SDDL to the first
   `\\.\pipe\proxenos` instance and every successor; failure to resolve or
-  apply that SID fails the bind. The helper uses `bind_pipe_scoped` for its
+  apply that SID fails the bind.
+  A living listener never closes its last instance: the one in hand, its
+  client connected or its connect failed, stays open until the next one
+  stands, across a create that keeps failing and across a cancelled accept.
+  An instance that has had a client, or whose connect failed, never takes
+  another one, since its read buffer could carry one client's bytes to the
+  next. An empty slot claims the name as a first
+  instance and never joins a pipe that is already there.
+  The helper uses `bind_pipe_scoped` for its
   distinct daemon-SID + `LocalSystem` principal set. Accepted host clients are
   attributed by both `GetNamedPipeClientProcessId` and an impersonation-derived
   SID; the frozen `PeerInfo.uid` remains the Unix numeric carrier and its
