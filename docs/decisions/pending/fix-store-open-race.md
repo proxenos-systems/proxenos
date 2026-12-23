@@ -3,6 +3,8 @@
 | rr-t9-170-absent-1 | 2026-12-22 | Arbiter: in proxd's check of its trusted files on Windows, a file whose security read fails with "file not found" (code 2) is absent; every other error refuses the start. [§](#rr-t9-170-absent-1--which-error-means-that-a-trusted-file-is-gone) |
 | rr-t9-170-absent-2 | 2026-12-22 | Arbiter: in proxd's check of its trusted files on Windows, only `state.db-wal` and `state.db-shm` may be found absent after the first look, and only when both the security read and a second look say "file not found" (code 2). [§](#rr-t9-170-absent-2--which-trusted-files-may-be-found-gone-after-the-first-look) |
 | rr-posture-0309-link-1 | 2026-12-22 | Operator: the security posture statement's row for `future/0309` also says that the check of the store's files judges a link itself, not the file behind it. [§](#rr-posture-0309-link-1--a-link-in-the-stores-folder-named-in-the-posture-statement) |
+| rr-custody-second-look-1 | 2026-12-22 | Operator: the architecture invariants state the rule for a store file that goes away during proxd's check on Windows, and that this check judges a link itself. [§](#rr-custody-second-look-1--the-second-look-written-into-the-invariants) |
+| rr-posture-t9-171-1 | 2026-12-22 | Operator: owed release-readiness/t9/171 does not hold the release, and the security posture statement gets a row for it. [§](#rr-posture-t9-171-1--a-drive-that-drops-out-during-the-check-of-the-trusted-files) |
 
 ### rr-t9-170-absent-1 — which error means that a trusted file is gone
 
@@ -32,4 +34,24 @@
 - **Question:** The row for `future/0309` names two gaps in how proxd checks its trusted files on Windows. While fixing owed release-readiness/t9/170 a third was measured: the check of the store's files looks at a link itself, and not at the file behind it. Name it in the row, and in which words?
 - **Decision:** Name it, in the words put to the operator. The row's reason, its table and the count stay.
 - **Why:** The operator approved the recommended words and gave no reasons of their own. The reason put to them: without the clause the row would leave out a gap that is known.
+- **Supersedes:** none
+
+### rr-custody-second-look-1 — the second look written into the invariants
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The invariants said only that "not found" is absent. Since rr-t9-170-absent-2 the check of the store's files on Windows holds a narrower rule for a file that goes away after the first look, and it reads by name, so that it judges a link and not the file behind it. Write both into the invariants, and in which words?
+- **Decision:** Yes, two sentences after "Only NotFound is absent.", in the words put to the operator. The line in CLAUDE.md stays as it is.
+- **Why:** The operator approved the recommended words and gave no reasons of their own. The reason put to them: the code already does this, and a changed rule has to stand in full in that file.
+- **Supersedes:** none
+
+### rr-posture-t9-171-1 — a drive that drops out during the check of the trusted files
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On Windows the first look at each trusted file skips the file on every kind of "not found", also when its drive or share is gone for a moment. The review of #1032 found it; it is older than that change. Does the item hold the release, and does the security posture statement name it?
+- **Decision:** It does not hold the release. The statement gets a row under faults and races, in the words put to the operator, and the count of that table goes up by one.
+- **Why:** The operator approved the recommendation and gave no reasons of their own. The reason put to them: it needs a drive or share that fails and comes back within one check of a start, and a file that another account can write in a folder that has just passed its own check.
 - **Supersedes:** none

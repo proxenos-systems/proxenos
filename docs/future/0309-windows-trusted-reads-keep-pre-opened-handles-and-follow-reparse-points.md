@@ -5,10 +5,12 @@
 > **Blocking:** Not blocking. On Windows, proxd reads `config.toml`, the
 > mesh root, the snapshot, the grant set and `ssh\host-pins` through one
 > handle and judges that handle's owner and DACL (the gortyn/phase-8 Astra
-> round, A8-01 and A8-02). Two gaps remain. A write handle another account
+> round, A8-01 and A8-02). Three gaps remain. A write handle another account
 > opened while a file's DACL was loose keeps its access after the DACL is
-> fixed. And through a symbolic link or junction, the target file is judged
-> on its handle, but the directory judged is the one the path names.
+> fixed. Through a symbolic link or junction, the target file is judged
+> on its handle, but the directory judged is the one the path names. And the
+> store's own check of `state.db`, its side files and `config.toml` judges a
+> link itself, not the file behind it (measured with a junction only).
 > **Trigger:** trusted-read work on Windows, a seat whose state directory
 > sits on a deduplicated or cloud-synced volume, or a trusted file found
 > loose on a seat.

@@ -279,7 +279,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     for an absent one so does its first existing ancestor; `config.toml`'s
     directory is the state directory, which `Store::open` then judges by the
     directory rule.
-  - Only NotFound is absent. A refusal at startup refuses startup. At a
+  - Only NotFound is absent. In the store's check, a file that the first
+    look found may be taken as absent afterwards only if it is `-wal` or
+    `-shm`, and only when the read and a second look, which follows no link,
+    both give Windows' error 2. That check reads by name: a junction in a
+    file's place is judged itself, not what it leads to (`future/0309`). A
+    refusal at startup refuses startup. At a
     later poll it keeps the last verified set and WARNs once per refused
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still

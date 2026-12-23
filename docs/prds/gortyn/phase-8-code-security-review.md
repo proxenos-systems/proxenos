@@ -642,6 +642,13 @@ An 8-hex id in the table is the start of a nextest run id. Lanes are as in
 - **A8-01's walk skip** (AV-A8-01). The store's trusted-file walk skipped a
   file on any metadata error, not only an absent one. `78eedcb8` skips only
   NotFound (`the_trusted_file_walk_skips_only_an_absent_file`, `5ca94c73`).
+  **Update (2026-12-22, #1032):** the walk has a second skip now. `state.db-wal`
+  or `state.db-shm` may be gone after the first look
+  (`owed/release-readiness/t9/170`), and that test does not see this skip. Its
+  rule is held on every platform by the table over `unless_gone`, and the
+  walk's use of it by the Windows test
+  `a_trusted_file_that_goes_away_during_the_check_table`. A table that
+  holds both skips on every platform is `owed/release-readiness/t9/171`.
 - **The host pins and the per-tick reads** (AV-A8-02). `ssh\host-pins` (the
   `.mesh` host-key answer) and each tick's re-reads of the snapshot and the
   grant set were unchecked too. `a651b820` reads them all in custody.
@@ -914,6 +921,10 @@ noise as `future/0313`.
   `future/0309`. Planting a link needs write access either to a checked
   directory (refused) or to an unchecked ancestor. The pre-check's refusal
   of every reparse point was withdrawn (§The local pre-check).
+  **Update (2026-12-22, #1032):** this holds for the files that proxd reads
+  itself. The store's files are read by SQLite, after a check by name that
+  judges a link itself, not the file behind it (measured with a junction only):
+  `future/0309`.
 - A write handle that another account opened while a file's DACL was loose
   keeps its access after the DACL is fixed, because Windows checks access at
   open, not at each write: `future/0309`. Replace a file found loose with
