@@ -53,6 +53,10 @@ Consequences to rule on:
   itself, as `Killed { 9 }` from the destroy hint (or OOM, or a wall-clock
   signal), and appends `sandbox.unexpected_termination`, not the operator's
   `sandbox.destroyed`. That is the future/0087 shape.
+  (2026-12-22, ruling rr-late-destroy-plan-1: when the hint decides that
+  reason, the supervisor now appends that destroy's own `sandbox.destroyed`,
+  with its capability and reason. What is left of this consequence is an exit
+  whose reason is not the hint's.)
 - **A window.** The row reads terminated while the host-side state (listeners,
   egress registration) is still up for one SQLite `UPDATE`.
 - **Normative text.** It reorders `destroy()`'s documented outcomes

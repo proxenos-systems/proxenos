@@ -1929,11 +1929,11 @@ fn classify_stop_error(
 /// a failure — the error, and one whose stop is known to have gone out (`sent`)
 /// leaves the hint and the destroy's `record` on the gate first, so the
 /// supervisor that observes the `Stopped` records `Killed { 9 }` and audits
-/// that destroy. A stop AVF answered with an error (`answered_error`) leaves
-/// the hint alone: the call was made, but nothing says it stopped the VM, so a
-/// later `Stopped` names no destroy for it, and a later stop that is delivered
-/// still leaves its own record. Pure over the outcome, so the table
-/// pins it (`record_destroy_stop_table`).
+/// that destroy. A stop AVF answered with an error (`answered_error`) sets
+/// only the hint and stores no record: the call was made, but nothing says it
+/// stopped the VM, so a later `Stopped` names no destroy for it, and a later
+/// stop that is delivered still leaves its own record. Pure over the outcome,
+/// so the table pins it (`record_destroy_stop_table`).
 ///
 /// Limit: after a handler timeout, and after a dispatch that returned late,
 /// the stop handle is dropped and nobody hears the handler. An error it then

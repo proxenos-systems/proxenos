@@ -66,8 +66,8 @@ pub struct ExitGate {
     /// dispatch, each under the mutex — `native_macos_vm::record_destroy_stop`,
     /// `late_upgrade` through `store_under_gate`), through
     /// [`Self::mark_destroy_signalled`] — except an AVF stop answered with an
-    /// error, which leaves this hint alone and no record. A hint about WHAT to
-    /// record only: a
+    /// error, which sets only this hint and stores no record. A hint about WHAT
+    /// to record only: a
     /// supervisor that later observes the exit records `Killed { signal: 9 }`
     /// instead of `Graceful`, and audits it from [`Self::destroy_record`]. It
     /// decides NOTHING

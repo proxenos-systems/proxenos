@@ -1616,8 +1616,10 @@ See also `docs/architecture/sandboxing.md`,
   `sandbox.unexpected_termination`: one whose first delivered kill was a create
   rollback's, which has no record and keeps a later destroy's from being stored;
   one where AVF answered with an error every stop known to have been sent, which
-  leaves only the hint; and one whose reason outranks the hint (OOM evidence, the
-  wall clock, AVF's `Error` and `Paused`). The loser rechecks and
+  leaves only the hint; and one whose reason is not the hint's: something
+  outranked it (OOM evidence, the wall clock, AVF's `Error` and `Paused`), the
+  Firecracker VMM's status was not signal 9 or could not be read, or no hint was
+  there when the supervisor closed the row. The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
