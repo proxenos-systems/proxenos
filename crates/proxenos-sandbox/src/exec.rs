@@ -6,6 +6,7 @@
 //! calls plus the [`Signal`] enum used by
 //! [`SandboxRegistry::signal`](crate::registry::SandboxRegistry::signal).
 
+use crate::backend::kept_output::{KeptOutput, OutputStream};
 use crate::spec::EnvEntry;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,6 +152,31 @@ pub struct ExecutionReport {
     pub peak_memory_bytes: u64,
 }
 
+impl ExecutionReport {
+    /// Keep at most `budget` bytes of the captured output, the way the capture
+    /// itself does ([`KeptOutput`]), and add what goes to the counts.
+    pub fn keep_output_within(&mut self, budget: usize) {
+        let mut kept = KeptOutput::new(budget);
+        kept.push(
+            OutputStream::Stdout,
+            self.stdout.as_deref().unwrap_or_default(),
+        );
+        kept.push(
+            OutputStream::Stderr,
+            self.stderr.as_deref().unwrap_or_default(),
+        );
+        let kept = kept.finish();
+        if let Some(stdout) = &mut self.stdout {
+            *stdout = kept.stdout;
+            *self.stdout_left_out.get_or_insert(0) += kept.stdout_left_out;
+        }
+        if let Some(stderr) = &mut self.stderr {
+            *stderr = kept.stderr;
+            *self.stderr_left_out.get_or_insert(0) += kept.stderr_left_out;
+        }
+    }
+}
+
 /// Signals the supervisor sends to a native sandbox via
 /// [`SandboxRegistry::signal`](crate::registry::SandboxRegistry::signal).
 ///
@@ -189,5 +215,25 @@ mod tests {
         for (cause, reason) in table {
             assert_eq!(cause.reason_str(), reason, "{cause:?}");
         }
+    }
+
+    /// A report that the capture has already cut adds the second cut to its
+    /// count; a stream that was not captured stays absent.
+    #[test]
+    fn a_second_cut_adds_to_the_counts() {
+        let mut report = ExecutionReport {
+            exit_code: Some(0),
+            termination: None,
+            stdout: Some(b"abcdef".to_vec()),
+            stdout_left_out: Some(100),
+            stderr: None,
+            stderr_left_out: None,
+            wall_time_elapsed: Duration::ZERO,
+            peak_memory_bytes: 0,
+        };
+        report.keep_output_within(4);
+        assert_eq!(report.stdout.as_deref(), Some(&b"cdef"[..]));
+        assert_eq!(report.stdout_left_out, Some(102));
+        assert_eq!((report.stderr, report.stderr_left_out), (None, None));
     }
 }
