@@ -3792,6 +3792,10 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     request nothing else could serve; the operator narrowed `Any` to ignore
     absent peers' entries (2026-10-30). The empty-catalog guard
     (C4) was dropped, since it turned a deleted model into a 503.
+    *(2026-12-22: PR #1024 added the guard, by the operator's decision
+    rr-empty-model-list-1. While an engine lists no models at all, a request by
+    name for one it listed last reads the 503; a class alias keeps the 404,
+    t13/33.)*
   - **Pinned by** `crates/proxenos-endpoint/tests/integration/backend_down.rs`
     (25 tests), the pools table and proptest
     (`crates/proxenos-pools/tests/integration/fleet_down/`, 17 rows, 512
@@ -3867,7 +3871,10 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     `owed/release-readiness/t13/`:
     - the WARN is not rate-limited (t13/28);
     - an LM Studio or oMLX catalog that answers 200 empty is not a fault
-      (t13/29);
+      (t13/29); *(2026-12-22: PR #1024 added the guard, by the operator's
+      decision rr-empty-model-list-1. While an engine lists no models at all, a
+      request by name for one it listed last reads the 503; a class alias keeps
+      the 404, t13/33.)*
     - a probe failure records no cause, so a refused credential answers the
       same "retry shortly" 503 (t13/31);
     - a class alias over a down backend answers 404 (t13/33);
@@ -3952,7 +3959,8 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     destinations it adds or changes. `proxenos-test-client` gains
     `--ssh-private` and `recipe allow-private` (in place, same id); the app
     carries the bit through (its control is owed t13/27). Two
-    `NETWORK_DENIAL_REASONS` strings appended.
+    `NETWORK_DENIAL_REASONS` strings appended. *(2026-12-22: PR #1024 added
+    that control, a box on each row of the recipe editor but a `.mesh` one.)*
   - **Rulings and deviations** (the operator, 2026-10-29, through the arbiter
     session unless noted): the deny set and the any-address rule; the whole
     of `0/8`; the per-destination private opt-in, absent = deny; the floor
@@ -6377,6 +6385,12 @@ instrument is owed.
 (`results/transcripts/T9d/starvation-2026-12-22.md`). The coordinator's cap stays off, and owed
 t9/43 is closed as Accepted by the operator's ruling rr-t9-43-coordinator-cap-1: a hosted box keeps
 the coordinator's port closed.
+
+*Dated note (2026-12-22, #1026):* one test now runs `run_hosted`, which the weaker pins above say no
+test does: `a_reload_while_the_boot_snapshot_is_read_does_not_end_agora`
+(`crates/proxenos-agora/tests/coord/clock.rs`, Unix only). That run ends at the boot snapshot, which
+fails verification, before the door, the relay or the coordinator binds. The pins that read the
+source are still weaker than a run past that point.
 
 *Close texts (2026-11-24, release-readiness/T13t — the referenced form, as T13s's block above:
 the item below is indexed by `results/T13t.jsonl`, registered in

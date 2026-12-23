@@ -332,8 +332,11 @@ message NetworkConnectionDeniedPayload {
 // Emitted on clean or error close. Byte counters reflect bytes that
 // crossed the proxy's bidirectional copy loop (not on-wire bytes
 // after TLS framing, since the proxy doesn't terminate TLS by
-// default). `duration_ms` measures from the
-// network.connection_attempted moment.
+// default). `duration_ms` is wall-clock time from the
+// network.connection_attempted moment to the close: it counts time the
+// host slept, on every platform, and a step of the wall clock in between
+// moves it (never below 0). Rows written by 0.31.1 or earlier may start
+// after the allowed row and leave host sleep out on Linux and macOS.
 message NetworkConnectionClosedPayload {
   string event_id = 1;
   uint64 bytes_uploaded = 2;

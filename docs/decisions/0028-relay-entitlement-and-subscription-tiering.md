@@ -959,8 +959,9 @@ rule does not change.
    machine in the log. At `info`, counts only. The JSONL sink stays opt-in. The relay's
    own refusal state keeps reason counts only, and no submitter or address record. With
    the JSONL sink on, a refusal's event names the endpoint and the slot, never an
-   address: a record of that machine, like a debug line. [OPEN, debug lines: where they
-   go, their switch and how long they are kept; owed/release-readiness/t9/53.]
+   address: a record of that machine, like a debug line. No door line names a source
+   address, at any level: whoever runs the relay watches the door's port on the box
+   instead, on the screen only (rr-door-watch-port-1, 2026-12-22).
    This is not a claim about transport state: per-endpoint
    state remains in RAM for a time after a refusal, further state per handshake
    accumulates beyond it, and a live-connection bound bounds neither. The door's is to

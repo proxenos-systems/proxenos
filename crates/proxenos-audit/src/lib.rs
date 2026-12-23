@@ -1201,7 +1201,7 @@ pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "destination_address_private",
-        "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+        "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
     ),
 ];
 
@@ -1819,10 +1819,10 @@ mod tests {
 
     /// The operator's ruled words for the egress notice's glosses (2026-11-04,
     /// the #812 wording brief's Part A: a technical writer's base, fact-checked
-    /// against the code), verbatim. A reword is the operator's, so it reds here
-    /// first. `destination_address_private`'s "(not yet in the app)" goes
-    /// stale when `owed/release-readiness/t13/27` lands; this pin changes with
-    /// it.
+    /// against the code), verbatim, with `destination_address_private`'s as
+    /// reworded on 2026-12-22, when the recipe editor got its control
+    /// (`owed/release-readiness/t13/27`). A reword is the operator's, so it reds
+    /// here first.
     #[test]
     fn the_network_glosses_are_the_operators_ruled_words() {
         for (reason, ruled) in [
@@ -1888,7 +1888,7 @@ mod tests {
             ),
             (
                 "destination_address_private",
-                "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+                "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
             ),
         ] {
             assert_eq!(

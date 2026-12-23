@@ -29,7 +29,7 @@ use super::wait_for_closing_records;
 
 /// Where [`HeldAudit`] stops a connection.
 #[derive(Clone, Copy)]
-enum Hold {
+pub(super) enum Hold {
     /// It is counted, and not in the log as allowed yet.
     BeforeAllowed,
     /// Neither closing write has happened.
@@ -40,11 +40,11 @@ enum Hold {
 
 /// An audit log that parks each append its [`Hold`] names until it is released,
 /// and passes everything else through.
-struct HeldAudit {
+pub(super) struct HeldAudit {
     inner: Arc<dyn AuditLog>,
     hold: Hold,
-    parked: Notify,
-    release: Notify,
+    pub(super) parked: Notify,
+    pub(super) release: Notify,
 }
 
 impl HeldAudit {
@@ -87,7 +87,7 @@ impl AuditLog for HeldAudit {
 }
 
 /// A rig whose connections are held at `hold`, and the log that holds them.
-async fn held_rig(mesh: bool, hold: Hold) -> (Rig, Arc<HeldAudit>) {
+pub(super) async fn held_rig(mesh: bool, hold: Hold) -> (Rig, Arc<HeldAudit>) {
     let mut held = None;
     let rig = rig_with(mesh, |mut proxy| {
         let audit = Arc::new(HeldAudit {

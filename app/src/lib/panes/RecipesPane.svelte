@@ -49,6 +49,7 @@
     type AllowedDestinationView,
     type CredentialView,
     type EgressGroupPresenceView,
+    type EgressGroupToggleView,
     type EgressGroupView,
     type LaunchMountArg,
     type LaunchPlanView,
@@ -60,6 +61,7 @@
     type SandboxView,
   } from "../ipc";
   import { relTime } from "../format";
+  import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -123,6 +125,12 @@
   /** Per row, its catalog membership from the SAME core read as
    * `editNotes` (D6): tags and the summary only ever describe one draft. */
   let editMembership: RowMembershipView[] = $state([]);
+  /** Per host text, whether the Private address box is offered (not on
+   * `.mesh`). Keyed by the text it was read for, not by row: an edit
+   * elsewhere never makes a box blink, and a host with no read yet (just
+   * opened, just typed, or a failed read) is not offered one, so a `.mesh`
+   * row never is. */
+  let editPrivateApplies: Map<string, boolean> = $state(new Map());
   let notesKey = $state("");
   /** The row whose wildcard warning is expanded, if any. */
   let openNote: number | null = $state(null);
@@ -182,7 +190,8 @@
   let hostPlatform = $state("");
   void hostOs().then((os) => (hostPlatform = os));
   /** macOS and Windows have no container tier: proxd refuses a recipe that
-   * asks for one there, so the editor never writes one (t7/13). */
+   * asks for one there, so the editor never turns a recipe into one. A stored
+   * one stays as it is until the operator turns the box on (t7/13). */
   const noContainerTier = $derived(
     hostPlatform === "macos" || hostPlatform === "windows",
   );
@@ -378,6 +387,7 @@
     presenceKey = "";
     editNotes = [];
     editMembership = [];
+    editPrivateApplies = new Map();
     notesKey = "";
     openNote = null;
     presenceFailed = false;
@@ -726,6 +736,7 @@
             editPresence = p.presence;
             editNotes = p.wildcard_notes;
             editMembership = p.row_membership;
+            editPrivateApplies = privateAppliesByHost(p);
             notesKey = key;
             presenceKey = key;
             presenceFailed = false;
@@ -852,6 +863,7 @@
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
       editMembership = next.row_membership;
+      editPrivateApplies = privateAppliesByHost(next);
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
@@ -952,6 +964,37 @@
   function gb(bytes: number): number {
     return bytes / 1024 ** 3;
   }
+
+  function removeDestination(i: number) {
+    openNote = null;
+    editing?.allowed_destinations.splice(i, 1);
+  }
+
+  /** A core read's `private_opt_in_applies`, by the host text of its row. */
+  function privateAppliesByHost(read: EgressGroupToggleView): Map<string, boolean> {
+    return new Map(
+      read.destinations.map((d, i) => [d.pattern, read.private_opt_in_applies[i]]),
+    );
+  }
+
+  /** Words the operator approved (2026-12-22), in both lists' (i) and on
+   * the row. */
+  const PRIVATE_HELP =
+    "Private address: turn it on only for a host on your own network. A private address is one used inside a home, office or VPN network, such as 192.168.x.x or 10.x.x.x, and not on the internet. While it is off, a row that is itself a private address is refused, and so is a host name that leads to one. On a *. row it covers every name the row matches. This computer itself (loopback) and link-local addresses stay refused either way.";
+  const PRIVATE_WARNING =
+    "This can let the sandbox reach devices on your local network. Loopback and link-local addresses stay refused.";
+
+  /** The (i) of Allow SSH-agent brokering, by what this computer can run: the
+   * Windows backend refuses a sandbox that has it on. Until the platform is
+   * known, the Mac text, which names no tier. */
+  const brokeringHelp = $derived(
+    "Makes the operator's agent available through the daemon's signing policy. " +
+      (hostPlatform === "windows"
+        ? "Not available on Windows: a recipe with this on will not launch there."
+        : hostPlatform === "linux"
+          ? "Works on every Unix tier (container and VM) and needs a configured upstream agent."
+          : "Needs a configured upstream agent."),
+  );
 
   /** The (i) of Require virtualized: what the stored request means here. */
   function virtualizedHelp(kind: string): string {
@@ -1336,6 +1379,27 @@
   {/if}
 {/snippet}
 
+<!-- The private-address opt-in (t13/27): the box and, only while it is on,
+     its warning. Both ALWAYS mounted in fixed slots (no-CLS). A `.mesh` row
+     has no box, unless it already carries the opt-in: then it can be seen
+     and turned off. A host the core has not read yet has none either. -->
+{#snippet privateBox(d: AllowedDestinationView)}
+  {@const on = d.allow_private_addresses === true}
+  {@const offered = offersPrivateBox(d, editPrivateApplies)}
+  <label class="check" class:invisible={!offered}>
+    <input
+      type="checkbox"
+      checked={on}
+      disabled={!offered}
+      onchange={(e) => setPrivateOptIn(d, e.currentTarget.checked)}
+    />
+    Private address
+  </label>
+  <span class:invisible={!on}>
+    <Info text={PRIVATE_WARNING} glyph="warning" />
+  </span>
+{/snippet}
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -1375,7 +1439,7 @@
         onchange={onBrokeringChange}
       />
       Allow SSH-agent brokering<Info
-        text="Makes the operator's agent available through the daemon's signing policy. Works on every Unix tier (container and VM) and needs a configured upstream agent."
+        text={brokeringHelp}
       />
     </label>
 
@@ -1578,7 +1642,7 @@
 
     <h4 aria-labelledby="{uid}-h-hosts">
       <span id="{uid}-h-hosts">Allowed hosts</span><Info
-        text="Everything else is unreachable; DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. Each row keeps its own protocols and ports. A *. row admits more hosts than any exact catalog entry, so prefer exact hosts or a host group; its triangle shows the app core's warning. A group tag says the catalog lists that host name, not that the whole destination is vetted."
+        text={`Everything else is unreachable; DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. Each row keeps its own protocols and ports. A *. row admits more hosts than any exact catalog entry, so prefer exact hosts or a host group; its triangle shows the app core's warning. A group tag says the catalog lists that host name, not that the whole destination is vetted. ${PRIVATE_HELP}`}
       />
     </h4>
     {#each editing.allowed_destinations as d, i (i)}
@@ -1593,14 +1657,9 @@
         />
         {@render rowTag(i)}
         <span class="muted small-note proto">{describeDestination(d)}</span>
+        {@render privateBox(d)}
         {@render wildcardBadge(i, note)}
-        <button
-          class="btn small"
-          onclick={() => {
-            openNote = null;
-            editing?.allowed_destinations.splice(i, 1);
-          }}
-        >
+        <button class="btn small" onclick={() => removeDestination(i)}>
           Remove
         </button>
       </div>
@@ -1623,7 +1682,7 @@
          and mixed rows stay in the hosts list above, verbatim. -->
     <h4 aria-labelledby="{uid}-h-ssh">
       <span id="{uid}-h-ssh">SSH destinations</span><Info
-        text="Hosts the sandbox may reach over SSH, each with its port. A fleet seat is written as its device ID followed by .mesh."
+        text={`Hosts the sandbox may reach over SSH, each with its port. A fleet seat is written as its device ID followed by .mesh. ${PRIVATE_HELP}`}
       />
     </h4>
     {#each editing.allowed_destinations as d, i (i)}
@@ -1643,14 +1702,9 @@
             aria-label="SSH port"
             onchange={(e) => setPorts(d, e.currentTarget)}
           />
+          {@render privateBox(d)}
           {@render wildcardBadge(i, notesFresh ? (editNotes[i] ?? null) : null)}
-          <button
-            class="btn small"
-            onclick={() => {
-              openNote = null;
-              editing?.allowed_destinations.splice(i, 1);
-            }}
-          >
+          <button class="btn small" onclick={() => removeDestination(i)}>
             Remove
           </button>
         </div>
@@ -1863,8 +1917,10 @@
     border-radius: 10px;
   }
 
+  /* Wide enough that a destination row's fixed slots leave its host input
+     room for a whole host name. */
   .editor.wide {
-    max-width: 660px;
+    max-width: 800px;
     width: 90vw;
   }
 

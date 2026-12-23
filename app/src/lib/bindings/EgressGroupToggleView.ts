@@ -22,4 +22,10 @@ wildcard_notes: Array<string | null>,
  * rows as `wildcard_notes` so the tags, the summary and the notes are
  * always one draft.
  */
-row_membership: Array<RowMembershipView>, };
+row_membership: Array<RowMembershipView>, 
+/**
+ * One entry per row of `destinations`, in order: whether the editor
+ * offers the private-address opt-in there. `false` on a `.mesh` row,
+ * whose name is never resolved.
+ */
+private_opt_in_applies: Array<boolean>, };
