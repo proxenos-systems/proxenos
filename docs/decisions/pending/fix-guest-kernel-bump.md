@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-guest-node-2424-1 | 2026-12-22 | Operator: the guests' Node.js moves from 24.22.1 to 24.24.0 with the kernel update. [§](#rr-guest-node-2424-1--the-guests-nodejs-moves-to-24240) |
 | rr-guest-debian-image-1 | 2026-12-22 | Operator: the pinned Debian image of the four guests moves to a current one with the kernel update, and invariants.md no longer spells its digest. [§](#rr-guest-debian-image-1--the-guests-debian-image-moves-to-a-current-one) |
 | rr-guest-kernel-618-1 | 2026-12-22 | Operator: the two kernels we build for guests, Firecracker's and Windows's, move from 6.6.87 to kernel.org's 6.18 line, with 6.6.166 as the fallback. [§](#rr-guest-kernel-618-1--the-self-built-guest-kernels-move-to-linux-618) |
+
+### rr-guest-node-2424-1 — the guests' Node.js moves to 24.24.0
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The guests ship Node.js 24.22.1. Does it move to 24.24.0 in the pull request of the guest kernels' update?
+- **Decision:** Yes.
+- **Why:** The operator gave no reason. Facts at the time: the notes of the releases 24.22.3 and 24.24.0 list security fixes; whether one of them reaches our use was not established.
+- **Supersedes:** none
 
 ### rr-guest-debian-image-1 — the guests' Debian image moves to a current one
 

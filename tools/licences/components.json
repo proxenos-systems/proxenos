@@ -76,16 +76,16 @@
     ]
   },
   "node": {
-    "version": "24.22.1",
+    "version": "24.24.0",
     "texts": [
       "node-LICENSE"
     ],
     "archive": "source-runtimes",
     "sources": [
       {
-        "file": "node-v24.22.1.tar.xz",
-        "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.xz",
-        "sha256": "4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231"
+        "file": "node-v24.24.0.tar.xz",
+        "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.xz",
+        "sha256": "8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd"
       }
     ]
   },

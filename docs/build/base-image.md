@@ -74,16 +74,16 @@ Current pins (in `assets/base-image/Containerfile`):
 
 ```
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 ```
 
 Debian digest (13.8, made 2026-12-18) captured 2026-12-22 via `docker buildx
 imagetools inspect debian:trixie-slim` (was 13.4, `cedb1ef4…`, captured
 2026-05-07). Node donor digest (multi-arch index;
-Node v24.22.1, the Active LTS) captured 2026-10-21 via `docker buildx
-imagetools inspect node:24-trixie-slim` (was Node v24.16.0, `05c08ce4…`,
-captured 2026-06-09; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
+Node v24.24.0, the Active LTS) captured 2026-12-22 via `docker buildx
+imagetools inspect node:24-trixie-slim` (was Node v24.22.1, `43b9ba11…`,
+captured 2026-10-21; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
 index; Bun 1.4.4, matching `.bun-version`) captured 2026-11-17 via
 `docker buildx imagetools inspect oven/bun:1.4.4-debian` (was Bun 1.4.2,
 `4f6e31d1…`, captured 2026-10-01). The same three digests (Debian +
@@ -412,9 +412,10 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# A newer Debian image (2026-12-22): `faa19aad…` in place of `cedb1ef4…`. The two
-# kernels in the next block were built in the older one. No guest image has been
-# measured again: every image hash below is of an older recipe.
+# A newer Debian image and Node.js 24.24.0 (2026-12-22): `faa19aad…` in place of
+# `cedb1ef4…`, and `fc3d17e5…` in place of `43b9ba11…`. The two kernels in the next
+# block were built in the older Debian image. No guest image has been measured
+# again: every image hash below is of an older recipe.
 #
 # The two self-built guest kernels, linux-6.18.70 (2026-12-22) — the Firecracker
 # guest's and the Windows guest's moved from 6.6.87 together
