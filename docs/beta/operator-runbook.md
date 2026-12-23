@@ -91,8 +91,10 @@ Expect `<production entitlement host address>`. **Undo:** delete the record.
 Build it on your Mac, not on the host. A build needs far more memory than the
 service, and swap added for it could take in the keys of a service that already
 runs there. (W2 built it on the host.) Build from a pushed, CI-green commit on
-`main`, and record its sha (`<sha>` below). The Dockerfile copies only the paths
-below, and `.dockerignore` allows only these.
+`main`, and record its sha (`<sha>` below). Its Dockerfile must have no cache
+mount for `ee/target`: older commits have one, and it can put another commit's
+program in the image. The Dockerfile copies only the paths below, and
+`.dockerignore` allows only these.
 
 ```
 ! mkdir ~/entitlementd-<sha> && git -C ~/workspace/proxenos archive --format=tar <sha> Cargo.toml Cargo.lock .dockerignore crates/proxenos-mesh-cert ee | tar -x -C ~/entitlementd-<sha>
@@ -102,9 +104,14 @@ below, and `.dockerignore` allows only these.
 ! ssh root@<production entitlement host> "docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta | sha256sum"
 ```
 
-The last two lines must print the same hash: the host then has the image you
-built. `linux/amd64` is the hosts' kind of processor (`uname -m` there prints
-`x86_64`). **Undo:** on your Mac, delete `~/entitlementd-<sha>`. On the host,
+The last two lines must print the same hash, and neither may print an error
+(two missing images print the same hash too). The host's `beta` then has the
+same files as the image you built, the program among them. The check does not
+compare the image's settings, such as its start command. `linux/amd64` is the
+hosts' kind of processor (`uname -m` there prints `x86_64`).
+
+**Undo:** on your Mac, delete `~/entitlementd-<sha>`. On a host with no earlier
+beta image, do A6's undo first if the service has started, then
 `docker image rm proxenos-entitlementd:beta proxenos-entitlementd:beta-<sha>`.
 If the beta service already ran there from an earlier image, don't remove
 `beta`: A6 and A6b's weekly recreate start from that tag. Point it back with
