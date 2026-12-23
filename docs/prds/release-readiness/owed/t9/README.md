@@ -324,7 +324,7 @@
 
 **[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 
-**[161](./161-the-two-release-jobs-that-build-the-desktop-app-also-hold-signing-secrets.md)** the two release jobs that build the desktop app also hold signing secrets — Owed · hardening · second-opinion.
+**[161](./161-the-two-release-jobs-that-build-the-desktop-app-also-hold-signing-secrets.md)** the two release jobs that build the desktop app also hold signing secrets — Fixed · hardening · second-opinion. Fixed: PR #1039 (2026-12-23) — shipped .github/workflows/release.yml::sign-appimage; deviation the split protects the keys and not the content, so bad code in a build still ends up in an app that is then signed, and tauri-cli and the runner's own tools still run beside the secrets, and the signing jobs run the scripts of the tag's commit, and the pin reads the workflow's text, so whether the jobs run on GitHub as written shows only at the first tag; pin scripts/ci-gate-table.py::release-signing-jobs-found; run 20261223-201933Z-70766-000000 VIOLATED; applies when a version tag runs release.yml
 
 <!-- owed/release-readiness/t9/162: unfiled -->
 

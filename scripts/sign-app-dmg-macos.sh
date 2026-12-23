@@ -4,9 +4,9 @@
 #
 # Sign a built Proxenos.app INSIDE-OUT, wrap it in a DMG, and with NOTARIZE=1
 # notarize and staple both. scripts/build-app-dmg-macos.sh builds the app and
-# calls this at its end. release.yml runs the two as separate steps, so that no
-# build script runs with the Apple credentials in its environment or the
-# signing keychain open (owed release-readiness t9/161).
+# calls this at its end. release.yml runs the two in separate jobs, so that no
+# build script runs on the machine that holds the Apple credentials and the
+# signing keychain (owed release-readiness t9/161).
 #
 # It compiles nothing and needs only the .app and this checkout, so it also
 # works on a machine that did not build the app.

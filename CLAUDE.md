@@ -237,6 +237,13 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   reach its listeners (the dir, an ancestor, or a listener socket; read-only
   included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
+- A container starts only when its init is in the sandbox's own cgroup, read
+  between create and start; another or an unreadable one: killed, and the create
+  refused (`unavailable`).
+- A container sandbox's bind source is a directory or a regular file (links
+  followed); a socket, pipe or device node, or a path proxd cannot check, is
+  refused at create. That is the tier's own rule: N12 still only warns, so a
+  single listener socket is warned about and then refused there.
 - Every guest mount path is validated at create (registry + each backend door;
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
@@ -266,8 +273,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; native-Linux
   kills are cgroup-scoped AND the cgroup is identity-checked (Firecracker:
-  `.claude/rules/vm-backends.md`) — never a raw `kill(pid)`, nor a path merely
-  derived from a possibly-recycled PID.
+  `.claude/rules/vm-backends.md`) — never a raw `kill(pid)` (bar an init refused at
+  or before its start), nor a path merely derived from a possibly-recycled PID.
 - `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
@@ -308,7 +315,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
-  registry pins (`=0.6.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
+  registry pins (`=0.7.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
   ONE Virtualization.framework edge, `proxenos-avf`) are each a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.

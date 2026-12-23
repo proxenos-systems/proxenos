@@ -4,9 +4,10 @@
 # Publishing a desktop release
 
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
-DMG, and `appimage-linux`) run in the `desktop-release` environment. They wait for your
-approval, and only they can read the nine signing secrets. The run ends with a **draft**
-Release. No client sees anything until you publish it, because the updater endpoint
+app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
+environment. They build nothing. They start when both builds are done, wait for your approval,
+and only they can read the nine signing secrets. The run ends with a **draft** Release. No client
+sees anything until you publish it, because the updater endpoint
 (`releases/latest/download/latest.json`) resolves only a published release.
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
@@ -32,8 +33,9 @@ with `python3-apt`.
 
 The first `vX.Y.Z-rc.N` tag is the first run of five things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, its
-source archives (below), and its signing steps, which come after the build in both signing jobs.
+build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
+source archives (below), and its signing jobs, which are separate from the jobs that build, with the
+attestation of the `proxd` bundle in a job of its own (`attest-proxd`).
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
@@ -70,15 +72,15 @@ that names another version is not expected: read it.
 - Either kind must be exactly `v<the tagged tree's Cargo.toml version>`, or `tag-policy` fails
   it. So a pre-release tag needs that pre-release version (for example `0.32.0-rc.1`) committed
   on the tree first.
+- Only a tag from v0.32 on can sign, pre-release tags such as `v0.32.0-rc.1` included: the
+  `desktop-release` environment refuses older ones. That rule reads the tag's name and not its
+  commit, so §1's check before the approval stays.
 
 A later testing/production split adds a second environment and its own update feed (for example
 `desktop-beta`, admitting pre-release tags, with its own `latest.json` endpoint); neither check
 below changes.
 
 ## 0. Before the first tag: the hook in every checkout
-
-Push no version tag, `-rc` included, before owed release-readiness t9/161's split has landed: until
-then the jobs that hold the signing secrets also build the app (operator ruling rr-signing-split-2).
 
 Each agent session runs the hook from its own checkout (`$CLAUDE_PROJECT_DIR/.claude/hooks/`);
 the user-scope `--global` copy runs from the checkout its settings line names. A checkout behind
@@ -103,27 +105,37 @@ secret or an organization secret shared with this repository.
 
 ## 1. Before approving the `desktop-release` deployment
 
+One review covers both signing jobs. It is asked for after the builds, which hold no secret. Give it
+within a day of the end of `build-app-macos`: the unsigned macOS app is kept no longer (§3), and the
+other build can end hours later.
+
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
     git fetch -q --force --tags origin
     git merge-base --is-ancestor <sha> origin/main && echo "on main"
     git merge-base --is-ancestor <sha> origin/release-readiness/beta-2 && echo "on beta-2"
     git merge-base --is-ancestor <release-env merge sha> <sha> && echo "has the release-env merge"
+    git merge-base --is-ancestor 56cede7186c0fca58fe9bbc3c8451eacd6565d76 <sha> && echo "has the signing split"
     [ "$(git rev-parse 'v<X.Y.Z>^{commit}')" = <sha> ] && echo "the tag points at it"
 
 `<release-env merge sha>` is the merge of the PR that made releases drafts and bound the updater
 signature to its version. A tag without it fails: its jobs name no environment, so they get no
 signing secrets and stop before any upload.
 
-Approve only if the last two lines print, and:
+The long commit id in the line after it is the commit that finished separating signing from building.
+A tag without it builds the app in the same jobs that get the signing secrets once you approve, and
+nothing in the run stops that: a tag runs the workflow of its own commit, and the environment's rule
+reads only the tag's name. Reject it.
+
+Approve only if the last three lines print, and:
 - for a production tag, `on main` prints (CI has already checked this; it's re-checked here);
 - for a pre-release tag, `on main` or `on beta-2` prints.
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
-Before you approve for `appimage-linux`, open the run's `guest-image-firecracker` job. A warning
-there means the Firecracker kernel differs from the committed sha256: reject the deployment, or
-approve it knowing the kernel is not the baseline.
+Before you approve, open the run's `guest-image-firecracker` job too. A warning there means the
+Firecracker kernel differs from the committed sha256: reject the deployment, or approve it knowing the
+kernel is not the baseline.
 
 ## 2. Before publishing the draft
 
@@ -174,8 +186,10 @@ The last job makes the draft first and then uploads its files, more than 2 GB wi
 If an upload fails, a draft with only some of the files stays behind. Nobody has seen a draft,
 so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
-prints nothing, then Re-run jobs. The re-run waits for the `desktop-release` approval again:
-repeat §1's checks before approving it. `release.yml` has no manual dispatch.
+prints nothing, then repeat §1's checks, and only then Re-run jobs. Repeat those checks before every
+re-run, and start none if one fails: when only `attest-proxd` or the last job failed, **Re-run failed
+jobs** asks for no approval and goes on to the draft. A signing job that runs again waits for the
+`desktop-release` approval again. `release.yml` has no manual dispatch.
 
 Jobs hand files over by artifact id, and a download stops when the run holds another artifact of the
 same name with a higher id. A re-run adds second copies, and ids do not follow the order of upload. So,
@@ -189,9 +203,14 @@ worked out from the download action's source and not tried yet:
 - After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
   works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
 
-The files the build jobs hand to the signing jobs are kept for one day (`retention-days: 1`). If you
-approve the deployment, or re-run the failed jobs, later than that, the signing jobs stop at a
-download: use **Re-run all jobs**, as above.
+What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
+failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
+The guest images, the frontend, the SBOM, the licence texts and the unsigned macOS app are kept for one
+day only (`retention-days: 1`), each from its own upload; a re-run of a later job does not renew it.
+What `release` signs is kept for 11 days and the Linux files for 12. The sources, uploaded first,
+are kept for 14, so no file outlives its sources, even when each of those days is used to its end. If you
+approve the deployment, or re-run a job that needs one of the files kept for a day, later than that, the
+job stops at a download: use **Re-run all jobs**, as above, which builds everything again.
 
 If a job still stops at a download with "None of the provided artifact IDs were found", list the run's
 artifacts and find out which job and attempt uploaded each of the two of that name. If an earlier

@@ -117,6 +117,11 @@ invariant), so `destroy` genuinely cannot confirm death the way the helper's
 `ShutdownUvm` reply can. That is an argument for the record being *approximate*,
 not for it being *unconditional*.
 
+Superseded in part by release-readiness `t7/03`, 2026-12-23 (ruling
+rr-1041-words-1): the init is the daemon's own child, not a grandchild, and could
+be waited for; the daemon does not do it (`owed/release-readiness/t7/31`).
+`destroy` has recorded only what it observed since this note was resolved.
+
 ## What to decide
 
 1. Whether the fallback arm should record something weaker than `killed:9`
