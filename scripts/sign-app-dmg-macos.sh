@@ -102,9 +102,12 @@ echo "==> re-sealing the app bundle"
 codesign --force --options runtime -s "${SIGN_IDENTITY}" "${APP}"
 echo "==> verifying the bundle seal"
 codesign --verify --deep --strict --verbose=2 "${APP}"
-codesign -d --entitlements - "${APP}/Contents/MacOS/proxd" 2>&1 \
-    | grep -F com.apple.security.virtualization >/dev/null \
-    && echo "    proxd carries com.apple.security.virtualization"
+if ! codesign -d --entitlements - "${APP}/Contents/MacOS/proxd" 2>&1 \
+    | grep -F com.apple.security.virtualization >/dev/null; then
+    echo "sign-app-dmg-macos.sh: proxd does not carry com.apple.security.virtualization: no sandbox could start from this app" >&2
+    exit 1
+fi
+echo "    proxd carries com.apple.security.virtualization"
 
 # 1b. Notarize + staple the app BEFORE wrapping it in the DMG, so the
 #     ticket travels inside the image (no-op unless NOTARIZE=1).
