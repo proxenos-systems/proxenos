@@ -435,7 +435,7 @@
 
 <!-- owed/release-readiness/t13/216: unfiled -->
 
-<!-- owed/release-readiness/t13/217: unfiled -->
+**[217](./217-a-working-firecracker-guest-lets-one-command-hang-for-its-whole-time-limit.md)** a working Firecracker guest lets one command hang for its whole time limit — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t13/218: unfiled -->
 

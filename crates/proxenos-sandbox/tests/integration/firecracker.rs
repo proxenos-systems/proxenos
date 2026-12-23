@@ -3110,15 +3110,19 @@ fn captured(argv: &[&str], env: Vec<EnvEntry>, wall_time: Duration) -> ExecComma
     }
 }
 
-/// Panics when the exec fails or runs into the host's cap, once the VM is
-/// destroyed.
+/// Panics when the exec or the capability check before it fails, or the exec
+/// runs into the host's cap, once the VM is destroyed.
 async fn exec_or_destroy(
     fx: &Fixture,
     id: SandboxId,
     command: ExecCommand,
     host_cap: Duration,
 ) -> ExecutionReport {
-    match print_exec(fx, fx.mint_pass().await, id, command, host_cap).await {
+    let outcome = match fx.try_mint_pass().await {
+        Ok(pass) => print_exec(fx, pass, id, command, host_cap).await,
+        Err(e) => Err(format!("the capability check before the exec: {e}")),
+    };
+    match outcome {
         Ok(report) => report,
         Err(e) => destroy_and_panic(fx, id, e).await,
     }
@@ -3139,8 +3143,8 @@ async fn print_exec(
     exec.result
 }
 
-/// An exec's report or error and, when the guest did not answer in time or the
-/// report has no exit code, the machine's own figures from its start and its end
+/// An exec's report or error and, for an error, no answer in time or a report
+/// without an exit code, the machine's own figures from its start and its end
 /// (owed/release-readiness/t13/201): they tell a guest that ran all the time
 /// from one that waited.
 struct CappedExec {
@@ -3163,23 +3167,15 @@ async fn exec_within(
     let fut = fx.backend.exec_in(pass, id, command);
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
-    let (result, silent) = match tokio::time::timeout(host_cap, fut).await {
-        Err(_) => (
-            Err(format!(
-                "exec_in({argv_dbg:?}) timed out after {host_cap:?} (guest not responding)"
-            )),
-            true,
-        ),
-        Ok(Err(e)) => (
-            Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
-            false,
-        ),
-        Ok(Ok(report)) => {
-            let no_exit_code = report.exit_code.is_none();
-            (Ok(report), no_exit_code)
-        }
+    let result = match tokio::time::timeout(host_cap, fut).await {
+        Err(_) => Err(format!(
+            "exec_in({argv_dbg:?}) timed out after {host_cap:?} (guest not responding)"
+        )),
+        Ok(Err(e)) => Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
+        Ok(Ok(report)) => Ok(report),
     };
-    let machine = silent.then(|| {
+    let exited = matches!(&result, Ok(report) if report.exit_code.is_some());
+    let machine = (!exited).then(|| {
         format!(
             "exec_in({argv_dbg:?}) on {id} gave no exit code\n== before it (read in {read_in:?})\n{before}== after it\n{}",
             machine_state(&vmm)

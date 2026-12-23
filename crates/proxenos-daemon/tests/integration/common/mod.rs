@@ -895,7 +895,12 @@ impl LiveDaemon {
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
-            .arg("warn")
+            // The first daemon's override, see spawn_on.
+            .arg(
+                std::env::var("PROXENOS_TEST_PROXD_LOG")
+                    .as_deref()
+                    .unwrap_or("warn"),
+            )
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
