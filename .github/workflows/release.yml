@@ -533,8 +533,8 @@ jobs:
           retention-days: 12
           if-no-files-found: error
       - name: Build + sign the macOS updater artifact (.app.tar.gz)
-        # The notarized .app (left at target/release/bundle/macos by the DMG
-        # build), tarred + minisign-signed for tauri-plugin-updater (the updater
+        # The notarized .app (the signing step above signs and staples it in
+        # place), tarred + minisign-signed for tauri-plugin-updater (the updater
         # signature is separate from codesign). Authored-pending like the rest of
         # this workflow (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
         env:

@@ -57,10 +57,14 @@ done
 # With APP_ONLY=1 a signing setting is refused, not ignored: it would sit in the
 # environment of every build script below. Otherwise the signing script checks its
 # settings now, so that a missing one costs seconds, not a release compile.
+# TAURI_APPLE: what tauri itself also reads to sign and notarize on macOS
+# (tauri-cli 2.12.3). No script here uses these.
+TAURI_APPLE=(APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+             APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME)
 if [[ "${APP_ONLY:-0}" == "1" ]]; then
-    for v in SIGN_IDENTITY NOTARIZE NOTARY_PROFILE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+    for v in SIGN_IDENTITY NOTARIZE NOTARY_PROFILE APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID "${TAURI_APPLE[@]}"; do
         if [[ -n "${!v:-}" ]]; then
-            echo "build-app-dmg-macos.sh: APP_ONLY=1 builds without signing: unset ${v} and give it to scripts/sign-app-dmg-macos.sh" >&2
+            echo "build-app-dmg-macos.sh: APP_ONLY=1 builds without signing (scripts/sign-app-dmg-macos.sh signs): unset ${v}" >&2
             exit 1
         fi
     done
@@ -69,7 +73,8 @@ else
 fi
 # The one-command build may be given the Apple credentials. They stay in this shell
 # and out of the environment of every build step below; step 4 exports them again.
-export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+# tauri's own names go too, for good: tauri would sign with them, before step 4 does.
+export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID "${TAURI_APPLE[@]}"
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made

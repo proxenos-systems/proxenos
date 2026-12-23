@@ -74,6 +74,9 @@ below changes.
 
 ## 0. Before the first tag: the hook in every checkout
 
+Push no version tag, `-rc` included, before owed release-readiness t9/161's split has landed: until
+then the jobs that hold the signing secrets also build the app (operator ruling rr-signing-split-2).
+
 Each agent session runs the hook from its own checkout (`$CLAUDE_PROJECT_DIR/.claude/hooks/`);
 the user-scope `--global` copy runs from the checkout its settings line names. A checkout behind
 the merge that added the release rules has none of them.
