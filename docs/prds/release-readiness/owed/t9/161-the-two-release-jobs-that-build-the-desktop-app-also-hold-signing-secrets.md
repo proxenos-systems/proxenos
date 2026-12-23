@@ -12,8 +12,8 @@ Two jobs in `.github/workflows/release.yml` compile `proxd`, the app and their d
 secrets while they do.
 
 - **`appimage-linux`:** the updater key is in the environment of `scripts/build-app-appimage-linux.sh`, which
-  runs `cargo build` and `tauri build`, and signs at its end. With t13/72's change, not merged yet, a later step
-  of the same job will also download and pack the AppImage's sources, without the key in its environment.
+  runs `cargo build` and `tauri build`, and signs at its end. A later step of the same job, added for t13/72,
+  downloads and packs the AppImage's sources, without the key in its environment.
 - **`release` (macOS):** the Apple ID, its app password and the team ID are in the environment of
   `scripts/build-app-dmg-macos.sh`, which runs `cargo build` and `tauri build`. The signing certificate is in
   a keychain that an earlier step of the job created and opened. The updater key is only in the environment

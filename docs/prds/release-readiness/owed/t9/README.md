@@ -320,7 +320,7 @@
 
 <!-- owed/release-readiness/t9/158: unfiled -->
 
-**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Owed · defect · medium · later-phase.
+**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Fixed · defect · medium · later-phase. Fixed: PR #1021 (2026-12-22) — shipped tools/review/report.py::agent_message; deviation two additions, `/review low` is refused because no list came back at that effort, and the default model is claude-opus-5-6; pin tools/review/test_report.py::test_a_list_that_cannot_be_read_is_red_and_shows_the_final_message; run 20261223-010028Z-57996-000000 MET 115/5; applies when always
 
 **[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 

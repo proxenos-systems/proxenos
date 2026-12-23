@@ -417,13 +417,13 @@
 
 **[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/208: unfiled -->
+**[208](./208-on-a-mac-proxd-s-log-grows-without-a-limit-under-selfhost-and-is-not-kept-at-all-under-the-app.md)** on a Mac, proxd's log grows without a limit under selfhost and is not kept at all under the app — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/209: unfiled -->
 
-<!-- owed/release-readiness/t13/210: unfiled -->
+**[210](./210-no-test-pins-that-proxd-s-stop-waits-for-the-closing-records-before-it-closes-the-store.md)** no test pins that proxd's stop waits for the closing records before it closes the store — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/211: unfiled -->
+**[211](./211-a-session-can-be-recorded-closed-with-no-audit-row-for-its-close.md)** A session can be recorded closed with no audit row for its close — Owed · hardening · low · second-opinion.
 
 <!-- owed/release-readiness/t13/212: unfiled -->
 
@@ -442,6 +442,26 @@
 <!-- owed/release-readiness/t13/219: unfiled -->
 
 <!-- owed/release-readiness/t13/220: unfiled -->
+
+<!-- owed/release-readiness/t13/221: unfiled -->
+
+<!-- owed/release-readiness/t13/222: unfiled -->
+
+<!-- owed/release-readiness/t13/223: unfiled -->
+
+<!-- owed/release-readiness/t13/224: unfiled -->
+
+<!-- owed/release-readiness/t13/225: unfiled -->
+
+<!-- owed/release-readiness/t13/226: unfiled -->
+
+<!-- owed/release-readiness/t13/227: unfiled -->
+
+<!-- owed/release-readiness/t13/228: unfiled -->
+
+<!-- owed/release-readiness/t13/229: unfiled -->
+
+<!-- owed/release-readiness/t13/230: unfiled -->
 
 <!-- tracker:index:end -->
 
