@@ -264,6 +264,9 @@ outside user reaches runs a build that holds it.
 - **DIST-19** The app half of `owed/release-readiness/t13/208` is done,
   before any outside tester gets a build of the Mac app: the app keeps
   proxd's log. The rest of that item is after 1.0.
+  *(2026-12-23, PR #1030: the app half is done. A Mac set up by version 0.31.1
+  or earlier keeps no log until "Start the daemon at login" is turned off and
+  on once.)*
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
