@@ -219,7 +219,7 @@
 
 **[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Fixed · defect · medium · cost. Fixed: e79c4000 (2026-11-27), with bf1a799c (2026-11-27), 3d0b383f (2026-11-28) and 131a919f (2026-11-28) — each inbound handshake `IrohTransport::accept` drives has a deadline, `INBOUND_HANDSHAKE_DEADLINE` (30 s, a stated reason equal to proxenos-mesh's dial bounds, not a measurement): one not complete by it fails, is logged at debug and frees its slot, in the accept arm and the endpoint-closed drain. A compile-time check beside each of the five dial bounds holds it not above the deadline. Pinned by `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`, proved to discriminate at 131a919f (record T13za): splice S1r (`cf3f982f73ab6e4c`, the deadline removed) `20261128-162531Z-53076-000000` MET, 1 selected / 1 failed; splice S2 (`a6960b6677cb5cd3`, the stalled dialers take no slot) `20261128-162525Z-52933-000000` MET, 1 selected / 1 failed; control `20261128-162544Z-53274-000000` VIOLATED, 1 selected / 0 failed. Not pinned: the abandoned connection's release on expiry, read from iroh 1.5.0's and noq 1.5.0's source. Deviations: the constant is public; an expired handshake logs its own message; the pin asserts more than `MAX_INFLIGHT_HANDSHAKES` started, not exactly one more. The full close text is T13za's (README).
 
-**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Owed · defect · medium · cost.
+**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Fixed · defect · medium · cost. Fixed: PR #1020 (2026-12-22) — shipped crates/proxenos-ipc/src/transport.rs::SEAT_HANDSHAKE_SHARES; deviation the limit is by proven address, not one that holds without the address, so a flood from several real addresses can still fill the slots; pin proxenos-ipc::one_proven_source_cannot_hold_the_last_slot; run 20261223-001357Z-44258-000000 MET 0/1; applies when the endpoint is a seat's, not a relay's
 
 **[110](./110-a-seat-gives-no-warning-before-the-mesh-certificates-lapse.md)** A seat gives no warning before the mesh certificates lapse — Owed · hardening · cost.
 
@@ -237,7 +237,7 @@
 
 **[117](./117-an-attenuated-capabilitys-expiry-and-binding-are-not-bounded-by-its-parents.md)** an attenuated capability's expiry and binding are not bounded by its parent's — Owed · defect · low · second-opinion.
 
-**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** The relay ceiling is not applied to a relay that LAN discovery returns — Owed · defect · medium · later-phase.
+**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** The relay ceiling is not applied to a relay that LAN discovery returns — Fixed · defect · medium · later-phase. Fixed: PR #1016 (2026-12-22) — shipped crates/proxenos-ipc/src/transport.rs::DirectAddrsOnly; deviation every relay URL that LAN discovery names is dropped, a permitted one too, because the mDNS record is not signed, and a seat also stops announcing its own relay on the LAN, and a peer that answers on no direct address is reached only through a relay that the directory or the config names (nothing warns about an entry without one, owed t13/204), and a relay that iroh remembers for a peer can still be used after it leaves the ceiling (owed t13/203), and the tests inject the lookup's answer, so real mDNS was not run; pin crates/proxenos-ipc/src/transport.rs::a_lan_answer_gives_a_dial_its_direct_address_and_no_relay; run 20261222-201506Z-36548-000000 MET 0/2; applies when a seat uses LAN discovery
 
 **[119](./119-a-utf-16-file-with-no-bom-is-read-as-a-binary-by-the-address-check.md)** A UTF-16 file with no BOM is read as a binary by the address check — Owed · defect · low · fix-optimization.
 
@@ -347,7 +347,7 @@
 
 **[172](./172-replacing-a-machine-s-keys-makes-it-a-new-member-and-misses-no-relay-and-coordinator-meshes.md)** replacing a machine's keys makes it a new member, and misses no-relay and coordinator meshes — Owed · limitation · cost.
 
-**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Owed · defect · minor · cost.
+**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Fixed · defect · minor · cost. Fixed: PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls, lan_discovery and ssh_agent_forward_seat; pin none a user guide text, which no test can pin; run none; applies when always
 
 **[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
 
@@ -405,7 +405,7 @@
 
 **[201](./201-the-process-limit-test-s-fork-loop-sometimes-does-not-end-within-its-15-s-on-the-ci-machines.md)** the process-limit test's fork loop sometimes does not end within its 15 s on the CI machines — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/202: unfiled -->
+**[202](./202-a-self-hosted-agora-s-coordinator-has-no-bound-on-direct-strangers.md)** a self-hosted agora's coordinator has no bound on direct strangers — Owed · hardening · later-phase.
 
 **[203](./203-a-seat-can-go-back-to-a-relay-that-its-ceiling-no-longer-permits.md)** a seat can go back to a relay that its ceiling no longer permits — Owed · defect · minor · later-phase.
 
@@ -413,17 +413,17 @@
 
 **[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
-**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
+**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Fixed · defect · moderate · fix-optimization. Fixed: PR #1018 (2026-12-22) — shipped ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::LayoutCounting; deviation none; pin none the change is to how long a test takes, not to what it judges, so a test of it would have to time that test; run none; applies when the iOS test suite runs on a GitHub-hosted Mac
 
 **[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/208: unfiled -->
+**[208](./208-on-a-mac-proxd-s-log-grows-without-a-limit-under-selfhost-and-is-not-kept-at-all-under-the-app.md)** on a Mac, proxd's log grows without a limit under selfhost and is not kept at all under the app — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/209: unfiled -->
 
-<!-- owed/release-readiness/t13/210: unfiled -->
+**[210](./210-no-test-pins-that-proxd-s-stop-waits-for-the-closing-records-before-it-closes-the-store.md)** no test pins that proxd's stop waits for the closing records before it closes the store — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/211: unfiled -->
+**[211](./211-a-session-can-be-recorded-closed-with-no-audit-row-for-its-close.md)** A session can be recorded closed with no audit row for its close — Owed · hardening · low · second-opinion.
 
 <!-- owed/release-readiness/t13/212: unfiled -->
 
@@ -442,6 +442,26 @@
 <!-- owed/release-readiness/t13/219: unfiled -->
 
 <!-- owed/release-readiness/t13/220: unfiled -->
+
+<!-- owed/release-readiness/t13/221: unfiled -->
+
+<!-- owed/release-readiness/t13/222: unfiled -->
+
+<!-- owed/release-readiness/t13/223: unfiled -->
+
+<!-- owed/release-readiness/t13/224: unfiled -->
+
+<!-- owed/release-readiness/t13/225: unfiled -->
+
+<!-- owed/release-readiness/t13/226: unfiled -->
+
+<!-- owed/release-readiness/t13/227: unfiled -->
+
+<!-- owed/release-readiness/t13/228: unfiled -->
+
+<!-- owed/release-readiness/t13/229: unfiled -->
+
+<!-- owed/release-readiness/t13/230: unfiled -->
 
 <!-- tracker:index:end -->
 

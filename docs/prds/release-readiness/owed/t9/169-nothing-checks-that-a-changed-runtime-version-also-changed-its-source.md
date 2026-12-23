@@ -4,6 +4,7 @@
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** before or with the next Node.js or Bun bump (operator, 2026-12-22)
 > **Filed:** 2026-12-22 — release-licences, from the local review round of t13/72's second PR
 
 ## The gap

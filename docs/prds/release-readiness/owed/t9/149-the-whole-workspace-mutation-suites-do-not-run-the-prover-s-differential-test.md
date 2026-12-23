@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-21 — z3-optional, from #979's review (finding 1), on the arbiter's ruling; number assigned by the orchestrator
 
 ## The gap

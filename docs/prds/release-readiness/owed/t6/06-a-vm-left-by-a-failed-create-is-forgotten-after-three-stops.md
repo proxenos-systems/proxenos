@@ -3,6 +3,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** second-opinion
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-21 — local review round 1 of `fix/hcs-document-keys` (owed t6/02 and t6/04); what that PR's retry leaves (rr-hcs-rowless-stop-1)
 
 ## The gap

@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-09 — the shared-base-image lane (t13/144's proof), from its plan's sampler scope; number assigned by the orchestrator
 
 ## The gap
