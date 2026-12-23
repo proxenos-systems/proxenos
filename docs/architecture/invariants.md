@@ -3425,7 +3425,7 @@ Capabilities above; this section covers the app + the distribution build.)
   `codesign --deep` does NOT propagate a nested binary's entitlements, so `proxd`
   (which needs `com.apple.security.virtualization`) is signed FIRST with
   `proxd.entitlements`, then the app wrapper re-sealed over it
-  (`scripts/build-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
+  (`scripts/sign-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
   the DMG). `externalBin` is injected at BUNDLE time (`--config`), NEVER the
   committed `tauri.conf.json` — `tauri-build` validates the sidecar path at
   COMPILE time, which would break `cargo build`/CI. `release.yml` builds the AVF
