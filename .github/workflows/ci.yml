@@ -486,7 +486,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         env:
           # As in guest-image-firecracker, whose comment names every copy.
-          FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+          FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
           KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh') }}
           OUT_DIR: ${{ runner.temp }}/fc-guest
           WORKSPACE_DIR: ${{ github.workspace }}
@@ -2232,7 +2232,7 @@ jobs:
       # restore against it, and gates every save on it. A kernel repin updates
       # this constant, the `linux` job's copy, branch-bundles.yml's and
       # release.yml's copies, and the doc baseline in the same commit.
-      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+      FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
@@ -2929,7 +2929,7 @@ jobs:
       # and gates every save — against it. A kernel repin updates this
       # constant, branch-bundles.yml's copy, and the doc baseline in the
       # same commit.
-      WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+      WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
@@ -2950,7 +2950,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: scripts/ci-registry-mirror.sh
       - name: Restore the kernel cache (bzImage)
-        # ~17 of this job's ~20 minutes rebuild linux-6.6.87 from source,
+        # ~17 of this job's ~20 minutes rebuilt linux-6.6.87, when measured,
         # and build-kernel.sh is the kernel's ONLY in-repo input (the
         # KERNEL_VERSION pin + the inline CONFIG deltas both live there), so
         # the key is exactly that file's hash. build.sh phase [5/6] skips

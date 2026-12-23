@@ -2,9 +2,10 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking any release; pure defense-in-depth (Landlock is
-> already integrated at ABI V2). Bundle with the next guest-image/kernel bump
-> **Note:** Optimization. Pure defense-in-depth; the current ABI V2 ruleset is
+> **Blocking:** Not blocking any release; pure defense-in-depth (the entrypoint
+> asks for ABI 5, and the Firecracker guest's kernel has ABI 7). Bundle the rest
+> with the next guest-image/kernel bump
+> **Note:** Optimization. Pure defense-in-depth; the current ABI V5 ruleset is
 > correct and safe — this only *adds* controls on newer kernels. Not blocking
 > any release.
 > **First flagged:** 2026-06-03, during the MXC/OpenShell landscape review
@@ -110,3 +111,11 @@ was waiting on now exists — the phase ships a pinned from-source guest kernel
 Firecracker guest APPLIES landlock in-guest (tier-local RW paths), so a
 ratchet would harden both tiers at once. The next FC guest-kernel bump is the
 natural moment; the item stays Open.
+
+*Note of 2026-12-22:* the Firecracker guest's kernel is `linux-6.18.70` now, whose
+landlock reports ABI 7. The entrypoint already asks for ABI 5, not the ABI 2 that this
+item's header named and its older text above still names, so the device-ioctl right
+(ABI 5) came into force with the kernel and
+`live_fc_landlock_refuses_a_device_ioctl_outside_the_list` pins it. Still open: the
+network rules (ABI 4), the scopes on signals and abstract sockets (ABI 6), and the
+question of a read-only root without landlock.

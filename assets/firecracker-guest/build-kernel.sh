@@ -31,8 +31,8 @@
 # Inputs (env, optional):
 #   OUT_DIR         -- where to drop vmlinux and        (default: $SCRIPT_DIR/out)
 #                      vmlinux.config
-#   KERNEL_VERSION  -- linux-X.Y.Z to build             (default: 6.6.87, the LTS
-#                      series the ADR 0023 spike + the AVF/HCS guests validated)
+#   KERNEL_VERSION  -- linux-X.Y.Z to build             (default: 6.18.70, of an
+#                      LTS series; the Windows guest's is the same)
 #   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
 #                      the default version; REQUIRED when KERNEL_VERSION is
 #                      overridden (the build refuses an unverified tarball).
@@ -62,7 +62,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
-KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
+KERNEL_VERSION="${KERNEL_VERSION:-6.18.70}"
 if [[ "${1:-}" == "--print-version" ]]; then
     echo "$KERNEL_VERSION"
     exit 0
@@ -72,11 +72,11 @@ mkdir -p "$OUT_DIR"
 log() { echo "build-firecracker-kernel: $*" >&2; }
 
 # The build container, by digest (lockstep with ./Containerfile's Debian pin).
-BUILD_IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+BUILD_IMAGE="debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
-# linux-6.6.87.tar.xz per kernel.org's signed sha256sums.asc (see the header).
-if [[ "$KERNEL_VERSION" == "6.6.87" ]]; then
-    KERNEL_TARBALL_SHA256="${KERNEL_TARBALL_SHA256:-8957e5c2dacdbc47a16dbf1f6303ca7088409be6197a3881f752313275357ac6}"
+# linux-6.18.70.tar.xz per kernel.org's signed sha256sums.asc (see the header).
+if [[ "$KERNEL_VERSION" == "6.18.70" ]]; then
+    KERNEL_TARBALL_SHA256="${KERNEL_TARBALL_SHA256:-92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c}"
 fi
 if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
     log "no pinned sha256 for linux-$KERNEL_VERSION.tar.xz: set KERNEL_TARBALL_SHA256 (from kernel.org's signed sha256sums.asc)"
@@ -133,7 +133,7 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         #     here, consumed by the byzantion/8.4 VM-OOM read). SECCOMP /
         #     SECCOMP_FILTER / SECURITY are already =y after defconfig (def_bool /
         #     a literal line); we --enable them for explicit, fail-loud intent.
-        # CONFIG_LSM is intentionally NOT set: every linux-6.6 default variant leads
+        # CONFIG_LSM is intentionally NOT set: every linux-6.18 default variant leads
         # with "landlock" and the guest cmdline sets no lsm= override, so Landlock
         # initializes at boot. Enable the full set defensively.
         make defconfig

@@ -224,7 +224,7 @@
 
 **[110](./110-on-macos-the-key-file-check-does-not-judge-a-key-file-s-extended-access-entries.md)** On macOS, the key-file check does not judge a key file's extended access entries — Fixed · defect · low · second-opinion. Fixed: PR #948 (2026-12-16) — shipped: `crates/proxenos-ipc/src/macos_acl.rs` reads a file's extended ACL on its open handle and reports any entry but a deny entry; every mesh key loader refuses a key file that carries one, the key create path checks the new file before the write and removes it, and the state directory is judged the same way when it is prepared (9a32cb42, rr-macos-acl-1); each refusal prints its fix with the path quoted, `chmod -R -N` for a directory (d336ea7d, a76c6b59, e0219265; rr-batch-d-fix1-1); the inherited copy is read by the create path's check, which finds the folder's inheritable allow entry on the new key file; deviation: no run read whether another local user can read a key through such an entry, and a path holding a single quote still breaks the quoted fix; pins, record T9e, at 5e9ed2a5: splice S3v2 (`66f5f518da85f2bb`), an allow entry read as none: `20261216-190500Z-25018-000000` MET, 3 run / 3 failed; S4v2 (`0ed672520f2979af`), a deny entry refuses: `20261216-190521Z-33890-000000` MET, 2 run / 2 failed; S5v4 (`a9206dc3601c5544`), no check at create: `20261216-190549Z-45478-000000` MET, 2 run / 1 failed (`a_key_that_would_inherit_an_allow_entry_is_never_written`); S6v2 (`92c43ab12085bc17`), no check on the state directory: `20261216-190556Z-46308-000000` MET, 1 run / 1 failed; S7v4 (`93cd1f7fce776864`), no check at load: `20261216-190625Z-50595-000000` MET, 2 run / 1 failed (`a_key_file_with_an_extended_allow_entry_is_refused`); S15v3 (`7ee19b4ea5d2e881`), the path unquoted: `20261216-190848Z-90327-000000` MET, 2 run / 2 failed, and `20261216-190900Z-94547-000000` MET, 1 run / 1 failed; S16v3 (`aa43b077ab6e1b3b`), a directory's fix not recursive: `20261216-190945Z-13449-000000` MET, 2 run / 1 failed, and `20261216-190955Z-19819-000000` MET, 1 run / 1 failed; S18v2 (`b736218af791462f`), the refusal names the temp file: `20261216-191043Z-39155-000000` MET, 2 run / 1 failed; controls `20261216-191254Z-95116-000000` VIOLATED, 13 run / 13 passed, and `20261216-191302Z-97355-000000` VIOLATED, 2 run / 2 passed
 
-**[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Owed · defect · low · second-opinion.
+**[111](./111-the-windows-key-file-check-does-not-judge-the-key-file-s-owner.md)** The Windows key-file check does not judge the key file's owner — Fixed · defect · low · second-opinion. Fixed: PR #1036 (2026-12-23) — shipped crates/proxenos-ipc/src/dir_custody.rs::file_owner_admitted; deviation the check itself shipped in PR #948 and this PR brings the suite and the proof, the owners of the key files on both installed Windows seats were read on 2026-12-16 and are the daemon's account, and no proxd was run, neither unelevated nor elevated nor as SYSTEM, the tests call the key loaders; pin crates/proxenos-mesh/src/keyfile.rs::a_key_file_owned_outside_the_trusted_set_is_refused; run 20261223-092957Z-2276-000000 MET 0/1; applies when proxd runs on Windows
 
 **[112](./112-the-hosted-relay-s-coordinator-endpoint-keeps-the-quic-library-s-port-mapping-and-network-probes.md)** The hosted relay's coordinator endpoint keeps the QUIC library's port mapping and network probes — Owed · hardening · second-opinion.
 
@@ -332,7 +332,7 @@
 
 **[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/165: unfiled -->
+**[165](./165-the-two-guest-kernels-we-compile-are-79-stable-releases-old-and-nobody-is-told-to-update-them.md)** the two guest kernels we compile are 79 stable releases old, and nobody is told to update them — Fixed · hardening · cost. Fixed: PR #1033 (2026-12-23) — shipped assets/windows-guest/build-kernel.sh::KERNEL_VERSION; deviation both kernels moved to 6.18.70 and not inside the 6.6 line (operator ruling rr-guest-kernel-618-1), and before the change that makes a release's guest images rebuildable, not after it; pin none a kernel's version is a build input, so a test could only repeat the pin, and whether it is current is read at kernel.org by a person; run none; applies when always
 
 **[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
 
@@ -340,11 +340,11 @@
 
 **[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Owed · hardening · low · later-phase.
 
-**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
+**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that Bun's pinned commit is the one of its version — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/170: unfiled -->
+**[170](./170-on-windows-a-start-of-proxd-can-fail-once-when-a-sqlite-file-goes-away-during-the-check.md)** On Windows, a start of proxd can fail once when one of SQLite's files goes away during the check of the state folder — Fixed · defect · low · cost. Fixed: PR #1032 (2026-12-22) — shipped crates/proxenos-store/src/lib.rs::unless_gone; deviation only state.db-wal and state.db-shm may be found gone, and only when the read and a second look both give Windows' error 2, so a start still fails when another trusted file goes away during the check; pin proxenos-store::a_trusted_file_that_goes_away_during_the_check_table; run 20261223-065305Z-19976-000000 MET 0/1; applies when proxd opens its store on Windows
 
-<!-- owed/release-readiness/t9/171: unfiled -->
+**[171](./171-on-windows-the-first-look-at-a-trusted-file-skips-it-when-its-drive-or-share-is-gone-for-a-moment.md)** On Windows, the first look at a trusted file skips it when its drive or share is gone for a moment — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/172: unfiled -->
 
@@ -363,5 +363,25 @@
 <!-- owed/release-readiness/t9/179: unfiled -->
 
 <!-- owed/release-readiness/t9/180: unfiled -->
+
+<!-- owed/release-readiness/t9/181: unfiled -->
+
+<!-- owed/release-readiness/t9/182: unfiled -->
+
+<!-- owed/release-readiness/t9/183: unfiled -->
+
+<!-- owed/release-readiness/t9/184: unfiled -->
+
+<!-- owed/release-readiness/t9/185: unfiled -->
+
+<!-- owed/release-readiness/t9/186: unfiled -->
+
+<!-- owed/release-readiness/t9/187: unfiled -->
+
+<!-- owed/release-readiness/t9/188: unfiled -->
+
+<!-- owed/release-readiness/t9/189: unfiled -->
+
+<!-- owed/release-readiness/t9/190: unfiled -->
 
 <!-- tracker:index:end -->

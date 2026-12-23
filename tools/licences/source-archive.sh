@@ -23,7 +23,7 @@
 set -euo pipefail
 
 # As in assets/*/Containerfile.
-IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+IMAGE="debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
 die() { echo "source-archive.sh: $*" >&2; exit 1; }
 [[ $# -ge 2 ]] || die "usage: source-archive.sh ARCHIVE OUT_DIR [--manifest FILE | --image FILE | --build FILE]..."

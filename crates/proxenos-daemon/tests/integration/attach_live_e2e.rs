@@ -98,8 +98,8 @@ async fn live_linux_pty_tty_hardening() -> Result<()> {
 }
 
 /// The same on the Firecracker tier, plus the in-guest seccomp filter's
-/// EPERM for `TIOCSTI`, `TIOCCONS` and `TIOCLINUX`: an exec here is guest
-/// root with every capability, so only the filter refuses them.
+/// EPERM for `TIOCSTI`, `TIOCCONS` and `TIOCLINUX`. An exec here is guest
+/// root but holds no capability (`docs/future/0182`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_pty_tty_hardening() -> Result<()> {
     let _serial = serial_guard().await;

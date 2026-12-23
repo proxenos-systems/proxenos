@@ -129,6 +129,8 @@ AVF rootdisk. The rootdisk carries the Debian-trixie base userland via the
 existing base-image pipeline; aarch64-linux is out of scope (no aarch64 Linux
 seat exists; named-deferred in the PRD).
 
+- *As-built note, 2026-12-22 (#1033).* The guest kernel is `linux-6.18.70` now, no longer from the 6.6 series (`rr-guest-kernel-618-1`). Nothing else in this decision changes.
+
 ### 4. Both tiers stay; the micro-VM is capability-scoped, never a silent default flip
 
 The youki container remains a **first-class tier** — the sketch's horizontal

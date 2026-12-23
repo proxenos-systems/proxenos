@@ -7,8 +7,9 @@
 # a macOS bundle without proxenos-approval (P6-6) are refused BY NAME, before
 # anything is read or written. Every CI producer passes its helper, so only
 # this table sees the refusal fire. So is a bundle that does not name every guest
-# image its proxd embeds (owed release-readiness t13/72). The last rows run
-# tools/licences/stage-guest-licences.sh on made-up records.
+# image its proxd embeds, or that names another one (owed release-readiness
+# t13/72). The last rows run tools/licences/stage-guest-licences.sh on made-up
+# records.
 #
 # Each call names a --from that does not exist: without the refusal the
 # script dies there instead, with another message, and each row's control

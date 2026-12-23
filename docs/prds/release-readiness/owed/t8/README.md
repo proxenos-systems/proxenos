@@ -45,7 +45,7 @@
 
 **[21](./21-a-mesh-endpoint-bound-to-loopback-still-asks-the-local-router-for-a-port.md)** A mesh endpoint bound to loopback still asks the local router for a port — Owed · defect · minor · second-opinion.
 
-<!-- owed/release-readiness/t8/22: unfiled -->
+**[22](./22-the-qad-round-trip-test-reads-the-relays-connection-count-too-early.md)** the QAD round-trip test reads the relay's connection count too early — Fixed · defect · minor · later-phase. Fixed: the commit that files this item (2026-12-22) — shipped crates/proxenos-agora/src/relay.rs::the_qad_listener_returns_the_probers_own_address; deviation none; pin proxenos-agora::the_qad_listener_returns_the_probers_own_address; run 20261223-073226Z-60712-000000 MET 0/1; applies when always
 
 <!-- owed/release-readiness/t8/23: unfiled -->
 

@@ -529,9 +529,6 @@ right vehicle for *this* app even on a Flatpak-first distro.
   matching the macOS discipline. It then runs the **EGL repack** (above —
   exclude `libwayland-*`/`libepoxy`, repack, assert the checked type-2 runtime) and sets
   `VITE_PROXENOS_CRITIC=1` (the dogfooding Critic pane).
-  `CREATE_UPDATER_ARTIFACTS=1` emits the signed `.AppImage.tar.gz` + `.sig`
-  (needs `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`), tarred + signed **after** the
-  repack so the signature matches the shipped bytes.
 - **CI `linux-app-check` and `linux-app-build` jobs** (ubuntu-22.04, the
   glibc floor; one job until 2026-10-08, split so the checks run beside the
   bundle build rather than in front of it): both install webkit2gtk-4.1 + the
@@ -553,7 +550,10 @@ right vehicle for *this* app even on a Flatpak-first distro.
   optimized AppImage twice per merge. The cheap `linux` `--workspace` job and
   the `app` (frontend/ts-rs) job are untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
-  authored alongside the pending-secrets macOS path.
+  authored alongside the pending-secrets macOS path. A step of its own, after
+  everything in the job that compiles, fetches or packs, tars the **repacked**
+  AppImage and signs the `.AppImage.tar.gz`, so the updater key is not in the
+  build's environment and the signature matches the shipped bytes.
 
 ## Where it runs vs. where it builds (immutable host)
 

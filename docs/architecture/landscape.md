@@ -564,14 +564,14 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   `b77f5ddf`, 2026-09. Under its Docker and Kubernetes drivers, the
   runtime's default allow-list profile still applies beneath them, so the
   deny-list stands alone only inside its micro-VM guest.)
-- **Landlock** (`backend/landlock.rs`) — already integrated at ABI V2:
+- **Landlock** (`backend/landlock.rs`) — already integrated at ABI V5:
   RO/RW path partitioning applied by `proxenos-agent-entrypoint` (PID 1)
   via `landlock_create_ruleset` / `restrict_self`, fail-closed at the
   entrypoint (a non-enforced ruleset exits 64 unless `/` is mounted RO).
   The Firecracker 9p share plane has its own, separate gate —
   `probe_landlock_support` refuses a writable `Bind` at create on a host
   that cannot arm a ruleset. Not a gap. Hardening opportunity: ratchet the
-  ABI (v3 truncate, v4 net, v5 ioctl-dev, v6 scoping) — tracked in
+  ABI (v4 net, v6 scoping) — tracked in
   `docs/future/0007-landlock-abi-ratchet.md`.
 - **cgroups v2** (`/proxenos/<id>`, `memory.events` OOM detection),
   **user namespaces** (uid-0-inside → daemon-uid-outside), and a

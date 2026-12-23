@@ -30,11 +30,11 @@ and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
 AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of four things in release.yml: its licence wiring
+The first `vX.Y.Z-rc.N` tag is the first run of five things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, and its
-source archives (below). Before publishing
-that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
+build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, its
+source archives (below), and its signing steps, which come after the build in both signing jobs.
+Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
 `appimage-packages.jsonl` are there too.
@@ -47,6 +47,9 @@ packs what several files share. A source that cannot be fetched or proved stops
 its job, and no draft is made unless all four archives are there. The fetching reads
 snapshot.debian.org, Launchpad and the upstream sites, so a failure there may pass: read the job's log,
 then follow §3. `tools/licences/README.md`, "The sources", says what is in each archive and what proves it.
+
+Before a release PR, read kernel.org's newest release of the line that both `build-kernel.sh` name
+(6.18). If it is newer than ours, move both guest kernels to it in that PR, or write there why not.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
@@ -73,6 +76,9 @@ A later testing/production split adds a second environment and its own update fe
 below changes.
 
 ## 0. Before the first tag: the hook in every checkout
+
+Push no version tag, `-rc` included, before owed release-readiness t9/161's split has landed: until
+then the jobs that hold the signing secrets also build the app (operator ruling rr-signing-split-2).
 
 Each agent session runs the hook from its own checkout (`$CLAUDE_PROJECT_DIR/.claude/hooks/`);
 the user-scope `--global` copy runs from the checkout its settings line names. A checkout behind
