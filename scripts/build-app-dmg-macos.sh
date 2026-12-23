@@ -72,7 +72,11 @@ else
 fi
 # The one-command build may be given the Apple credentials. They stay in this shell
 # and out of the environment of every build step below; step 4 exports them again.
-export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+# tauri's own names go too, for good: refused above unless empty, and tauri takes
+# an empty one as set.
+export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+          APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+          APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made

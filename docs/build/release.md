@@ -103,7 +103,8 @@ secret or an organization secret shared with this repository.
 ## 1. Before approving the `desktop-release` deployment
 
 One review covers both signing jobs. It is asked for after the builds, which hold no secret. Give it
-within a day of them: the unsigned macOS app is kept no longer (§3).
+within a day of the end of `build-app-macos`: the unsigned macOS app is kept no longer (§3), and the
+other build can end hours later.
 
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
@@ -181,8 +182,9 @@ The last job makes the draft first and then uploads its files, more than 2 GB wi
 If an upload fails, a draft with only some of the files stays behind. Nobody has seen a draft,
 so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
-prints nothing, then Re-run jobs. The re-run waits for the `desktop-release` approval again:
-repeat §1's checks before approving it. `release.yml` has no manual dispatch.
+prints nothing, then repeat §1's checks, and only then Re-run jobs: when only the last job failed, its
+re-run asks for no approval. A signing job that runs again waits for the `desktop-release` approval
+again. `release.yml` has no manual dispatch.
 
 Jobs hand files over by artifact id, and a download stops when the run holds another artifact of the
 same name with a higher id. A re-run adds second copies, and ids do not follow the order of upload. So,
