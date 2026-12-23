@@ -345,6 +345,10 @@ impl Drop for KeepInflight<'_> {
 #[derive(Debug)]
 pub(super) struct StopFailure {
     pub(super) sent: bool,
+    /// The handler answered with an error (`AvfError::Framework`): sent, but
+    /// nothing says that it stopped the VM, so no destroy is named for a later
+    /// `Stopped` because of it (`native_macos_vm::record_destroy_stop`).
+    pub(super) answered_error: bool,
     pub(super) message: String,
 }
 

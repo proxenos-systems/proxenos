@@ -64,8 +64,10 @@ pub struct ExitGate {
     /// `cleanup_in_progress` after the kill call returned Ok; on the AVF
     /// tier, by a sent-but-unconfirmed stop and by its late-returning
     /// dispatch, each under the mutex — `native_macos_vm::record_destroy_stop`,
-    /// `late_upgrade` through `store_under_gate`), always through
-    /// [`Self::mark_destroy_signalled`]. A hint about WHAT to record only: a
+    /// `late_upgrade` through `store_under_gate`), through
+    /// [`Self::mark_destroy_signalled`] — except an AVF stop answered with an
+    /// error, which leaves this hint alone and no record. A hint about WHAT to
+    /// record only: a
     /// supervisor that later observes the exit records `Killed { signal: 9 }`
     /// instead of `Graceful`, and audits it from [`Self::destroy_record`]. It
     /// decides NOTHING
@@ -74,13 +76,14 @@ pub struct ExitGate {
     /// unaddressable). An unconfirmed destroy leaves this true and
     /// `destroy_owns_cleanup` false (future/0088).
     pub destroy_signalled: AtomicBool,
-    /// The record of the FIRST destroy whose kill was delivered
+    /// The record of the FIRST delivered kill
     /// (`owed/release-readiness/t11/06`): that kill is what ends the sandbox,
     /// so it is the one a supervisor names when the exit lands after the
     /// destroy gave up. A later destroy that observes the exit itself claims
-    /// the row and audits its own record, never this one. Unset after a create
-    /// rollback's kill, which nobody asked for.
-    destroy_record: OnceLock<DestroyRecord>,
+    /// the row and audits its own record, never this one. `Some(None)` once a
+    /// create rollback's kill, which nobody asked for, came first: a later
+    /// destroy's kill did not cause that exit, so its record is not stored.
+    destroy_record: OnceLock<Option<DestroyRecord>>,
     /// Mutual exclusion for terminal row/audit ownership. Both `destroy()` and
     /// every supervisor outcome acquire it before claiming that ownership;
     /// backend-specific stop/reap/host-state work may be split around it.
@@ -92,16 +95,16 @@ impl ExitGate {
     /// record (`None` for a create rollback), for a supervisor that may turn
     /// out to be the observer. Call it under `cleanup_in_progress`.
     pub fn mark_destroy_signalled(&self, record: Option<DestroyRecord>) {
-        if let Some(record) = record {
-            // `Err` is an earlier destroy's record, which stands.
-            let _ = self.destroy_record.set(record);
-        }
+        // `Err` is an earlier kill's, which stands: a destroy's record, or a
+        // create rollback's `None`.
+        let _ = self.destroy_record.set(record);
         self.destroy_signalled.store(true, Ordering::Release);
     }
 
-    /// The record a supervisor audits a late kill from, if a destroy left one.
+    /// The record a supervisor audits a late kill from, if the first delivered
+    /// kill was a destroy's.
     pub fn destroy_record(&self) -> Option<&DestroyRecord> {
-        self.destroy_record.get()
+        self.destroy_record.get()?.as_ref()
     }
 }
 
@@ -128,11 +131,13 @@ pub(crate) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
 mod tests {
     use super::*;
 
-    /// owed/release-readiness/t11/06: a rollback's kill leaves the hint and no
-    /// record; the first destroy's record stands over a later one's.
+    /// owed/release-readiness/t11/06: the first destroy's record stands over a
+    /// later one's; a rollback's kill leaves the hint and no record, and a
+    /// destroy after it leaves none either, because the rollback's kill is what
+    /// ends the sandbox.
     ///
-    /// Discrimination: with the last record winning, the second assert reads
-    /// "second".
+    /// Discrimination: with the last record winning, the first assert reads
+    /// "second"; with a rollback's `None` not kept, the last one reads "late".
     #[test]
     fn the_first_delivered_destroys_record_stands() {
         let record = |reason: &str| DestroyRecord {
@@ -140,15 +145,23 @@ mod tests {
             reason: reason.into(),
         };
         let gate = ExitGate::default();
-        gate.mark_destroy_signalled(None);
-        assert!(gate.destroy_signalled.load(Ordering::Acquire));
-        assert_eq!(gate.destroy_record(), None);
         gate.mark_destroy_signalled(Some(record("first")));
         gate.mark_destroy_signalled(Some(record("second")));
         assert_eq!(gate.destroy_record(), Some(&record("first")));
         assert!(
             !gate.destroy_owns_cleanup.load(Ordering::Acquire),
             "the record decides nothing about ownership"
+        );
+
+        let rolled_back = ExitGate::default();
+        rolled_back.mark_destroy_signalled(None);
+        assert!(rolled_back.destroy_signalled.load(Ordering::Acquire));
+        assert_eq!(rolled_back.destroy_record(), None);
+        rolled_back.mark_destroy_signalled(Some(record("late")));
+        assert_eq!(
+            rolled_back.destroy_record(),
+            None,
+            "a destroy after a rollback's kill did not cause the exit"
         );
     }
 

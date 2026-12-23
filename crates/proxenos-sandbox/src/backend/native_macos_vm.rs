@@ -742,7 +742,8 @@ impl NativeMacOsVmBackend {
     /// (`ExitGate::destroy_signalled`), so the supervisor that then
     /// observes the `Stopped` records it `Killed { 9 }`, not as the guest's
     /// own exit (`record_destroy_stop`), and audits it as the destroy
-    /// `record` describes (`None` for a create rollback).
+    /// `record` describes (`None` for a create rollback). A stop the handler
+    /// answered with an error leaves the hint and names no destroy.
     pub(super) async fn stop_vm_async(
         sandbox_id: SandboxId,
         vm: &Arc<Vm>,
@@ -815,6 +816,7 @@ impl NativeMacOsVmBackend {
             Ok(Err(join)) => {
                 return Err(StopFailure {
                     sent: false,
+                    answered_error: false,
                     message: format!("avf stop: the dispatch task failed: {join}"),
                 });
             }
@@ -1914,6 +1916,7 @@ fn classify_stop_error(
         } => Ok(StopOutcome::ObservedStopped),
         e => Err(StopFailure {
             sent: e.sent(),
+            answered_error: matches!(e, AvfError::Framework { .. }),
             message: format!("avf stop: {e}"),
         }),
     }
@@ -1926,8 +1929,15 @@ fn classify_stop_error(
 /// a failure — the error, and one whose stop is known to have gone out (`sent`)
 /// leaves the hint and the destroy's `record` on the gate first, so the
 /// supervisor that observes the `Stopped` records `Killed { 9 }` and audits
-/// that destroy. Pure over the outcome, so the table
+/// that destroy. A stop AVF answered with an error (`answered_error`) leaves
+/// the hint alone: the call was made, but nothing says it stopped the VM, so a
+/// later `Stopped` names no destroy for it, and a later stop that is delivered
+/// still leaves its own record. Pure over the outcome, so the table
 /// pins it (`record_destroy_stop_table`).
+///
+/// Limit: after a handler timeout, and after a dispatch that returned late,
+/// the stop handle is dropped and nobody hears the handler. An error it then
+/// answers is not seen: that stop still counts as delivered and is named.
 fn record_destroy_stop(
     gate: &ExitGate,
     record: Option<DestroyRecord>,
@@ -1938,7 +1948,9 @@ fn record_destroy_stop(
         Ok(StopOutcome::Stopped) => Ok(true),
         Ok(StopOutcome::ObservedStopped) => Ok(false),
         Err(failure) => {
-            if failure.sent {
+            if failure.answered_error {
+                gate.destroy_signalled.store(true, Ordering::Release);
+            } else if failure.sent {
                 gate.mark_destroy_signalled(record);
             }
             Err(SandboxError::Backend(failure.message))
@@ -2801,7 +2813,10 @@ mod tests {
     /// `Refused` whose state is `Stopped` is the guard's observation of a
     /// VM already stopped — confirmed, not ours; every other answer is
     /// unconfirmed with `AvfError::sent`'s attribution, a `Refused` on any
-    /// other state included.
+    /// other state included. Only the handler's own error reads
+    /// `answered_error` (owed/release-readiness/t11/06).
+    ///
+    /// Discrimination: with `answered_error` never set, the framework row fails.
     #[test]
     fn classify_stop_error_table() {
         use super::super::vm_supervisor_task::StopOutcome;
@@ -2832,17 +2847,19 @@ mod tests {
                 (Ok(got), Ok(want)) => assert_eq!(got, want, "{what}"),
                 (Err(failure), Err(sent)) => {
                     assert_eq!(failure.sent, sent, "{what}: sent");
+                    assert_eq!(
+                        failure.answered_error,
+                        what == "framework",
+                        "{what}: answered with an error"
+                    );
                     assert_eq!(failure.message, format!("avf stop: {message}"), "{what}");
                 }
                 (got, want) => panic!("{what}: got {got:?}, want {want:?}"),
             }
         }
-        assert!(
-            classify_stop_error(AvfError::CompletionLost)
-                .unwrap_err()
-                .sent,
-            "a lost completion was dispatched"
-        );
+        let lost = classify_stop_error(AvfError::CompletionLost).unwrap_err();
+        assert!(lost.sent, "a lost completion was dispatched");
+        assert!(!lost.answered_error, "a lost completion answered nothing");
     }
 
     /// `destroy()`'s reading of its stop (#796's third delta, findings 1 and
@@ -2851,27 +2868,35 @@ mod tests {
     /// rule) and leaves no hint; a failure is the error, and leaves the
     /// native-Linux hint on the gate iff the stop is known to have gone
     /// out, so the supervisor's later observation reads `Killed { 9 }` and
-    /// not the guest's own exit.
+    /// not the guest's own exit. The destroy's record goes with the hint,
+    /// except when AVF answered the stop with an error: then nothing says the
+    /// stop did anything (owed/release-readiness/t11/06).
+    ///
+    /// Discrimination: with an answered error treated as any sent failure, its
+    /// row reads the destroy's record.
     #[test]
     fn record_destroy_stop_table() {
         use super::super::vm_supervisor_task::{StopFailure, StopOutcome};
-        let failure = |sent: bool| StopFailure {
+        let failure = |sent: bool, answered_error: bool| StopFailure {
             sent,
+            answered_error,
             message: "avf stop: scripted".into(),
         };
-        // (what, the stop's outcome, the close's claim, the hint and the
+        // (what, the stop's outcome, the close's claim, the hint left, the
         // destroy's record left)
         type Row = (
             &'static str,
             Result<StopOutcome, StopFailure>,
             Option<bool>,
             bool,
+            bool,
         );
-        let cases: [Row; 4] = [
+        let cases: [Row; 5] = [
             (
                 "stopped: claim",
                 Ok(StopOutcome::Stopped),
                 Some(true),
+                false,
                 false,
             ),
             (
@@ -2879,11 +2904,25 @@ mod tests {
                 Ok(StopOutcome::ObservedStopped),
                 Some(false),
                 false,
+                false,
             ),
-            ("failed, sent", Err(failure(true)), None, true),
-            ("failed, not sent", Err(failure(false)), None, false),
+            ("failed, sent", Err(failure(true, false)), None, true, true),
+            (
+                "failed, sent, answered with an error",
+                Err(failure(true, true)),
+                None,
+                true,
+                false,
+            ),
+            (
+                "failed, not sent",
+                Err(failure(false, false)),
+                None,
+                false,
+                false,
+            ),
         ];
-        for (what, outcome, claim, hint) in cases {
+        for (what, outcome, claim, hint, named) in cases {
             let gate = ExitGate::default();
             let record = DestroyRecord {
                 authorizing_capability: "cap-1".into(),
@@ -2901,8 +2940,8 @@ mod tests {
             );
             assert_eq!(
                 gate.destroy_record(),
-                hint.then_some(&record),
-                "{what}: the record goes with the hint"
+                named.then_some(&record),
+                "{what}: the record"
             );
             assert!(
                 !gate.destroy_owns_cleanup.load(Ordering::Acquire),
@@ -4295,6 +4334,7 @@ mod tests {
     fn not_sent() -> StopFailure {
         StopFailure {
             sent: false,
+            answered_error: false,
             message: "avf stop: can_stop=false (scripted)".into(),
         }
     }
@@ -4302,8 +4342,17 @@ mod tests {
     fn sent() -> StopFailure {
         StopFailure {
             sent: true,
+            answered_error: false,
             message: "avf stop: timed out waiting for the dispatched stop to settle (scripted)"
                 .into(),
+        }
+    }
+
+    fn answered_with_an_error() -> StopFailure {
+        StopFailure {
+            sent: true,
+            answered_error: true,
+            message: "avf stop: the framework's error (scripted)".into(),
         }
     }
 
@@ -4778,6 +4827,7 @@ mod tests {
             let first = rig.next_stop("the wall clock's first attempt").await;
             let _ = first.send(Err(StopFailure {
                 sent: false,
+                answered_error: false,
                 message: "avf stop: timed out before the stop was seen to be dispatched".into(),
             }));
             tokio::time::sleep(StdDuration::from_millis(50)).await;
@@ -4961,6 +5011,55 @@ mod tests {
             vec![record]
         );
         rig.assert_no_stop(StdDuration::from_millis(200)).await;
+    }
+
+    /// owed/release-readiness/t11/06: a stop AVF answered with an error names
+    /// nobody for the exit that follows, and does not keep a later destroy
+    /// from being named: a destroy's or a create rollback's (`None`), over the
+    /// production loop. The reason is `Killed { 9 }` in every row, from the hint.
+    ///
+    /// Discrimination: with the answered error storing its record, the first
+    /// row audits destroy A; with it storing "no record", the rows with a
+    /// destroy B audit none.
+    #[tokio::test]
+    async fn a_stop_answered_with_an_error_names_no_destroy_and_leaves_the_next_one_named() {
+        let destroy = |capability: &str| DestroyRecord {
+            authorizing_capability: capability.into(),
+            reason: "operator".into(),
+        };
+        let (a, b) = (destroy("cap-a"), destroy("cap-b"));
+        for (what, first, second) in [
+            ("destroy A alone", Some(&a), None),
+            ("destroy A, then destroy B", Some(&a), Some(&b)),
+            ("a create rollback, then destroy B", None, Some(&b)),
+        ] {
+            let mut rig = AvfWallClockRig::new(VmState::Running).await;
+            let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
+            {
+                let _guard = rig.gate.cleanup_in_progress.lock().await;
+                let answered = Err(answered_with_an_error());
+                record_destroy_stop(&rig.gate, first.cloned(), answered).unwrap_err();
+                if let Some(second) = second {
+                    record_destroy_stop(&rig.gate, Some(second.clone()), Err(sent())).unwrap_err();
+                }
+            }
+            rig.set_state(VmState::Stopped);
+            rig.wait_for_close().await;
+            join_supervisor(supervisor).await;
+            rig.assert_released(TerminationReason::Killed { signal: 9 })
+                .await;
+            assert_eq!(
+                super::super::destroyed_records(&rig.backend.audit).await,
+                second.cloned().into_iter().collect::<Vec<_>>(),
+                "{what}"
+            );
+            assert_eq!(
+                rig.events("sandbox.unexpected_termination").await,
+                usize::from(second.is_none()),
+                "{what}"
+            );
+            rig.assert_no_stop(StdDuration::from_millis(50)).await;
+        }
     }
 
     /// future/0118, one terminal writer: a `destroy()` claim between two
