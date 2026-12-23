@@ -161,6 +161,7 @@ jobs:
       contents: read
     outputs:
       artifact-id: ${{ steps.sources.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -186,6 +187,9 @@ jobs:
         with:
           name: source-runtimes
           path: ${{ runner.temp }}/sources/source-runtimes.tar
+          # The sources stay longer than the 12 days of what is built from them: the
+          # signing jobs start within a day of these uploads, or stop at a download.
+          retention-days: 14
           if-no-files-found: error
           # A tar of compressed files.
           compression-level: 0
@@ -199,6 +203,15 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and source-runtimes uploaded their
+        # sources, for 14 days. "Re-run failed jobs" works for 30 and could upload
+        # the image after those are gone, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.source-runtimes.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
@@ -270,6 +283,7 @@ jobs:
         with:
           name: source-macos-guest
           path: ${{ runner.temp }}/sources/source-macos-guest.tar
+          retention-days: 14
           if-no-files-found: error
           # A tar of compressed files.
           compression-level: 0
@@ -308,6 +322,15 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and source-runtimes uploaded their
+        # sources, for 14 days. "Re-run failed jobs" works for 30 and could upload
+        # the image after those are gone, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.source-runtimes.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
@@ -376,6 +399,7 @@ jobs:
         with:
           name: source-linux-guests
           path: ${{ runner.temp }}/sources/source-linux-guests.tar
+          retention-days: 14
           if-no-files-found: error
           # A tar of compressed files.
           compression-level: 0
@@ -499,6 +523,7 @@ jobs:
         with:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
+          retention-days: 12
           if-no-files-found: error
       - name: Build + sign the macOS updater artifact (.app.tar.gz)
         # The notarized .app (left at target/release/bundle/macos by the DMG
@@ -530,6 +555,7 @@ jobs:
           path: |
             ${{ runner.temp }}/Proxenos.app.tar.gz
             ${{ runner.temp }}/Proxenos.app.tar.gz.sig
+          retention-days: 12
           if-no-files-found: error
 
   bundle-sbom:
@@ -735,10 +761,7 @@ jobs:
           df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
-        # build.rs cross-compiles the entrypoint to musl for the REAL base image
-        # (a release AppImage's bundled proxd must create sandboxes — no
-        # empty-file hatch here, unlike ci.yml). The target comes from
-        # rust-toolchain.toml, which pins the compiler as well.
+        # Pins the compiler.
         shell: bash
         run: |
           rustup --version
@@ -852,6 +875,7 @@ jobs:
         with:
           name: source-appimage
           path: ${{ runner.temp }}/sources/source-appimage.tar
+          retention-days: 14
           if-no-files-found: error
           # A tar of compressed files.
           compression-level: 0
@@ -917,6 +941,7 @@ jobs:
           path: |
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
+          retention-days: 12
           if-no-files-found: error
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -927,6 +952,7 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.AppImage.tar.gz
             target/release/bundle/appimage/*.AppImage.tar.gz.sig
+          retention-days: 12
           if-no-files-found: error
 
   updater-manifest:

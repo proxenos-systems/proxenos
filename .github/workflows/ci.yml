@@ -2237,6 +2237,16 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1). On a dispatch alone, as the uploads below.
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
@@ -2657,6 +2667,15 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # build.sh cross-compiles proxenos-agent-entrypoint to
@@ -2915,6 +2934,15 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back

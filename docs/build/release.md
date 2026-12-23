@@ -180,6 +180,8 @@ worked out from the download action's source and not tried yet:
   and delete each with `! gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>`.
 - Before **Re-run failed jobs**, delete none: the jobs that passed do not run again, and their files are
   still needed.
+- After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
+  works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
 
 The files the build jobs hand to the signing jobs are kept for one day (`retention-days: 1`). If you
 approve the deployment, or re-run the failed jobs, later than that, the signing jobs stop at a

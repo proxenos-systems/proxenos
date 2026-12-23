@@ -224,7 +224,8 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   hosted-only by trust design. The sources of the third-party software in the
   bundles are artifacts of the same run, `source-*`, kept as long as the bundles
   (3 days). After a failed dispatch, here or of branch-bundles.yml, use "Re-run
-  all jobs": a bundle job refuses sources of an earlier attempt.
+  all jobs": the guest image jobs and the bundle jobs refuse sources of an earlier
+  attempt. Delete the run's artifacts first, as in `docs/build/release.md` §3.
   `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
   instead — UNATTESTED by design, so every invocation requires the explicit
   `--accept-unattested` ack; checksums, os/arch, and the manifest commit
