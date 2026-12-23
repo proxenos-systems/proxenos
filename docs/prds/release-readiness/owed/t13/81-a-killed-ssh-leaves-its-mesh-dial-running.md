@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/81 — a killed ssh leaves its mesh dial running on Unix
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
@@ -9,6 +9,7 @@
 > AppImage, the DMG or an external TestFlight build of LLM Root, which do not carry it, nor the
 > Windows bundle, whose dial already ends when its input does.
 > **Filed:** 2026-11-10 — the rr-owed-t13-81 builder, from the operator's decision of 2026-11-10; number assigned by proxenos-cf
+> **Fixed:** PR #843 (2026-11-10), PR #1022 (2026-12-22) — shipped crates/proxenos-ssh/src/dial.rs::stdout_reader_gone; deviation the Linux proof is a test that CI's `linux` job runs, two daemons on one machine over loopback iroh, and not the run on the live mesh that rr-dial-leak-fix-2 asked for, by the operator's decision (rr-dial-leak-fix-7), so two machines, a relay path and a release build are not covered on Linux; pin crates/proxenos-daemon/tests/integration/ssh_e2e/killed_ssh.rs::a_killed_ssh_ends_its_dial_and_frees_the_target; run 20261223-003558Z-12331-000000 MET 0/1; applies when an ssh on macOS or Linux dies without signalling its ProxyCommand
 
 ## The gap
 
@@ -162,5 +163,43 @@ At 2026-12-12 that Linux live leg is still owed.
 After the live leg, #843's review narrowed what ends silently: a broken pipe on a stdout pipe, and
 only when the relay itself ended because its reader went away or the target closed cleanly
 (rr-dial-leak-fix-4, -5).
+
+## Closed (2026-12-22)
+
+#1022 adds the proof that was missing on Linux, as four tests in `proxenos-daemon`'s `ssh_e2e` rig:
+two real `proxd`s, a real sshd and stock OpenSSH. The operator decided that they may stand in for the
+run on the live mesh (rr-dial-leak-fix-7).
+
+**On Linux** (CI's `linux` job 158160848477 at 060ceb00, a self-hosted runner; the job fails a skip),
+all four passed at the first try:
+
+| Test | What must hold | Time |
+|---|---|---|
+| `a_killed_ssh_ends_its_dial_and_frees_the_target` | after SIGKILL to ssh under a silent target, the dial and the target's sshd session end by themselves | 2.1 s |
+| `a_terminated_ssh_ends_its_dial` | the same after SIGTERM, the control | 2.0 s |
+| `a_persisted_master_keeps_its_dial_until_it_exits` | under `ControlPersist` the dial outlives the ssh that started it and ends with the master | 5.1 s |
+| `a_hundred_megabytes_cross_whole_each_way` | 100 MB down and 100 MB up arrive byte for byte | 8.2 s |
+
+**The tests can fail.** One batch of `panoptest run discriminate` on macOS at 4a4ffbb8, which differs
+from 060ceb00 in comments only; its predictions were fixed before it ran, and all nine runs came out
+as predicted:
+
+| Change to `dial.rs` | Tests | Result | Run |
+|---|---|---|---|
+| the relay ignores the watch (as before #843) | killed | MET 0/1 | 20261223-003558Z-12331-000000 |
+| the same | the other three | VIOLATED 3/0 | 20261223-003634Z-36041-000000 |
+| the dial also ends when its parent does | persisted | MET 0/1 | 20261223-003700Z-51662-000000 |
+| the same | the other three | VIOLATED 3/0 | 20261223-003712Z-58974-000000 |
+| any wake ends the watch | killed | MET 0/1 | 20261223-003735Z-71009-000000 |
+| the same | terminated | MET 0/1 | 20261223-003744Z-80198-000000 |
+| the same | persisted | MET 0/1 | 20261223-003752Z-90395-000000 |
+| the same | 100 MB | MET 0/1 | 20261223-003800Z-1856-000000 |
+| none (the control) | all four | VIOLATED 4/0 | 20261223-003808Z-14188-000000 |
+
+With the third change no session gets started at all, so it does not show that the 100 MB test alone
+would catch a watch that ends in the middle of a transfer.
+
+**Not covered on Linux:** two machines, a relay path, a release build, and these changes to
+`dial.rs`, which ran on macOS only. #843's own run on macOS went over the mesh.
 
 Line references in this item's body are as of #840 (e1c13aa6).
