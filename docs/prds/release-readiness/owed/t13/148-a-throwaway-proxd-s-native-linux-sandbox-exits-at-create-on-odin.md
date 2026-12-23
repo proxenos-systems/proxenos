@@ -3,6 +3,8 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (operator, 2026-12-22), for the diagnosis only: whether the fault is in
+> how the throwaway daemon was started or in the shipped container tier's create path.
 > **Filed:** 2026-12-09 — the test-client-raw lane (feat/test-client-raw, #916), from its Linux live rehearsal (rr-916-answers-1); number assigned by the orchestrator
 
 ## The gap

@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-10 — the control-channel split lane (fix/control-channel-duplex-stall), from its plan's risks (owed/release-readiness/t13/151; rr-st-plan-1); number assigned by the orchestrator
 
 ## The gap

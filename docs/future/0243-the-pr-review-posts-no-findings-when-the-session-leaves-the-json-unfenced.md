@@ -41,4 +41,4 @@ fenced block only. A message without one makes the run red, without a `reviewed=
 the status comment says that the findings were not read and shows the final message. So an
 unfenced list can no longer pass as "no findings". `tools/review/test_report.py` holds the
 row for a last message without a fenced block. The run that proves this row, and the live path
-after the merge, will be cited in the close of `owed/release-readiness/t9/159`, which waits for both.
+after the merge, are cited in the close of `owed/release-readiness/t9/159`.

@@ -341,8 +341,12 @@ the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
 
 A small Debian 13 box (W2: Hetzner `cpx11` in US West), named (and so with hostname)
 `proxenos-relay-beta-1`: B5 checks that name before it deletes anything.
-Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
-`proxenos`, with no login shell:
+Its firewall admits tcp/22, tcp/443, the `http_bind` port and udp/7842 (QUIC
+address discovery, with a per-source limit on new flows, whose numbers are not
+in this repository), and no other UDP
+port: the coordinator's stays closed (`crates/proxenos-agora/README.md`, the
+paragraph on UDP port 7842 and "Keep the coordinator's port closed").
+Create user `proxenos`, with no login shell:
 
 ```
 ! ssh root@<beta relay IP> 'useradd --system --create-home --shell /usr/sbin/nologin proxenos && install -d -m 0755 -o proxenos -g proxenos /home/proxenos/bin && install -d -m 0750 -o root -g proxenos /etc/proxenos-agora-beta'
@@ -601,13 +605,28 @@ dead time service agora would never start.
 ! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
 ```
 
-The diff should show only names and paths. Expect all of these:
+The diff should show only names, paths, the restart delay, and what
+production carries as drop-ins: the time-sync target and the memory limit.
+Expect all of these:
 - `issuer pin loaded issuer_key_id=<the BETA id from A3>`, and exactly one
   such line;
 - `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
   policy=Production`, where N is the test mesh's seats plus agora-beta;
 - no `ZERO authorized endpoints` warning;
 - the ACME certificate for `usw1-1.relay.beta.proxenos.systems`.
+
+Read the memory limit back:
+
+```
+! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p MemoryMax -p MemorySwapMax; free -b | head -2'
+```
+
+`MemoryMax` is a number of bytes, half of the box's total unless another
+limit was set on that box, and `MemorySwapMax` is `0`. `infinity` means that
+there is no limit: stop, and look at the unit. A relay that hits the limit
+restarts, with what every restart brings: its connections drop, and until
+the members hand their lists in again it knows only the one in its boot
+file, which can be older (owed release-readiness/t13/48).
 
 Then, from the Mac:
 

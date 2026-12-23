@@ -57,3 +57,6 @@ Gortyn/2.4's finding 11 (eight cellular sessions relayed,
 docs/prds/gortyn/results/M2.4-real-fleet.md:339-341, run 2026-08-31), and G1's close text that
 rests on it (docs/prds/gortyn/phase-2-ssh-stream-bridge.md:284-287), came before 99d9d753, while
 agora's relay served none. So none of these can tell NAT behaviour from the missing discovery.
+The CGNAT-to-NAT pair kind has not been measured since the relays serve it: L1's records do not
+show the hotspot network's NAT type (the T8-09 record). This names a gap; it adds no condition
+to the close.

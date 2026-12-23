@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-14 — PR #942's /review round 1, finding 2; number assigned by the orchestrator
 
 ## The gap

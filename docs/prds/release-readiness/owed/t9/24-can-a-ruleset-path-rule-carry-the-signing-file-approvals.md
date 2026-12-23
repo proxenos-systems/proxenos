@@ -2,6 +2,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-10-29 — the operator ruled (A) and filed the ruleset path rule as an owed measurement (rr-t9-23-4, 2026-10-29); written up by the t9/23 builder
 
 ## The gap

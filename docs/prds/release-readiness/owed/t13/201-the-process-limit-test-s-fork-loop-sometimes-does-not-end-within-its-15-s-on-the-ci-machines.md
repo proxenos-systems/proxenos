@@ -19,6 +19,10 @@ the merge queue's run for #1008) and job 157598737539 (eir-1, #1015). Both passe
 A failed try shows neither that the limit broke nor that it worked. Earlier steps had read the right limit, but
 no refused fork was reported, and the test stopped before it read the guest's own count of them.
 
+2026-12-22, a third case, outside the count above: job 158124358925 (hlin-1, #1019, run 51195230206). The same message;
+the first try took 23.9 s, the second passed in 13.8 s. `live_fc_share_link_semantics_and_installers` took 99.5 s in
+that job.
+
 ## Bounds
 
 - The cause is not known. All but 6.1 s and 7.7 s of the two failed tries went to that one command; the whole test usually

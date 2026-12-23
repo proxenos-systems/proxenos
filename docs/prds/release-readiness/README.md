@@ -253,10 +253,17 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+  *(2026-12-22, PR #1020: the item is Fixed. One source address can no longer
+  fill a seat's handshake slots; a flood from several real addresses still can,
+  which was decided with it (rr-t13-109-slots-1). A relay's coordinator relies
+  on its closed port instead (rr-t9-43-coordinator-cap-1).)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
   testing. The source gate takes its first two milestones (SRC-8).
+- **DIST-19** The app half of `owed/release-readiness/t13/208` is done,
+  before any outside tester gets a build of the Mac app: the app keeps
+  proxd's log. The rest of that item is after 1.0.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
@@ -416,7 +423,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
 | T14 | the phone app (LLM Root) and its ceremonies | this PRD, §T14 | per item | — | `owed/release-readiness/t14/`: every phone owed item filed from 2026-11-17 on, UX or not; items filed earlier keep their numbers |
 
 ### Rulings taken 2026-10-05

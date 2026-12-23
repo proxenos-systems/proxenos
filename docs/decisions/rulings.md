@@ -6070,7 +6070,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** partly superseded by rr-t13-10-gate-1
+- **Status:** partly superseded by rr-t13-10-gate-1; rr-t9-43-coordinator-cap-1
 - **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
 - **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
 - **Why:** None given beyond the decision.
@@ -6081,7 +6081,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** partly superseded by rr-app-cap-cache-5
+- **Status:** partly superseded by rr-app-cap-cache-5; rr-t13-02-gate-1
 - **Question:** Approve the owed items the triage newly gave a gating value: 28 at Gate RELEASE and 4 at before public launch?
 - **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1.
 - **Why:** None given beyond the decision.
@@ -7031,7 +7031,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-t9-43-coordinator-cap-1
 - **Question:** At the relay's submission door, a few idle connections with no credential can hold every slot, so a real joiner is refused, and a shorter deadline does not help. Should one source's share of connections be capped?
 - **Decision:** Yes, in the transport: refuse before the handshake, by validated source address, counting live connections only and keeping nothing after they close. The cap also covers the coordinator endpoint that relay boxes run today (owed t9/43). It applies to direct paths only. A direction for the door's build; its size is not yet known.
 - **Why:** The reason the arbiter put to the operator: it answers a flood measured on one machine at its first step, and it fixes the existing coordinator endpoint too. Many source addresses still defeat it. The operator gave no reason of their own.
