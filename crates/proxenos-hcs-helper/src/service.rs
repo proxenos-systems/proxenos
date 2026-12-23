@@ -351,11 +351,13 @@ fn prepare_service(
 /// ImagePath args.
 ///
 /// **Not covered:** this exe, its folder and the folders above it. Nothing checks
-/// them. The copy is read from this exe's path, not from the running image, and
-/// this elevated process can load DLLs, and an `sc.exe`
-/// (`ensure_vmcompute_autostart`), from its own folder. So a user who can change
-/// any of these before or during the install can still decide what LocalSystem
-/// runs.
+/// them, and the copy is read from this exe's path, not from the running image.
+/// So a user who can change any of these before or during the install can still
+/// decide what LocalSystem runs (owed release-readiness/t9/156). An `sc.exe` or
+/// a DLL put beside this exe is not used: Windows' own programs are started by
+/// their full path, and DLLs come from the system folder (`build.rs`, `main`),
+/// unless an administrator has turned DLL redirection back on for the whole
+/// machine.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -425,30 +427,47 @@ fn install_service_in(
 /// proxd boot (the `icacls` grant fails with `ERROR_NONE_MAPPED`) before any helper
 /// call. Setting `vmcompute` to auto-start makes the tier survive reboots without a
 /// manual `Start-Service`. Best-effort and elevated (`install_service` already
-/// holds SCM rights, and the doctor shells `sc` likewise): the helper install still
-/// succeeds if this can't be applied — the operator can run
-/// `sc config vmcompute start= auto`, and `proxenos-doctor virtualization` reports a
-/// stopped HCS.
+/// holds SCM rights): the helper install still succeeds if this can't be applied.
+/// When `sc.exe` ran and failed, the warning prints the command to run by hand;
+/// `proxenos-doctor virtualization` reports a stopped HCS.
 fn ensure_vmcompute_autostart() {
-    match std::process::Command::new("sc")
-        .args(["config", "vmcompute", "start=", "auto"])
-        .output()
-    {
-        Ok(out) if out.status.success() => {
+    match vmcompute_autostart_command().and_then(|mut sc| Ok((sc.output()?, sc))) {
+        Ok((out, _)) if out.status.success() => {
             tracing::info!("set vmcompute (Host Compute Service) to auto-start");
         }
-        Ok(out) => {
+        Ok((out, sc)) => {
             tracing::warn!(
                 code = out.status.code(),
                 detail = %String::from_utf8_lossy(&out.stdout).trim_end(),
-                "could not set vmcompute to auto-start; run `sc config vmcompute start= auto` \
-                 manually so the HCS tier survives a reboot"
+                // The full path here too: `cmd` looks for a bare `sc` in the
+                // current folder first, and in Windows PowerShell it is an alias.
+                "could not set vmcompute to auto-start; run \
+                 `{} config vmcompute start= auto` \
+                 manually so the HCS tier survives a reboot",
+                sc.get_program().display()
             );
         }
         Err(e) => {
-            tracing::warn!(error = %e, "could not invoke sc.exe to set vmcompute auto-start");
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "could not invoke sc.exe to set vmcompute auto-start"
+            );
         }
     }
+}
+
+fn vmcompute_autostart_command() -> anyhow::Result<Command> {
+    let mut sc = windows_program("sc.exe")?;
+    sc.args(["config", "vmcompute", "start=", "auto"]);
+    Ok(sc)
+}
+
+/// One of Windows' own programs, by its full path. For a bare name Rust looks in
+/// this exe's own folder first, and whoever can write there would choose what an
+/// administrator runs (owed release-readiness/t9/156).
+fn windows_program(name: &str) -> anyhow::Result<Command> {
+    let folder = proxenos_hcs::system_dir().context("find the Windows system folder")?;
+    Ok(Command::new(folder.join(name)))
 }
 
 /// Stop (best-effort) + delete the helper Windows service (requires elevation).
@@ -540,24 +559,9 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
 /// convenience path, not the only one.
 pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
     let proxd_path = resolve_proxd_path(proxd)?;
-    // `/tr` is a single quoted token so a space-bearing install path parses inside
-    // schtasks (we pass args without a shell, so the quotes must be literal in the
-    // value); `/rl LIMITED` keeps the daemon at medium integrity; `/f` overwrites
-    // an existing task (idempotent re-install).
-    let tr = format!("\"{}\"", proxd_path.display());
-    let status = Command::new("schtasks")
-        .arg("/create")
-        .arg("/tn")
-        .arg(DAEMON_TASK_NAME)
-        .arg("/tr")
-        .arg(&tr)
-        .arg("/sc")
-        .arg("onlogon")
-        .arg("/rl")
-        .arg("LIMITED")
-        .arg("/f")
+    let status = create_daemon_task_command(&proxd_path)?
         .status()
-        .context("spawn `schtasks /create` (is it on PATH?)")?;
+        .context("spawn `schtasks /create`")?;
     if !status.success() {
         anyhow::bail!("schtasks /create exited with {status}");
     }
@@ -569,15 +573,32 @@ pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Remove the per-user daemon logon scheduled task ([`install_daemon_task`]).
-pub fn uninstall_daemon_task() -> anyhow::Result<()> {
-    let status = Command::new("schtasks")
-        .arg("/delete")
+fn create_daemon_task_command(proxd: &Path) -> anyhow::Result<Command> {
+    // `/tr` is a single quoted token so a space-bearing install path parses inside
+    // schtasks (we pass args without a shell, so the quotes must be literal in the
+    // value); `/rl LIMITED` keeps the daemon at medium integrity; `/f` overwrites
+    // an existing task (idempotent re-install).
+    let tr = format!("\"{}\"", proxd.display());
+    let mut schtasks = windows_program("schtasks.exe")?;
+    schtasks
+        .arg("/create")
         .arg("/tn")
         .arg(DAEMON_TASK_NAME)
-        .arg("/f")
+        .arg("/tr")
+        .arg(&tr)
+        .arg("/sc")
+        .arg("onlogon")
+        .arg("/rl")
+        .arg("LIMITED")
+        .arg("/f");
+    Ok(schtasks)
+}
+
+/// Remove the per-user daemon logon scheduled task ([`install_daemon_task`]).
+pub fn uninstall_daemon_task() -> anyhow::Result<()> {
+    let status = delete_daemon_task_command()?
         .status()
-        .context("spawn `schtasks /delete` (is it on PATH?)")?;
+        .context("spawn `schtasks /delete`")?;
     if !status.success() {
         anyhow::bail!("schtasks /delete exited with {status}");
     }
@@ -586,6 +607,16 @@ pub fn uninstall_daemon_task() -> anyhow::Result<()> {
         "removed per-user daemon logon task"
     );
     Ok(())
+}
+
+fn delete_daemon_task_command() -> anyhow::Result<Command> {
+    let mut schtasks = windows_program("schtasks.exe")?;
+    schtasks
+        .arg("/delete")
+        .arg("/tn")
+        .arg(DAEMON_TASK_NAME)
+        .arg("/f");
+    Ok(schtasks)
 }
 
 #[cfg(test)]
@@ -746,8 +777,9 @@ mod tests {
     }
 
     /// A copy that fails leaves no service description, so nothing is
-    /// registered. The source opens and the folder is made; then the read
-    /// fails, because another handle holds the source locked.
+    /// registered. The source opens, the folder and the new file are made; then
+    /// the read fails, because another handle holds the source locked. The new
+    /// file is there and empty: a failure to make it would say the same.
     #[test]
     fn a_failed_copy_describes_no_service() {
         let (_downloads, source) = download("proxenos-t9-20-locked-source");
@@ -767,6 +799,7 @@ mod tests {
                 folder.join(INSTALLED_EXE).display()
             )
         );
+        assert_eq!(std::fs::read(folder.join(INSTALLED_EXE)).unwrap(), b"");
     }
 
     /// The real install, under a test name and a test folder in Program
@@ -832,6 +865,27 @@ mod tests {
                     path.display()
                 );
             }
+        }
+    }
+
+    /// Owed release-readiness/t9/156: every Windows program the helper starts is
+    /// named by its full path in the system folder. A bare name is looked for
+    /// beside this exe first.
+    #[test]
+    fn windows_programs_are_started_from_the_system_folder() {
+        let system = proxenos_hcs::system_dir().unwrap();
+        for (command, exe) in [
+            (vmcompute_autostart_command(), "sc.exe"),
+            (
+                create_daemon_task_command(Path::new("proxd.exe")),
+                "schtasks.exe",
+            ),
+            (delete_daemon_task_command(), "schtasks.exe"),
+        ] {
+            let command = command.unwrap();
+            let program = Path::new(command.get_program());
+            assert_eq!(program, system.join(exe));
+            assert!(program.is_file(), "{program:?}");
         }
     }
 
