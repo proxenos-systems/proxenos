@@ -672,14 +672,13 @@ mod tests {
         let (identity, audit, store, _tmp) = fresh_env().await;
         let owner = sample_os_user("1000", "alice");
         let stranger = sample_os_user("1001", "bob");
-        for os_user in [&owner, &stranger] {
+        for (who, os_user) in [("owner-to-be", &owner), ("stranger", &stranger)] {
             assert!(
                 matches!(
                     identity.local_user(os_user).await,
                     Err(IdentityError::AutoCreateRefused)
                 ),
-                "{}: refused on an empty store",
-                os_user.username
+                "{who}: refused on an empty store"
             );
         }
         assert_eq!(owner_count(&store).await, (0, 0), "a lookup wrote");
