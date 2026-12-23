@@ -2,15 +2,17 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track
+> release-engineering (T9) of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Only `p9` is left, and until then
+> it is checked by hand at each release (docs/build/release.md §1). Was recorded as
 > not blocking; it only affects advisories filed against the vendored crates
 > themselves. Every `third_party/<crate>` resolves through `[patch.crates-io]`
 > as a PATH source, and cargo-deny does not match a path-sourced crate against
 > the advisory database, so an advisory for `p9` or `iroh`
 > (vendored since 0.27.2, PR #413) shows up in no lane. The only cover is a
 > manual check: #413's iroh invariant asks for one at each iroh release;
-> `p9` has none.
+> `p9` had none until 2026-12-23.
 > **Trigger:** the next vendored crate, a re-vendor of either, or an
 > advisory filed against one of them.
 > **Related:** `.github/workflows/advisories.yml` (the daily lane),

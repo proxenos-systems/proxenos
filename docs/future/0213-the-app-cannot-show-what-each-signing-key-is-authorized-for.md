@@ -2,8 +2,9 @@
 
 > **Status:** Open
 > **Kind:** deferred-feature
-> **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md). The desktop app's Grants pane lists
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track ux-desktop (T4) of
+> the release-readiness PRD (docs/prds/release-readiness/README.md). What is left is the keys
+> that no record covers; the records half is built. As filed: the desktop app's Grants pane lists
 > records, so "which of my keys can sign where, and would it ask first?" means
 > reading every record and matching fingerprints by hand. A key-centred view
 > answers it in one place.

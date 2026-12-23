@@ -2,10 +2,10 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** **Track factor-xplat (T5, gortyn/phase-7)** of the
-> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
-> 2026-10-06), where role 3 (runtime approval, ADR 0034) is gortyn/phase-7's and
-> roles 1 and 2 stay design input. Was recorded as not blocking — the phone SE
+> **Blocking:** None (operator, 2026-12-23, rr-recheck-gates-2): a design note. It was hoisted
+> 2026-10-06 to the track factor-xplat (T5) of the release-readiness PRD
+> (docs/prds/release-readiness/README.md) for role 3 (runtime approval, ADR 0034), which
+> gortyn/phase-7 shipped; roles 1 and 2 stay design input. Was recorded as not blocking — the phone SE
 > root + re-pair (ADR 0014) is the shipped posture. This records the standing
 > option of a hardware second signer (YubiKey PIV) for recovery/succession, and
 > the ONE design gate that decides whether it can ever be more than that: a

@@ -3,8 +3,10 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** **Track ux-phone (T3)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Three things the
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track ux-phone (T3) of
+> the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06); it may come earlier with any phone change. One thing is left: a membership change
+> does not say that the relays stay the same. As filed: three things the
 > Proxenos Root approval screen did at the gortyn/4 fleet-ops window
 > (2026-09-21; 6 revoked, 10 added; the eleven screenshots are
 > `docs/prds/gortyn/results/transcripts/M4-ops-phone-approval-*.png`), each

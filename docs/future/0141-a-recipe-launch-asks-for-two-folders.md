@@ -1,6 +1,6 @@
 # future/0141 — A recipe launch asks for two folders
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-refinement
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Launching a
@@ -21,6 +21,16 @@
 > name-keyed homes use the placement, lease and adoption contract below.
 > B stays outside T4; its Linux/Windows `NativeVm` harness bind is deferred
 > to measurement. C and D remain recorded alternatives.
+> **Resolved:** release-readiness/T4 (2026-10-14) — a launch asks for one folder, the workspace, and
+> the app remembers it (option A+, PR #632). proxd supplies the harness home when none is given (B
+> narrowed, PR #629); on Firecracker and Windows HCS that is a disk image per recipe (PR #701).
+> Deviation: one sandbox per folder is held by each daemon in memory, and the lock across daemons
+> and restarts is `future/0250`; the daemon does not report each role's realization, the app
+> applies the shared rule `launch_realization` instead (PR #642). Pins:
+> `an_omitted_harness_path_binds_the_managed_folder`,
+> `a_second_launch_is_refused_while_the_first_sandbox_runs` (record `T4b`) and
+> `launch_realization_is_per_role`; no test covers the single picker itself. Closed 2026-12-23 on
+> the operator's decision (rr-recheck-gates-2).
 > **Trigger:** the next app-side work on the Recipes pane or on
 > `recipe launch`; or a plan whose operator flow launches recipes often (the
 > dogfood loop, a new seeded harness).
@@ -373,3 +383,6 @@ or a tier change moves the workspace rule. The per-item close text is in the
 release-readiness README §Close texts; the folder's behaviour is
 `docs/architecture/harness-recipes.md` §The managed harness folder. Option A+
 (T4) still owns this item's Open status.
+
+*2026-12-23: closed. Option A+ has been on `main` since 2026-10-14; the header's `Resolved` line says
+what shipped and what did not.*

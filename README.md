@@ -811,7 +811,7 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
-- **Sandboxing:** `libcontainer` from youki (pinned `=0.6.0`) and Firecracker (an
+- **Sandboxing:** `libcontainer` from youki (pinned `=0.7.0`) and Firecracker (an
   external, version-pinned binary driven over its API socket) on Linux; Apple
   Virtualization Framework via `proxenos-avf` (over the registry crate
   `objc2-virtualization`, pinned `=0.3.2`) on macOS; the Host

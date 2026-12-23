@@ -33,11 +33,16 @@
 # branch's workflow; an environment secret only by a job that names the
 # environment and passes its rules. The operator creates the environment in
 # the repo settings (Settings → Environments → desktop-release) with two rules:
-#   - deployment branches and tags: tags matching `v*` only;
+#   - deployment branches and tags: four tag rules, `v0.3[2-9].*`,
+#     `v0.[4-9][0-9].*`, `v0.[1-9][0-9][0-9].*` and `v[1-9]*`, so that no tag
+#     older than v0.32 can sign (rr-1039-tagrule-2);
 #   - required reviewer: the operator.
-# Only `release` and `appimage-linux` name it (scripts/ci-gate-table.py pins
-# that), and both wait for the reviewer. `tag-policy` runs first: a
-# production tag (vX.Y.Z) must be on main, or the run stops before the review.
+# Only `release` and `sign-appimage` name it (scripts/ci-gate-table.py pins
+# that). They sign and build nothing: what they sign comes from `build-app-macos`
+# and `appimage-linux`, which hold no secret (rr-signing-split-2; owed
+# release-readiness t9/161). Both wait for both builds, so one review covers the
+# two, and it comes after the builds. `tag-policy` runs first: a production tag
+# (vX.Y.Z) must be on main, or the run stops before any build.
 # Set each secret with `gh secret set --env desktop-release <NAME>`:
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
 #       gh secret set --env desktop-release APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
@@ -87,7 +92,7 @@ on:
     tags: ["v*"]
 
 # Read-only by default: the two jobs that hold signing secrets (`release`,
-# `appimage-linux`) cannot write the Release. Only `updater-manifest`, which
+# `sign-appimage`) cannot write the Release. Only `updater-manifest`, which
 # holds no secret, gets contents:write, and it makes the ONE Release write: a
 # draft (scripts/ci-gate-table.py pins this split).
 permissions:
@@ -187,8 +192,10 @@ jobs:
         with:
           name: source-runtimes
           path: ${{ runner.temp }}/sources/source-runtimes.tar
-          # The sources stay longer than the 12 days of what is built from them: the
-          # signing jobs start within a day of these uploads, or stop at a download.
+          # The sources stay longer than what is built from them. A job that builds, and
+          # `release`, starts within a day of what it fetches, or stops at the download. On
+          # macOS that is two such waits, and 11 days for what `release` uploads; on
+          # Linux one, and 12.
           retention-days: 14
           if-no-files-found: error
           # A tar of compressed files.
@@ -213,6 +220,9 @@ jobs:
         run: |
           [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
         # to aarch64-unknown-linux-musl; that target now comes from
@@ -306,8 +316,7 @@ jobs:
     # released AppImage's proxd and the standalone proxd bundle offer the
     # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY) and
     # the container tier. One job for the two, because one archive holds the
-    # sources of both; and not in appimage-linux, so that no image build runs in a
-    # job that holds the updater key.
+    # sources of both.
     # Unlike there, the kernel is always built, never restored ("No build
     # cache" above).
     runs-on: ubuntu-latest
@@ -332,6 +341,9 @@ jobs:
         run: |
           [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -418,20 +430,24 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  release:
-    name: Build + sign + notarize DMG (macOS)
+  build-app-macos:
+    # Builds and holds no secret; `release` signs and builds nothing (owed
+    # release-readiness t9/161). So code that runs in this build has no signing
+    # secret to read, and does not run on the machine that signs.
+    name: Build the app, unsigned (macOS)
     needs: [tag-policy, guest-image, app-frontend, licence-texts]
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
-    # The signing secrets live only in this environment (v* tags, operator
-    # review): see the header.
-    environment: desktop-release
+    permissions:
+      contents: read
     outputs:
-      dmg-artifact-id: ${{ steps.dmg.outputs.artifact-id }}
-      updater-artifact-id: ${{ steps.updater.outputs.artifact-id }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -471,14 +487,12 @@ jobs:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
       - name: Build the app (unsigned)
-        # No signing secret in this step's environment and no keychain open yet:
-        # cargo, tauri and every build script they run come before both (owed
-        # release-readiness t9/161). APP_ONLY=1 refuses a signing setting here.
+        # APP_ONLY=1 stops at the unsigned app and refuses a signing setting.
         env:
           APP_ONLY: "1"
           PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
           # The DMG's third-party licence texts, from licence-texts (no
-          # cargo-about in a job that holds signing secrets).
+          # cargo-about in a job that builds what we sign).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
           PROXENOS_REQUIRE_LICENCES: "1"
           # INERT TODAY, deliberately set: build.rs short-circuits the Linux
@@ -497,6 +511,61 @@ jobs:
           # Keeps the dev-only Critic pane out of any frontend this step would build.
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-dmg-macos.sh
+      - name: Pack the app
+        # A tar, because an artifact upload drops the executable bits.
+        run: COPYFILE_DISABLE=1 tar -cf "$RUNNER_TEMP/Proxenos.app.tar" -C target/release/bundle/macos Proxenos.app
+      - name: Upload the unsigned app
+        # The sources of what is in it are up already: source-runtimes and
+        # guest-image come before this job.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: Proxenos-app-unsigned
+          path: ${{ runner.temp }}/Proxenos.app.tar
+          # One day, like the guest images: `release` starts within it or stops at its
+          # download. What it uploads is kept for 11 days, so it is gone before the
+          # sources (source-runtimes has the sum).
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Sign + notarize the app and the DMG (macOS)
+    # Both building jobs, as in sign-appimage: the two signing jobs then wait for the
+    # reviewer together, and nothing is signed when either build failed.
+    needs: [tag-policy, build-app-macos, appimage-linux]
+    runs-on: macos-15
+    # The signing secrets live only in this environment (tags from v0.32 on,
+    # operator review): see the header.
+    environment: desktop-release
+    outputs:
+      dmg-artifact-id: ${{ steps.dmg.outputs.artifact-id }}
+      updater-artifact-id: ${{ steps.updater.outputs.artifact-id }}
+    steps:
+      # Every script this job runs comes from this checkout, none from the build.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          APP: ${{ needs.build-app-macos.outputs.artifact-id }}
+        run: ': "${APP:?}"'
+      - name: Fetch the unsigned app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-app-macos.outputs.artifact-id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Unpack it outside the checkout
+        # Into an empty folder. macOS's tar refuses a path with ".." and strips a
+        # leading "/", so whatever else the tar holds stops it or lies in that folder.
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/app"
+          tar -xf "$RUNNER_TEMP/unsigned/Proxenos.app.tar" -C "$RUNNER_TEMP/app"
+          found="$(ls -A "$RUNNER_TEMP/app")"
+          if [ "$found" != Proxenos.app ] || [ -L "$RUNNER_TEMP/app/Proxenos.app" ] || [ ! -d "$RUNNER_TEMP/app/Proxenos.app" ]; then
+            echo "::error::the tar must hold one Proxenos.app and nothing beside it, got: $found"
+            exit 1
+          fi
       - name: Import Developer ID signing certificate
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -523,16 +592,26 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: scripts/sign-app-dmg-macos.sh target/release/bundle/macos/Proxenos.app
+        run: scripts/sign-app-dmg-macos.sh "$RUNNER_TEMP/app/Proxenos.app"
+      - name: Delete the signing keychain
+        # Nothing below needs it, and tauri-cli is a third party's program.
+        run: security delete-keychain "$RUNNER_TEMP/proxenos-signing.keychain-db"
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: dmg
         with:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
-          retention-days: 12
+          retention-days: 11
           if-no-files-found: error
-      - name: Build + sign the macOS updater artifact (.app.tar.gz)
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
+      - name: Install tauri-cli from the lockfile, without running any package's scripts
+        run: (cd app && bun install --frozen-lockfile --ignore-scripts)
+      - name: Pack + sign the macOS updater artifact (.app.tar.gz)
         # The notarized .app (the signing step above signs and staples it in
         # place), tarred + minisign-signed for tauri-plugin-updater (the updater
         # signature is separate from codesign). Authored-pending like the rest of
@@ -542,9 +621,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          APP="$(find target -type d -name 'Proxenos.app' -path '*bundle/macos*' | head -1)"
           COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/Proxenos.app.tar.gz" \
-            -C "$(dirname "$APP")" Proxenos.app
+            -C "$RUNNER_TEMP/app" Proxenos.app
           # --app-version binds the signature to this release (the trusted
           # comment gains `version:`), and requireSignedVersion in
           # tauri.conf.json makes the app refuse a tarball signed for another
@@ -562,7 +640,7 @@ jobs:
           path: |
             ${{ runner.temp }}/Proxenos.app.tar.gz
             ${{ runner.temp }}/Proxenos.app.tar.gz.sig
-          retention-days: 12
+          retention-days: 11
           if-no-files-found: error
 
   bundle-sbom:
@@ -657,15 +735,15 @@ jobs:
     # rr-licence-texts-1 and -34), made HERE and nowhere else, with the
     # generator ci.yml's licence-texts checks. A separate job for bundle-sbom's
     # reason: `cargo install` builds cargo-about and its dependency tree from
-    # crates.io and runs their build scripts, and `release` and
-    # `appimage-linux` hold the signing secrets (and appimage-linux an
-    # id-token), so neither may run any of that. This job holds no secret, no
-    # environment and contents:read only; those two only download its files
+    # crates.io and runs their build scripts, and `build-app-macos` and
+    # `appimage-linux` build what we sign, so neither may run any of that. This
+    # job holds no secret, no environment and contents:read only; those two only
+    # download its files
     # (PROXENOS_THIRD_PARTY_LICENCES, package-proxd-bundle.sh --licences).
     # cargo-about is installed fresh, never restored from a cache.
     #
     # THE JS HALF: the texts for dmg and appimage name the npm packages
-    # app-frontend's Vite build bundled, the build both signing jobs ship. The
+    # app-frontend's Vite build bundled, the build both building jobs ship. The
     # list holds absolute paths into app/node_modules, so this job installs the
     # same lockfile at the same path (both run on hosted ubuntu-latest); a path
     # that is not there fails the generator.
@@ -744,22 +822,18 @@ jobs:
           retention-days: 1
 
   appimage-linux:
-    name: Build + sign AppImage (Linux)
+    # Builds and holds no secret and no id-token: sign-appimage signs the updater
+    # file, attest-proxd attests the proxd bundle (owed release-readiness t9/161).
+    name: Build the AppImage and the proxd bundle (Linux)
     needs: [tag-policy, guest-image-firecracker, bundle-sbom, app-frontend, licence-texts]
     runs-on: ubuntu-22.04
-    environment: desktop-release
-    # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
-    # scopes on top of the read-only default. No contents:write: this job
-    # holds the updater key, so it never writes the Release (updater-manifest
-    # attaches its outputs).
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     outputs:
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
       proxd-artifact-id: ${{ steps.proxd-upload.outputs.artifact-id }}
       appimage-artifact-id: ${{ steps.appimage-upload.outputs.artifact-id }}
+      updater-artifact-id: ${{ steps.updater-upload.outputs.artifact-id }}
     steps:
       - name: Free up runner disk
         run: |
@@ -767,6 +841,9 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         # Pins the compiler.
         shell: bash
@@ -846,11 +923,10 @@ jobs:
           path: ${{ runner.temp }}/app-frontend
       - name: Build the AppImage (real embedded base image + Firecracker guest)
         # The base image is the real one, from guest-image-firecracker, so the
-        # bundled proxd can create sandboxes. The updater key is not in this
-        # step's environment: the signing is this job's last step but one.
+        # bundled proxd can create sandboxes.
         env:
           # The AppImage's third-party licence texts, from licence-texts (no
-          # cargo-about in a job that holds signing secrets or an id-token).
+          # cargo-about in a job that builds what we sign).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/appimage.txt
           PROXENOS_REQUIRE_LICENCES: "1"
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -863,9 +939,9 @@ jobs:
       - name: Fetch, pack and check the sources of the AppImage's libraries
         # Here, because the list exists only once the AppImage is built, and before
         # the first upload, so that nothing of this job is public without its
-        # sources. It names no secret and makes nothing that goes into a signed
-        # file. The fetching runs in a container that gets one fresh folder and no
-        # environment (tools/licences/source-archive.sh).
+        # sources. It makes nothing that goes into a signed file. The fetching runs
+        # in a container that gets one fresh folder and no environment
+        # (tools/licences/source-archive.sh).
         timeout-minutes: 60
         run: |
           mkdir "${RUNNER_TEMP}/sources"
@@ -895,8 +971,8 @@ jobs:
         #
         # Unsigned like the dev bundle: there is no Linux codesigning story,
         # and reusing the Tauri updater key for a different artifact class is a
-        # key-policy decision that has not been made. Provenance comes from the
-        # attestation and SHA256SUMS.
+        # key-policy decision that has not been made. Provenance comes from
+        # attest-proxd and SHA256SUMS.
         #
         # proxenos-test-client is built HERE because build-app-appimage-linux.sh
         # builds only the daemon and the YubiKey helper — the AppImage has no
@@ -931,10 +1007,6 @@ jobs:
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
           scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
-      - name: Attest the proxd bundle
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-path: ${{ env.PROXD_BUNDLE }}
       - name: Upload the proxd bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: proxd-upload
@@ -945,41 +1017,138 @@ jobs:
             ${{ env.PROXD_BUNDLE }}.sha256
           retention-days: 12
           if-no-files-found: error
-      - name: Sign the Linux updater artifact (.AppImage.tar.gz)
-        # The Linux half of latest.json. After every step of this job that
-        # compiles, fetches or packs, so that none of them runs with the updater
-        # key in its environment (owed release-readiness t9/161). The AppImage is
-        # the repacked one, so the signature matches the shipped bytes; tauri's own
-        # createUpdaterArtifacts would sign the one before the repack.
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Pack the AppImage for the updater (.AppImage.tar.gz)
+        # The Linux half of latest.json. sign-appimage signs this very file. The
+        # AppImage is the repacked one, so the signature matches the shipped bytes;
+        # tauri's own createUpdaterArtifacts would sign the one before the repack.
         run: |
           set -euo pipefail
           APPIMAGE="$(find "$PWD/target/release/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage')"
           [ -f "$APPIMAGE" ] || { echo "expected exactly one AppImage, got: ${APPIMAGE}"; exit 1; }
           tar -czf "${APPIMAGE}.tar.gz" -C "$(dirname "$APPIMAGE")" "$(basename "$APPIMAGE")"
-          # --app-version binds the signature to this release, as in the macOS job;
-          # the same source as latest.json's version (owed t13/60).
-          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          # No -f, as in the macOS job: the key comes from this step's environment.
-          ( cd app && bun tauri signer sign --app-version "$VERSION" "${APPIMAGE}.tar.gz" )
-      - name: Upload the AppImage + updater artifacts
+      - name: Upload the AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: appimage-upload
         with:
           name: Proxenos-appimage
-          path: |
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/appimage/*.AppImage.tar.gz
-            target/release/bundle/appimage/*.AppImage.tar.gz.sig
+          path: target/release/bundle/appimage/*.AppImage
+          retention-days: 12
+          if-no-files-found: error
+      - name: Upload the updater file, unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: updater-upload
+        with:
+          name: Proxenos-appimage-updater
+          path: target/release/bundle/appimage/*.AppImage.tar.gz
           retention-days: 12
           if-no-files-found: error
 
+  sign-appimage:
+    # Holds the updater key and builds nothing: it signs one file that
+    # appimage-linux made, and uploads the signature alone.
+    name: Sign the AppImage's updater file (Linux)
+    # Both building jobs, as in `release`: one review covers both signing jobs.
+    needs: [tag-policy, build-app-macos, appimage-linux]
+    runs-on: ubuntu-latest
+    # The signing secrets live only in this environment (tags from v0.32 on,
+    # operator review): see the header.
+    environment: desktop-release
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          UPDATER: ${{ needs.appimage-linux.outputs.updater-artifact-id }}
+        run: ': "${UPDATER:?}"'
+      - name: Fetch the updater file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage-linux.outputs.updater-artifact-id }}
+          path: ${{ runner.temp }}/updater
+      - name: Refuse anything but one .AppImage.tar.gz
+        # Before the step that has the key. A .sig that came with it would go up
+        # below as if this job had made it.
+        run: |
+          set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/updater")"
+          if [[ "$found" != *.AppImage.tar.gz ]] || [ ! -f "$RUNNER_TEMP/updater/$found" ]; then
+            echo "::error::the artifact must hold one .AppImage.tar.gz and nothing beside it, got: $found"
+            exit 1
+          fi
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
+      - name: Install tauri-cli from the lockfile, without running any package's scripts
+        run: (cd app && bun install --frozen-lockfile --ignore-scripts)
+      - name: Sign the Linux updater artifact (.AppImage.tar.gz)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TARBALL="$(find "$RUNNER_TEMP/updater" -type f -name '*.AppImage.tar.gz')"
+          [ -f "$TARBALL" ] || { echo "expected exactly one .AppImage.tar.gz, got: ${TARBALL}"; exit 1; }
+          # --app-version binds the signature to this release, as in the macOS job;
+          # the same source as latest.json's version (owed t13/60).
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          # No -f, as in the macOS job: the key comes from this step's environment.
+          ( cd app && bun tauri signer sign --app-version "$VERSION" "$TARBALL" )
+      - name: Upload the signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: Proxenos-appimage-updater-sig
+          path: ${{ runner.temp }}/updater/*.AppImage.tar.gz.sig
+          retention-days: 12
+          if-no-files-found: error
+
+  attest-proxd:
+    # The one job that can make an attestation, and it runs nothing else: no
+    # checkout, no build (docs/future/0226). After sign-appimage, so that nothing is
+    # attested before the reviewer has approved.
+    name: Attest the proxd bundle
+    needs: [appimage-linux, sign-appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Refuse an empty artifact id (it would download every artifact)
+        env:
+          PROXD: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
+        run: ': "${PROXD:?}"'
+      - name: Fetch the proxd bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
+          path: ${{ runner.temp }}/proxd
+      - name: Refuse anything but one bundle and its .sha256
+        # The next step attests every .tar.zst it finds.
+        run: |
+          set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/proxd")"
+          bundle="${found%%$'\n'*}"
+          if [[ "$bundle" != *.tar.zst || "$found" != "$bundle"$'\n'"$bundle.sha256" ]] || [ ! -f "$RUNNER_TEMP/proxd/$bundle" ]; then
+            echo "::error::the artifact must hold one .tar.zst and its .sha256, got: $found"
+            exit 1
+          fi
+      - name: Attest the proxd bundle
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ runner.temp }}/proxd/*.tar.zst
+
   updater-manifest:
     # The workflow's ONE Release write, as a draft: every asset goes up in a
-    # single call after both signing jobs succeed. Not atomic: the action
-    # creates the draft, then uploads asset by asset, so a failed upload leaves
+    # single call after both signing jobs and attest-proxd succeed. Not atomic: the
+    # action creates the draft, then uploads asset by asset, so a failed upload leaves
     # a partial draft, and the operator deletes it before "Re-run jobs"
     # (docs/build/release.md §3). One call
     # matters because the action finds an existing release with
@@ -988,7 +1157,7 @@ jobs:
     # environment. The operator checks the draft and publishes it by hand
     # (docs/build/release.md); until then no client sees latest.json.
     name: Assemble latest.json + create the draft Release
-    needs: [release, appimage-linux, source-runtimes, guest-image, guest-image-firecracker]
+    needs: [release, sign-appimage, attest-proxd, appimage-linux, source-runtimes, guest-image, guest-image-firecracker]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -1001,12 +1170,14 @@ jobs:
           PROXD: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
           UPDATER: ${{ needs.release.outputs.updater-artifact-id }}
           APPIMAGE: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
+          LINUX_UPDATER: ${{ needs.appimage-linux.outputs.updater-artifact-id }}
+          LINUX_SIG: ${{ needs.sign-appimage.outputs.artifact-id }}
           RUNTIMES: ${{ needs.source-runtimes.outputs.artifact-id }}
           MACOS_GUEST: ${{ needs.guest-image.outputs.sources-artifact-id }}
           LINUX_GUESTS: ${{ needs.guest-image-firecracker.outputs.sources-artifact-id }}
           LIBRARIES: ${{ needs.appimage-linux.outputs.sources-artifact-id }}
         run: |
-          : "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}"
+          : "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}" "${LINUX_UPDATER:?}" "${LINUX_SIG:?}"
           : "${RUNTIMES:?}" "${MACOS_GUEST:?}" "${LINUX_GUESTS:?}" "${LIBRARIES:?}"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1049,6 +1220,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
+          path: dist/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage-linux.outputs.updater-artifact-id }}
+          path: dist/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-appimage.outputs.artifact-id }}
           path: dist/linux
       - name: Build latest.json (both platforms, one signed endpoint)
         # The single signed latest.json tauri-plugin-updater fetches; the pinned

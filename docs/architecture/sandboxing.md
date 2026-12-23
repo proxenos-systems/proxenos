@@ -35,7 +35,9 @@ tier; a backend that cannot realize a mount refuses TYPED at create, never a
 silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
 
 - **Linux (youki)** — `libcontainer` applies them as OCI mounts (a bind, RO via
-  the `ro` option; a tmpfs; or the daemon-socket directory bind). `AgentSocket`
+  the `ro` option; a tmpfs; or the daemon-socket directory bind). A `Bind` whose
+  source is not a folder or a regular file, or that proxd cannot check, is
+  refused `bad_request` at create. `AgentSocket`
   rides that same control-directory bind: the per-sandbox `agent.sock` appears
   at `/run/proxenos/agent.sock` and the backend sets `SSH_AUTH_SOCK` to it (a
   recipe env entry naming `SSH_AUTH_SOCK` conflicts and refuses `bad_request`).
