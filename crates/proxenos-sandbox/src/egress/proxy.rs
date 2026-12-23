@@ -1475,8 +1475,9 @@ pub(super) async fn emit_closed(
     started_at: OffsetDateTime,
     clean_close: bool,
 ) {
-    // One reading for both records, so `duration_ms` is exactly the row's
-    // `ended_at` minus its `started_at`. The audit log stamps its own time.
+    // One reading for both records, so `duration_ms` is the row's `ended_at`
+    // minus its `started_at`, in whole milliseconds and never below 0. The
+    // audit log stamps its own time.
     let ended_at = OffsetDateTime::now_utc();
     let payload = audit_proto::NetworkConnectionClosedPayload {
         event_id: event_id.to_string(),

@@ -500,7 +500,9 @@ canonical record.
 **The queryable mirror (v1.0/3.8).** Alongside the audit chain, the proxy writes
 a `network_connections` table via `SandboxStore`: `insert_network_connection` at
 the allow/deny decision, `finish_network_connection` (stamping `ended_at` and
-final byte counters) at close. This mirror is **best-effort** — a DB error is
+final byte counters) at close. `ended_at` is read just before the close event is
+appended, and the event's `duration_ms` is that reading minus `started_at`,
+never below 0. This mirror is **best-effort** — a DB error is
 logged but never blocks the connection, and the audit chain remains the source
 of truth. `list_recent_network_events` (IPC tag 61) pages over it, owner-scoped
 via a `sandboxes` JOIN (no capability gate, consistent with `SandboxList`); the
