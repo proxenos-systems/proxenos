@@ -696,9 +696,9 @@ fn judge_program(
 /// Refuse `program`, a full path, when an account other than `account` and
 /// Windows' own can change it, its folder or a folder above it
 /// ([`proxenos_ipc::others_who_can_change`]; owed release-readiness/t9/156).
-/// Everything found is named, so one look at the message is enough to repair it.
+/// Every such account is named, so one look at the message is enough to repair it.
 /// A link on the path is refused, whoever made it, and so is a folder that a
-/// whole volume is mounted at.
+/// whole volume is mounted at. That refusal names the first link and nothing else.
 ///
 /// This is one look, now. Somebody who had the right earlier may have used it,
 /// and a file or folder that they opened before keeps the rights it was opened
@@ -745,7 +745,8 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
 /// The task runs `proxd` from where it lies, at every logon, as the account that
 /// runs this command. So a `proxd` that another account can change, or that a
 /// link leads to, is refused, and the task gets the full path that was looked at.
-/// A task that is there already is not looked at until this command runs again.
+/// A task that is there already is not looked at. When this command runs again it
+/// looks at the `proxd` it is given then, and if it refuses, the old task stays.
 ///
 /// Minimal by intent (the task is "don't over-build"): the task runs at the
 /// current user's logon. Operators who want to scope it to a specific account or
