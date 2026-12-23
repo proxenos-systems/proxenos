@@ -132,7 +132,9 @@ links here rather than carrying the detail inline.
   density / a read-only-root posture requirement. Detail + steps:
   `docs/future/0037-windows-guest-vhdx-rootdisk-host-shares.md`.
 - **Windows binaries ship unsigned (no Authenticode) through initial
-  testing**, so Windows names their publisher "Unknown publisher". Observed at
+  testing**, so Windows names their publisher "Unknown publisher".
+  One exception since 2026-12-23: no Windows build is published with an
+  unsigned helper in it, a beta included (rr-posture-rows-13). Observed at
   gortyn/8.0 (2026-10-13, mjolnir, on the operator's login after the G4b
   hibernate resume): a Windows Defender Firewall prompt asked to allow the
   seat's `proxd.exe` (`C:\users\dustin\proxenos-seat\bin\proxd.exe`) on
