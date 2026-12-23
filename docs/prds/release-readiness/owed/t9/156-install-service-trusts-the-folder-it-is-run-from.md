@@ -14,14 +14,14 @@
 - **Swap the helper before the install.** The administrator then starts the user's program.
 - **Swap the helper during the install.** The copy is read from the exe's path, not from the running program, so another file can be copied into Program Files and registered as the service.
 - **Plant a file beside it: closed in the code on 2026-12-22.** `sc.exe` and `schtasks.exe` are started by their full path. Windows takes the DLLs the exe is linked to from its system folder, a `<exe>.local` or `<exe>.manifest` beside the exe redirects none of them, and `main` first limits DLLs loaded later by name to the same folder.
-- **Put a `proxd.exe` beside the helper.** `install-daemon-task` without `--proxd` registers the one that lies there as a logon task. It then runs at every logon as the person who ran the command, without administrator rights.
+- **Change the `proxd.exe` that the logon task starts.** `install-daemon-task` registers it where it lies and copies nothing: the one beside the helper, or the one that `--proxd` names. A user who can change it or its folder, before or after the command, has their program run at every logon as the person who ran the command, without administrator rights.
 
 Why medium: as for `t9/20`, on a seat with a standard user this is a step from that user to SYSTEM.
 
 ## Bounds
 
-- The user must be able to change that folder, the exe or a folder above it, and an administrator must run the install from there. For the `proxd.exe`, it is anyone who runs `install-daemon-task` there without `--proxd`.
-- `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed.
+- The user must be able to change that folder, the exe or a folder above it, and an administrator must run the install from there. For the logon task, the user must be able to change the `proxd.exe` that it starts, or its folder, and someone must run `install-daemon-task` with that file, beside the helper or named with `--proxd`; whether Windows asks for administrator rights for that is not measured.
+- `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed. This holds for the service only: the logon task runs `proxd.exe` from where it lies, with or without `--proxd`, so one that is changed there after `install-daemon-task` runs at the next logon.
 - `uninstall-service` needs the same rights, and the README's update steps run it, so a swapped helper reaches it too.
 - An administrator can turn redirection back on for the whole machine: by `<exe>.local` (`DevOverrideEnable`) or by `<exe>.manifest` (`PreferExternalManifest`). A DLL that is loaded by its full path, or with search flags of its own, is not limited.
 - The linker settings are for Microsoft's linker (`build.rs`). A helper built for a `windows-gnu` target, the local cross-check's, has none of them: Windows still looks beside it first for the DLLs it is linked to.
@@ -34,4 +34,4 @@ None of these is verified. The item closes when each of these is closed or accep
 
 1. **The swap during the install:** refuse when the exe, its folder or a folder above it lets a non-administrator write, delete or take ownership. This reads permissions, which `t9/20`'s fix avoided on purpose, and it is a new refusal.
 2. **The swap before the start:** something outside the helper must vouch for it. One candidate is a signed installer: Windows shows the publisher when it asks for administrator rights. That helps only if the administrator reads it.
-3. **The `proxd.exe` beside the helper:** require `--proxd`, so that the person names the program. This changes a command that works today.
+3. **The `proxd.exe` of the logon task:** register a copy in a folder that standard users cannot change, as the service does, or refuse one that they can change. Requiring `--proxd` closes only the case of a planted file beside the helper.

@@ -3698,7 +3698,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `install_service` therefore best-effort runs
   `sc.exe config vmcompute start= auto`, with `sc.exe` by its full path in the
   Windows system folder; `proxenos-doctor virtualization` gates the tier on
-  capability (vmcompute/HCS presence + firmware virt) not edition.
+  capability (vmcompute running + the HCS components present; the firmware
+  signal is advisory) not edition.
 
 - **The Windows helper takes Windows' own programs and DLLs from the Windows
   system folder only** (owed release-readiness/t9/156). An administrator runs it
@@ -3707,9 +3708,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `proxenos_hcs::system_dir`, never by its bare name. For DLLs, `build.rs` sets
   the linker flag and embeds the manifest, and the first call in `main` is
   `load_dlls_from_system_dir_only`; if Windows refuses that call, the helper
-  stops. The flag and the manifest come only with Microsoft's linker: a helper
-  built for a `windows-gnu` target has neither and is not one to install. This
-  does not protect the helper exe itself.
+  stops. Two things are outside this: a DLL that is loaded by its full path or
+  with search flags of its own, and a machine on which an administrator has
+  turned `<exe>.local` or `<exe>.manifest` redirection back on. The flag and the
+  manifest come only with Microsoft's linker: a helper built for a `windows-gnu`
+  target has neither and is not one to install. This does not protect the helper
+  exe itself.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
