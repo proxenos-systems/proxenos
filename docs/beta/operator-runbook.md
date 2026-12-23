@@ -105,15 +105,19 @@ program in the image. The Dockerfile copies only the paths below, and
 ! docker save proxenos-entitlementd:beta-<sha> | gzip | ssh root@<beta entitlement host> 'gunzip | docker load'
 ! docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta-<sha> | shasum -a 256
 ! ssh root@<beta entitlement host> "docker image inspect --format '{{.Architecture}} {{json .RootFS.Layers}}' proxenos-entitlementd:beta-<sha> | sha256sum"
-! ssh root@<beta entitlement host> 'docker tag proxenos-entitlementd:beta-<sha> proxenos-entitlementd:beta'
 ```
 
-The two hash lines must print the same hash, and neither may print an error
-(two missing images print the same hash too). Only then run the last line. The
-host then has the same files as the image you built, the program among them.
-The check does not compare the image's settings, such as its start command.
-`linux/amd64` is the hosts' kind of processor (`uname -m` there prints
-`x86_64`).
+The last two lines must print the same hash, and neither may print an error
+(two missing images print the same hash too). The host then has the same files
+as the image you built, the program among them. The check does not compare the
+image's settings, such as its start command. `linux/amd64` is the hosts' kind
+of processor (`uname -m` there prints `x86_64`).
+
+Only when both are true, make it the beta's image:
+
+```
+! ssh root@<beta entitlement host> 'docker tag proxenos-entitlementd:beta-<sha> proxenos-entitlementd:beta'
+```
 
 **Undo:** on your Mac, delete `~/entitlementd-<sha>` and run
 `docker image rm proxenos-entitlementd:beta-<sha>`. On a host with no earlier
@@ -122,10 +126,10 @@ beta image, do A6's undo first if the service has started, then
 If the beta service already ran there from an earlier image, don't remove
 `beta`: A6 and A6b's weekly recreate start from that tag. Point it back with
 `docker tag proxenos-entitlementd:beta-<earlier sha> proxenos-entitlementd:beta`,
-and run A6's `up -d` again if the new image had started. That works only if
-`ee/crates/proxenos-entitlementd/migrations` is the same at both shas: an older
-program refuses a database that a newer one has migrated. Production runs a
-different tag, so its image is not affected.
+and run A6's `up -d` again if the new image had started. In that case it works
+only if `ee/crates/proxenos-entitlementd/migrations` is the same at both shas:
+an older program refuses a database that a newer one has migrated. Production
+runs a different tag, so its image is not affected.
 
 ### A3. The beta issuer key
 

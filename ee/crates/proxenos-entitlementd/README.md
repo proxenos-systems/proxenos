@@ -69,9 +69,9 @@ from the root workspace manifest:
 docker build -f ee/crates/proxenos-entitlementd/Dockerfile -t proxenos-entitlementd .
 ```
 
-The build needs BuildKit. Debian's own `docker.io` refuses its `RUN --mount`
-line without the `docker-buildx` package and `DOCKER_BUILDKIT=1` (measured at
-byzantion/10.6a).
+The build needs BuildKit. At byzantion/10.6a, Debian's own `docker.io` refused
+its `RUN --mount` line; with the `docker-buildx` package installed and
+`DOCKER_BUILDKIT=1` set, the build passed.
 
 `compose.yaml` beside this README is a worked example — copy it, do not run it
 as-is. It documents the front-proxy requirements, the `X-Forwarded-For`
