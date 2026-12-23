@@ -64,6 +64,17 @@ if [[ ! -x "${APP}/Contents/MacOS/proxd" ]]; then
     echo "sign-app-dmg-macos.sh: no Proxenos.app with a proxd in it at ${APP}" >&2
     exit 1
 fi
+# A notarized DMG is the one testers get. The build script refuses to make one
+# without its licence texts, but an app built with APP_ONLY=1 may only have been
+# warned about, so the refusal is here too (owed release-readiness t13/59, t13/72).
+if [[ "${NOTARIZE}" == "1" ]]; then
+    for f in NOTICE THIRD-PARTY-LICENSES.txt GUEST-LICENSES.txt; do
+        if [[ ! -s "${APP}/Contents/Resources/${f}" ]]; then
+            echo "sign-app-dmg-macos.sh: a notarized DMG ships its licence texts: Contents/Resources/${f} is missing or empty in ${APP}" >&2
+            exit 1
+        fi
+    done
+fi
 mkdir -p "${OUT_DIR}"
 echo "sign-app-dmg-macos.sh: identity=${SIGN_IDENTITY} notarize=${NOTARIZE}"
 

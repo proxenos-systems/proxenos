@@ -57,6 +57,9 @@ if [[ "${APP_ONLY:-0}" == "1" ]]; then
 else
     "${REPO_ROOT}/scripts/sign-app-dmg-macos.sh" --check
 fi
+# The one-command build may be given the Apple credentials. They stay in this shell
+# and out of the environment of every build step below; step 4 exports them again.
+export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -213,4 +216,5 @@ if [[ "${APP_ONLY:-0}" == "1" ]]; then
     echo "build-app-dmg-macos.sh: done, unsigned -> ${APP}"
     exit 0
 fi
+export APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 "${REPO_ROOT}/scripts/sign-app-dmg-macos.sh" "${APP}"
