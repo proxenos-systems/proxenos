@@ -20,12 +20,13 @@
 #      ratchet code is 0007's own item).
 #
 # Run out-of-band on a Linux box with a container engine — CI's
-# guest-image-firecracker job (a hosted runner), or by hand on Odin. Kernel
-# builds do not run at cargo time; the archive reaches `build.rs` via the
-# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch. `build.sh` invokes this if
-# `$OUT_DIR/vmlinux` is absent, then packs vmlinux + rootdisk.ext4 into
-# proxenos-firecracker-guest.tar.zst. CI caches the vmlinux keyed on this file
-# (and build.sh): everything that decides the kernel's bytes is pinned HERE.
+# guest-image-firecracker job (a hosted runner) and its self-hosted `linux`
+# lane, or by hand on Odin. Kernel builds do not run at cargo time; the archive
+# reaches `build.rs` via the PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch.
+# `build.sh` invokes this if `$OUT_DIR/vmlinux` is absent, then packs vmlinux +
+# rootdisk.ext4 into proxenos-firecracker-guest.tar.zst. CI caches the vmlinux
+# keyed on this file (and build.sh): everything that decides the kernel's bytes is
+# pinned HERE.
 #
 # Inputs (env, optional):
 #   OUT_DIR         -- where to drop vmlinux and        (default: $SCRIPT_DIR/out)

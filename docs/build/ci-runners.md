@@ -221,7 +221,10 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   (the producers rode every push until 2026-10-14), whose
   `proxd-artifact-<os>` job succeeded — per-platform, exact job-name match.
   Commits whose runs built no bundle cost the walk no budget. Producers are
-  hosted-only by trust design.
+  hosted-only by trust design. The sources of the third-party software in the
+  bundles are artifacts of the same run, `source-*`, kept as long as the bundles
+  (3 days). After a failed dispatch, here or of branch-bundles.yml, use "Re-run
+  all jobs": a bundle job refuses sources of an earlier attempt.
   `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
   instead — UNATTESTED by design, so every invocation requires the explicit
   `--accept-unattested` ack; checksums, os/arch, and the manifest commit
