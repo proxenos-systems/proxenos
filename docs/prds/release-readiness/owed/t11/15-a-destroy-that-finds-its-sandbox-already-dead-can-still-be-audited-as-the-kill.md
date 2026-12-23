@@ -23,12 +23,14 @@ the row as `Killed { 9 }` and audit `sandbox.destroyed` with its own capability 
 
 Firecracker looks first: its `waitid` peek hands a VMM that already exited to the supervisor.
 
+AVF has a third case, where the sandbox runs on after the destroy: a stop refused late (the last point of Bounds).
+
 ## Bounds
 
 - Rare: in the first two cases the sandbox must end by itself in the short time before the destroy sees it; the third
   needs a stop that AVF leaves unanswered for 12 s and then refuses.
-- The sandbox is gone, the row is closed, nothing leaks, and somebody did ask for the destroy. What is wrong is the
-  cause: the log says killed, and the sandbox's own exit is not recorded.
+- In the first two cases the sandbox is gone, the row is closed and nothing leaks. In the third it runs on, its row
+  active. Somebody did ask for the destroy; what is wrong is the cause: the log says killed, not the sandbox's own exit.
 - The first two cases are older than `owed/release-readiness/t11/06`'s fix. That fix changes only what a supervisor
   records.
 - `future/0087` is the opposite case: the supervisor wins, and the destroy leaves no trace.
@@ -47,3 +49,6 @@ Unverified. Each changes a ruling in force, so each needs a new one first.
   clock's stop would take the same path, so its reason in that case would no longer be `WallClockExceeded`.
 - **Native Linux:** look at the init under the gate before the kill, and leave an init that is already dead to the
   supervisor, as Firecracker does. An exit between that look and the kill would still be recorded as the kill.
+- **AVF, the third case:** keep the stop's handle after the timeout. If AVF then answers with an error, take back,
+  under the gate, the record that this destroy left. A later exit then names no destroy, as after an error that was
+  heard in time. This changes rr-late-destroy-plan-1, decision 4: a stop whose wait ran out counts as delivered.

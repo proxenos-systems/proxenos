@@ -80,8 +80,8 @@ rr-relay-box-memory-1). A box-level memory ceiling with restart is in this item'
 anything on a relay box is the operator's own act; this item records it and changes nothing on
 any box.
 
-**Note, 2026-12-23:** the first sentence is out of date for production: its relay runs under a memory limit. What this item
-owes does not change.
+**Note, 2026-12-23:** the first sentence is out of date for production: its relay carries a memory limit
+(`docs/beta/operator-runbook.md`). What this item owes does not change.
 
 ## Not measured
 

@@ -48,8 +48,8 @@ set a slow run beside the machine's load. The slow guest boots of owed/release-r
 stall of t13/129 are on the same machines; a link to either is possible, not shown. Until the cause is named, the 15 s,
 the loop's count and the retry stay as they are.
 
-`notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` failed once in a similar way (job 158494630179):
-an exec ended with no exit code after earlier samples had worked. By reading, its own 30 s limit ended it.
+`notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` failed twice in a similar way (jobs 158494630179
+and 158602301858): an exec ended with no exit code after earlier samples had worked. By reading, its own 30 s limit ended it.
 
 `live_vm_oom_classified_memory_limit_exceeded` failed twice at the step before it tightens a limit: a `node` command
 that fills 64 MiB in the guest came back with no output ("guest RAM faulting failed; stdout= stderr="). Job

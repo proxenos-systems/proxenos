@@ -121,3 +121,11 @@ active, as its own finding and not as that destroy.
 - Or, at startup, close every session the store still holds open and revoke
   its session-bound grants, with a close reason that names the abort (an
   appended reason string; the repair needs the plan template's Warrant).
+- Neither keeps the record of a destroy that was cut short or gave up. For one that gave up on
+  Linux or macOS: at shutdown, wait a bounded time for the sandbox supervisors, so that one that
+  sees the exit still records it. For one that the abort drops, and on Windows, where the
+  supervisor sees no exit of its own (`owed/release-readiness/t7/16`): write down who asked and why
+  before the stop goes out. That is a new audit event or a stored field, and needs a ruling first.
+
+The item closes only when all three are fixed: the session's teardown, the audit row of a grant
+whose mint the abort interrupts, and the destroy's record.
