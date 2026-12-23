@@ -453,8 +453,9 @@ request on your behalf. Without a handle there is no owner to read, so the
 check proves only that a pipe of that name exists. proxd's own bind refuses
 a name another process holds, so another process can hold the name while
 proxd is down, and proxd's next start refuses while the name is held. While
-proxd runs it keeps at least one instance of the pipe open, so no account
-outside the pipe's access list can take the name.
+proxd serves the door it keeps at least one instance of the pipe open, so no
+account outside the pipe's access list can take the name. It gives the name up
+when its shutdown begins, which can be some time before the process ends.
 `enable` says on success that the door was found by name only and its owner
 was not checked.
 

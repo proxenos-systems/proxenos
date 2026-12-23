@@ -2201,6 +2201,31 @@ mod pipe_refill_tests {
         assert_eq!(&read4(&mut server).await, b"ping");
     }
 
+    /// A listener dropped with a client still in its slot (a shutdown while the
+    /// refill fails) lets go of both: the client reads the end, and the name is
+    /// free.
+    #[tokio::test]
+    async fn a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name() {
+        let rig = Rig::bind("dropped");
+        rig.fail_creates();
+        let mut client = ClientOptions::new().open(&rig.name).expect("open");
+        client.write_all(b"ping").await.expect("write");
+        assert!(
+            tokio::time::timeout(WHILE_FAILING, rig.listener.accept_raw_pipe())
+                .await
+                .is_err(),
+            "no accept while the refill fails"
+        );
+        let Rig { name, listener } = rig;
+        drop(listener);
+        let end = tokio::time::timeout(PATIENCE, client.read(&mut [0u8; 1]))
+            .await
+            .expect("the waiting client was let go in time");
+        assert!(matches!(end, Ok(0) | Err(_)), "{end:?}");
+        drop(client);
+        claim_when_free(&name).await;
+    }
+
     /// An empty slot, which nothing is known to leave: with the name in another
     /// holder's hands, under a DACL that would let this listener join, the accept
     /// waits. Joining would put a second instance behind the name, so the second
