@@ -3445,12 +3445,13 @@ Capabilities above; this section covers the app + the distribution build.)
   list, whose name is proxd's own (regular files only; a link or folder there
   refuses the whole leave); absent or ambiguous ownership evidence refuses
   before deletion. A snapshot or grant set replaced at its recorded destination
-  stays the join's while it verifies under the recorded root; the root stays the join's only while its bytes are the
-  recorded root's. A pre-existing operator-managed file is never adopted or
-  deleted. The builder's ownership evidence must survive interruption and
-  later commands; its format and custody require their own explicit design
-  before deletion ships. With no such evidence, the fallback is refusal and
-  printed by-hand handling. Impl: `proxenos-daemon/src/config.rs`.
+  stays the join's while it verifies under the recorded root; the root stays
+  the join's only while its bytes are the recorded root's. A pre-existing
+  operator-managed file is never adopted or deleted. The builder's ownership
+  evidence must survive interruption and later commands; its format and custody
+  require their own explicit design before deletion ships. With no such
+  evidence, the fallback is refusal and printed by-hand handling. Impl:
+  `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is

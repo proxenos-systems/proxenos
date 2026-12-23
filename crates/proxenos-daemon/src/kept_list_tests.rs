@@ -372,6 +372,50 @@ async fn a_list_that_waits_when_the_supervisor_ends_is_still_written() {
     assert_eq!(std::fs::read(&path).unwrap(), b"newer");
 }
 
+/// A list whose write fails as proxd stops is tried again for a moment, not
+/// for ever; given up, that is said on its own, because the next start may be
+/// on an older list.
+#[tokio::test]
+async fn the_last_write_is_tried_again_and_given_up_aloud() {
+    for (failures, tried, given_up) in [(4, 5, 0), (usize::MAX, 11, 1)] {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        // Thread-local, never global (F-51); the writer runs on this thread.
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().unwrap())
+                .finish(),
+        );
+        let tries = Arc::new(AtomicUsize::new(0));
+        let (installs, installed) = watch::channel(None);
+        installs.send_replace(Some(b"a list".to_vec()));
+        drop(installs);
+        let write = {
+            let tries = tries.clone();
+            move |_: &Path, _: &[u8]| {
+                if tries.fetch_add(1, Ordering::SeqCst) < failures {
+                    return Err(std::io::Error::other("held"));
+                }
+                Ok(())
+            }
+        };
+        tokio::time::timeout(
+            PATIENCE,
+            write_installs(PathBuf::from("kept"), installed, RETRY, write),
+        )
+        .await
+        .expect("the writer ends");
+        assert_eq!(tries.load(Ordering::SeqCst), tried, "{failures} failures");
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            said.matches("the next start may use an older one").count(),
+            given_up,
+            "{failures} failures: {said}"
+        );
+    }
+}
+
 /// `snapshot_path` is the operator's file; proxd must never be told to write
 /// over it.
 #[test]
@@ -381,10 +425,30 @@ fn a_snapshot_path_that_names_the_kept_list_is_refused() {
         table.snapshot_path = Some(path.to_path_buf());
         table
     };
-    let dir = Path::new("/s");
-    let Err(refused) = crate::mesh::config_from_file(table(&kept(dir)), dir) else {
-        panic!("accepted");
+    let refused = |named: &Path, dir: &Path| {
+        let Err(refused) = crate::mesh::config_from_file(table(named), dir) else {
+            panic!("accepted: {}", named.display());
+        };
+        assert!(refused.to_string().contains(KEPT_LIST_FILE), "{refused}");
     };
-    assert!(refused.to_string().contains(KEPT_LIST_FILE), "{refused}");
+    // By name alone, before either file is there.
+    let dir = Path::new("/s");
+    refused(&kept(dir), dir);
+    refused(&kept(dir).with_file_name(KEPT_LIST_TEMP), dir);
+    crate::mesh::config_from_file(table(&dir.join("mesh/snapshot.bin")), dir).unwrap();
+
+    // Once the file is there, by any other path to it.
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("mesh")).unwrap();
+    std::fs::write(kept(dir), b"kept").unwrap();
+    std::fs::write(dir.join("mesh/snapshot.bin"), b"the operator's").unwrap();
+    refused(&dir.join("mesh/../mesh").join(KEPT_LIST_FILE), dir);
+    #[cfg(unix)]
+    {
+        let link = dir.join("list.bin");
+        std::os::unix::fs::symlink(kept(dir), &link).unwrap();
+        refused(&link, dir);
+    }
     crate::mesh::config_from_file(table(&dir.join("mesh/snapshot.bin")), dir).unwrap();
 }

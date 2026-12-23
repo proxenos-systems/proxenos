@@ -164,35 +164,53 @@ fn a_repeated_leave_tolerates_owned_files_already_gone() {
 }
 
 /// The kept list beside a joined seat's files, as the daemon leaves it.
-fn keep_a_list(rig: &Rig) {
-    std::fs::write(rig.path(KEPT_LIST_FILE), b"the newest list").unwrap();
+fn keep_a_list(rig: &Rig, list: &[u8]) {
+    std::fs::write(rig.path(KEPT_LIST_FILE), list).unwrap();
     std::fs::write(rig.path(KEPT_LIST_TEMP), b"a write cut off").unwrap();
 }
 
 /// Leave removes proxd's own kept list and its temporary file with the join's
-/// files. However far it gets, a start afterwards is never on the older list:
-/// while the root and `snapshot.bin` are both there, so is the kept list.
+/// files. However far it gets, it leaves no root, so no start uses an older
+/// list, whatever the kept one is worth; and a second leave ends clean.
 #[test]
 fn leave_removes_the_kept_list_and_a_cut_leave_never_uncovers_the_older_one() {
-    let rig = Rig::new();
-    let clean = names_in(&rig.mesh());
-    install_stopping(&rig, None, &mut real_link).unwrap();
-    keep_a_list(&rig);
-    let paths = Paths::new(&rig.state_dir);
-    let mut left = names_in(&rig.mesh());
-    let removed = leave_here(&paths).unwrap();
-    assert_eq!(names_in(&rig.mesh()), clean, "leave left files behind");
-    for path in &removed.files {
-        let name = path.file_name().unwrap().to_str().unwrap();
-        left.retain(|n| n != name);
-        let has = |name: &str| left.iter().any(|n| n == name);
-        assert!(
-            !(has(ROOT_FILE) && has(SNAPSHOT_FILE)) || has(KEPT_LIST_FILE),
-            "cut after {name}, a start would use the older list: {left:?}"
-        );
+    let kept: [(&str, Option<&[u8]>); 4] = [
+        ("newer", Some(b"newer than snapshot.bin")),
+        ("older", Some(b"older than snapshot.bin")),
+        ("damaged", Some(b"")),
+        ("absent", None),
+    ];
+    for (case, list) in kept {
+        let joined = || {
+            let rig = Rig::new();
+            let clean = names_in(&rig.mesh());
+            install_stopping(&rig, None, &mut real_link).unwrap();
+            if let Some(list) = list {
+                keep_a_list(&rig, list);
+            }
+            (rig, clean)
+        };
+        let (rig, clean) = joined();
+        let order = leave_here(&Paths::new(&rig.state_dir)).unwrap().files;
+        assert_eq!(names_in(&rig.mesh()), clean, "{case}: left files behind");
+        install_stopping(&rig, None, &mut real_link).expect("a join after leave");
+
+        for cut in 1..order.len() {
+            let (rig, clean) = joined();
+            for gone in &order[..cut] {
+                std::fs::remove_file(rig.path(gone.file_name().unwrap().to_str().unwrap()))
+                    .unwrap();
+            }
+            let left = names_in(&rig.mesh());
+            assert!(
+                !rig.path(ROOT_FILE).exists(),
+                "{case}: a start could use an older list: {left:?}"
+            );
+            leave_here(&Paths::new(&rig.state_dir))
+                .unwrap_or_else(|e| panic!("{case}: a second leave beside {left:?}: {e:#}"));
+            assert_eq!(names_in(&rig.mesh()), clean, "{case}: after {left:?}");
+        }
     }
-    assert_eq!(left, clean, "INSTRUMENT: every removal was replayed");
-    install_stopping(&rig, None, &mut real_link).expect("a join after leave");
 }
 
 /// A link or a folder at either name refuses the whole leave, before anything
@@ -252,7 +270,7 @@ fn a_by_hand_text_says_the_kept_list_goes_too() {
                     remove the member list.";
     let rig = Rig::new();
     install_stopping(&rig, Some(Point::RootLinked), &mut real_link).unwrap_err();
-    keep_a_list(&rig);
+    keep_a_list(&rig, b"the newest list");
     let paths = Paths::new(&rig.state_dir);
     let marked = format!("{:#}", leave_here(&paths).unwrap_err());
     std::fs::remove_file(&paths.record).unwrap();

@@ -26,6 +26,12 @@ pub const KEPT_LIST_TEMP: &str = "snapshot.kept.bin.tmp";
 /// How long a list that could not be written waits for its next try.
 const RETRY: Duration = Duration::from_secs(60);
 
+/// The tries left to a list that is still not written when proxd stops, and
+/// the pause before each: about a second, well inside the daemon's drain. A
+/// scanner can hold the file for a moment on Windows, as at the boot read.
+const LAST_TRIES: u32 = 10;
+const LAST_PAUSE: Duration = Duration::from_millis(100);
+
 /// Have the supervisor read and keep its member list in `mesh_dir`. The
 /// returned task is the one writer; the caller spawns it. It ends when the
 /// supervisor drops its sender, never on the shutdown signal: the supervisor
@@ -51,6 +57,14 @@ async fn write_installs(
     write: impl Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync + 'static,
 ) {
     let write = Arc::new(write);
+    let save = |list: Vec<u8>| {
+        let (to, write) = (path.clone(), write.clone());
+        async move {
+            tokio::task::spawn_blocking(move || write(&to, &list))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        }
+    };
     let mut unsaved = false;
     let mut warned: Option<String> = None;
     loop {
@@ -63,33 +77,46 @@ async fn write_installs(
         } else {
             installed.changed().await.is_ok()
         };
-        if open || unsaved {
-            let list = installed.borrow_and_update().clone();
-            if let Some(list) = list {
-                let (to, write) = (path.clone(), write.clone());
-                let written = tokio::task::spawn_blocking(move || write(&to, &list))
-                    .await
-                    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
-                unsaved = written.is_err();
-                match written {
-                    Ok(()) => warned = None,
-                    // Once per cause; the install stands either way.
-                    Err(e) if warned.as_deref() != Some(&*e.to_string()) => {
-                        tracing::warn!(
-                            target: "mesh",
-                            path = %path.display(),
-                            error = %e,
-                            "the installed member list was not saved; it is in use, and saving \
-                             it is tried again"
-                        );
-                        warned = Some(e.to_string());
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
         if !open {
-            return;
+            break;
+        }
+        let Some(list) = installed.borrow_and_update().clone() else {
+            continue;
+        };
+        let written = save(list).await;
+        unsaved = written.is_err();
+        match written {
+            Ok(()) => warned = None,
+            // Once per cause; the install stands either way.
+            Err(e) if warned.as_deref() != Some(&*e.to_string()) => {
+                tracing::warn!(
+                    target: "mesh",
+                    path = %path.display(),
+                    error = %e,
+                    "the installed member list was not saved; it is in use, and saving it is \
+                     tried again"
+                );
+                warned = Some(e.to_string());
+            }
+            Err(_) => {}
+        }
+    }
+    // The supervisor is gone, so proxd is stopping: these tries are the last.
+    let Some(list) = installed.borrow().clone().filter(|_| unsaved) else {
+        return;
+    };
+    for left in (0..LAST_TRIES).rev() {
+        tokio::time::sleep(LAST_PAUSE).await;
+        match save(list.clone()).await {
+            Ok(()) => return,
+            Err(e) if left == 0 => tracing::warn!(
+                target: "mesh",
+                path = %path.display(),
+                error = %e,
+                "proxd stops and the installed member list was not saved: the next start may use \
+                 an older one"
+            ),
+            Err(_) => {}
         }
     }
 }

@@ -881,15 +881,16 @@ pub fn leave(
 
     let mut removed = Vec::new();
     for path in [
+        // The root first: a leave stopped anywhere after it leaves nothing a
+        // start accepts. With the root still there, a start would use whatever
+        // list is left, or take one from a coordinator, and either can be older
+        // than the list this seat had.
+        record.files[0].linked.then_some(&paths.root),
         Some(&paths.root_temp),
         Some(&paths.snapshot_temp),
         record.files[1].linked.then_some(&paths.snapshot),
-        // Between the snapshot and the root: a leave stopped anywhere here
-        // leaves the newest list, no list or no root. The kept file first
-        // would leave the older list to start on.
         Some(&paths.kept),
         Some(&paths.kept_temp),
-        record.files[0].linked.then_some(&paths.root),
         Some(&paths.record_temp),
         Some(&paths.record),
     ]
@@ -907,6 +908,12 @@ pub fn leave(
                     )
                 });
             }
+        }
+        // Durable before anything else goes, also when an earlier leave removed
+        // it: after a power cut the later removals could have lasted and the
+        // root's not. No test can show this.
+        if *path == paths.root {
+            sync_dir(path)?;
         }
     }
     sync_dir(&paths.record)?;

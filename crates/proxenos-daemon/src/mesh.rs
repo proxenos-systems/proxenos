@@ -125,13 +125,26 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         .unwrap_or_else(|| mesh_dir.join("snapshot.bin"));
     // proxd writes the kept list; `snapshot_path` is the operator's file and
     // never written by it (ADR 0020 decision 1).
-    let kept = mesh_dir.join(crate::kept_list::KEPT_LIST_FILE);
-    if snapshot_path == kept {
-        anyhow::bail!(
-            "[mesh] snapshot_path names {}, which is proxd's own copy of the member list: give \
-             the signed member list a file of its own",
-            kept.display()
-        );
+    // Another spelling (`..`, a link, other letter case) is the same file only
+    // when there is one, so the resolved paths are compared too.
+    let same = |own: &Path| {
+        snapshot_path == own
+            || snapshot_path
+                .canonicalize()
+                .is_ok_and(|named| own.canonicalize().is_ok_and(|own| own == named))
+    };
+    for name in [
+        crate::kept_list::KEPT_LIST_FILE,
+        crate::kept_list::KEPT_LIST_TEMP,
+    ] {
+        let own = mesh_dir.join(name);
+        if same(&own) {
+            anyhow::bail!(
+                "[mesh] snapshot_path names {}, which is proxd's own copy of the member list: \
+                 give the signed member list a file of its own",
+                own.display()
+            );
+        }
     }
     Ok(MeshConfig {
         root_pub_path: file
