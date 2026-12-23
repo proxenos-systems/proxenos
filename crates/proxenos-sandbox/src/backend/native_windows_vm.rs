@@ -1094,10 +1094,11 @@ impl NativeWindowsVmBackend {
     /// nothing asks again: no row names this UVM (owed
     /// release-readiness/t6/06).
     ///
-    /// The create's error waits for this. One stop takes the helper up to 60 s,
-    /// so three that all time out take about 3 minutes; stops that fail at once
-    /// add about 3 s. There is no overall ceiling: reconcile's
-    /// [`RECONCILE_SHUTDOWN_DEADLINE`] is shorter than one slow stop.
+    /// The create's error waits for this. One stop takes up to 60 s when the
+    /// helper answers and 90 s when it does not, so three take about 4.5 minutes
+    /// at most; stops that fail at once add about 3 s. Reconcile's
+    /// [`RECONCILE_SHUTDOWN_DEADLINE`] is not used here: it is shorter than one
+    /// slow stop.
     async fn stop_after_failed_create(
         &self,
         vm_id: Guid,

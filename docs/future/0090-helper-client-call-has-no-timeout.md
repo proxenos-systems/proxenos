@@ -22,9 +22,12 @@
   has run out of resources is enough; it need not be wedged.
 - **`shutdown_uvm` gives up after 90 s**, the connect included, by the operator's
   ruling (rr-helper-stop-deadline-1). That is longer than the helper's own two HCS
-  waits of 30 s each, so it cuts no working stop short. It is an unconfirmed stop
-  like any other: `destroy()` returns an error, the supervisor asks again, the row
-  stays ACTIVE. Both calls under the gate, named below, are bounded by it.
+  waits of 30 s each, so it cuts no stop short that the helper takes up within the
+  30 s left over. It is an unconfirmed stop like any other: `destroy()` returns an
+  error, the supervisor asks again, the row stays ACTIVE. Both calls under the gate,
+  named below, are bounded by it, each on its own: a stop that waits for the gate
+  first takes that much longer. A failed create has no row, so after three such
+  stops nothing asks again (`owed/release-readiness/t6/06`).
 - **What stays open:** `create_uvm` and `start_uvm` have no deadline. A create that
   timed out could leave a VM nobody tracks (below, "What to do").
 

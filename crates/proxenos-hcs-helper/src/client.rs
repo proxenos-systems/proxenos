@@ -15,7 +15,8 @@ use proxenos_types::Guid;
 
 /// How long [`HelperClient::shutdown_uvm`] waits, from the connect to the answer.
 /// The helper's own stop waits on HCS for [`proxenos_hcs::STOP_WAITS_MS`] at most;
-/// this is that and half as much again, so a stop that works is never cut short.
+/// this is that and half as much again. A stop that the helper takes up within
+/// those 30 s of slack is not cut short; a later one may still work unconfirmed.
 const STOP_DEADLINE: Duration = Duration::from_secs(90);
 const _: () = assert!(STOP_DEADLINE.as_millis() > proxenos_hcs::STOP_WAITS_MS as u128);
 
@@ -87,10 +88,11 @@ impl HelperClient {
     /// Bounded, the connect included: the caller holds the sandbox's cleanup gate
     /// across it, and a helper that cannot make its next pipe instance leaves
     /// a connected client waiting (`docs/future/0262`). No answer in time is an
-    /// unconfirmed stop like any other error: the VM may still stop, and the
-    /// caller keeps everything for a retry. The other two calls have no deadline,
-    /// since a create that timed out could leave a VM nobody tracks
-    /// (`docs/future/0090`).
+    /// unconfirmed stop like any other error: the VM may still stop, and a caller
+    /// with a row keeps everything for a retry. A failed create has no row: it
+    /// asks three times, and then nothing asks again (owed release-readiness/t6/06).
+    /// The other two calls have no deadline, since a create that timed out could
+    /// leave a VM nobody tracks (`docs/future/0090`).
     pub async fn shutdown_uvm(&self, vm_id: Guid) -> anyhow::Result<()> {
         let stop = self.call(HelperRequest {
             request_id: 0,
