@@ -66,7 +66,7 @@ fn main() -> anyhow::Result<()> {
         },
         /// Install the helper as an auto-start Windows service (needs elevation).
         /// Refused if another account can change this exe, its folder or a folder
-        /// above it, or if it is on a share.
+        /// above it, if a link leads to it, or if it is on a share.
         InstallService {
             /// The per-user daemon's SID — baked into the service ImagePath as the
             /// pipe's scoped ACL principal. Required.
@@ -88,7 +88,8 @@ fn main() -> anyhow::Result<()> {
             /// Path to `proxd`; defaults to a sibling `proxd.exe` next to this exe.
             /// The installed copy in Program Files has none beside it, so from
             /// there this is needed. Refused if another account can change that
-            /// file, its folder or a folder above it, or if it is on a share.
+            /// file, its folder or a folder above it, if a link leads to it, or if
+            /// it is on a share.
             #[arg(long)]
             proxd: Option<String>,
         },

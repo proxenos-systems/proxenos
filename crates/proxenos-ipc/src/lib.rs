@@ -102,8 +102,8 @@ pub use dir_custody::{
 pub use dir_custody::{read_trusted_file, read_trusted_file_and_dir};
 #[cfg(windows)]
 pub use file_acl::{
-    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, read_object_security,
-    read_trusted_file, read_trusted_file_and_dir,
+    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, opened_path, read_object_security,
+    read_object_security_no_link, read_trusted_file, read_trusted_file_and_dir,
 };
 #[cfg(windows)]
 pub use file_acl::{

@@ -52,11 +52,12 @@
 //!   `ERROR_SHARING_VIOLATION`. The create path avoids this by construction —
 //!   [`create_owner_only_file`] does everything through its own handle.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::{BOOL, ERROR_SUCCESS, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
@@ -72,7 +73,10 @@ use windows_sys::Win32::Security::{
     SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
     WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, GetFinalPathNameByHandleW, READ_CONTROL,
+};
 
 use crate::dir_custody::{DaclEntry, ObjectSecurity, owner_only_dir_sddl};
 
@@ -700,6 +704,49 @@ pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
     // SAFETY: the call succeeded, so `sd` is the descriptor it allocated and
     // `owner` and `dacl` point into it (`dacl` null for a NULL DACL).
     unsafe { security_read(sd, owner, dacl) }
+}
+
+/// [`read_object_security`] for a `path` that must not be a link itself: a
+/// symbolic link or a junction there is an error. A read by name follows a link
+/// and tells of its target, not of who can point the link elsewhere. The look and
+/// the read share one handle, so nothing can change between them. A link ABOVE
+/// `path` is still followed: a caller that walks a path asks for each step.
+pub fn read_object_security_no_link(path: &Path) -> io::Result<SecurityRead> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let object = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        // The first opens a directory, the second a link instead of its target.
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    // True for a junction too: std asks whether the reparse tag stands for
+    // another name, so a cloud file's placeholder is none.
+    if object.metadata()?.file_type().is_symlink() {
+        return Err(io::Error::other("it is a link"));
+    }
+    read_handle_security(&object)
+}
+
+/// Where the open `file` lies: its full path with links followed, in
+/// `std::fs::canonicalize`'s form, asked of the handle and not of a name.
+pub fn opened_path(file: &File) -> io::Result<PathBuf> {
+    // The longest path that Windows has is shorter than this.
+    let mut path = vec![0u16; 32_768];
+    // SAFETY: `file` owns the live handle for the call, and `path` is writable
+    // for the length that is passed. Flags 0: the normalized name, with a drive
+    // letter.
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle() as HANDLE,
+            path.as_mut_ptr(),
+            path.len() as u32,
+            0,
+        )
+    } as usize;
+    match path.get(..len) {
+        Some([]) => Err(io::Error::last_os_error()),
+        Some(units) => Ok(PathBuf::from(OsString::from_wide(units))),
+        None => Err(io::Error::other(format!("the path takes {len} units"))),
+    }
 }
 
 /// The owner and DACL of the object `file` opened, read off that handle
