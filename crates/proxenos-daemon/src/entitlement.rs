@@ -1092,8 +1092,8 @@ mod tests {
     fn a_failed_write_leaves_no_temp_file() {
         let dir = tempfile::tempdir().unwrap();
         let mesh_dir = dir.path().join("mesh");
-        // A directory in the cache's place: the rename fails on every platform.
-        std::fs::create_dir_all(mesh_dir.join(VOUCHER_CACHE_FILE)).unwrap();
+        // A directory that is not empty in the cache's place: no rename replaces it.
+        std::fs::create_dir_all(mesh_dir.join(VOUCHER_CACHE_FILE).join("x")).unwrap();
         write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap_err();
         assert!(!mesh_dir.join(VOUCHER_TEMP_FILE).exists());
     }
