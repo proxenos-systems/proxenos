@@ -335,8 +335,9 @@ re-verifies.
   by its full path (`test(=<module>::tests::<name>)`). A feature-gated
   crate's pin takes `discriminate-package`. An `#[ignore]`d pin takes
   `discriminate-ignored`, or `discriminate-ignored-package` in a feature-gated
-  crate. A pin in `ee/` (its own workspace) takes `discriminate-ee`. Name the
-  failing test from `panoptest output`, not `verdict.violations`.
+  crate. A MET whose failure is an `INSTRUMENT:` panic is an instrument fault,
+  not a catch. A pin in `ee/` (its own workspace) takes `discriminate-ee`. Name
+  the failing test from `panoptest output`, not `verdict.violations`.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
   `discriminate-doc --param package=<crate> --param filter=<token>`: ONE
   non-empty, whitespace-free token, a substring of the doctest name

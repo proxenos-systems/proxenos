@@ -1,14 +1,16 @@
 # future/0307 — The Windows keyfile check does not judge the file's owner
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. Option 2 below is in the code since PR #948
-> (rr-windows-owner-1): the keyfile loaders refuse a keyfile owned by anyone
-> but the daemon's account, SYSTEM or Administrators, before the DACL check,
-> and the DACL tolerance stays. It has not run on a Windows seat; this item
-> resolves when `owed/release-readiness/t9/111` closes.
+> `docs/security-posture.md` until its fix.
+> **Resolved:** PR #1036 (2026-12-23) — with
+> `owed/release-readiness/t9/111`, by option 2 below, in the code since
+> PR #948 (rr-windows-owner-1): the keyfile loaders refuse a keyfile owned by
+> anyone but the daemon's account, SYSTEM or Administrators, before the DACL
+> check, and the DACL tolerance stays. Its two tests have run on a Windows
+> seat, each shown to fail without the rule. Option 3 was not built.
 > **Trigger:** keyfile custody work, a Windows seat whose proxd runs
 > elevated, or a keyfile found owned by another account.
 > **Related:** the gortyn/phase-8 code security review record (§The Astra

@@ -489,7 +489,8 @@ description = "discriminate for an #[ignore]d pin (--run-ignored only)"
 
 # Example pins: proxenos-mesh's two Windows key-owner tests, behind its `mesh`
 # feature (owed release-readiness/t9/111). discriminate-ignored builds that
-# crate empty and reads zero-selected.
+# crate empty and reads zero-selected. Both need an elevated token: without one
+# they panic in setup (`INSTRUMENT:`), which reads MET and is no catch.
 [suite.discriminate-ignored-package]
 cmd = ["cargo", "nextest", "run", "-p", "{package}", "--features", "{features}", "--run-ignored", "only", "-E", "{filter}"]
 params = ["package", "features", "filter"]
