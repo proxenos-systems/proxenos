@@ -67,6 +67,7 @@
 #                licenses/guest-packages/. Every guest the --os embeds must be
 #                named: linux proxenos-base-image and proxenos-firecracker-guest,
 #                macos proxenos-macos-guest, windows proxenos-windows-guest.
+#                Any other guest is refused.
 #
 # Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
 # fall back to the lockfile SBOM (every CI producer sets it).

@@ -68,6 +68,7 @@ identity):
 APP="target/release/bundle/macos/Proxenos.app"
 COPYFILE_DISABLE=1 tar -czf Proxenos.app.tar.gz -C "$(dirname "$APP")" "Proxenos.app"
 # Sign it with the updater key (-f = key FILE; -k is for a key STRING).
+# Leave TAURI_SIGNING_PRIVATE_KEY unset here: the CLI refuses it beside -f.
 # Prompts for the key password (or set TAURI_SIGNING_PRIVATE_KEY_PASSWORD).
 # --app-version binds the signature to the version latest.json announces:
 # the app sets requireSignedVersion, so a signature without it is refused.
@@ -110,10 +111,10 @@ in v1.0 → just `darwin-aarch64`.)
 
 `release.yml` runs on a `v*` tag only. Its two signing jobs, `release` (the macOS DMG
 and `Proxenos.app.tar.gz`) and `appimage-linux`, run in the `desktop-release`
-environment, sign with `--app-version`, and upload their outputs as workflow
-ARTIFACTS only: neither can write the Release (`contents: read`). The secret-less
-`updater-manifest` job builds `latest.json` and makes the workflow's one Release
-write, a draft, with every asset. The operator checks the draft and publishes it
+environment, sign with `--app-version` in steps that come after the build, and upload
+their outputs as workflow ARTIFACTS only: neither can write the Release
+(`contents: read`). The secret-less `updater-manifest` job builds `latest.json` and
+makes the workflow's one Release write, a draft, with every asset. The operator checks the draft and publishes it
 (`docs/build/release.md`). A new release asset is added to `updater-manifest`'s
 `files:` list, never as an upload step in a signing job;
 `scripts/ci-gate-table.py`'s release rows refuse the latter.
