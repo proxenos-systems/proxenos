@@ -367,19 +367,24 @@ mod tests {
     }
 
     /// Real signals to a real process: this test runs itself once more, as the
-    /// one that waits. The stop sent after the reload ends that process in any
-    /// case, so the signal it died of tells whether the reload had ended it
-    /// first.
+    /// one that waits. After the reload it is asked for a sign of life, which it
+    /// gives a second later, and only then is the stop sent: of two signals sent
+    /// back to back, macOS can report the second as the one that ended it.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_reload_during_the_wait_does_not_end_agora_and_a_stop_does() {
-        use std::io::BufRead as _;
+        use std::io::{BufRead as _, Write as _};
         use std::os::unix::process::ExitStatusExt as _;
 
         const WAITS: &str = "PROXENOS_AGORA_TEST_WAITS_FOR_THE_CLOCK";
         if std::env::var_os(WAITS).is_some() {
             let _reloads = hold_reloads_and_wait(|_| async {
                 eprintln!("waiting");
+                let asked = || std::io::stdin().read_line(&mut String::new());
+                let asked = tokio::task::spawn_blocking(asked).await;
+                asked.expect("the reader's task").expect("stdin");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                eprintln!("still waiting");
                 // Its own end, should no signal end it.
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 ClockSync::Synced
@@ -391,19 +396,26 @@ mod tests {
             .args(["--exact", "--nocapture"])
             .arg("clock::tests::a_reload_during_the_wait_does_not_end_agora_and_a_stop_does")
             .env(WAITS, "1")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .expect("the process that waits");
         let stderr = waits.stderr.take().expect("piped");
-        let waiting = std::io::BufReader::new(stderr)
-            .lines()
-            .any(|line| line.expect("UTF-8") == "waiting");
-        assert!(waiting, "it ended before the wait: {:?}", waits.wait());
+        let mut lines = std::io::BufReader::new(stderr).lines();
+        let mut says = |what: &str| lines.any(|line| line.expect("UTF-8") == what);
+        assert!(says("waiting"), "it ended early: {:?}", waits.wait());
         let pid = waits.id();
-        let sent = shell(&format!("kill -s HUP {pid} && kill -s TERM {pid}")).status();
-        assert!(sent.expect("sh").success());
+        let send = |signal: &str| {
+            let sent = shell(&format!("kill -s {signal} {pid}")).status();
+            assert!(sent.expect("sh").success());
+        };
+        send("HUP");
+        // Fails if the reload has ended it; then no sign of life comes either.
+        let _ = waits.stdin.take().expect("piped").write_all(b"\n");
+        let lives = says("still waiting");
+        assert!(lives, "the reload ended it: {:?}", waits.wait());
+        send("TERM");
         let ended = waits.wait().expect("its end");
         assert_eq!(ended.signal(), Some(15), "SIGTERM's number: {ended:?}");
     }
