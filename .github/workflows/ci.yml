@@ -692,11 +692,15 @@ jobs:
         # ssh-keygen once made all of them skip on the self-hosted guests
         # (each "passed" in ~0.02 s) with the lane green. Both runner kinds
         # run them for real now, so a skip is a regression.
+        # PROXENOS_TEST_PROXD_LOG adds a micro-VM's console to the output of a test
+        # that failed (owed/release-readiness/t13/199); proxd leaves the line with
+        # the sandbox's start values out of it.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
           PROXENOS_REQUIRE_SSH_TOOLS: "1"
+          PROXENOS_TEST_PROXD_LOG: "warn,proxenos_sandbox::backend::firecracker=info"
         run: |
           # GitHub's hosted runner caps the hard RLIMIT_NOFILE at 65536, which
           # leaves the Firecracker backend's 9p share budget at zero (65536
