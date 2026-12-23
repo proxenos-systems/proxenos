@@ -12,9 +12,9 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** LM Studio and oMLX answers that list no models were read as reachable with no pools, so every pool of that engine was removed and its clients got a 404 (owed/release-readiness/t13/29). Should the adapters refuse an empty list, or the registry learn to tell a fault from an engine that is down?
-- **Decision:** Both adapters refuse an empty list as a failed check, as the vLLM and llama.cpp adapters do. The pools stay, and a request answers the 503 with `Retry-After`.
+- **Decision:** Both adapters refuse an empty list as a failed check, as the vLLM and llama.cpp adapters do. The pools stay, and a request answers the 503 with `Retry-After`. The measurement that rr-endpoint-503-4 asked for first, whether either engine answers an empty 200 while it restarts, is dropped: asked again the same day, the operator kept the fix as built without it.
 - **Why:** The operator approved it as recommended and gave no further reason. The cost was named in the question: someone who deletes every model reads "restarting, retry shortly" until a model is added or the engine is removed.
-- **Supersedes:** rr-endpoint-503-4 (in part: decision 1, that the guard stays out)
+- **Supersedes:** rr-endpoint-503-4 (in part: decision 1, that the guard stays out and that a probe comes first)
 
 ### rr-empty-model-list-2 — the invariants text on the empty list
 

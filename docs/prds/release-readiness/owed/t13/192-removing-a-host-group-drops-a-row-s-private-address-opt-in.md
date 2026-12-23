@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-22 — #1024's first review (the recipe editor's private-address box, t13/27); number reserved for the lane
 
 ## The gap

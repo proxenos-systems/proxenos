@@ -117,10 +117,11 @@ name, for your alias to one, and for an alias with no size floor, such as
 but the answer stays `503` until the engine is back, or until you fix its
 credential or remove it.
 
-An engine that answers with an empty model list counts as down too. If you
-deleted its last model, requests for it get the `503` until you add a model or
-remove the engine. Once it is registered, the app shows such an engine as
-unreachable, a new install with no model included.
+An engine that lists no models at all counts as down too. If you deleted its
+last model, a request for it by name gets the `503` until the engine lists a
+model again or you remove the engine. Once it is registered, the app shows such
+an engine as unreachable. An engine that still lists a model, even only an
+embedding model, is up: a model you deleted from it gets a `404`.
 
 These return a `404` instead:
 
