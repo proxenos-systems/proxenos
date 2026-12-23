@@ -2627,6 +2627,11 @@ fn init_cgroup_dir(harness: &Harness, sandbox: SandboxId) -> Result<PathBuf, Str
     let pid = state["pid"]
         .as_i64()
         .ok_or("state.json names no init pid")?;
+    cgroup_dir_of(pid)
+}
+
+/// The cgroup folder of the process `pid`.
+fn cgroup_dir_of(pid: i64) -> Result<PathBuf, String> {
     let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
         .map_err(|e| format!("the cgroup of init {pid}: {e}"))?;
     let rel = cgroup
@@ -2832,27 +2837,37 @@ fn open_no_file_for(time: Duration) {
     });
 }
 
-/// A create whose init is not in the sandbox's own cgroup, or whose cgroup
-/// cannot be read, is refused before the container starts, and leaves no
-/// process, folder or row. The kernel cannot be made to refuse the move here, so
-/// a seam answers for the read; the init itself is a real one.
+/// A create whose init is not in the sandbox's own cgroup, whose cgroup cannot be
+/// read, or whose start fails leaves no process, folder or row. The kernel cannot
+/// be made to refuse the move here, so a seam answers for the read; the init
+/// itself is a real one.
 ///
-/// The unreadable case runs while this process can open no file, one way for a
-/// read of `/proc` to fail. libcontainer's own kill sends nothing then.
+/// The last two run while this process can open no file, one way for a read of
+/// `/proc` and for libcontainer's start to fail. libcontainer's own kill sends
+/// nothing then.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_init_outside_its_cgroup_is_never_started() {
+async fn a_container_that_is_not_started_leaves_nothing() {
     let _serial = serial_guard().await;
-    const TEST: &str = "an_init_outside_its_cgroup_is_never_started";
+    const TEST: &str = "a_container_that_is_not_started_leaves_nothing";
     if let Some(reason) = should_skip() {
         defer_live_sandbox(TEST, reason);
         return;
     }
+    type Answer = fn(i32) -> Option<PathBuf>;
+    let foreign: Answer = |_| Some(PathBuf::from("/sys/fs/cgroup"));
+    let unreadable: Answer = |_| {
+        open_no_file_for(Duration::from_millis(300));
+        None
+    };
+    let own_then_no_file: Answer = |pid| {
+        let own = cgroup_dir_of(pid.into()).expect("the init's own cgroup");
+        open_no_file_for(Duration::from_millis(300));
+        Some(own)
+    };
     for (answer, want) in [
-        (
-            Some(PathBuf::from("/sys/fs/cgroup")),
-            "not in its own cgroup",
-        ),
-        (None, "could not be read"),
+        (foreign, "not in its own cgroup"),
+        (unreadable, "could not be read"),
+        (own_then_no_file, "libcontainer start"),
     ] {
         let Some(harness) = build_harness().await else {
             defer_live_sandbox(TEST, "this build embeds no base image");
@@ -2862,10 +2877,7 @@ async fn an_init_outside_its_cgroup_is_never_started() {
         let seen = asked.clone();
         harness.backend.read_init_cgroup_with_for_tests(move |pid| {
             *seen.lock().unwrap() = Some(pid);
-            if answer.is_none() {
-                open_no_file_for(Duration::from_millis(300));
-            }
-            answer.clone()
+            answer(pid)
         });
         let (owner, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
         let result = harness

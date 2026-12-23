@@ -1335,20 +1335,29 @@ impl NativeLinuxBackend {
             None => cgroup,
         };
         if let Err(refusal) = check_init_cgroup(cgroup.as_deref(), sandbox_id) {
-            if discard_unstarted(&mut container, init_pid, sandbox_id).await {
+            if discard_container(&mut container, init_pid, sandbox_id).await {
                 return Err(refusal);
             }
             // The caller never learns this id; say what may be left.
             return Err(SandboxError::TierUnavailable(format!(
                 "nothing shows that the container's process is in its own cgroup, and it \
-                 could not be stopped: process {init_pid} of sandbox {sandbox_id} may still \
+                 was not seen to stop: process {init_pid} of sandbox {sandbox_id} may still \
                  exist, with none of its programs started"
             )));
         }
 
-        container
+        let started = container
             .start()
-            .map_err(|e| SandboxError::Backend(format!("libcontainer start: {e}")))?;
+            .map_err(|e| format!("libcontainer start: {e}"));
+        if let Err(failure) = started {
+            if discard_container(&mut container, init_pid, sandbox_id).await {
+                return Err(SandboxError::Backend(failure));
+            }
+            return Err(SandboxError::Backend(format!(
+                "{failure}; the container was not seen to stop: process {init_pid} of \
+                 sandbox {sandbox_id} may still exist"
+            )));
+        }
         Ok(init_pid)
     }
 
@@ -2128,23 +2137,30 @@ fn check_init_cgroup(cgroup: Option<&Path>, sandbox_id: SandboxId) -> Result<(),
     }
 }
 
-/// Kill the init of a container that will not be started, and remove its cgroup
-/// and state. Returns false when the init may still exist: its kill failed and
-/// its death was not seen.
+/// Kill the init of a container that create does not keep, and remove its cgroup
+/// and state: one that was refused before its start, or whose start failed. A
+/// start can fail after the sandbox's program runs, and no row names the
+/// container yet, so nothing else would stop it. Returns whether the init is
+/// gone ([`init_is_gone`]).
 ///
 /// The kill goes straight to the pid libcontainer has just returned. That is
-/// safe here: the init is proxd's own child and nothing in proxd waits for it,
+/// safe here: the init is proxd's own child (libcontainer clones it with
+/// `CLONE_PARENT`, `container_clone_sibling`) and nothing in proxd waits for it,
 /// so its pid cannot be reused. A pidfd opened from that pid would prove no
 /// more, and needs a descriptor. The init is PID 1 of its own pid namespace, so
 /// nothing in the container outlives it.
 ///
+/// A kill through the sandbox's cgroup could fail in both cases. A refused init
+/// may not be in that cgroup, and a start can fail because proxd is out of file
+/// descriptors, while that kill has to open a file.
+///
 /// `Container::kill` would not do: its `all` form reads the pids from the
 /// sandbox's cgroup, where this init may not be, and both forms first open
 /// `/proc/<pid>` and read every error as "stopped". A proxd that is out of file
-/// descriptors lands here, because the cgroup read failed, and would then send
-/// no signal at all. For the same reason a failed look at the init is repeated
-/// within the bound. The delete comes last, since it reads `/proc` too.
-async fn discard_unstarted(
+/// descriptors lands here, because the cgroup read or the start failed, and would
+/// then send no signal at all. For the same reason a failed look at the init is
+/// repeated within the bound. The delete comes last, since it reads `/proc` too.
+async fn discard_container(
     container: &mut Container,
     init_pid: i32,
     sandbox_id: SandboxId,
@@ -2160,23 +2176,31 @@ async fn discard_unstarted(
             seen => break seen.map_err(|e| e.to_string()),
         }
     };
-    if init_dead != Ok(true) {
+    let gone = init_is_gone(kill, &init_dead);
+    if !gone {
         tracing::warn!(
             sandbox_id = %sandbox_id,
             init_pid,
             ?kill,
             ?init_dead,
-            "create: the init of a refused container was not seen to die; it may still exist"
+            "create: the init of a discarded container was not seen to die; it may still exist"
         );
     }
     if let Err(e) = container.delete(true) {
         tracing::warn!(
             sandbox_id = %sandbox_id,
             error = %e,
-            "create: libcontainer delete failed for a refused container; its cgroup may leak"
+            "create: libcontainer delete failed for a discarded container; its cgroup may leak"
         );
     }
-    init_dead == Ok(true) || matches!(kill, Ok(()) | Err(rustix::io::Errno::SRCH))
+    gone
+}
+
+/// Whether a killed init is gone: its death was seen, or the kernel knew no such
+/// process. A kill that was only sent is no proof: a program that waits on a
+/// failing disk can outlive it.
+fn init_is_gone(kill: rustix::io::Result<()>, init_dead: &Result<bool, String>) -> bool {
+    *init_dead == Ok(true) || kill == Err(rustix::io::Errno::SRCH)
 }
 
 /// The `cgroup.kill` path reconcile may write for a *live but
@@ -3032,6 +3056,28 @@ mod tests {
                 if m.contains("could not be read")),
             "{res:?}"
         );
+    }
+
+    /// Only a death that was seen, or a kernel that knows no such process, counts
+    /// as gone: a kill that was sent does not.
+    #[test]
+    fn a_sent_kill_does_not_prove_the_init_gone() {
+        use rustix::io::Errno;
+        let unread = || Err("too many open files".to_string());
+        for (kill, init_dead, gone) in [
+            (Ok(()), Ok(true), true),
+            (Ok(()), Ok(false), false),
+            (Ok(()), unread(), false),
+            (Err(Errno::SRCH), unread(), true),
+            (Err(Errno::PERM), Ok(true), true),
+            (Err(Errno::PERM), Ok(false), false),
+        ] {
+            assert_eq!(
+                init_is_gone(kill, &init_dead),
+                gone,
+                "{kill:?}, {init_dead:?}"
+            );
+        }
     }
 
     /// Build a minimal real backend (in-memory broker, sqlite store +
