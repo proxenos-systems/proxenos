@@ -2148,6 +2148,38 @@ mod tests {
         "11111111-1111-1111-1111-111111111111".parse().unwrap()
     }
 
+    /// proxd loads the containers an older proxd left behind. The two files are
+    /// as libcontainer 0.6.0 wrote them for a live container sandbox, unedited.
+    /// The pid in them is another machine's: load it, never kill or delete it.
+    #[test]
+    fn state_written_by_libcontainer_0_6_0_still_loads() {
+        let root = tempfile::TempDir::new().expect("tempdir");
+        for (name, bytes) in [
+            (
+                "state.json",
+                include_str!("../../tests/fixtures/libcontainer-0.6.0/state.json"),
+            ),
+            (
+                "youki_config.json",
+                include_str!("../../tests/fixtures/libcontainer-0.6.0/youki_config.json"),
+            ),
+        ] {
+            std::fs::write(root.path().join(name), bytes).expect("write the fixture");
+        }
+
+        let container = Container::load(root.path().to_path_buf()).expect("load state.json");
+        let id = "d14fffaf-8cc7-4fcb-906b-1fcc18e97390";
+        assert_eq!(container.id(), id);
+        assert_eq!(container.pid().map(|pid| pid.as_raw()), Some(3_657_835));
+        assert!(container.systemd(), "the systemd cgroup driver is kept");
+        // kill(all) and delete find the cgroup through this file.
+        let config = container.spec().expect("load youki_config.json");
+        assert_eq!(
+            config.cgroup_path,
+            std::path::PathBuf::from(format!("user.slice:proxenos:{id}"))
+        );
+    }
+
     /// A rootless host where every create prerequisite holds (row R2).
     fn capable_host() -> HostFacts {
         HostFacts {
