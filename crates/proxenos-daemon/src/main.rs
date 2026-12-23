@@ -277,12 +277,12 @@ async fn daemon_main() -> anyhow::Result<()> {
     // From here on it is the daemon. With a log file, an error that ends it is
     // kept beside that file: the ones below come before the log is up, and
     // under launchd nobody sees stderr.
+    // A path that can't be made absolute (no working directory) is used as it
+    // is: the log never stops the daemon.
     let log_path = args
         .log_file
         .as_deref()
-        .map(std::path::absolute)
-        .transpose()
-        .context("resolve the log file's path")?;
+        .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned()));
     if let Some(path) = &log_path {
         log_file::keep_errors(path);
     }

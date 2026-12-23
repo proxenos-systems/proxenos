@@ -36,7 +36,11 @@ thread_local! {
 
 /// A log file that never grows past its limit. Shared by every thread that
 /// logs, one line at a time.
-pub struct LogFile(Mutex<Files>);
+pub struct LogFile {
+    files: Mutex<Files>,
+    /// The process that opened it: see the `Write` below.
+    process: u32,
+}
 
 struct Files {
     path: PathBuf,
@@ -58,7 +62,10 @@ impl LogFile {
             open: None,
         };
         files.reopen()?;
-        Ok(Self(Mutex::new(files)))
+        Ok(Self {
+            files: Mutex::new(files),
+            process: std::process::id(),
+        })
     }
 
     /// Run `work` under the lock, with this thread marked for the panic hook.
@@ -66,15 +73,27 @@ impl LogFile {
     /// looks at the file afresh, so there is no broken state to protect.
     fn with_files<T>(&self, work: impl FnOnce(&mut Files) -> T) -> T {
         let _mark = WritingMark::set();
-        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         work(&mut files)
     }
 }
 
 /// `tracing_subscriber` hands over each line whole, in one write.
+///
+/// A forked child's line goes to stderr, which needs no lock. On Linux
+/// libcontainer clones proxd to make a container, and logs in the clone: there
+/// a thread that was not cloned may hold the lock for ever, and the path may
+/// lead into the sandbox. Some of those lines are the only word of why a
+/// container ended, a failed `execvp` for one. macOS and Windows clone nothing.
 impl io::Write for &LogFile {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
-        self.with_files(|files| files.write_line(line));
+        if std::process::id() == self.process {
+            self.with_files(|files| files.write_line(line));
+        } else {
+            // Not through std's `Stderr`: that has a lock of its own.
+            #[cfg(unix)]
+            let _ = rustix::io::write(io::stderr(), line);
+        }
         Ok(line.len())
     }
 
@@ -109,11 +128,13 @@ impl Files {
 
     /// The length of the open file, if the path still leads to it. Unix
     /// reports no error on a file someone deleted or moved: it would go on
-    /// taking lines nobody can read.
+    /// taking lines nobody can read. Where [`file_id`] can't tell a replaced
+    /// file, the longer of the two counts, so neither passes the limit.
     fn len_at_path(&self) -> Option<u64> {
-        let (_, id) = self.open.as_ref()?;
+        let (file, id) = self.open.as_ref()?;
         let at_path = std::fs::metadata(&self.path).ok()?;
-        (file_id(&at_path) == *id).then_some(at_path.len())
+        let open = file.metadata().ok()?;
+        (file_id(&at_path) == *id).then(|| at_path.len().max(open.len()))
     }
 
     fn reopen(&mut self) -> io::Result<()> {
@@ -126,7 +147,8 @@ impl Files {
     }
 
     /// Move the file over the older one and begin a new one. If it cannot be
-    /// moved it is emptied instead: older lines are lost, the limit holds.
+    /// moved it is emptied instead: older lines are lost, the limit holds. A
+    /// file that was over the limit before proxd opened it is moved whole.
     fn rotate(&mut self) {
         self.open = None;
         if std::fs::rename(&self.path, &self.older).is_err()

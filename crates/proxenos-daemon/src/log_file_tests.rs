@@ -188,6 +188,44 @@ fn a_replaced_file_or_a_deleted_folder_is_noticed() {
     assert_eq!(deleted.newest(), "two\n");
 }
 
+/// Moved away and another put in its place: on Windows the writer can't tell,
+/// and goes on in the moved one, which must not grow past the limit either.
+#[test]
+fn a_moved_and_replaced_file_stays_within_the_limit() {
+    let rig = rig();
+    rig.line("one\n");
+    let elsewhere = rig.path.with_file_name("kept.log");
+    fs::rename(&rig.path, &elsewhere).unwrap();
+    fs::write(&rig.path, "other\n").unwrap();
+    let line = format!("{}\n", "x".repeat(39));
+    for _ in 0..3 {
+        rig.line(&line);
+    }
+    assert!(fs::metadata(&elsewhere).unwrap().len() <= SMALL as u64);
+    assert_eq!(rig.newest(), line);
+}
+
+/// A file someone else let grow past the limit is moved aside, not lost.
+#[test]
+fn a_file_over_the_limit_before_proxd_is_moved_whole() {
+    let rig = rig();
+    let long = "x".repeat(3 * SMALL);
+    fs::write(&rig.path, &long).unwrap();
+    rig.line("one\n");
+    assert_eq!(rig.newest(), "one\n");
+    assert_eq!(fs::read_to_string(rig.older()).unwrap(), long);
+}
+
+/// A forked child's line goes past the lock and the file, to stderr (which
+/// this test does not read).
+#[test]
+fn a_line_from_another_process_stays_out_of_the_file() {
+    let mut rig = rig();
+    rig.log.process = rig.log.process.wrapping_add(1);
+    rig.line("from the child\n");
+    assert_eq!(rig.newest(), "");
+}
+
 /// A rename that fails must not let the file grow: it is emptied.
 #[test]
 fn a_failed_rename_loses_old_lines_and_keeps_the_limit() {
