@@ -61,6 +61,7 @@
     type SandboxView,
   } from "../ipc";
   import { relTime } from "../format";
+  import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -976,13 +977,6 @@
     );
   }
 
-  /** Off removes the field rather than writing `false`, so a row turned on
-   * and off again is the row that was loaded. */
-  function setPrivate(d: AllowedDestinationView, on: boolean) {
-    if (on) d.allow_private_addresses = true;
-    else delete d.allow_private_addresses;
-  }
-
   /** Words the operator approved (2026-12-22), in both lists' (i) and on
    * the row. */
   const PRIVATE_HELP =
@@ -991,14 +985,15 @@
     "This can let the sandbox reach devices on your local network. Loopback and link-local addresses stay refused.";
 
   /** The (i) of Allow SSH-agent brokering, by what this computer can run: the
-   * Windows backend refuses a sandbox that has it on. */
+   * Windows backend refuses a sandbox that has it on. Until the platform is
+   * known, only what is true on all of them. */
   const brokeringHelp = $derived(
     "Makes the operator's agent available through the daemon's signing policy. " +
       (hostPlatform === "windows"
         ? "Not available on Windows: a recipe with this on will not launch there."
-        : noContainerTier
-          ? "Needs a configured upstream agent."
-          : "Works on every Unix tier (container and VM) and needs a configured upstream agent."),
+        : hostPlatform === "linux"
+          ? "Works on every Unix tier (container and VM) and needs a configured upstream agent."
+          : "Needs a configured upstream agent."),
   );
 
   /** The (i) of Require virtualized: what the stored request means here. */
@@ -1390,13 +1385,13 @@
      and turned off. A host the core has not read yet has none either. -->
 {#snippet privateBox(d: AllowedDestinationView)}
   {@const on = d.allow_private_addresses === true}
-  {@const offered = on || (editPrivateApplies.get(d.pattern) ?? false)}
+  {@const offered = offersPrivateBox(d, editPrivateApplies)}
   <label class="check" class:invisible={!offered}>
     <input
       type="checkbox"
       checked={on}
       disabled={!offered}
-      onchange={(e) => setPrivate(d, e.currentTarget.checked)}
+      onchange={(e) => setPrivateOptIn(d, e.currentTarget.checked)}
     />
     Private address
   </label>

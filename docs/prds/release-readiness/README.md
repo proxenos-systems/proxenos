@@ -3792,6 +3792,8 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     request nothing else could serve; the operator narrowed `Any` to ignore
     absent peers' entries (2026-10-30). The empty-catalog guard
     (C4) was dropped, since it turned a deleted model into a 503.
+    *(2026-12-22: PR #1024 added the guard, by the operator's decision
+    rr-empty-model-list-1; a user who deletes every model now reads the 503.)*
   - **Pinned by** `crates/proxenos-endpoint/tests/integration/backend_down.rs`
     (25 tests), the pools table and proptest
     (`crates/proxenos-pools/tests/integration/fleet_down/`, 17 rows, 512
@@ -3867,7 +3869,9 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     `owed/release-readiness/t13/`:
     - the WARN is not rate-limited (t13/28);
     - an LM Studio or oMLX catalog that answers 200 empty is not a fault
-      (t13/29);
+      (t13/29); *(2026-12-22: PR #1024 added the guard, by the operator's
+      decision rr-empty-model-list-1; a user who deletes every model now reads
+      the 503.)*
     - a probe failure records no cause, so a refused credential answers the
       same "retry shortly" 503 (t13/31);
     - a class alias over a down backend answers 404 (t13/33);

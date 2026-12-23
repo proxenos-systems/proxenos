@@ -385,7 +385,7 @@
 
 **[191](./191-a-silent-connection-that-recovers-while-a-new-one-is-dialed-is-closed-with-the-streams-on-it.md)** a silent connection that recovers while a new one is dialed is closed with the streams on it — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/192: unfiled -->
+**[192](./192-removing-a-host-group-drops-a-row-s-private-address-opt-in.md)** removing a host group drops a row's private-address opt-in — Owed · hardening · cost.
 
 **[193](./193-a-session-close-leaves-its-grants-live-when-the-store-does-not-answer.md)** A session close leaves its grants live when the store does not answer — Owed · defect · low · second-opinion.
 
