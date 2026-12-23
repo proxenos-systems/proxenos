@@ -324,7 +324,7 @@ jobs:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md), compared
       # after the build. A kernel repin updates this constant, ci.yml's two
       # copies, branch-bundles.yml's, and the doc baseline in the same commit.
-      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+      FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}

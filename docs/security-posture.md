@@ -12,7 +12,7 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
-## Accepted until the first signed Windows binary (9)
+## Accepted until the first signed Windows binary (7)
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
 signed Windows binary ships.
@@ -22,12 +22,10 @@ signed Windows binary ships.
 | `future/0262` | Another local account can take the IPC or agent-door pipe name, receive the owner's agent requests, or become owner of an empty store | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0301` | Any non-SYSTEM principal that reaches an empty store first becomes its owner | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0306` | Another account can read the seat's relay voucher, a bearer credential, when the cached file carries that account's read entry | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `future/0307` | An account that owns a mesh keyfile can grant itself read of the seat's keys (needs an elevated proxd); the owner check that refuses such a keyfile is in the code since PR #948 and has not run on a Windows seat | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it can get administrator or SYSTEM rights when an administrator runs the command there; a standard user who can change the `proxd.exe` that `install-daemon-task` registers, its folder or a folder above it, before or after the command, has their program run at each logon of the person who ran it, with that person's rights (read from the code and Windows' documentation, unmeasured) | For `install-service`, this was part of t9/20, accepted at the source gate (PRD SRC-2). The logon task starts its program without administrator rights. The README says for both to make sure that no other user can change the program, its folder or a folder above it. Fixed before the first signed Windows binary. | rr-posture-install-source-1, rr-posture-rows-6 |
 | `owed/release-readiness/t9/168` | On Windows, a DLL that lies beside `proxd`, `proxenos-ssh`, `proxenos-test-client` or `proxenos-doctor`, or a program that lies beside `proxd` or `proxenos-doctor`, can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first signed Windows binary. | rr-posture-rows-4, rr-posture-rows-6 |
-| `owed/release-readiness/t9/111` | Before PR #948, an elevated or SYSTEM daemon could load a key file another account owns; an unelevated one refuses it (read from the code, unmeasured). The owner check that refuses it is in the code since PR #948 and has not run on a Windows seat. The same gap as `future/0307` above | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-src2-list2-picks-1 |
 
 ## Accepted and named
 
@@ -122,12 +120,11 @@ follows a daemon stop.
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/171` | On Windows, if the drive or share that holds proxd's state folder drops out while a start checks the files in it, and comes back before the store opens, a file can be used whose owner and access list were not checked (read from the code, not tried) | It needs that fault within one check of a start, and a file that another account can write in a folder that has just passed its own check. | rr-posture-t9-171-1 |
 
-### Supply chain and release (9)
+### Supply chain and release (8)
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | `future/0172` | An advisory against the vendored share-plane crate would go unseen | Only the vendored crates themselves are outside the advisory scan; their dependencies stay in view. | rr-sweep-picks-1 |
-| `future/0184` | Unpinned inputs to the Windows guest kernel build could ship a tampered kernel in an attested bundle | The risk lands at any Windows bundle build, the attested bundles CI builds from `main` included; the item is due at the next Windows guest kernel change, or before the first tagged release that ships a Windows bundle. | rr-sweep-picks-1 |
 | `future/0226` | Build code runs where the attesting token can be minted | The risk lands in every attesting build job, in CI on `main` and at a release alike; the item blocks no gate and is release-engineering work. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/05` | Windows binaries are unsigned | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
@@ -159,7 +156,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0162` | A destination can learn public keys bound to other destinations | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0166` | A target cannot tell a sandbox's ssh stream from the operator's | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0149` | Install hosts stay reachable while the agent runs | A stated limit of the design. | rr-sweep-picks-1 |
-| `future/0007` | Newer kernel confinement controls are not used | Defense in depth: the current ruleset is correct, and the item adds newer controls with the next guest-kernel bump. | rr-sweep-picks-1 |
+| `future/0007` | Some newer kernel confinement controls are not used: landlock's rules for TCP ports, signals and abstract sockets | Defense in depth: the current ruleset is correct, and the item stays open for the rest. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/01` | The HCS helper runs as LocalSystem, so a helper bug is a machine compromise | A stated limit of the design. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/49` | On AVF and Firecracker, a sandbox's workload can forge the refusal notices the agent reads; text only | Text only: every request is still judged, and the stated guarantee was reworded to say so; the fix is phase-sized. | rr-sweep-picks-1 |
 | `future/0041` | The byzantion/1.5 ceremony did not independently authenticate the channel that carried the root public key | Recorded at the byzantion/1.5 close among the decisions that close deliberately did not make; the advice recorded there is an output-only display of the root key, built before any scanned input. | rr-sweep-picks-1 |

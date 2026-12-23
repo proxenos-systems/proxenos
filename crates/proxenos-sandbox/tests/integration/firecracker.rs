@@ -3106,6 +3106,77 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .expect("destroy");
 }
 
+/// Landlock gates device ioctls in the Firecracker guest (`IoctlDev`, landlock
+/// ABI 5): on a node outside the entrypoint's `DEFAULT_WRITABLE_DEVICES` an ioctl
+/// fails with EACCES, and a terminal's still work. The node is the root disk: every
+/// exec can open it to read, and its size (`BLKGETSIZE64`) is not one of the few
+/// ioctls that landlock leaves alone. A guest kernel below ABI 5 drops the right
+/// silently and answers with the size, which nothing else would notice. perl is in
+/// every Debian image (perl-base).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_landlock_refuses_a_device_ioctl_outside_the_list() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let probe_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    // Each line: what was asked, then 0 or the errno. 444 is landlock_create_ruleset,
+    // which with these arguments only answers the kernel's ABI.
+    let script = r#"
+        sub ask {
+            my ($name, $path, $mode, $request, $size) = @_;
+            open(my $node, $mode, $path) or return print "$name open ", $!+0, "\n";
+            my $answer = "\0" x $size;
+            print "$name ", (ioctl($node, $request, $answer) ? 0 : $!+0), "\n";
+        }
+        ask("disk-size", "/dev/vda", "<", 0x80081272, 8);
+        ask("pty-number", "/dev/ptmx", "+<", 0x80045430, 4);
+        print "abi ", syscall(444, 0, 0, 1), "\n";
+    "#;
+    let probe: Result<ExecutionReport, String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        try_exec_with_wall(
+            &fx,
+            probe_pass,
+            sandbox.id,
+            &["perl", "-e", script],
+            vec![],
+            Duration::from_secs(15),
+        )
+        .await
+    }
+    .await;
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy");
+    let report = probe.unwrap_or_else(|e| panic!("{e}"));
+    let answers = out(&report);
+    eprintln!("FC-LIVE-IOCTL: {}", answers.trim().replace('\n', "; "));
+    assert_eq!(report.exit_code, Some(0), "stderr={}", err(&report));
+    let lines: Vec<&str> = answers.lines().collect();
+    assert!(
+        lines.contains(&"pty-number 0"),
+        "a terminal's ioctl must work: {lines:?}"
+    );
+    assert!(
+        lines.contains(&"disk-size 13"),
+        "landlock must refuse the disk's ioctl with EACCES (13): {lines:?}"
+    );
+}
+
 /// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
 /// command line whole and reaches an exec's environment, as on AVF and HCS.
 /// The refusal this replaced cited an ASCII-only loader that the shipped VMM

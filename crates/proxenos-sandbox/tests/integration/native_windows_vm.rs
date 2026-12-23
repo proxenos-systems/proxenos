@@ -814,16 +814,19 @@ async fn live_hcs_workspace_share_roundtrip() {
         .expect("destroy");
 }
 
-/// byzantion/9.8 **A2** — an ro share refuses writes even after a guest
-/// `mount -o remount,rw` retry, proving HOST-side enforcement (the vp9fs
-/// ReadOnly flag), not just the guest's own MS_RDONLY. The HCS tier arms no
-/// in-guest seccomp (only FC emits `proxenos.seccomp=allowlist`), so root's
-/// remount genuinely succeeds — which is exactly what isolates the layer: a
-/// post-remount refusal can only come back over the 9p wire from vp9fs. A
-/// second, rw share is the control discriminating "RO enforced" from "shares
-/// broken". Guest dests are the PRE-BAKED mountpoints (/workspace ro,
+/// byzantion/9.8 **A2** — Windows itself refuses a write to an ro share (the
+/// vp9fs ReadOnly flag), not just the guest's own MS_RDONLY. Root in the guest
+/// first makes its own mount writable; the HCS tier arms no in-guest seccomp
+/// (only FC emits `proxenos.seccomp=allowlist`). The test fails unless the
+/// remount returns 0 and `findmnt` then shows `rw` for the mount and for the
+/// file system: only then can a refusal come from nowhere but vp9fs, over the 9p
+/// wire. A second, rw share is the control discriminating "RO enforced" from
+/// "shares broken". Guest dests are the PRE-BAKED mountpoints (/workspace ro,
 /// /harness rw): the entrypoint's mount path is a raw `mount(2)` with no
 /// mkdir, so any other dest ENOENTs at boot and kills the handshake.
+///
+/// Discrimination: with `PLAN9_FLAG_READ_ONLY` taken out of the share, the write
+/// lands in the host folder and the test fails on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_hcs_ro_share_host_enforcement() {
     if !opt_in() {
@@ -876,8 +879,11 @@ async fn live_hcs_ro_share_host_enforcement() {
 cat /workspace/seed.txt || exit 10
 touch /harness/ctl || exit 11
 touch /workspace/w1 2>/dev/null; echo RC1=$?
-mount -o remount,rw /workspace 2>&1; echo REMOUNT_RC=$?
-touch /workspace/w2 2>/dev/null; echo RC2=$?
+# Without `ignore`, mount sends the listed options back, and 9p in Linux 6.18 refuses its own `cache=0x5`.
+mount --options-mode ignore -o remount,rw /workspace 2>&1; echo REMOUNT_RC=$?
+echo "VFS=$(findmnt -n -o VFS-OPTIONS --mountpoint /workspace)"
+echo "FS=$(findmnt -n -o FS-OPTIONS --mountpoint /workspace)"
+touch /workspace/w2 2>&1; echo RC2=$?
 "#;
     let r = exec_sh(&harness, &pass, sandbox.id, script, Duration::from_secs(60)).await;
     eprintln!(
@@ -885,6 +891,18 @@ touch /workspace/w2 2>/dev/null; echo RC2=$?
         out(&r),
         err(&r)
     );
+    let entries: Vec<String> = std::fs::read_dir(ro_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    eprintln!("HCS-9P-A2: the ro host dir after the probe: {entries:?}");
+    // Before the asserts, so that a failure leaves no VM behind.
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
+
     assert_eq!(
         r.exit_code,
         Some(0),
@@ -893,49 +911,45 @@ touch /workspace/w2 2>/dev/null; echo RC2=$?
     );
 
     let o = out(&r);
-    let field = |k: &str| -> i64 {
+    let field = |k: &str| -> &str {
         o.lines()
             .find_map(|l| l.strip_prefix(&format!("{k}=")))
             .unwrap_or_else(|| panic!("no {k}= line in the A2 output:\n{o}"))
-            .trim()
-            .parse()
-            .unwrap_or_else(|_| panic!("bad {k}= value in the A2 output:\n{o}"))
     };
     let rc1 = field("RC1");
-    let remount_rc = field("REMOUNT_RC");
     let rc2 = field("RC2");
     eprintln!("HCS-9P-A2: ro read OK, rw control OK");
-    assert_ne!(rc1, 0, "a pre-remount write on the ro share must refuse");
+    assert_ne!(rc1, "0", "a pre-remount write on the ro share must refuse");
     eprintln!("HCS-9P-A2: write refused pre-remount (rc={rc1})");
-    eprintln!("HCS-9P-A2: remount rc={remount_rc}");
-    assert_ne!(
-        rc2, 0,
-        "the post-remount write MUST refuse — host-side RO is the A2 claim"
+    assert_eq!(
+        field("REMOUNT_RC"),
+        "0",
+        "the guest could not make its own mount writable, so nothing below would show who refuses"
     );
-    let layer = if remount_rc == 0 {
-        "host-vp9fs"
-    } else {
-        "guest-vfs (the remount itself refused; the hermetic flags=5 pin stands for the host half)"
-    };
-    eprintln!("HCS-9P-A2: write refused post-remount (rc={rc2}), layer={layer}");
-
-    // Host-side: no write landed, whichever layer answered.
-    let entries: Vec<String> = std::fs::read_dir(ro_dir.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    for place in ["VFS", "FS"] {
+        let options = field(place);
+        assert!(
+            options.starts_with("rw,"),
+            "{place}: findmnt does not show the share writable in the guest: {options:?}"
+        );
+    }
+    eprintln!("HCS-9P-A2: remounted rw, for the mount and for the file system");
+    assert_ne!(
+        rc2, "0",
+        "Windows let a write to the ro share through; the host dir: {entries:?}"
+    );
+    // Not any failure will do: with the share gone, the write would fail too.
+    assert!(
+        o.contains("touch: cannot touch '/workspace/w2': Read-only file system"),
+        "the write failed, but not as a read-only share refuses it:\n{o}"
+    );
+    eprintln!("HCS-9P-A2: write refused post-remount (rc={rc2}), layer=host-vp9fs");
     assert_eq!(
         entries,
         vec!["seed.txt".to_string()],
         "the ro host dir must be unchanged"
     );
     eprintln!("HCS-9P-A2: host dir unchanged OK");
-
-    harness
-        .backend
-        .destroy(pass, sandbox.id, "test cleanup".into())
-        .await
-        .expect("destroy");
 }
 
 /// byzantion/9.8 **A3** — the decisive semantics matrix (risk S3) on a vp9fs
