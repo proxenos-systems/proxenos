@@ -9,6 +9,9 @@
 # through this process's environment, and no token-shaped literal is written
 # here (each is built from parts at run time).
 #
+# ParseStep runs the review workflow's own parse script, taken from the file by
+# the probe's step_script(), with a fake `gh` first on PATH.
+#
 # panoptest's probe-record-table suite (expect pass) and its
 # discriminate-probe-record twin (expect fail) read this file's counts with
 # the `declared` parser: when PANOPTEST_COUNTS_FILE is set, the run writes
@@ -762,6 +765,74 @@ class P5Tripwire(unittest.TestCase):
             _, ok, why = self.p5({**self.READ, "src/a.ts": served}, self.READ)
             self.assertFalse(ok, served)
             self.assertIn("(changed: src/a.ts)", why, served)
+
+
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$*" >>"$FAKE/calls"
+case "$*" in
+  'api repos/o/r/collaborators/dev/permission --jq .permission') echo write ;;
+  'pr comment 1 --repo o/r --body-file '*) cat "$7" >"$FAKE/reply" ;;
+  'pr view 1 --repo o/r --json headRefOid,baseRefName,isCrossRepository --jq '*) echo "$HEAD_SHA main false" ;;
+  "api repos/o/r/compare/main...$HEAD_SHA --jq "*) echo "ahead 1 $HEAD_SHA" ;;
+  *) echo "fake gh: $*" >&2; exit 1 ;;
+esac
+"""
+
+
+class ParseStep(unittest.TestCase):
+    """What `/review <effort>` does before any review job exists."""
+
+    def parse(self, body):
+        with open(probe.WORKFLOW, encoding="utf-8") as f:
+            script = probe.step_script(f.read(), "Parse the request and check the requester")
+        self.assertNotIn("${{", script)
+        major = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True, check=True)
+        if int(major.stdout) < 4:  # macOS's own bash has no ${x,,}; CI's runs the script as it is
+            self.assertEqual(script.count("first=${first,,}\n"), 1)
+            script = script.replace("first=${first,,}\n", "first=$(printf '%s' \"$first\" | tr '[:upper:]' '[:lower:]')\n")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+                f.write(FAKE_GH)
+            os.chmod(os.path.join(d, "gh"), 0o755)
+            env = {"PATH": d + os.pathsep + os.environ["PATH"], "FAKE": d, "HEAD_SHA": "a" * 40, "REPO": "o/r", "PR": "1",
+                   "BODY": body, "ACTOR": "dev", "COMMENT_ID": "7", "DEFAULT_MODEL": "claude-test", "DEFAULT_EFFORT": "high",
+                   "BOT_LOGIN": "bot", "REVIEW_ACTION_VERSION": "v0", "RUNNER_TEMP": d, "GITHUB_OUTPUT": os.path.join(d, "out")}
+            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+            def read(name):
+                path = os.path.join(d, name)
+                if not os.path.exists(path):
+                    return ""
+                with open(path, encoding="utf-8") as f:
+                    return f.read()
+            return r.returncode, read("out").split("\n"), read("reply"), read("calls"), r.stderr
+
+    def test_low_is_refused_with_a_reply_and_no_review(self):
+        for body in ("/review low", "/review LOW", "/review delta low", "/review low opus\nmore"):
+            rc, out, reply, calls, err = self.parse(body)
+            self.assertEqual((rc, out), (0, ["mode=none", ""]), body + err)
+            self.assertIn("`/review low` is not available", reply)
+            self.assertIn("Nothing was run. The levels that work are `medium`, `high`, `xhigh` and `max`.", reply)
+            self.assertNotIn("pr view", calls)
+
+    def test_the_other_efforts_still_start_a_review(self):
+        for body, effort in (("/review", "high"), ("/review medium", "medium"), ("/review high", "high"),
+                             ("/review xhigh", "xhigh"), ("/review max", "max")):
+            rc, out, reply, _, err = self.parse(body)
+            self.assertEqual((rc, reply), (0, ""), body + err)
+            self.assertIn("mode=review", out)
+            self.assertIn("effort=" + effort, out)
+
+    def test_help_says_that_low_is_not_available(self):
+        for body in ("/review help", "/review help low"):
+            rc, out, reply, _, err = self.parse(body)
+            self.assertEqual((rc, out), (0, ["mode=help", ""]), body + err)
+            self.assertIn("- `low` is not available: its findings cannot be posted inline\n", reply)
+
+    def test_an_unknown_word_is_still_refused_as_one(self):
+        rc, out, reply, _, _ = self.parse("/review lowest")
+        self.assertEqual((rc, out), (1, [""]))
+        self.assertIn("Unknown or repeated token `lowest`", reply)
 
 
 class CountsFile(unittest.TestCase):

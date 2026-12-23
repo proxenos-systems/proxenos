@@ -320,9 +320,9 @@
 
 <!-- owed/release-readiness/t9/158: unfiled -->
 
-<!-- owed/release-readiness/t9/159: unfiled -->
+**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/160: unfiled -->
+**[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/161: unfiled -->
 

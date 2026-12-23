@@ -54,7 +54,8 @@ metrics): `docs/build/review-process.md`.
   sha256; it proves nothing about what the restore does, and a bump re-reads
   and re-pins them. The pin step is
   the control; `report.py` is a backstop that withholds a review whose final
-  message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, report.py only) or the
+  message, or whose review agent's last message, holds the OAuth token
+  (`REVIEW_OAUTH_TOKEN`, report.py only) or the
   job token as any 24 of its letters and digits in a row, or a
   `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape with a body (a named
   prefix passes) — no findings posted, a "withheld" status, exit 1. A token
@@ -75,9 +76,12 @@ metrics): `docs/build/review-process.md`.
   `report.py --write-diffs`, after removing whatever the PR committed there,
   and the request names the directory (the skill's forked agent sees the
   request, not the appended system prompt); `--allowedTools` is unchanged,
-  `Read(./**)` reaches it. The session never posts: it prints the
-  skill's findings JSON, and the Report step (`tools/review/report.py`, fetched
-  from the default branch, never run from the PR's checkout) posts every
+  `Read(./**)` reaches it. The session never posts: the skill's
+  review agent ends in its findings JSON, which `--forward-subagent-text` puts
+  into the session's record (the CLI rewrites it as a numbered list in the
+  final message), and the Report step (`tools/review/report.py`, fetched
+  from the default branch, never run from the PR's checkout) takes the findings
+  only from that agent's last message and posts every
   finding anchored inside the pinned diff as ONE review pinned to the reviewed
   sha, sanitized as the action's inline tool would, each body ending in a
   hidden `<!-- claude-review finding=<run>/<n> -->` marker; the rest are
@@ -88,8 +92,11 @@ metrics): `docs/build/review-process.md`.
   marker source: every marker reader (the `delta` lookup, `threads.sh`,
   `yield.sh`) takes markers only from comment bodies, and a path that
   anchors is a key of the pinned diff, where git C-quotes any control
-  character. Green means
-  CERTIFIED coverage: the Report step lists the changed files itself and
+  character. Green means a
+  findings list the Report step could read, an explicit `[]` included, and
+  CERTIFIED coverage (no list, a damaged entry or more than one review agent is
+  red and writes no `reviewed=` marker): the Report step lists the changed
+  files itself and
   credits each one by PROVENANCE only — Reads of every part of its per-file
   diff at that exact path, each line equal to what `report.py` recomputes
   (a partial cover credits nothing), or its `diff --git` header in a `git
