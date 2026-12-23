@@ -44,6 +44,8 @@ pub mod boot;
 #[cfg(feature = "mesh")]
 pub mod cert;
 #[cfg(feature = "mesh")]
+pub mod clock;
+#[cfg(feature = "mesh")]
 pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;

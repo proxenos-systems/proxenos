@@ -121,6 +121,36 @@ The box contract that prevents a wrong clock:
   `chrony-wait.service` for chrony. Without one, `time-sync.target` is
   reached before the clock syncs.
 
+**On Linux, agora also checks the clock at its start.** Before it reads the boot
+snapshot or binds a port, it asks the kernel whether a time service has
+synchronised the clock:
+- if so, it starts at once;
+- if not, it waits for 5 minutes at most and starts as soon as the clock is
+  synchronised. Meanwhile it serves nobody and logs a warning every minute.
+  After 5 minutes it starts anyway and logs `THE BOX CLOCK IS STILL NOT
+  SYNCHRONISED`: if the clock is far ahead then, every member is dropped, as
+  above. There is no setting for this;
+- if the box cannot tell, it starts at once and logs that the clock was `NOT
+  CHECKED`.
+
+**Without a working time service, every start takes the full 5 minutes.** The
+kernel stops counting a clock as synchronised just under 9 hours after its time
+service last set it, or sooner, even while the clock is still right. So a relay
+restarted long after its time service stopped waits too. To see what agora will
+find, run `timedatectl show -p NTPSynchronized`: `yes` means that it starts at
+once.
+
+**A unit with a system-call filter must allow the question.** Agora asks it in a
+short-lived child process, so a filter that kills the caller does not take the
+relay down, but the clock then goes unchecked. systemd's `@system-service` group
+leaves the call out: add `adjtimex` and `clock_adjtime` to `SystemCallFilter=`.
+A hand-written filter must also let agora start a child and wait for it.
+`ProtectClock=yes` refuses the call whatever the filter allows; the box contract
+above is then the only guard.
+
+The check covers the start only, not a clock that jumps later. On macOS and
+Windows there is no check.
+
 ## The hosted relay box's per-source caps (`[transport]`)
 
 A hosted relay (`[relay.entitlement]`) caps how many live connections one
