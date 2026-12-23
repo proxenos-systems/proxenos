@@ -33,7 +33,7 @@
 
 **[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Fixed · defect · low · cost. Fixed: PR #998 (2026-12-21) — shipped crates/proxenos-capabilities/src/store.rs::list_live_for_close; deviation neither filed candidate but a read of its own for the close, and a second pass over the live rows no root reached, and a revoke that ends on a loop of damaged parent ids, and a live capability whose parent was already revoked in the same session is now revoked too, and if the store does not answer the read at all nothing is revoked, as before; pin crates/proxenos-capabilities::a_session_close_revokes_past_a_grant_it_cannot_decode; run 20261222-052929Z-42294-000000 MET 1/2; applies when always
 
-**[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Owed · defect · low · later-phase.
+**[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Fixed · defect · low · later-phase. Fixed: PR #1023 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/proxy.rs::wall_span_ms; deviation the start is the connection attempt, as the proto's definition says, and not the admission this item names, and a step of the wall clock moves the value on every platform; pin crates/proxenos-sandbox::a_close_counts_wall_time_the_process_did_not_see; run 20261223-005303Z-65461-000000 MET 0/1; applies when always
 
 **[17](./17-the-sealed-session-set-is-never-pruned.md)** the engine's sealed-session set is never pruned — Owed · deferred-refinement · fix-optimization.
 
@@ -415,7 +415,7 @@
 
 **[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
 
-<!-- owed/release-readiness/t13/207: unfiled -->
+**[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/208: unfiled -->
 

@@ -29,6 +29,8 @@
 //! [`NetworkPolicy`]: proxenos_capabilities::NetworkPolicy
 
 pub mod connect_parser;
+#[cfg(test)]
+mod duration_tests;
 pub mod mesh;
 #[cfg(test)]
 mod mesh_tests;
