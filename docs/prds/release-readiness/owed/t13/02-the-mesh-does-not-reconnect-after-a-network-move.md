@@ -73,7 +73,10 @@ restart loses which ones it asks.
 4. Whether the system itself finds the relay, by its host name. macOS: `dscacheutil -q host -a name RELAY`.
    Linux: `getent hosts RELAY`.
 5. proxd's log from ten minutes before the change; a restart does not lose it. Linux, for the app's service:
-   `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd keeps no log file.
+   `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd: the whole folder
+   `~/Library/Logs/Proxenos`. Copy it before step 1: it holds about 50 MB at most, and a fault can fill that in about
+   a minute (measured with iroh's log at debug). There is no such folder if "Start the daemon at login" was last turned
+   on in version 0.31.1 or earlier. Then do not turn that switch off and on before 1 to 4: it restarts proxd.
 6. After the restart: how long the seat took to come back.
 
 Compare 2 with 3 before the restart:
@@ -94,12 +97,13 @@ In the last two cases, keep everything and look in proxd's log (5) for what its 
   (`docs/prds/release-readiness/results/transcripts/T13p/capture.txt`). The default level, `info`, does not
   show it, so a log without it does not show that proxd had a DNS server.
 
-On a Mac with the app there is no such log (5). There the captures are the only evidence, so take the second minute
-before the restart.
+If the Mac app's proxd keeps no log yet (5), the captures are the only evidence, so take the second minute before the
+restart.
 
 **All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
-and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was
-the same DNS server or a different one.
+and host names, and device ids. Send it to us privately. What 1 to 4 show is never posted: in public, say only
+whether it was the same DNS server or a different one. Whether you share proxd's log (5) is your own choice; check
+it first (`docs/user/daemon-log-on-a-mac.md`, "Sharing the log").
 
 Not tried: `tcpdump` and the Linux commands were not run, and nothing was run on a seat with the fault. There
 is no list for Windows.

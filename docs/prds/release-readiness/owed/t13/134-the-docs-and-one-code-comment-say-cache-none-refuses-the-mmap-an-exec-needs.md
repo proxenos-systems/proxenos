@@ -43,3 +43,12 @@ left `live_fc_writable_bind_roundtrip` green on odin, S8 included (panoptest `di
 Give the three places the real reason: `cache=none` refuses a writable shared map, which workloads on
 the share make. ADR 0026 is normative text, so its edit needs the operator's words. A live pin that
 maps a share file `MAP_SHARED` with write access would make the reason discriminate.
+
+**Note, 2026-12-22.** The guest kernels that we build are 6.18.70 now (`rr-guest-kernel-618-1`), and the gap
+is the same there. Read at git.kernel.org stable, tag v6.18.70, in files equal to those of kernel.org's
+tarball:
+- `fs/9p/vfs_file.c` (sha256 `675cd7bc661a6c3307a3c59874927aa9caab57d4afc04fd2bcf203dceececcff`) :471–474 and :540: without `CACHE_WRITEBACK`, the 9P2000.L file `mmap_prepare` returns `generic_file_readonly_mmap_prepare`.
+- `fs/9p/v9fs.h` (`ab83e6959e49c94cc53507988f4da58315173bb8b5e5f5285f490ed22f078a8d`) :73–75 and :95: the values of `cache=mmap`, `cache=none` and `CACHE_WRITEBACK` are the ones above.
+- `mm/filemap.c` (`6863d6fc576fd73e9991cd3bb1dd87a2e5d834c6871b15230fbb19b0c7361592`) :3985–3990: it refuses only a map with both `VM_SHARED` and `VM_MAYWRITE`.
+
+The splice run above was on 6.6.87 and was not repeated.

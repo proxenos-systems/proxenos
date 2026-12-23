@@ -215,10 +215,10 @@ then — a different feature, not the counterpart to the Linux micro-VM.
 
 ## Near-term Landlock hardening (the smaller, independent half)
 
-Landlock is **already integrated** (ABI V2, `backend/landlock.rs`). The
-only improvement is to **ratchet the ABI** best-effort (v3 truncate, v4
-TCP-network, v5 ioctl-dev, v6 scoping) so newer kernels auto-gain those
-controls with graceful degradation preserved. This is small, independent,
+Landlock is **already integrated** (ABI V5, `backend/landlock.rs`). The
+only improvement is to **ratchet the ABI** best-effort (v4 TCP-network,
+v6 scoping) so newer kernels auto-gain those controls with graceful
+degradation preserved. This is small, independent,
 and shippable without any of the micro-VM work — tracked in
 [`docs/future/0007-landlock-abi-ratchet.md`](../future/0007-landlock-abi-ratchet.md).
 

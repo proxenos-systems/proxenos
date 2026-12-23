@@ -26,6 +26,7 @@ ignoring it (the ci.yml no-mesh check keeps that build compiling and tested).
 | `--state-dir`  | `proxenos_store::default_state_dir()` | Where the SQLite database, lockfile, and discovery file live.          |
 | `--log-level`  | `info`                               | `tracing_subscriber::EnvFilter` directive.                             |
 | `--fast-start` | off                                  | Verify only the tail of the audit chain on startup (~1000 entries).    |
+| `--log-file`   | none: the log goes to stdout         | Keep the log in this file, 25 MiB at most, with 25 MiB of older lines in `<FILE>.1` and the last error that stopped the daemon, or kept this file from opening, in `<name>.last-error.log`. A longer file that is already there is moved aside whole. On Windows, not inside a state directory that does not exist yet or is still empty: proxd would then refuse that directory and not start. New files get mode `0o600` on Unix, the folder's access list on Windows. Also `PROXENOS_LOG_FILE`; not a config-file key. |
 
 The default state directory is platform-specific:
 - **macOS**: `$HOME/Library/Application Support/proxenos`
