@@ -450,7 +450,11 @@ def structure(text, all_jobs):
     check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
-                                                           "PROXENOS_REQUIRE_SSH_TOOLS": '"1"'},
+                                                           "PROXENOS_REQUIRE_SSH_TOOLS": '"1"',
+                                                           # Not a REQUIRE: a failed micro-VM test shows its guest's boot
+                                                           # (owed/release-readiness/t13/199).
+                                                           "PROXENOS_TEST_PROXD_LOG":
+                                                               '"warn,proxenos_sandbox::backend::firecracker=info"'},
           repr(env_of(nextest)))
     # Hosted, the hard RLIMIT_NOFILE (65536) admits no 9p share; the step
     # raises it to the daemon's NOFILE_TARGET before nextest inherits it.
