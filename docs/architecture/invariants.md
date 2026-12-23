@@ -1600,9 +1600,11 @@ See also `docs/architecture/sandboxing.md`,
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
-  - HCS: a helper that accepts and never answers parks the supervisor, and any
-    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
-    0118's timeout acceptance is descoped by the operator's ruling).
+  - HCS: a helper that accepts and never answers holds the supervisor, and any
+    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
+    stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
+    a start request has no deadline (`future/0090`).
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
@@ -1612,6 +1614,7 @@ See also `docs/architecture/sandboxing.md`,
     start's reconcile orphans every Linux survivor.
   Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
   (refused, closed without a response, nothing listening),
+  `a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active`,
   `repeated_hcs_wall_clock_attempts_close_the_row_once`,
   `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
   `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
@@ -1816,7 +1819,8 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry and no timeout of its own. The pass therefore
+  connects per call with no retry, and a stop request's own 90 s deadline is
+  longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
   bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call

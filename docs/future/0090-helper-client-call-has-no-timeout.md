@@ -6,11 +6,29 @@
 > **Blocking:** **Track windows-parity (T6), the successor phase after
 > gortyn/phase-8** of the
 > release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
-> 2026-10-06). No blocking observed. Windows only, and it requires the helper
-> service to accept a connection and then never answer.
+> 2026-10-06). No blocking observed. Windows only, and it requires a helper
+> service that takes a connection and does not answer: one that is wedged, or,
+> since 2026-12-23, one that cannot make its next pipe instance. A stop gives up
+> after 90 s since then; a create and a start still wait.
 > **First flagged:** repo-correctness hardening, the pre-merge review round
 > (2026-08-20), while bounding the Windows startup reconcile.
 > **Owner:** founder
+
+## Update, 2026-12-23 (#1051): a stop has a deadline, and there is a new trigger
+
+- **The new trigger.** The helper's pipe listener now keeps a connected client
+  waiting while it cannot make the next pipe instance (`future/0262`); before, it
+  dropped the client, and the call ended as an error. So a helper that
+  has run out of resources is enough; it need not be wedged.
+- **`shutdown_uvm` gives up after 90 s**, the connect included, by the operator's
+  ruling (rr-helper-stop-deadline-1). That is longer than the helper's own two HCS
+  waits of 30 s each, so it cuts no working stop short. It is an unconfirmed stop
+  like any other: `destroy()` returns an error, the supervisor asks again, the row
+  stays ACTIVE. Both calls under the gate, named below, are bounded by it.
+- **What stays open:** `create_uvm` and `start_uvm` have no deadline. A create that
+  timed out could leave a VM nobody tracks (below, "What to do").
+
+The rest of this note is as it was filed.
 
 ## What is unbounded
 

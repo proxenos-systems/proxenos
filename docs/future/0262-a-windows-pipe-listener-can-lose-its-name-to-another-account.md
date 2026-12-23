@@ -31,6 +31,8 @@ pipe, the host agent door and the HCS helper's pipe:
   client connected or its connect failed. The client waits and is then served;
   before, it was dropped. A cancelled accept puts the instance back, and an
   instance that has had its connect never takes another client.
+- **A failed connect is retried after a pause**, on the next instance. Before, a
+  connect that kept failing at once would have been a loop without a pause.
 - **An empty slot claims, never joins** (option 2 below, without its owner
   check): it creates with `FILE_FLAG_FIRST_PIPE_INSTANCE` and waits while the
   name is held.
@@ -43,9 +45,9 @@ over real pipes on Windows.
 What stays:
 
 - proxd gives both names up when its shutdown begins, not when its process ends.
-- While creates fail, a client waits instead of being dropped. proxd's client of
-  the HCS helper has no timeout (`future/0090`), so a call to the helper waits
-  until creates work again.
+- While creates fail, a client waits instead of being dropped. A call to the HCS
+  helper waits too: a stop gives up after 90 s (rr-helper-stop-deadline-1), a create
+  or a start waits until the helper's creates work again (`future/0090`).
 - Not measured: another account trying to take the name (the tests claim it from
   proxd's own account, which has more rights on the pipe), and a real connect
   that fails.

@@ -26,7 +26,8 @@ What identity explicitly **does not** do in v1:
 - No remote authentication. No tokens, no SSO, no API keys. The
   trust root is the OS peer-credential check.
 - No user management UI / CLI. The single user is auto-created by
-  the first connection; subsequent users would be added via
+  the first connection from the daemon's own account (see "Initial-user
+  creation"); subsequent users would be added via
   direct SQL, but Phase 1 has no use case for that.
 
 ## Trust root: peer-credential verification
@@ -98,7 +99,9 @@ invariant — see CLAUDE.md §"Normative invariants".
    │   PeerInfo verified  │
    └──────────┬───────────┘
               ▼
-   client sends OpenSession   ─►  IdentityStore::get_or_create_local_user
+   client sends OpenSession   ─►  the daemon's own account?
+                                    yes: IdentityStore::get_or_create_local_user
+                                    no:  IdentityStore::local_user (never creates)
                                   IdentityStore::open_session  ─►  audit: session.opened
               ▼
    ┌──────────────────────┐
@@ -130,7 +133,7 @@ Phase 1 registers four payload kinds:
 | `session.opened`    | `IdentityStore::open_session` succeeds          | `client_name`, `client_version`, `client_host` |
 | `session.closed`    | `IdentityStore::close_session`                  | `close_reason`                                |
 | `session.expired`   | (reserved; Phase 1 has no expiry sweep)         | empty                                         |
-| `user.created`      | first-connection auto-create succeeds           | `uid_or_sid`, `username`                      |
+| `user.created`      | the daemon's own account creates the owner      | `uid_or_sid`, `username`                      |
 
 Each kind has a `// AUDITED: kind = "..."` marker in
 `proto/audit_events.proto` and an `AuditPayload` impl in
