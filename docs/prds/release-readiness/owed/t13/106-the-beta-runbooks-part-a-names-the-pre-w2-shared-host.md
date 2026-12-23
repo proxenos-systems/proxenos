@@ -18,6 +18,10 @@ place, against the tester notice's promise that the database is destroyed within
 beta's end (`docs/beta/README.md`). For Part A, the "As run in W2" note is what says to run the
 commands on `proxenos-entitlement-beta-1`.
 
+**Update, 2026-12-22: A2 is done, the rest of Part A is not.** A2's three commands that reach a host
+now name `<beta entitlement host>`, and the "As run in W2" note says so. The other 26 command lines of
+Part A still name the shared host, 7 of them in A10.
+
 ## Smaller stale lines
 
 - `docs/prds/release-readiness/README.md:465-466` (the Defaults bullet on the beta ring's hosts: a

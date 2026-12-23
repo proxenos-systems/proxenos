@@ -37,8 +37,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp ee/target/release/proxenos-entitlementd /usr/local/bin/proxenos-entitlementd
 
 # The house-pinned Debian base: pinned by digest, never by tag, so the shipped
-# layer is the reviewed one. It moves with this server's own updates, so it can
-# be older than the guests' in assets/.
+# layer is the reviewed one. The guests' base in assets/ has a pin of its own.
+# This one moves with this server's own updates, so the two can differ.
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # The ONLY runtime dependency is the CA bundle, for the outbound App Store
