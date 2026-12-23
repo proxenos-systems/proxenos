@@ -425,7 +425,7 @@
 
 <!-- owed/release-readiness/t13/211: unfiled -->
 
-<!-- owed/release-readiness/t13/212: unfiled -->
+**[212](./212-a-cloned-child-can-wait-for-ever-on-stdout-s-lock-while-it-makes-a-container.md)** a cloned child can wait for ever on stdout's lock while it makes a container — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/213: unfiled -->
 
@@ -442,6 +442,26 @@
 <!-- owed/release-readiness/t13/219: unfiled -->
 
 <!-- owed/release-readiness/t13/220: unfiled -->
+
+<!-- owed/release-readiness/t13/221: unfiled -->
+
+<!-- owed/release-readiness/t13/222: unfiled -->
+
+<!-- owed/release-readiness/t13/223: unfiled -->
+
+<!-- owed/release-readiness/t13/224: unfiled -->
+
+<!-- owed/release-readiness/t13/225: unfiled -->
+
+<!-- owed/release-readiness/t13/226: unfiled -->
+
+<!-- owed/release-readiness/t13/227: unfiled -->
+
+<!-- owed/release-readiness/t13/228: unfiled -->
+
+<!-- owed/release-readiness/t13/229: unfiled -->
+
+<!-- owed/release-readiness/t13/230: unfiled -->
 
 <!-- tracker:index:end -->
 
