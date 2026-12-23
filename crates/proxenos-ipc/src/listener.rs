@@ -141,9 +141,9 @@ pub(crate) fn create_pipe_instance(
 }
 
 /// How long a named-pipe accept waits before standing up an instance again
-/// after the create failed (gortyn/phase-8 review W5): the Unix loops'
-/// exhaustion backoff and the host agent door's pause, so a create that keeps
-/// failing is a slow retry, never a spin.
+/// after the create failed (gortyn/phase-8 review W5), or before it goes on to
+/// the next one after its connect failed: the Unix loops' exhaustion backoff and
+/// the host agent door's pause, so either is a slow retry, never a spin.
 #[cfg_attr(not(windows), allow(dead_code))]
 const PIPE_CREATE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -485,6 +485,9 @@ struct NamedPipeState {
     /// Whether the last create failed: the WARN-once streak of
     /// [`create_until_ready`] (gortyn/phase-8 review W5).
     create_failing: std::sync::atomic::AtomicBool,
+    /// Whether the last connect failed: the WARN-once streak of
+    /// [`next_pipe_client`]'s own failures.
+    connect_failing: std::sync::atomic::AtomicBool,
     /// [`create_pipe_instance`] on every bind. A value, because a test cannot
     /// make Windows refuse an instance on demand: it sets its own.
     create: CreateInstance,
@@ -622,6 +625,11 @@ impl<T> Drop for PendingInstance<'_, T> {
 /// wins its select) returns it to the slot, and the next accept goes on from its
 /// stage: straight to the refill when it already had its connect.
 ///
+/// A failed connect is retried on the next instance after `pause`, so connects
+/// that keep failing at once are a slow retry and never a spin: without a wait
+/// this future would not yield, and its caller could not stop it. The next
+/// instance is in the slot by then, and a client can already open it.
+///
 /// Every exit leaves an instance in the slot. Should it be empty all the same,
 /// the create claims the name as a FIRST instance (`create(true)`): it waits
 /// while the name is held and never joins a pipe that is already there.
@@ -632,6 +640,7 @@ impl<T> Drop for PendingInstance<'_, T> {
 async fn next_pipe_client<T>(
     slot: &std::sync::Mutex<Option<HeldInstance<T>>>,
     create_failing: &std::sync::atomic::AtomicBool,
+    connect_failing: &std::sync::atomic::AtomicBool,
     pause: std::time::Duration,
     rejected: &AtomicU64,
     connect: impl AsyncFn(&T) -> std::io::Result<()>,
@@ -660,9 +669,22 @@ async fn next_pipe_client<T>(
         let held = pending.held();
         if held.stage == InstanceStage::Listening {
             held.stage = match connect(&held.instance).await {
-                Ok(()) => InstanceStage::Connected,
+                Ok(()) => {
+                    if connect_failing.swap(false, Ordering::Relaxed) {
+                        tracing::info!("named-pipe listener is taking clients again");
+                    }
+                    InstanceStage::Connected
+                }
                 Err(error) => {
-                    tracing::warn!(%error, "named-pipe connect failed; replacing the instance");
+                    if connect_failing.swap(true, Ordering::Relaxed) {
+                        tracing::debug!(%error, "named-pipe connect failed again");
+                    } else {
+                        tracing::warn!(
+                            %error,
+                            "named-pipe connect failed; replacing the instance (further \
+                             failures at debug until one succeeds)"
+                        );
+                    }
                     rejected.fetch_add(1, Ordering::Relaxed);
                     InstanceStage::ConnectFailed
                 }
@@ -674,6 +696,8 @@ async fn next_pipe_client<T>(
         if held.stage == InstanceStage::Connected {
             return held.instance;
         }
+        drop(held);
+        tokio::time::sleep(pause).await;
     }
 }
 
@@ -844,6 +868,7 @@ impl Listener {
                 server: std::sync::Mutex::new(Some(HeldInstance::listening(server))),
                 accept_lock: tokio::sync::Mutex::new(()),
                 create_failing: std::sync::atomic::AtomicBool::new(false),
+                connect_failing: std::sync::atomic::AtomicBool::new(false),
                 create: create_pipe_instance,
                 unattributed_warned: std::sync::Mutex::default(),
                 name,
@@ -1019,6 +1044,7 @@ impl Listener {
             let server = next_pipe_client(
                 &state.server,
                 &state.create_failing,
+                &state.connect_failing,
                 PIPE_CREATE_RETRY_PAUSE,
                 &self.rejected,
                 async |server: &NamedPipeServer| server.connect().await,
@@ -1807,6 +1833,8 @@ mod next_pipe_client_tests {
     const PAUSE: Duration = Duration::from_millis(5);
     /// Several pauses; then the accept is dropped.
     const CANCEL_AFTER: Duration = Duration::from_millis(60);
+    /// More connects than pauses fit into [`CANCEL_AFTER`], many times over.
+    const SPIN: usize = 200;
 
     struct Instance<'a> {
         id: u32,
@@ -1824,7 +1852,8 @@ mod next_pipe_client_tests {
     struct Rig<'a> {
         slot: Mutex<Option<HeldInstance<Instance<'a>>>>,
         closed: &'a Mutex<Vec<u32>>,
-        streak: AtomicBool,
+        create_failing: AtomicBool,
+        connect_failing: AtomicBool,
         rejected: AtomicU64,
         /// This many further creates fail.
         failures: Mutex<u32>,
@@ -1832,33 +1861,43 @@ mod next_pipe_client_tests {
         creates: Mutex<Vec<bool>>,
         /// The ids connected, in order.
         connects: Mutex<Vec<u32>>,
-        /// The connect of the bind's instance fails.
-        bad_connect: bool,
+        /// This many further connects fail, at once.
+        bad_connects: Mutex<u32>,
     }
 
     impl<'a> Rig<'a> {
-        fn new(closed: &'a Mutex<Vec<u32>>, failures: u32, bad_connect: bool) -> Self {
+        fn new(closed: &'a Mutex<Vec<u32>>, failures: u32, bad_connects: u32) -> Self {
             Self {
                 slot: Mutex::new(Some(HeldInstance::listening(Instance { id: 0, closed }))),
                 closed,
-                streak: AtomicBool::new(false),
+                create_failing: AtomicBool::new(false),
+                connect_failing: AtomicBool::new(false),
                 rejected: AtomicU64::new(0),
                 failures: Mutex::new(failures),
                 creates: Mutex::default(),
                 connects: Mutex::default(),
-                bad_connect,
+                bad_connects: Mutex::new(bad_connects),
             }
         }
 
         async fn accept(&self) -> Instance<'a> {
             next_pipe_client(
                 &self.slot,
-                &self.streak,
+                &self.create_failing,
+                &self.connect_failing,
                 PAUSE,
                 &self.rejected,
                 async |instance: &Instance<'a>| {
-                    self.connects.lock().unwrap().push(instance.id);
-                    if self.bad_connect && instance.id == 0 {
+                    let mut connects = self.connects.lock().unwrap();
+                    connects.push(instance.id);
+                    // A spin never yields, so no timeout would end it.
+                    assert!(
+                        connects.len() < SPIN,
+                        "the accept spins on a failing connect"
+                    );
+                    let mut bad_connects = self.bad_connects.lock().unwrap();
+                    if *bad_connects > 0 {
+                        *bad_connects -= 1;
                         Err(std::io::Error::other("the rig's failed connect"))
                     } else {
                         Ok(())
@@ -1889,12 +1928,12 @@ mod next_pipe_client_tests {
             })
         }
 
-        /// An accept its caller drops while the create still fails.
+        /// An accept its caller drops while the rig still fails.
         async fn cancelled_accept(&self) {
             let accepted = tokio::time::timeout(CANCEL_AFTER, self.accept()).await;
             assert!(
                 accepted.is_err(),
-                "a failing create keeps the accept pending"
+                "the accept stays pending while the rig fails"
             );
         }
 
@@ -1922,7 +1961,7 @@ mod next_pipe_client_tests {
         ];
         for (case, bad_connect, served, closed_ids, connects, rejected) in cases {
             let closed = Mutex::default();
-            let rig = Rig::new(&closed, 3, *bad_connect);
+            let rig = Rig::new(&closed, 3, u32::from(*bad_connect));
             let client = rig.accept().await;
             assert_eq!(client.id, *served, "{case}");
             assert_eq!(*closed.lock().unwrap(), *closed_ids, "{case}");
@@ -1948,7 +1987,7 @@ mod next_pipe_client_tests {
             ("connect failed", true, InstanceStage::ConnectFailed),
         ] {
             let closed = Mutex::default();
-            let rig = Rig::new(&closed, u32::MAX, bad_connect);
+            let rig = Rig::new(&closed, u32::MAX, u32::from(bad_connect));
             rig.cancelled_accept().await;
             assert_eq!(rig.in_slot(), Some((0, stage)), "{case}");
             assert_eq!(*closed.lock().unwrap(), Vec::<u32>::new(), "{case}");
@@ -1962,7 +2001,7 @@ mod next_pipe_client_tests {
     async fn an_instance_past_its_connect_is_never_connected_again_table() {
         for (case, bad_connect) in [("connected", false), ("connect failed", true)] {
             let closed = Mutex::default();
-            let rig = Rig::new(&closed, u32::MAX, bad_connect);
+            let rig = Rig::new(&closed, u32::MAX, u32::from(bad_connect));
             for _ in 0..3 {
                 rig.cancelled_accept().await;
             }
@@ -1983,13 +2022,31 @@ mod next_pipe_client_tests {
         }
     }
 
+    /// Connects that keep failing at once, with creates that work: each retry
+    /// waits, so the accept can be dropped, and the next instance is in the slot.
+    /// The streak ends with the first client.
+    #[tokio::test]
+    async fn a_connect_that_keeps_failing_is_a_slow_retry() {
+        let closed = Mutex::default();
+        let rig = Rig::new(&closed, 0, u32::MAX);
+        rig.cancelled_accept().await;
+        assert!(rig.connects().len() > 1, "it tried again");
+        assert!(matches!(rig.in_slot(), Some((_, InstanceStage::Listening))));
+        assert!(rig.connect_failing.load(Ordering::Relaxed));
+        assert!(!rig.create_failing.load(Ordering::Relaxed));
+
+        *rig.bad_connects.lock().unwrap() = 0;
+        rig.accept().await;
+        assert!(!rig.connect_failing.load(Ordering::Relaxed));
+    }
+
     /// An EMPTY slot claims the name as a FIRST instance on every attempt, so
     /// it never joins a pipe another account holds; only the refill after it,
     /// with this listener's own instance open, creates a successor.
     #[tokio::test]
     async fn an_empty_slot_claims_the_name_as_a_first_instance() {
         let closed = Mutex::default();
-        let rig = Rig::new(&closed, 2, false);
+        let rig = Rig::new(&closed, 2, 0);
         drop(rig.slot.lock().unwrap().take());
         let client = rig.accept().await;
         assert_eq!(client.id, 3);
