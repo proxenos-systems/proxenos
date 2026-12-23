@@ -52,8 +52,8 @@ at "x86/fpu: Enabled xstate features", at 0.29 s of the guest's clock: one goes 
 the test gave up. Since #1037 each job prints a normal boot: three of them reach init at 1.3 to 1.9 s.
 
 A test in the daemon's own suite, `notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured`, failed its
-first try in three jobs of 2026-12-22 and 23 (157550681060, 157961236288, 158475232987) with "sandbox not found" after
-about 17 s, where it waits 15 s for the guest. By reading this is the same slow start; those logs hold no boot line.
+first try in four jobs of 2026-12-22 and 23 (157550681060, 157961236288, 158475232987, 159012342897) with "sandbox not
+found" after about 17 s, where it waits 15 s for the guest. By reading this is the same slow start; no boot line there.
 
-2026-12-23, two more red jobs: 158863220130 (eir-1, the queue's run for #1037), that test on both tries, so the daemon's
-suite has to print the boot too; 158887481843 (gna-1, #1042), t13/201's test, whose second try missed the handshake.
+2026-12-23, three more red jobs: 158863220130 (eir-1, #1037's queue run) and 158979820728 (hlin-1, #1045), that test on
+both tries (since #1047 its failure prints the boot); 158887481843 (gna-1, #1042), t13/201's test, its second try.
