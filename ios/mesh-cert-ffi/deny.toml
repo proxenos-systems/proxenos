@@ -1,0 +1,22 @@
+# cargo-deny configuration for the iOS app's certificate library: the advisory
+# policy the daily lane (.github/workflows/advisories.yml) checks this lock with.
+# Licenses, bans and sources are not checked here. The house rule is the root
+# file's: every ignore is an accepted risk with a written reason and a revisit
+# trigger, and its evidence is in docs/release-engineering-followups.md, the
+# advisory table.
+#
+# Run:  cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked \
+#         --config ios/mesh-cert-ffi/deny.toml check advisories
+
+[graph]
+# The targets build-ios.sh builds. The root file lists none for iOS.
+targets = ["aarch64-apple-ios", "aarch64-apple-ios-sim"]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# The default reports an unsound crate only when it is a direct dependency.
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek 4.1.3 AVX-512 miscomputation; via ed25519-dalek 2.2.0 <- proxenos-mesh-cert; that code is x86_64 only and compiled only by a nightly rustc, and both targets here are arm64. Revisit: the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
+]

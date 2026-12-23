@@ -352,9 +352,9 @@
 
 <!-- owed/release-readiness/t9/174: unfiled -->
 
-<!-- owed/release-readiness/t9/175: unfiled -->
+**[175](./175-the-advisory-scan-does-not-report-every-unsound-advisory-in-the-root-and-ee-locks.md)** The advisory scan does not report every unsound advisory in the root and ee/ locks — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/176: unfiled -->
+**[176](./176-the-advisory-scan-does-not-read-spikes-iroh-mesh-whose-ceremony-tools-are-in-use.md)** The advisory scan does not read spikes/iroh-mesh, whose ceremony tools are in use — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/177: unfiled -->
 

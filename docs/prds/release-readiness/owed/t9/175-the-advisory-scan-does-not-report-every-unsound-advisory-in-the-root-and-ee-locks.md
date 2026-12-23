@@ -1,0 +1,38 @@
+# owed/release-readiness/t9/175 — The advisory scan does not report every unsound advisory in the root and ee/ locks
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Severity:** low
+> **Owed-because:** cost
+> **Blocking:** Before 1.0 (operator, 2026-12-23).
+> **Filed:** 2026-12-23 — the lane that built `future/0240`
+
+## The gap
+
+RustSec marks a crate "unsound" when safe code can cause undefined behaviour through it. advlane-3 point 3 decided
+that the daily lane reports these. `cargo-deny` has a setting for it, `unsound`, whose default covers only the crates a
+workspace names itself. The root `deny.toml` and `ee/deny.toml` do not set it, so an unsound crate that comes in through
+another crate is not reported. `ee/deny.toml` also lacks `yanked = "deny"`, which the root has.
+
+What it hides today, measured 2026-12-23 with cargo-deny 0.20.2 and `unsound = "all"`: three advisories, four findings.
+
+| Advisory | Lock | How it comes in | Is the unsound code used? | Fix | Recommended |
+|---|---|---|---|---|---|
+| RUSTSEC-2026-0221, `event-listener` 5.4.1 | root | `sqlx-core` 0.8.6, so in `proxd` | No: it is in `StackSlot`, made by the `listener!` macro; `sqlx-core` uses neither | `cargo update -p event-listener`: 5.4.2, one package changes | fix |
+| the same | `ee/` | `sqlx-core` 0.8.6 | No, as above | the same command in `ee/`: 5.4.2; `concurrent-queue` drops out | fix |
+| RUSTSEC-2026-0486, `rustix` 1.1.4 | `ee/` | `tempfile`, for tests only | No: it is in the extended-attribute calls, and `tempfile` makes none | `cargo update -p rustix`: 1.1.7 (the root has the fixed 1.1.6); `libc` moves too | fix |
+| RUSTSEC-2024-0429, `glib` 0.18.5 | root | Tauri's GTK 3 crates, so only in the Linux desktop app | Not found: a search of the GTK, WebKit, `tao`, `wry`, `muda` and Tauri sources and of the app's own code finds no use of `VariantStrIter` | none today: the fix is in 0.20, and `gtk` 0.18 requires `glib` 0.18 | accept, with the trigger that RUSTSEC-2024-0370 has: `wry` leaves gtk-rs 0.18 |
+
+## Bounds
+
+- The two configurations that `future/0240` added, for the iOS and macOS libraries, set both.
+- The table's fourth column was read in the sources of the locked versions. No build or test ran with the updated locks.
+
+## Candidate fix
+
+One PR: the two lock updates; the `glib` entry in the root `deny.toml` with its row in the advisory table of
+`docs/release-engineering-followups.md`, if the operator accepts that risk, which is
+asked with that PR; then `unsound = "all"` in both files and `yanked = "deny"` in `ee/deny.toml`.
+The setting goes in last or together with the rest: alone it turns the lane red.
+
+Show that it works: with the `glib` entry taken out, the root check is red and names RUSTSEC-2024-0429.

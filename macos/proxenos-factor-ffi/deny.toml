@@ -1,0 +1,19 @@
+# cargo-deny configuration for the macOS factor library: the advisory policy the
+# daily lane (.github/workflows/advisories.yml) checks this lock with. Licenses,
+# bans and sources are not checked here. The house rule is the root file's: every
+# ignore is an accepted risk with a written reason and a revisit trigger, and its
+# evidence is in docs/release-engineering-followups.md, the advisory table. There
+# is none today.
+#
+# Run:  cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked \
+#         --config macos/proxenos-factor-ffi/deny.toml check advisories
+
+[graph]
+# build-macos.sh builds for the Mac it runs on, so either.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# The default reports an unsound crate only when it is a direct dependency.
+unsound = "all"

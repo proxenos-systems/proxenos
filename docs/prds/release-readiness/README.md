@@ -2076,7 +2076,10 @@ items above keep their own shape.)*
   exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
-  get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
+  get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
+  the daily lane now also checks `ios/mesh-cert-ffi` and
+  `macos/proxenos-factor-ffi`, outside this record; `future/0240` is
+  resolved.) REL-4 itself stays open:
   its CLA clause is not closed here.
 
 *Close texts (2026-10-13, release-readiness/T4b — the referenced form, as

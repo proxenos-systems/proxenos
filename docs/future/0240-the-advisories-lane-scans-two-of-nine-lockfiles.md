@@ -1,10 +1,15 @@
 # future/0240 — The advisories lane scans two of eleven lockfiles
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** limitation
 > **Blocking:** **Track release-engineering (T9)** of the release-readiness
 > PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant
 > adds no lane or check.
+> **Resolved:** release-readiness/T9 (2026-12-23) — the daily lane also checks the two shipped locks that it did not read,
+> `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`, each with a `deny.toml` of its own: the targets that are built,
+> yanked releases refused, unsound crates reported at any depth. The seven other locks stay unscanned, each with its reason
+> in `.github/dependabot.yml`. Deviation: `spikes/iroh-mesh` is not shipped but its ceremony tools are in use, so it is
+> tracked as `owed/release-readiness/t9/176`. Pins: none, no test covers a workflow step; see "Closed" at the end.
 > **Trigger:** an advisory against a crate in `ios/mesh-cert-ffi`'s lock; a
 > new tracked `Cargo.lock`; the advisories lane's next change.
 > **Related:** `.github/workflows/advisories.yml` (the lane);
@@ -115,3 +120,14 @@ dependency-advisories PR moved the aligned locks:
 The trigger "an advisory against a crate in `ios/mesh-cert-ffi`'s lock" has
 fired with RUSTSEC-2026-0620. It is accepted there as in the root: the affected
 code is x86_64 only and needs a nightly rustc.
+
+## Closed (2026-12-23)
+
+What the two new checks report today, with cargo-deny 0.20.2: the iOS lock has RUSTSEC-2026-0620, accepted with the root's
+reason, and the macOS lock has nothing.
+
+Each check was shown to go red in a scratch copy: for a made-up advisory, for a made-up unsound advisory against a crate that
+comes in through another one, for a lock set to a yanked release, and for a missing `deny.toml`. With the accepted entry
+taken out, the iOS check names RUSTSEC-2026-0620, and the lane's remediation step names only that lock.
+
+The root and `ee/` configurations do not report every unsound crate yet: `owed/release-readiness/t9/175`.
