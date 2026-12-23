@@ -1,11 +1,12 @@
 # owed/release-readiness/t9/172 — proxd's log holds a VM sandbox's control nonce and environment values
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Blocking:** Before the first build that goes to an outside tester (operator, 2026-12-23; rr-nonce-log-4).
 > **Filed:** 2026-12-23 — the mesh-door lane, while planning t13/199's boot lines; confirmed by the arbiter
+> **Fixed:** PR #1040 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/cmdline.rs::loggable; deviation the tests feed each backend's reader a made-up console, the log of a real guest was searched on Linux only, once and before the review, a value that a guest program prints without one of the two tokens is logged as before, logs written before are not cleaned, and the error text of a failed create is owed t9/173; pin crates/proxenos-sandbox/src/backend/cmdline.rs::a_line_with_the_nonce_or_an_env_value_is_left_out_of_the_log; run 20261223-201006Z-18411-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
 
 ## The gap
 
@@ -38,12 +39,13 @@ persisted. That held for proxd's table and its store, but not for its log: under
 
 ## Candidate fix
 
-- **In the PR that files this item:** proxd leaves out a console line that contains `proxenos.nonce=` or
-  `proxenos.env.`, its own two tokens, and logs that it did (`cmdline.rs`, `loggable`). One check for the three
-  backends, which also covers a cut line and an escaped one. A guest that prints one of the tokens itself loses
-  that whole line from the log, with anything else that was written on it before the next newline. A value that a guest
-  program prints without a token stays.
-- **Still owed: Windows.** Its reader has the check and a test; that the test fails without it is not yet shown there.
+- **Shipped in PR #1040:** one check for the three backends (`cmdline.rs`, `loggable`), which also covers a cut line and
+  an escaped one. A guest that prints one of the two tokens itself loses that whole line from the log, with anything
+  else that was written on it before the next newline. A value that a guest program prints without a token stays.
+- **Proved** in one batch at a29cd664, after the review: four controls pass, and each of nine changes makes its test fail.
+  The run in `Fixed:` is the check switched off. One more for each reader, its lines logged raw (MET, 0/1): macOS
+  `20261223-201028Z-29894-000000`, Firecracker's on native Linux `20261223-201122Z-2096329-000000`, Windows
+  `20261223-201331Z-5780-000000`. The PR's description lists all thirteen runs.
 - **Not taken:** the kernel's `quiet` setting. It hides the two kernel lines and every other boot line with them,
   which t13/199 needs, and it leaves the VMM's line. Nor replacing the exact values: a cut or escaped one is missed.
 - **The root:** the values reach the guest in the frame that already carries credentials (`future/0222`, "The option").
