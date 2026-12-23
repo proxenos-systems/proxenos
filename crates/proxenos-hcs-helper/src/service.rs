@@ -52,7 +52,8 @@
 //! the profile mismatch entirely and need no extra file or crate.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -262,7 +263,29 @@ fn resolve_account(account: &str) -> Option<OsString> {
     }
 }
 
-/// Put a copy of the helper exe `source` in `folder` and return the copy's path.
+/// Lets others read a file that is open, and nothing else (winnt.h).
+const FILE_SHARE_READ: u32 = 1;
+
+/// Open the helper exe `source`, then have `judge` look at its full path, and
+/// return both: what was judged is what is copied from the open file (owed
+/// release-readiness/t9/156). In this order, because while it is open this way
+/// nobody can write or rename the file, or rename its folder.
+fn open_judged(
+    source: &Path,
+    judge: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<(File, PathBuf)> {
+    let source = resolve_program(source)?;
+    let from = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&source)
+        .with_context(|| format!("open {} for this command alone", source.display()))?;
+    judge(&source)?;
+    Ok((from, source))
+}
+
+/// Put a copy of the helper exe, open as `from`, in `folder` and return the
+/// copy's path. `source` is where it lies; it is not opened again.
 ///
 /// Folder and copy are both made new, so their access lists are what the
 /// folder above hands down, never those of the source or of anything older. No
@@ -272,9 +295,8 @@ fn resolve_account(account: &str) -> Option<OsString> {
 ///
 /// If the copy, or a later step of the install, fails, the new folder stays, and
 /// the next install refuses it like any other.
-fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+fn place_helper(mut from: &File, source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
     let installed = folder.join(INSTALLED_EXE);
-    let mut from = File::open(source).with_context(|| format!("open {}", source.display()))?;
     // The first write, and the only check: it fails if anything has the name,
     // a link included, so nothing can change between a look and an act.
     if let Err(e) = std::fs::create_dir(folder) {
@@ -306,8 +328,9 @@ fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
     Ok(installed)
 }
 
-/// Copy `source` into `folder` and describe the service that runs the copy.
-/// Without a copy there is no description, so nothing can be registered.
+/// Copy `source` into `folder`, if `judge` lets it pass ([`open_judged`]), and
+/// describe the service that runs the copy. Without a copy there is no
+/// description, so nothing can be registered.
 fn prepare_service(
     name: &str,
     source: &Path,
@@ -315,7 +338,9 @@ fn prepare_service(
     allow_sid: &str,
     account: &str,
     pipe: Option<&str>,
+    judge: impl FnOnce(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<ServiceInfo> {
+    let (from, source) = open_judged(source, judge)?;
     let mut launch_arguments = vec![
         OsString::from("run-service"),
         OsString::from("--allow-sid"),
@@ -333,7 +358,7 @@ fn prepare_service(
         // logs in and tries to delegate a VM-lifecycle call.
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: place_helper(source, folder)?,
+        executable_path: place_helper(&from, &source, folder)?,
         launch_arguments,
         dependencies: vec![],
         account_name: resolve_account(account),
@@ -351,14 +376,16 @@ fn prepare_service(
 /// service starts the dispatcher and reads its config from those (reliable)
 /// ImagePath args.
 ///
-/// **Not covered:** this exe, its folder and the folders above it. Nothing checks
-/// them, and the copy is read from this exe's path, not from the running image.
-/// So a user who can change any of these before or during the install can still
-/// decide what LocalSystem runs (owed release-readiness/t9/156). An `sc.exe` or
-/// a DLL put beside this exe is not used: Windows' own programs are started by
-/// their full path, and DLLs come from the system folder (`build.rs`, `main`),
-/// unless an administrator has turned DLL redirection back on for the whole
-/// machine.
+/// This exe is refused when an account other than the caller's and Windows' own
+/// can change it, its folder or a folder above it, or when it is not on a drive
+/// of this machine (owed release-readiness/t9/156). It is opened first, so that
+/// what was looked at is what is copied. An `sc.exe` or a DLL put beside this exe
+/// is not used: Windows' own programs are started by their full path, and DLLs
+/// come from the system folder (`build.rs`, `main`), unless an administrator has
+/// turned DLL redirection back on for the whole machine.
+///
+/// **Not covered:** an exe that was swapped before it was started. It is another
+/// program, and none of this runs.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -406,7 +433,9 @@ fn install_service_in(
         .context("open the service control manager (requires elevation)")?;
 
     let source = std::env::current_exe().context("resolve the helper's own exe path")?;
-    let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe)?;
+    let caller = proxenos_hcs::current_user_sid().context("find this account's SID")?;
+    let judge = |source: &Path| refuse_if_others_can_change(source, &caller);
+    let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe, judge)?;
 
     let service = manager
         .create_service(&service_info, ServiceAccess::CHANGE_CONFIG)
@@ -748,9 +777,27 @@ mod tests {
         );
     }
 
-    /// [`prepare_service`] with the arguments these tests do not vary.
+    /// [`prepare_service`] with the arguments these tests do not vary, and a
+    /// judge of the test's own.
+    fn prepare_judged(
+        source: &Path,
+        folder: &Path,
+        judge: impl FnOnce(&Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ServiceInfo> {
+        prepare_service(
+            "test",
+            source,
+            folder,
+            "S-1-5-18",
+            "LocalSystem",
+            None,
+            judge,
+        )
+    }
+
+    /// The same for a source that passes, wherever it lies.
     fn prepare(source: &Path, folder: &Path) -> anyhow::Result<ServiceInfo> {
-        prepare_service("test", source, folder, "S-1-5-18", "LocalSystem", None)
+        prepare_judged(source, folder, |_| Ok(()))
     }
 
     /// A downloaded helper that Everyone can change, in a folder of its own.
@@ -880,11 +927,88 @@ mod tests {
             failure,
             format!(
                 "copy {} to {}",
-                source.display(),
+                resolve_program(&source).unwrap().display(),
                 folder.join(INSTALLED_EXE).display()
             )
         );
         assert_eq!(std::fs::read(folder.join(INSTALLED_EXE)).unwrap(), b"");
+    }
+
+    /// Owed release-readiness/t9/156: the helper is open before it is judged, so
+    /// nobody can put another in its place between the look and the copy. The
+    /// judge here tries to: it renames the file, then its folder. After the
+    /// install both renames go through, so it was the open file that stopped them.
+    #[test]
+    fn a_helper_cannot_be_swapped_while_it_is_judged() {
+        let root = Folder::new("proxenos-t9-156-order");
+        let downloads = root.0.join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let source = downloads.join("helper-download.exe");
+        std::fs::write(&source, b"the new helper").unwrap();
+        let swap = || {
+            [
+                std::fs::rename(&source, downloads.join("moved.exe")),
+                std::fs::rename(&downloads, root.0.join("moved")),
+            ]
+        };
+
+        let mut judged = false;
+        let info = prepare_judged(&source, &root.0.join("Proxenos"), |_| {
+            judged = true;
+            let renamed = swap();
+            assert!(renamed.iter().all(Result::is_err), "{renamed:?}");
+            Ok(())
+        })
+        .expect("prepared");
+        assert!(judged);
+        assert_eq!(
+            std::fs::read(&info.executable_path).unwrap(),
+            b"the new helper"
+        );
+        let renamed = swap();
+        assert!(
+            renamed.iter().all(Result::is_ok),
+            "INSTRUMENT: nothing else stops them: {renamed:?}"
+        );
+    }
+
+    /// The copy is made from the file that is open, whatever its path holds.
+    #[test]
+    fn the_copy_is_made_from_the_open_file() {
+        let root = Folder::new("proxenos-t9-156-open");
+        let opened = root.0.join("opened.exe");
+        std::fs::write(&opened, b"the judged helper").unwrap();
+        let path = root.0.join("path.exe");
+        std::fs::write(&path, b"another program").unwrap();
+        let installed = place_helper(
+            &File::open(&opened).unwrap(),
+            &path,
+            &root.0.join("Proxenos"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(installed).unwrap(), b"the judged helper");
+    }
+
+    /// A helper that Everyone may change, whose folder they may change, or a
+    /// folder above it, is not installed: no service is described and no folder
+    /// is made. As in the logon task's test, only the place opened here is looked
+    /// for.
+    #[test]
+    fn a_helper_that_another_account_can_change_is_not_installed() {
+        for (case, up) in [("file", 0), ("folder", 1), ("above", 2)] {
+            let root = Folder::new(&format!("proxenos-t9-156-install-{case}"));
+            let source = a_program(&root);
+            let opened = source.ancestors().nth(up).unwrap();
+            open_to_everyone(opened);
+            let folder = root.0.join("Proxenos");
+            let refusal = prepare_judged(&source, &folder, |source| {
+                refuse_if_others_can_change(source, &account())
+            })
+            .expect_err(case)
+            .to_string();
+            assert_only_names_everyone_at(&refusal, opened);
+            assert!(!folder.exists(), "{case}");
+        }
     }
 
     /// The real install, under a test name and a test folder in Program
@@ -979,7 +1103,7 @@ mod tests {
     }
 
     /// `<root>\above\own\proxd.exe`, a file.
-    fn a_proxd(root: &Folder) -> PathBuf {
+    fn a_program(root: &Folder) -> PathBuf {
         let own = root.0.join("above").join("own");
         std::fs::create_dir_all(&own).unwrap();
         let proxd = own.join("proxd.exe");
@@ -1006,22 +1130,28 @@ mod tests {
     fn a_proxd_that_another_account_can_change_gets_no_logon_task() {
         for (case, up) in [("file", 0), ("folder", 1), ("above", 2)] {
             let root = Folder::new(&format!("proxenos-t9-156-task-{case}"));
-            let proxd = a_proxd(&root);
+            let proxd = a_program(&root);
             let opened = proxd.ancestors().nth(up).unwrap();
             open_to_everyone(opened);
             let refusal = daemon_task(proxd.to_str(), &account())
                 .expect_err(case)
                 .to_string();
-            let named: Vec<&str> = refusal
-                .lines()
-                .filter(|line| line.contains(EVERYONE))
-                .collect();
-            let place = format!("  {}: ", resolve_program(opened).unwrap().display());
-            assert!(
-                matches!(named[..], [line] if line.starts_with(&place)),
-                "{case}: {place:?} in {refusal}"
-            );
+            assert_only_names_everyone_at(&refusal, opened);
         }
+    }
+
+    /// `refusal` names Everyone once, and at `place`.
+    #[track_caller]
+    fn assert_only_names_everyone_at(refusal: &str, place: &Path) {
+        let named: Vec<&str> = refusal
+            .lines()
+            .filter(|line| line.contains(EVERYONE))
+            .collect();
+        let place = format!("  {}: ", resolve_program(place).unwrap().display());
+        assert!(
+            matches!(named[..], [line] if line.starts_with(&place)),
+            "{place:?} in {refusal}"
+        );
     }
 
     /// The other side: one of Windows' own programs passes the whole walk, from
@@ -1044,7 +1174,7 @@ mod tests {
     #[test]
     fn a_program_is_resolved_to_its_full_path_without_links() {
         let root = Folder::new("proxenos-t9-156-resolve");
-        let proxd = a_proxd(&root);
+        let proxd = a_program(&root);
         let link = root.0.join("link");
         mklink_junction(&link, proxd.parent().unwrap());
         let real = resolve_program(&proxd).unwrap();
