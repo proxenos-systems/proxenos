@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/161 — the two release jobs that build the desktop app also hold signing secrets
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
 > **Blocking:** The first version tag, for the whole item, the split included (operator ruling rr-signing-split-2, 2026-12-22)
 > **Filed:** 2026-12-22 — release-licences, from the arbiter's read of release.yml's job order for t13/72
+> **Fixed:** PR #1039 (2026-12-23) — shipped .github/workflows/release.yml::sign-appimage; deviation the split protects the keys and not the content, so bad code in a build still ends up in an app that is then signed, and tauri-cli and the runner's own tools still run beside the secrets, and the signing jobs run the scripts of the tag's commit, and the pin reads the workflow's text, so whether the jobs run on GitHub as written shows only at the first tag; pin scripts/ci-gate-table.py::release-signing-jobs-found; run 20261223-201933Z-70766-000000 VIOLATED; applies when a version tag runs release.yml
 
 ## The gap
 
@@ -30,22 +31,23 @@ So every build script and build tool in those two steps runs beside those secret
   the apps (`app/src-tauri/tauri.conf.json`), so a stolen key cannot be called back from an app that is
   already installed.
 - The holder of the certificate and the Apple credentials can sign and notarize software in our name.
-- Two limits stay after the smaller step, because the build still runs on the machine that signs later. Code in it
-  can change what the signing step runs. Code that becomes root there can also read the runner's memory: GitHub
-  gives a job's secrets to the runner when the job starts, so its process holds them during the build. The attack
-  on `tj-actions/changed-files` in March 2025 took secrets that way (public reports, not tried here). Only the
-  split closes both.
+- With the signing in a later step of the same job, two limits stayed. Code in the build could change what the
+  signing step runs. Code that became root there could also read the runner's memory: GitHub gives a job's secrets
+  to the runner when the job starts. The attack on `tj-actions/changed-files` in March 2025 took secrets that way
+  (public reports, not tried here).
 
 ## Candidate fix
 
-**The split.** One job builds, and packs the sources, with no secret. A second, small job takes the finished
-files, signs them and uploads them. Only the second holds the secrets. On macOS the inner programs are signed
-before the app that holds them, so the second job signs and assembles there, and does not compile.
+**The smaller step, 2026-12-22** (#1034): the signing became steps of its own, after the build.
+**The split, 2026-12-23** (operator ruling rr-signing-split-2): `build-app-macos` and `appimage-linux` build and hold no
+secret and no id-token. `release` and `sign-appimage` hold the secrets and build nothing: they fetch the finished files,
+sign them and upload them. `attest-proxd` makes the attestation and does nothing else. "The gap" describes the time before.
 
-**A smaller step first, built 2026-12-22** (a155439848c4fd9d74b04cb2ef6ae7fb5100a3d0 for macOS,
-c7d93e7fb0a6977c36eff7244187fdb6c1bc702f for Linux): the signing and the notarizing are steps of their own after the
-build, and the keychain opens only then. No step that compiles has a signing secret in its environment; "The gap"
-describes the time before. Only a tag runs these jobs, so the new order has not run on GitHub.
+What the split does not give stands in the close line above; against a commit that changes the signing scripts stand the
+approval and `tag-policy`. Only a tag runs these jobs, so none of this has run on GitHub.
 
-Open: with the split, unsigned finished files would be public artifacts of the run before they are signed, so
-their sources must be up before them.
+Proof, one batch of suite `ci-gate-table` at 92e748e808d8eb8d1cebeb3ae7384a223d914fee, the rows read from each run's log:
+the updater key in `build-app-macos`, `20261223-201933Z-70766-000000` VIOLATED (`release-signing-jobs-found`,
+`release-environment-build-app-macos`); an id-token in `appimage-linux`, `20261223-201955Z-98868-000000` VIOLATED
+(`release-appimage-permissions`); a draft that does not wait for `attest-proxd`, `20261223-202057Z-62819-000000` VIOLATED
+(`release-one-draft-write`); controls `20261223-201912Z-48114-000000` and `20261223-202118Z-92778-000000` MET, no row failing.

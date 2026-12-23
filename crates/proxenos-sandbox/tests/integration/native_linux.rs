@@ -2141,8 +2141,9 @@ async fn an_ordinary_exit_leaves_no_container_state() {
     );
 }
 
-/// SIGKILLs `pid` on drop if it is still alive — test hygiene for a red run,
-/// never daemon behaviour (the daemon's kills are cgroup-scoped).
+/// SIGKILLs `pid` on drop if it is still alive — test hygiene for a red run.
+/// The daemon's own kills are cgroup-scoped, but for one: that of an init refused
+/// at or before its start (`discard_container`).
 struct KillOnDrop(i32);
 
 impl Drop for KillOnDrop {
@@ -2612,6 +2613,49 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     assert_eq!(std::fs::read_to_string(host).unwrap(), line_a);
 }
 
+/// The cgroup of `sandbox`'s init on the host, read beside the container:
+/// libcontainer's state names the init pid. An error is returned, so the caller
+/// can destroy the sandbox before it fails.
+fn init_cgroup_dir(harness: &Harness, sandbox: SandboxId) -> Result<PathBuf, String> {
+    let state = harness
+        .state_dir
+        .join("sandbox-state")
+        .join(sandbox.to_string())
+        .join("state.json");
+    let state = std::fs::read(state).map_err(|e| format!("libcontainer state.json: {e}"))?;
+    let state: serde_json::Value =
+        serde_json::from_slice(&state).map_err(|e| format!("state.json: {e}"))?;
+    let pid = state["pid"]
+        .as_i64()
+        .ok_or("state.json names no init pid")?;
+    cgroup_dir_of(pid)
+}
+
+/// The cgroup folder of the process `pid`.
+fn cgroup_dir_of(pid: i64) -> Result<PathBuf, String> {
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        .map_err(|e| format!("the cgroup of init {pid}: {e}"))?;
+    let rel = cgroup
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .ok_or("no cgroup v2 line")?;
+    Ok(Path::new("/sys/fs/cgroup").join(rel.trim_start_matches('/')))
+}
+
+/// One file of that cgroup, trimmed; `None` when the cgroup has no such file.
+fn read_init_cgroup(
+    harness: &Harness,
+    sandbox: SandboxId,
+    file: &str,
+) -> Result<Option<String>, String> {
+    let path = init_cgroup_dir(harness, sandbox)?.join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(s.trim().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read {}: {e}", path.display())),
+    }
+}
+
 /// T7 batch (b) on the container tier, one sandbox:
 /// - future/0192: the entrypoint (PID 1 of the container's PID namespace)
 ///   collects an orphan, so its `/proc` entry goes away instead of staying a
@@ -2651,54 +2695,9 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
     };
     tokio::time::sleep(Duration::from_secs(3)).await;
 
-    // future/0181, read beside the container: libcontainer's state names
-    // the init pid, whose cgroup is the sandbox's.
-    let state: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            harness
-                .state_dir
-                .join("sandbox-state")
-                .join(sandbox.id.to_string())
-                .join("state.json"),
-        )
-        .expect("libcontainer state.json"),
-    )
-    .expect("state.json parses");
-    let pid = state["pid"]
-        .as_i64()
-        .expect("state.json names the init pid");
-    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).expect("init's cgroup");
-    let rel = cgroup
-        .lines()
-        .find_map(|l| l.strip_prefix("0::"))
-        .expect("a cgroup v2 line");
-    let swap_max = std::path::Path::new("/sys/fs/cgroup")
-        .join(rel.trim_start_matches('/'))
-        .join("memory.swap.max");
-    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
-        assert_eq!(
-            std::fs::read_to_string(&swap_max)
-                .unwrap_or_else(|e| panic!("read {}: {e}", swap_max.display()))
-                .trim(),
-            "0",
-            "the container must not swap past its memory limit ({})",
-            swap_max.display()
-        );
-    } else {
-        // No per-cgroup swap accounting on this host: no cgroup has the file,
-        // proxd sets no swap ceiling, and the limit caps RAM only.
-        assert!(
-            !swap_max.exists(),
-            "a host the probe calls swap-accounting-free still has {}",
-            swap_max.display()
-        );
-        eprintln!(
-            "the host has no per-cgroup swap accounting: {} is absent, as expected",
-            swap_max.display()
-        );
-    }
-
-    // future/0192.
+    // Read and probe, then destroy, then assert: a failing assertion leaks no
+    // container.
+    let swap_max = read_init_cgroup(&harness, sandbox.id, "memory.swap.max");
     let (_, orphan) = sh_in(
         &harness,
         sandbox.id,
@@ -2706,10 +2705,6 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
     )
     .await;
     let orphan = orphan.trim().to_string();
-    assert!(
-        orphan.parse::<u32>().is_ok(),
-        "the orphan's pid: {orphan:?}"
-    );
     let (_, probe) = sh_in(
         &harness,
         sandbox.id,
@@ -2718,18 +2713,292 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
         ),
     )
     .await;
-    assert_eq!(
-        probe.trim(),
-        "GONE",
-        "orphan {orphan} must be reaped by the container's PID 1"
-    );
-
     let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
     harness
         .backend
         .destroy(pass, sandbox.id, "test done".into())
         .await
         .expect("destroy");
+
+    // future/0181.
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            swap_max,
+            Ok(Some("0".into())),
+            "the container must not swap past its memory limit (memory.swap.max)"
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the limit caps RAM only.
+        assert_eq!(
+            swap_max,
+            Ok(None),
+            "a host the probe calls swap-accounting-free still has memory.swap.max"
+        );
+        eprintln!("the host has no per-cgroup swap accounting: no memory.swap.max, as expected");
+    }
+
+    // future/0192.
+    assert!(
+        orphan.parse::<u32>().is_ok(),
+        "the orphan's pid: {orphan:?}"
+    );
+    assert_eq!(
+        probe.trim(),
+        "GONE",
+        "orphan {orphan} must be reaped by the container's PID 1"
+    );
+}
+
+/// Every limit a container asks for is in its cgroup, read from the host: the
+/// memory, CPU and task ceilings each reach the kernel through libcontainer and
+/// libcgroups, whose drivers change between versions
+/// (`owed/release-readiness/t7/03`), and a sandbox that lost one would still
+/// run. A failed create fails the test: a refused limit is the regression.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_containers_limits_reach_its_cgroup() {
+    let _serial = serial_guard().await;
+    const TEST: &str = "a_containers_limits_reach_its_cgroup";
+    if let Some(reason) = should_skip() {
+        defer_live_sandbox(TEST, reason);
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        defer_live_sandbox(TEST, "this build embeds no base image");
+        return;
+    };
+    let spec = fixture_spec();
+    let limits = spec.limits;
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = harness
+        .backend
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{TEST}: create: {e}"));
+
+    // Read everything, then destroy, then assert: a failing assertion leaks
+    // no container.
+    let read = |file: &str| read_init_cgroup(&harness, sandbox.id, file);
+    let (memory, cpu, pids) = (read("memory.max"), read("cpu.max"), read("pids.max"));
+    let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy");
+
+    assert_eq!(
+        memory,
+        Ok(Some(limits.memory_bytes.to_string())),
+        "memory.max"
+    );
+    // `<quota> <period>` in microseconds. The spec sets a period of 100000
+    // (`oci_spec::build_resources`), and 1000 millicores are one full period.
+    assert_eq!(
+        cpu,
+        Ok(Some(format!(
+            "{} 100000",
+            u64::from(limits.cpu_millicores) * 100
+        ))),
+        "cpu.max"
+    );
+    assert_eq!(
+        pids,
+        Ok(Some(
+            limits.pids_max.expect("the fixture sets one").to_string(),
+        )),
+        "pids.max"
+    );
+}
+
+/// Lower this process's soft limit on open files to zero, and restore it after
+/// `time`: until then every open fails with `EMFILE`. Files already open stay
+/// open. nextest gives each test its own process, so no other test meets it.
+fn open_no_file_for(time: Duration) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let before = getrlimit(Resource::Nofile);
+    setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: Some(0),
+            maximum: before.maximum,
+        },
+    )
+    .expect("lower the limit on open files");
+    std::thread::spawn(move || {
+        std::thread::sleep(time);
+        setrlimit(Resource::Nofile, before).expect("restore the limit on open files");
+    });
+}
+
+/// A create whose init is not in the sandbox's own cgroup, whose cgroup cannot be
+/// read, or whose start fails leaves no process, folder or row. The kernel cannot
+/// be made to refuse the move here, so a seam answers for the read; the init
+/// itself is a real one.
+///
+/// The last two run while this process can open no file, one way for a read of
+/// `/proc` and for libcontainer's start to fail. libcontainer's own kill sends
+/// nothing then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_container_that_is_not_started_leaves_nothing() {
+    let _serial = serial_guard().await;
+    const TEST: &str = "a_container_that_is_not_started_leaves_nothing";
+    if let Some(reason) = should_skip() {
+        defer_live_sandbox(TEST, reason);
+        return;
+    }
+    type Answer = fn(i32) -> Option<PathBuf>;
+    let foreign: Answer = |_| Some(PathBuf::from("/sys/fs/cgroup"));
+    let unreadable: Answer = |_| {
+        open_no_file_for(Duration::from_millis(300));
+        None
+    };
+    let own_then_no_file: Answer = |pid| {
+        let own = cgroup_dir_of(pid.into()).expect("the init's own cgroup");
+        open_no_file_for(Duration::from_millis(300));
+        Some(own)
+    };
+    for (answer, want) in [
+        (foreign, "not in its own cgroup"),
+        (unreadable, "could not be read"),
+        (own_then_no_file, "libcontainer start"),
+    ] {
+        let Some(harness) = build_harness().await else {
+            defer_live_sandbox(TEST, "this build embeds no base image");
+            return;
+        };
+        let asked = Arc::new(std::sync::Mutex::new(None));
+        let seen = asked.clone();
+        harness.backend.read_init_cgroup_with_for_tests(move |pid| {
+            *seen.lock().unwrap() = Some(pid);
+            answer(pid)
+        });
+        let (owner, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        let result = harness
+            .backend
+            .create(
+                pass,
+                fixture_spec(),
+                owner,
+                None,
+                session_id,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        // By now files can be opened again, or no look at `/proc` below counts.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let asked = *asked.lock().unwrap();
+        // A red run must not leave a container behind on the gate box.
+        let _reaper = asked.map(KillOnDrop);
+        let err = match result {
+            Ok(sandbox) => {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+                harness
+                    .backend
+                    .destroy(pass, sandbox.id, "test done".into())
+                    .await
+                    .expect("destroy");
+                panic!("{want}: the container was started");
+            }
+            Err(err) => err,
+        };
+        let Some(pid) = asked else {
+            defer_live_sandbox(TEST, &format!("create failed before the check: {err}"));
+            return;
+        };
+        assert!(!proc_alive(pid), "{want}: init {pid} must be dead: {err}");
+        assert!(err.to_string().contains(want), "{want}: {err}");
+        for dir in ["sandbox-state", "sandboxes", "sandbox-sockets"] {
+            let left = std::fs::read_dir(harness.state_dir.join(dir))
+                .map(|entries| entries.count())
+                .unwrap_or(0);
+            assert_eq!(left, 0, "{want}: {dir} must be empty");
+        }
+        let rows = SandboxStore::new(harness.pool.clone())
+            .list_sandboxes(owner, true)
+            .await
+            .unwrap();
+        assert!(rows.is_empty(), "{want}: no row");
+    }
+}
+
+/// One socket as a bind source is refused at create, reached directly, through
+/// a symbolic link, or below a folder without search permission. libcontainer
+/// 0.6.0 failed such a create; 0.7.0 can mount a socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_single_socket_file_is_refused_as_a_bind_source() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _serial = serial_guard().await;
+    const TEST: &str = "a_single_socket_file_is_refused_as_a_bind_source";
+    if let Some(reason) = should_skip() {
+        defer_live_sandbox(TEST, reason);
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        defer_live_sandbox(TEST, "this build embeds no base image");
+        return;
+    };
+    let dir = TempDir::new().expect("tempdir");
+    let socket = dir.path().join("one.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the host socket");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&socket, &link).expect("link to the socket");
+    let closed = dir.path().join("closed");
+    std::fs::create_dir(&closed).expect("closed folder");
+    // Bound while the folder is open; the mode is taken away for each create.
+    let hidden = closed.join("one.sock");
+    let _hidden = std::os::unix::net::UnixListener::bind(&hidden).expect("bind the hidden socket");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).expect("mode")
+    };
+    for host in [socket, link, hidden] {
+        let mut spec = fixture_spec();
+        // Under the guest's own `/tmp` tmpfs, so a create that succeeds leaves
+        // no mount point in the shared base image
+        // (`owed/release-readiness/t7/01`).
+        spec.mounts.push(proxenos_sandbox::spec::Mount::Bind {
+            host: host.clone(),
+            guest: PathBuf::from("/tmp/one.sock"),
+            readonly: true,
+        });
+        let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        set_mode(0o000);
+        let created = harness
+            .backend
+            .create(
+                pass,
+                spec,
+                user_id,
+                None,
+                session_id,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        // Before any assertion, so the temp folder can be removed.
+        set_mode(0o700);
+        match created {
+            Err(proxenos_sandbox::SandboxError::InvalidSpec(why)) => {
+                assert!(why.starts_with("bind source "), "{host:?}: {why}");
+            }
+            Err(other) => panic!("{TEST}: {host:?}: refused for another reason: {other}"),
+            Ok(sandbox) => {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+                harness
+                    .backend
+                    .destroy(pass, sandbox.id, "test done".into())
+                    .await
+                    .expect("destroy");
+                panic!("{TEST}: {host:?} was mounted; it must be refused");
+            }
+        }
+    }
 }
 
 /// future/0277's pin. Every container sandbox shares ONE base-image
@@ -2739,7 +3008,7 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
 /// sandbox A's chmod, chown, utime, truncate and create on the rootfs all fail
 /// `EROFS`, and sandbox B and the host see the file unchanged. The harness
 /// state dir is a tempdir, so on a `/tmp` tmpfs (`nosuid,nodev`) this also
-/// covers the locked-flag source youki's own remount EPERMs on.
+/// covers the locked-flag source youki 0.6.0's own remount EPERMed on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sandbox_cannot_change_the_shared_rootfs() {
     use std::os::unix::fs::MetadataExt as _;
