@@ -986,7 +986,7 @@
 
   /** The (i) of Allow SSH-agent brokering, by what this computer can run: the
    * Windows backend refuses a sandbox that has it on. Until the platform is
-   * known, only what is true on all of them. */
+   * known, the Mac text, which names no tier. */
   const brokeringHelp = $derived(
     "Makes the operator's agent available through the daemon's signing policy. " +
       (hostPlatform === "windows"

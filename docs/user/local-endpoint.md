@@ -119,8 +119,8 @@ credential or remove it.
 
 An engine that answers with an empty model list counts as down too. If you
 deleted its last model, requests for it get the `503` until you add a model or
-remove the engine. The app shows such an engine as unreachable, a new install
-with no model included.
+remove the engine. Once it is registered, the app shows such an engine as
+unreachable, a new install with no model included.
 
 These return a `404` instead:
 
