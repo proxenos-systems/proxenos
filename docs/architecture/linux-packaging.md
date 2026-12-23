@@ -550,10 +550,10 @@ right vehicle for *this* app even on a Flatpak-first distro.
   optimized AppImage twice per merge. The cheap `linux` `--workspace` job and
   the `app` (frontend/ts-rs) job are untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
-  authored alongside the pending-secrets macOS path. A step of its own, after
-  everything in the job that compiles, fetches or packs, tars the **repacked**
-  AppImage and signs the `.AppImage.tar.gz`, so the updater key is not in the
-  build's environment and the signature matches the shipped bytes.
+  authored alongside the pending-secrets macOS path. `appimage-linux` builds and
+  tars the **repacked** AppImage; `sign-appimage`, a job of its own that builds
+  nothing, signs that `.AppImage.tar.gz`. So the updater key is never on the
+  machine that builds, and the signature matches the shipped bytes.
 
 ## Where it runs vs. where it builds (immutable host)
 

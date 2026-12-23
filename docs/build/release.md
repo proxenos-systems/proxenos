@@ -4,9 +4,10 @@
 # Publishing a desktop release
 
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
-DMG, and `appimage-linux`) run in the `desktop-release` environment. They wait for your
-approval, and only they can read the nine signing secrets. The run ends with a **draft**
-Release. No client sees anything until you publish it, because the updater endpoint
+app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
+environment. They build nothing. They start when both builds are done, wait for your approval,
+and only they can read the nine signing secrets. The run ends with a **draft** Release. No client
+sees anything until you publish it, because the updater endpoint
 (`releases/latest/download/latest.json`) resolves only a published release.
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
@@ -32,8 +33,9 @@ with `python3-apt`.
 
 The first `vX.Y.Z-rc.N` tag is the first run of five things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, its
-source archives (below), and its signing steps, which come after the build in both signing jobs.
+build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
+source archives (below), and its signing jobs, which are separate from the jobs that build, with the
+attestation of the `proxd` bundle in a job of its own (`attest-proxd`).
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
@@ -74,9 +76,6 @@ below changes.
 
 ## 0. Before the first tag: the hook in every checkout
 
-Push no version tag, `-rc` included, before owed release-readiness t9/161's split has landed: until
-then the jobs that hold the signing secrets also build the app (operator ruling rr-signing-split-2).
-
 Each agent session runs the hook from its own checkout (`$CLAUDE_PROJECT_DIR/.claude/hooks/`);
 the user-scope `--global` copy runs from the checkout its settings line names. A checkout behind
 the merge that added the release rules has none of them.
@@ -100,6 +99,9 @@ secret or an organization secret shared with this repository.
 
 ## 1. Before approving the `desktop-release` deployment
 
+One review covers both signing jobs. It is asked for after the builds, which hold no secret. Give it
+within a day of them: the unsigned macOS app is kept no longer (§3).
+
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
     git fetch -q --force --tags origin
@@ -118,9 +120,9 @@ Approve only if the last two lines print, and:
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
-Before you approve for `appimage-linux`, open the run's `guest-image-firecracker` job. A warning
-there means the Firecracker kernel differs from the committed sha256: reject the deployment, or
-approve it knowing the kernel is not the baseline.
+Before you approve, open the run's `guest-image-firecracker` job too. A warning there means the
+Firecracker kernel differs from the committed sha256: reject the deployment, or approve it knowing the
+kernel is not the baseline.
 
 ## 2. Before publishing the draft
 
@@ -186,9 +188,14 @@ worked out from the download action's source and not tried yet:
 - After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
   works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
 
-The files the build jobs hand to the signing jobs are kept for one day (`retention-days: 1`). If you
-approve the deployment, or re-run the failed jobs, later than that, the signing jobs stop at a
-download: use **Re-run all jobs**, as above.
+What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
+failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
+The guest images, the licence texts and the unsigned macOS app are kept for one day only
+(`retention-days: 1`). What `release` signs is kept for 11 days and the Linux files for 12. The sources,
+uploaded first, are kept for 14, so no file outlives its sources, even when each of those days is used
+to its end. If you approve the deployment, or re-run a job that needs one of the files kept for a day,
+later than that, the job stops at a download: use **Re-run all jobs**, as above, which builds everything
+again.
 
 If a job still stops at a download with "None of the provided artifact IDs were found", list the run's
 artifacts and find out which job and attempt uploaded each of the two of that name. If an earlier

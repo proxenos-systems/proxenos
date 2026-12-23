@@ -30,22 +30,20 @@ So every build script and build tool in those two steps runs beside those secret
   the apps (`app/src-tauri/tauri.conf.json`), so a stolen key cannot be called back from an app that is
   already installed.
 - The holder of the certificate and the Apple credentials can sign and notarize software in our name.
-- Two limits stay after the smaller step, because the build still runs on the machine that signs later. Code in it
-  can change what the signing step runs. Code that becomes root there can also read the runner's memory: GitHub
-  gives a job's secrets to the runner when the job starts, so its process holds them during the build. The attack
-  on `tj-actions/changed-files` in March 2025 took secrets that way (public reports, not tried here). Only the
-  split closes both.
+- With the signing in a later step of the same job, two limits stayed. Code in the build could change what the
+  signing step runs. Code that became root there could also read the runner's memory: GitHub gives a job's secrets
+  to the runner when the job starts. The attack on `tj-actions/changed-files` in March 2025 took secrets that way
+  (public reports, not tried here).
 
 ## Candidate fix
 
-**The split.** One job builds, and packs the sources, with no secret. A second, small job takes the finished
-files, signs them and uploads them. Only the second holds the secrets. On macOS the inner programs are signed
-before the app that holds them, so the second job signs and assembles there, and does not compile.
+**The smaller step, 2026-12-22** (#1034): the signing became steps of its own, after the build.
+**The split, 2026-12-23** (operator ruling rr-signing-split-2): `build-app-macos` and `appimage-linux` build and hold no
+secret and no id-token. `release` and `sign-appimage` hold the secrets and build nothing: they fetch the finished files,
+sign them and upload them. `attest-proxd` makes the attestation and does nothing else. "The gap" describes the time before.
 
-**A smaller step first, built 2026-12-22** (a155439848c4fd9d74b04cb2ef6ae7fb5100a3d0 for macOS,
-c7d93e7fb0a6977c36eff7244187fdb6c1bc702f for Linux): the signing and the notarizing are steps of their own after the
-build, and the keychain opens only then. No step that compiles has a signing secret in its environment; "The gap"
-describes the time before. Only a tag runs these jobs, so the new order has not run on GitHub.
-
-Open: with the split, unsigned finished files would be public artifacts of the run before they are signed, so
-their sources must be up before them.
+What the split does not give: bad code in a build still ends up in the app, and the app is then signed, so the split
+protects the keys and not the content. tauri-cli and the runner's own tools still run beside the secrets, on macOS on the
+machine that held the Apple credentials. The signing jobs run the scripts of the tag's commit, so whoever can put a
+commit under a tag can change them; the approval and `tag-policy` stand there.
+Only a tag runs these jobs, so none of this has run on GitHub.
