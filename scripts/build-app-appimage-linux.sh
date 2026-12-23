@@ -65,6 +65,16 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     exit 0
 fi
 
+# The updater key has no use here: release.yml signs in a later step. Refused, or
+# every build script below would have it in its environment. The flag goes with it:
+# this script made the signed tarball until 2026-12-22.
+for v in CREATE_UPDATER_ARTIFACTS TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+    if [[ -n "${!v:-}" ]]; then
+        echo "build-app-appimage-linux.sh: this script does not sign for the updater: unset ${v}" >&2
+        exit 1
+    fi
+done
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"

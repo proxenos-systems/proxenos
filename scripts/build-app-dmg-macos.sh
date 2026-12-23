@@ -44,6 +44,16 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# The updater key has no use here: the updater's file is signed after the DMG is
+# made (docs/build/updater.md). Refused, or every build script below would have it
+# in its environment.
+for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+    if [[ -n "${!v:-}" ]]; then
+        echo "build-app-dmg-macos.sh: this script does not sign for the updater: unset ${v}" >&2
+        exit 1
+    fi
+done
+
 # With APP_ONLY=1 a signing setting is refused, not ignored: it would sit in the
 # environment of every build script below. Otherwise the signing script checks its
 # settings now, so that a missing one costs seconds, not a release compile.
