@@ -438,7 +438,10 @@ fn ensure_vmcompute_autostart() {
             tracing::warn!(
                 code = out.status.code(),
                 detail = %String::from_utf8_lossy(&out.stdout).trim_end(),
-                "could not set vmcompute to auto-start; run `sc config vmcompute start= auto` \
+                // The full path here too: `cmd` looks for a bare `sc` in the
+                // current folder first, and in Windows PowerShell it is an alias.
+                "could not set vmcompute to auto-start; run \
+                 `C:\\Windows\\System32\\sc.exe config vmcompute start= auto` \
                  manually so the HCS tier survives a reboot"
             );
         }

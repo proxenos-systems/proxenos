@@ -18,9 +18,10 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     // Before any folder is searched, a file beside an exe can send a DLL's name
     // elsewhere: `<exe>.local`, or `<exe>.manifest`. Windows ignores both for an
-    // exe with a manifest of its own, unless an administrator has turned the first
-    // back on for the whole machine (`DevOverrideEnable`). This manifest only asks
-    // for the caller's rights.
+    // exe with a manifest of its own, unless an administrator has turned one back
+    // on for the whole machine (`DevOverrideEnable` for the first,
+    // `PreferExternalManifest` for the second). This manifest only asks for the
+    // caller's rights.
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='asInvoker' uiAccess='false'");
 }

@@ -44,10 +44,14 @@ mod tests {
 
     /// A planted file in the working directory is found by its name before the
     /// call (Windows opens it, and it is no DLL) and not after it. The first half
-    /// is the control. It changes this process for good; nextest gives every
-    /// test a process of its own.
+    /// is the control. It changes this process for good, so it needs nextest's one
+    /// process per test (rr-process-4; listed in `.config/nextest.toml`).
     #[test]
     fn a_planted_dll_is_not_found_after_the_call() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping: it needs nextest's one process per test (.config/nextest.toml)");
+            return;
+        }
         const NAME: &str = "proxenos-planted-t9-156.dll";
         let folder = std::env::temp_dir().join(format!("proxenos-t9-156-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();

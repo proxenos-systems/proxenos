@@ -11,7 +11,7 @@
 
 `proxenos-hcs-helper.exe` needs `VCRUNTIME140.dll`, Microsoft's C runtime (`dumpbin /dependents` on a debug and on a release build, 2026-12-22). Without it Windows does not start the program.
 
-Nothing in this repository ships that file, installs it or says that it is needed: a search of the tree for its name and for Microsoft's redistributable package found nothing about our own Windows binaries. The machines we test on have it.
+Nothing in this repository ships that file or installs it, and only the changelog line of `t9/156`'s fix says that the helper needs it: a search of the tree for its name and for Microsoft's redistributable package found nothing else about our own Windows binaries. The machines we test on have it.
 
 ## Bounds
 
