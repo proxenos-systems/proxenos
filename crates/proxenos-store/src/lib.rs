@@ -584,13 +584,16 @@ async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx
     Ok(false)
 }
 
-/// A read's result, with "not found", and no other error, as `None`. Outside
-/// [`windows_custody`], its one user, so that its table runs on every lane.
+/// A read's result, with Windows' "file not found" (code 2), and no other
+/// error, as `None`. Not every [`std::io::ErrorKind::NotFound`]: that is also
+/// a path, a drive or a share that was not found, which does not say that the
+/// file is gone. Outside [`windows_custody`], its one user, so that its table
+/// runs on every lane.
 #[cfg(any(windows, test))]
 fn unless_absent<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
     match read {
         Ok(read) => Ok(Some(read)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.raw_os_error() == Some(2) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -1229,9 +1232,10 @@ mod tests {
     /// Astra review A8-01, on every lane (the glue is Windows-only, its
     /// source is not): the trusted-file walk skips a file only when the look
     /// at it, or the read of its security after that, says it is absent; any
-    /// other failure refuses the open. This test holds the look, and
-    /// `only_not_found_reads_as_absent_table` holds the read. The scrape reads
-    /// code only, so a commented-out arm cannot satisfy it.
+    /// other failure refuses the open. This test holds the look.
+    /// `only_file_not_found_reads_as_absent_table` holds the function the read
+    /// goes through, not that the walk calls it. The scrape reads code only, so
+    /// a commented-out arm cannot satisfy it.
     #[test]
     fn the_trusted_file_walk_skips_only_an_absent_file() {
         let code: String = include_str!("lib.rs")
@@ -1264,25 +1268,22 @@ mod tests {
         assert_eq!(body.matches("=>").count(), 3, "exactly three arms: {body}");
     }
 
-    /// Owed release-readiness/t9/170: only "not found" reads as absent; every
-    /// other error stays one, "access denied" included.
+    /// Owed release-readiness/t9/170: only code 2, "file not found", reads as
+    /// absent. Every other error stays one: path not found (3), access denied
+    /// (5), a drive (15) or a share (53, 67) not found, and a "not found" that
+    /// carries no code.
     #[test]
-    fn only_not_found_reads_as_absent_table() {
+    fn only_file_not_found_reads_as_absent_table() {
         use std::io::{Error, ErrorKind};
         assert_eq!(unless_absent(Ok(7)).unwrap(), Some(7));
-        assert_eq!(
-            unless_absent::<u8>(Err(ErrorKind::NotFound.into())).unwrap(),
-            None
-        );
-        for kind in [
-            ErrorKind::PermissionDenied,
-            ErrorKind::Interrupted,
-            ErrorKind::InvalidInput,
-            ErrorKind::Other,
-        ] {
-            let kept = unless_absent::<u8>(Err(Error::from(kind))).unwrap_err();
-            assert_eq!(kept.kind(), kind);
+        let gone = unless_absent::<u8>(Err(Error::from_raw_os_error(2)));
+        assert_eq!(gone.unwrap(), None);
+        for code in [3, 5, 15, 53, 67] {
+            let kept = unless_absent::<u8>(Err(Error::from_raw_os_error(code))).unwrap_err();
+            assert_eq!(kept.raw_os_error(), Some(code));
         }
+        let kept = unless_absent::<u8>(Err(ErrorKind::NotFound.into())).unwrap_err();
+        assert_eq!(kept.kind(), ErrorKind::NotFound);
     }
 
     /// W44's Windows pins. `icacls` adds the extra entry: its `*SID` input is
