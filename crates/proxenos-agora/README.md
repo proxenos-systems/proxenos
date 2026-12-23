@@ -277,6 +277,26 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   refusal's also holds the door's accept loop and its stop (owed t9/106).
   A stalled sink write inside a handler holds the door's stop too: the stop's
   abort cannot interrupt a synchronous write, and the stop joins its handlers.
+- **To see the address a machine comes from,** watch the door's port on the box
+  while that machine tries again. No door line names a source address, at any
+  level. This needs tcpdump on the box; where it is not there, installing it is
+  the relay operator's own decision.
+
+  ```
+  sudo env TZ=UTC tcpdump -n -q -tttt -Q in -i any udp dst port <the door's port>
+  ```
+
+  It prints a line for each packet that arrives, with its time in UTC, as in
+  agora's log, and the address it came from; also for a machine that is turned
+  away before the door decides. Whether the attempt was installed or refused is
+  in the next `door counts` line, at most `sweep_secs` after the decision (2
+  when absent).
+  It does not tell apart two machines behind one address, or two attempts
+  before the same `door counts` line, and it also shows everyone else who uses
+  the door meanwhile. **Keep it on the screen:** no `-w` and no redirect, so
+  that no address is stored. End it with Ctrl-C. **Never on a free relay:** it
+  has no door, and ADR 0028's free-tier amendment (binding rule 9) forbids
+  packet capture there.
 - **Deploy the binary before writing the table** (the config refuses unknown
   tables). No relay runs the door before its security review.
 
