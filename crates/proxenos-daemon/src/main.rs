@@ -60,6 +60,7 @@ mod fleet;
 mod inference;
 #[cfg(feature = "mesh")]
 mod join;
+mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -111,7 +112,7 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .expect("Failed building the Runtime");
-    run_then_shut_down(runtime, daemon_main())
+    run_then_shut_down(runtime, daemon_main()).inspect_err(log_file::keep_last_error)
 }
 
 /// How long the process waits at exit for the runtime's blocking jobs, once
@@ -273,6 +274,19 @@ async fn daemon_main() -> anyhow::Result<()> {
         return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
     }
 
+    // From here on it is the daemon. With a log file, an error that ends it is
+    // kept beside that file: the ones below come before the log is up, and
+    // under launchd nobody sees stderr.
+    let log_path = args
+        .log_file
+        .as_deref()
+        .map(std::path::absolute)
+        .transpose()
+        .context("resolve the log file's path")?;
+    if let Some(path) = &log_path {
+        log_file::keep_errors(path);
+    }
+
     // The join ceremony's base contract (choice E1; its form "P",
     // rr-join-j2-plan-1): daemon startup, `proxd join` and `proxd leave`
     // share ONE exclusion over the state directory, and startup takes it
@@ -299,11 +313,19 @@ async fn daemon_main() -> anyhow::Result<()> {
         cfg!(target_os = "windows"),
     )?;
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_new(&launch.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
+    let log = tracing_subscriber::fmt().with_env_filter(
+        EnvFilter::try_new(&launch.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
+    );
+    // Opened under the early lock: a second daemon on this state directory
+    // never writes to it.
+    match log_path.map(|path| log_file::LogFile::open(&path, log_file::LIMIT)) {
+        None => log.init(),
+        Some(Ok(file)) => log.with_ansi(false).with_writer(Arc::new(file)).init(),
+        Some(Err(error)) => {
+            log.init();
+            tracing::warn!(%error, "the log file can't be opened: the log goes to stdout");
+        }
+    }
 
     // gortyn/4.6 review F-20: a launchd-started proxd inherits a soft
     // RLIMIT_NOFILE of 256, and a serving seat alone may hold 128 upstream
@@ -3419,8 +3441,11 @@ mod runtime_shutdown_tests {
         let body = body.split_once("\n}\n").expect("main is unclosed").0;
         assert_eq!(
             body.lines().map(str::trim).next_back(),
-            Some(concat!("run_then_shut_down(", "runtime, daemon_main())")),
-            "main ends in the bounded run and returns its result: {body}"
+            Some(concat!(
+                "run_then_shut_down(",
+                "runtime, daemon_main()).inspect_err(log_file::keep_last_error)"
+            )),
+            "main ends in the bounded run, keeps its error and returns its result: {body}"
         );
         assert_eq!(
             code.matches(concat!(".block_on", "(")).count(),

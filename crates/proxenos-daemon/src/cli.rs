@@ -107,6 +107,14 @@ pub struct Args {
     /// earlier run is removed at startup.
     #[arg(long, env = "PROXENOS_SSH_AGENT_FORWARD_SEAT")]
     pub ssh_agent_forward_seat: Option<String>,
+
+    /// Keep the daemon's log in this file instead of writing it to stdout. At
+    /// most 25 MiB, and 25 MiB of older lines beside it in `<FILE>.1`; the
+    /// error that last stopped the daemon is beside them in
+    /// `<name>.last-error.log`. The macOS app's LaunchAgent sets it. Not a
+    /// config.toml key: the log must be known before that file is read.
+    #[arg(long, env = "PROXENOS_LOG_FILE", value_name = "FILE")]
+    pub log_file: Option<PathBuf>,
 }
 
 /// The join ceremony's machine-side steps (`proxd <step>`). Their output and
