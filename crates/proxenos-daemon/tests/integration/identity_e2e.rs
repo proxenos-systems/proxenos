@@ -8,7 +8,7 @@
 //! saves. Mesh builds only: a mesh-less build refuses the step.
 #![cfg(feature = "mesh")]
 
-use crate::isolated::isolated_proxd;
+use crate::isolated::{isolated_proxd, new_state_dir};
 
 #[test]
 fn identity_runs_instead_of_the_daemon_and_prints_what_it_saves() {
@@ -37,24 +37,6 @@ fn identity_runs_instead_of_the_daemon_and_prints_what_it_saves() {
     );
     let entry: serde_json::Value = serde_json::from_str(saved.trim()).unwrap();
     assert_eq!(entry.as_object().unwrap().len(), 3, "{entry}");
-}
-
-/// A state directory in custody, so the preparation `identity` runs under its
-/// exclusion accepts a directory that already holds a file.
-fn new_state_dir(tmp: &std::path::Path) -> std::path::PathBuf {
-    let state_dir = tmp.join("state");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir(&state_dir).unwrap();
-        std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let account = proxenos_ipc::current_process_user_sid().unwrap();
-        proxenos_ipc::create_owner_only_dir(&state_dir, &account).unwrap();
-    }
-    state_dir
 }
 
 /// `proxd identity` proposes the name the daemon's first start will pin
