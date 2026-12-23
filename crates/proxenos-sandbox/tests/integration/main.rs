@@ -13,6 +13,7 @@ mod cmdline_env_literal_proptest;
 mod codec;
 mod egress_seams;
 mod egress_uds;
+mod entrypoint_inputs;
 mod exec_stop;
 mod exec_wall_clock;
 mod fc_version_floor_proptest;
