@@ -2443,7 +2443,10 @@ mod tests {
         let console = dir.path().join("console");
         std::fs::write(&console, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
         let (log, _guard) = Log::of_this_thread();
-        log_console(std::fs::File::open(&console).unwrap(), SandboxId(uuid::Uuid::new_v4()));
+        log_console(
+            std::fs::File::open(&console).unwrap(),
+            SandboxId(uuid::Uuid::new_v4()),
+        );
         log.assert_holds(1, 1);
     }
 

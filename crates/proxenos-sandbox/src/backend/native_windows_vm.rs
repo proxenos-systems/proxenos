@@ -2158,7 +2158,10 @@ mod tests {
         )
         .unwrap();
         let (log, _guard) = Log::of_this_thread();
-        log_com0(std::fs::File::open(&com0).unwrap(), SandboxId(uuid::Uuid::new_v4()));
+        log_com0(
+            std::fs::File::open(&com0).unwrap(),
+            SandboxId(uuid::Uuid::new_v4()),
+        );
         log.assert_holds(2, 1);
     }
 
