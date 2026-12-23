@@ -1,0 +1,38 @@
+# owed/release-readiness/t13/214 — two handshake tests failed once each, in two full gates that ran side by side
+
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** minor
+> **Owed-because:** cost
+> **Blocking:** None (the arbiter's default; the operator may set it).
+> **Filed:** 2026-12-23 — the mesh-door lane, from two red full gates on one Mac
+
+## The gap
+
+Two full gates ran side by side on a Mac on 2026-12-23. Their test steps began within about 3 s of each other, and each
+lost one test of `crates/proxenos-ipc/src/transport.rs`:
+
+- `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`: "a stalled handshake ended by the deadline". It
+  passed at the same head in the next gate.
+- `the_33rd_unproven_dial_is_asked_to_prove_its_address_and_the_32nd_is_not`: "never: 32 dials decided".
+
+## Bounds
+
+- **Not the product, by reading.** In the first, more than 64 handshakes had started and none had expired. The accept
+  loop frees a slot without returning in one other way: a handshake that fails by itself, which is right and pinned.
+- **Which error it was is not known.** It goes to a debug line that the test does not record.
+- The first test was right to fail: a slot freed that way proves nothing about the deadline.
+- Neither failed in the `linux` jobs of CI that were read (2026-12-22 and 2026-12-23): 170 with the first test, 43
+  with the second.
+- **A lead, not shown:** packets from another test's process on 127.0.0.1. It does not explain both in the same way.
+  - The second test: `stalled_dialers`' forwarder passes one datagram and takes it from any sender. Any stray one uses
+    up the pass, and one dial is missing. A datagram lost under plain load would do the same.
+  - The first test: a used-up pass is not enough, since more than 64 handshakes did start. The stray packet must itself
+    have started a handshake at the server, and that handshake must then have failed.
+
+## Candidate fix
+
+- First a measurement: both tests alone, under load, and beside other iroh tests, with the accept loop's debug lines on.
+  Not on a developer's Mac: each raw test endpoint also asks the local router for a port (t8/21).
+- If the lead holds: the forwarder takes its first datagram from its own dialer only, and the first test tells its own
+  dials from a stranger's. No retry and no longer limit.

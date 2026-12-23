@@ -429,7 +429,7 @@
 
 <!-- owed/release-readiness/t13/213: unfiled -->
 
-<!-- owed/release-readiness/t13/214: unfiled -->
+**[214](./214-two-handshake-tests-failed-once-each-in-two-full-gates-that-ran-side-by-side.md)** two handshake tests failed once each, in two full gates that ran side by side — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/215: unfiled -->
 

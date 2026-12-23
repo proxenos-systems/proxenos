@@ -7369,6 +7369,8 @@ Windows run.)*
     Owed until it.
   - **Deviations:** the splice names keep their working prefixes: S18v2 (`t9111-`) is a
     t9/110 pin.
+  - **Status.** Moved to Fixed in PR #1036 (2026-12-23): both Windows tests ran on a Windows seat,
+    elevated, each with a control and a splice. The runs are in the owed item.
 
 *Close texts (2026-12-16, release-readiness/T9f — the referenced form, as T9e's block above: the
 items below are indexed by `results/T9f.jsonl`, registered in `results/evidence-registry.json`, and
