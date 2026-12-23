@@ -74,8 +74,9 @@ restart loses which ones it asks.
    Linux: `getent hosts RELAY`.
 5. proxd's log from ten minutes before the change; a restart does not lose it. Linux, for the app's service:
    `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd: the whole folder
-   `~/Library/Logs/Proxenos`. There is none if "Start the daemon at login" was last turned on in version 0.31.1 or
-   earlier. Then do not turn that switch off and on before 1 to 4: it restarts proxd.
+   `~/Library/Logs/Proxenos`. Copy it before step 1: it holds about 50 MB at most, and a fault can fill that in about
+   a minute (measured with iroh's log at debug). There is no such folder if "Start the daemon at login" was last turned
+   on in version 0.31.1 or earlier. Then do not turn that switch off and on before 1 to 4: it restarts proxd.
 6. After the restart: how long the seat took to come back.
 
 Compare 2 with 3 before the restart:

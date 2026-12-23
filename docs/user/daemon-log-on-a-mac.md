@@ -14,11 +14,11 @@ To open it, choose Go > Go to Folder in the Finder and paste that line.
 
 The first two together take at most about 50 MB. Older lines are deleted.
 
-## The log is private
+## Sharing the log
 
-**The log names your machines and the machines you connect to, your relays, network addresses, sites your sandboxes may reach, and files on this Mac. If we ask you for it, send it to us directly. Never paste it into a public issue, chat or forum.**
+Proxenos never sends this log anywhere. If you report a problem, the lines around it help us, and sharing them is your choice. You can paste them into a public issue or email them to support@proxenos.systems. Check them first: the log names your machines and the machines you connect to, your relays, network addresses, sites your sandboxes may reach, and files on this Mac. `proxd.last-error.log` can also quote a line of the daemon's settings file. Replace anything you don't want to share. Anyone can read a public issue.
 
-Proxenos never sends it anywhere. Other accounts on this Mac can't read it, except an administrator's. A backup of your Mac may hold a copy.
+Other accounts on this Mac can't read the log, except an administrator's. A backup of your Mac may hold a copy.
 
 ## If the folder isn't there
 

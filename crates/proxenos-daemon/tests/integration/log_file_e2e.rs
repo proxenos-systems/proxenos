@@ -131,8 +131,8 @@ async fn without_a_log_file_the_log_is_on_stdout() -> Result<()> {
 }
 
 /// The file cannot be opened, and stdout and stderr cannot be written either:
-/// each line is dropped, and the daemon goes on. Its store is opened several
-/// lines after the first.
+/// each line is dropped, and the daemon goes on. Its store is opened after the
+/// first line, the warning about the file.
 #[tokio::test]
 async fn a_log_that_nothing_can_take_does_not_stop_the_daemon() -> Result<()> {
     let (_parent, state_dir) = state_tempdir()?;

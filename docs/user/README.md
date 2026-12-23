@@ -8,7 +8,7 @@
 | [touch-id-approval.md]      | Approving a sandbox's SSH signatures with Touch ID on a Mac | gortyn/phase-6 |
 | [yubikey-approval.md]       | Approving a sandbox's SSH signatures with a YubiKey (Linux and macOS) | gortyn/phase-7 |
 | [adding-a-machine.md]       | Adding a machine to your mesh: `proxd identity`, `proxd join`, `proxd leave` | join ceremony (J2) |
-| [daemon-log-on-a-mac.md]    | Where the daemon's log is on a Mac, and why it is private | release-readiness |
+| [daemon-log-on-a-mac.md]    | Where the daemon's log is on a Mac, and what to check before you share it | release-readiness |
 
 [credentials-wsl.md]: ./credentials-wsl.md
 [ssh-agent-forwarding.md]: ./ssh-agent-forwarding.md

@@ -4558,10 +4558,11 @@ label (threat model). Absorbing the spent-count read (decision 11).
 
 > **As built, 2026-12-22 (release-readiness/t13/208):** the daemon that the Mac app
 > starts at login keeps its log itself, in `~/Library/Logs/Proxenos`: two files of
-> 25 MiB at most, and the last error in a third. No age limit ends them. If "Start
-> the daemon at login" was last turned on in version 0.31.1 or earlier, there is no
-> log until the switch is turned off and on once. Elsewhere the row "Daemon logs"
-> holds, unless `--log-file` is set.
+> 25 MiB at most, and the last error in a third. That error can quote a line of
+> `config.toml`, and stays until the next one replaces it. No age limit ends them.
+> If "Start the daemon at login" was last turned on in version 0.31.1 or earlier,
+> there is no log until the switch is turned off and on once. Elsewhere the row
+> "Daemon logs" holds, unless `--log-file` is set.
 
 ## Custody table
 
