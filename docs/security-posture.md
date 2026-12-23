@@ -120,7 +120,7 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/171` | On Windows, if the drive or share that holds proxd's state folder drops out while a start checks the files in it, and comes back before the store opens, a file can be used whose owner and access list were not checked (read from the code, not tried) | It needs that fault within one check of a start, and a file that another account can write in a folder that has just passed its own check. | rr-posture-t9-171-1 |
 
-### Supply chain and release (6)
+### Supply chain and release (8)
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -130,6 +130,8 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
 | `owed/release-readiness/t9/166` | The Firecracker line that the Linux bundles carry has had no more fixes from its makers since 2026-12-03, so the next fault found in it stays open until we move | No published fault was open against our version on 2026-12-22. The move to a supported line comes before the first release with a Linux bundle. | rr-fc-version-line-1 |
 | `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
+| `owed/release-readiness/t9/175` | The daily advisory check does not report every crate that the RustSec database marks as unsound in the root and `ee/` lockfiles: one that comes in only through another crate is missed | Three such advisories were hidden on 2026-12-23. The crates that bring in two of them do not use the unsound code, and no use of the third was found. Fixed before 1.0. | rr-posture-rows-15 |
+| `owed/release-readiness/t9/176` | The daily advisory check does not read the lockfile of `spikes/iroh-mesh`, from which the tools of the mesh ceremonies are built, so an advisory against a crate that only it holds can go unseen | The tools are not shipped. A one-off check on 2026-12-23 found 13 vulnerability findings in that lockfile; which of them the tools can reach was not checked. The phone shows what it signs, and the coordinator checks the signature of a published snapshot. | rr-posture-rows-15 |
 
 ### Stated limits of the design and the approval screen (20)
 
