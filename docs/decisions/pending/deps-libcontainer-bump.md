@@ -5,6 +5,7 @@
 | rr-1041-review-1 | 2026-12-23 | Arbiter: `proxd` starts a container only when its first process is in the sandbox's own cgroup. [§](#rr-1041-review-1--a-container-starts-only-in-its-own-cgroup) |
 | rr-1041-words-1 | 2026-12-23 | Spent. Operator: `invariants.md` and the checklist say that a container's bind source is a directory or a regular file, that one kill goes to a pid (an init refused at or before its start), whose child the init is, and what is known of a rootless `root.readonly` on 0.7.0. |
 | rr-1041-words-2 | 2026-12-23 | Spent. Operator: `invariants.md` and the checklist say that a container starts only when its init is in the sandbox's own cgroup. |
+| rr-t7-29-upgrade-1 | 2026-12-23 | Operator: `libcontainer` and `libcgroups` move on from 0.7.0 before 1.0, after a trial; `owed/release-readiness/t7/29` is gated on it. [§](#rr-t7-29-upgrade-1--the-next-libcontainer-comes-before-10) |
 
 ### rr-t7-03-plan-1 — libcontainer moves to 0.7.0, not further
 
@@ -25,3 +26,13 @@
 - **Decision:** No. `proxd` reads the process's cgroup between libcontainer's create and start, in both modes. When it is not the sandbox's own, or cannot be read, the process is killed and the create is refused. Root inside a user namespace is not refused as such.
 - **Why:** A sandbox never runs silently without its limits, and 0.6.0 failed the same create. Refusing every such host would be a new rule, and would also refuse hosts where the cgroup works.
 - **Supersedes:** none
+
+### rr-t7-29-upgrade-1 — the next libcontainer comes before 1.0
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** `owed/release-readiness/t7/29` holds the faults that 0.7.0 still has and later versions fix. Does the next version wait until after 1.0, like the other finds on the Linux container tier?
+- **Decision:** No. `libcontainer` and `libcgroups` move to 0.9.0 or later before 1.0, and a trial with real micro-VMs comes first. The item is gated Before 1.0.
+- **Why:** The reasons shown: the bus sockets that libcgroups never closes concern the micro-VM tier too, which is the default on Linux. The trial comes first because from 0.8.0 on the library attaches a device filter to every cgroup it makes, and that touches the placement of the same tier.
+- **Supersedes:** rr-container-tier-1 (in part: `t7/29`, which it put among the items that wait until after 1.0)

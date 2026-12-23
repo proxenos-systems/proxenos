@@ -3,12 +3,12 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** After 1.0 (operator, 2026-12-23).
+> **Blocking:** Before 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the libcontainer 0.7.0 bump (`owed/release-readiness/t7/03`), on the arbiter's ruling rr-t7-03-plan-1; number assigned by the orchestrator
 
 ## The gap
 
-`t7/03` stopped at 0.7.0, because 0.8.0 changes how the default Linux tier is placed. Later versions fix these faults that 0.7.0 still has. All of them were there before the bump, and none was measured with proxd:
+`t7/03` stopped at 0.7.0, because 0.8.0 changes how the default Linux tier is placed. Later versions fix these faults that 0.7.0 still has. All of them were there before the bump:
 
 - libcgroups never closes its D-Bus socket. Each micro-VM placement leaks such sockets in proxd, and so does each stop and delete of a container sandbox. 0.8.0 fixed it.
 - A container's init can hang for ever when another thread of proxd reads the environment at the moment of the clone. Container tier only. Read, not run: the create then never returns, one of proxd's worker threads stays blocked, and proxd may not end by itself when it is stopped. 0.9.0 fixed it (youki #3901).
