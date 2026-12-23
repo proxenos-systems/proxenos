@@ -1504,7 +1504,7 @@ impl NativeWindowsVmBackend {
     /// (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts, `RECONCILE_SHUTDOWN_BACKOFF`
     /// doubling between them, the whole pass bounded by
     /// `RECONCILE_SHUTDOWN_DEADLINE` so an unresponsive helper cannot hang
-    /// startup — `HelperClient::call` has no timeout of its own), and if
+    /// startup — a stop's own deadline is longer than the pass), and if
     /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
     /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
     /// Refusing to start would strand the operator with no control plane at
@@ -1658,9 +1658,9 @@ const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
 /// Pause after a failed reconcile shutdown pass, doubled each attempt.
 const RECONCILE_SHUTDOWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Wall-clock ceiling on the entire reconcile shutdown pass. `HelperClient::call`
-/// connects per call with no timeout of its own, so a helper that accepts and
-/// then never answers would otherwise hang daemon startup indefinitely.
+/// Wall-clock ceiling on the entire reconcile shutdown pass. A single stop may take
+/// `HelperClient::shutdown_uvm`'s own 90 s, so a helper that accepts and then never
+/// answers would otherwise hold daemon startup for that long per UVM and attempt.
 const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The `(sandbox_id, vm_id)` pairs `reconcile_at_startup` asks the helper to shut
@@ -3867,12 +3867,16 @@ mod tests {
 
     impl WallClockRig {
         async fn new(pipe: &str) -> Self {
+            Self::with_helper(HelperClient::new(pipe.to_owned())).await
+        }
+
+        async fn with_helper(helper: HelperClient) -> Self {
             use proxenos_capabilities::{
                 AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
             };
 
             let tmp = TempDir::new().unwrap();
-            let env = test_env_inner(&tmp, Some(HelperClient::new(pipe.to_owned())), true).await;
+            let env = test_env_inner(&tmp, Some(helper), true).await;
             let (user, session) = seed_user_session(&env.pool).await;
             let cap = env
                 .capabilities
@@ -4207,6 +4211,53 @@ mod tests {
             .expect("the supervisor ends at its close")
             .unwrap();
         rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+    }
+
+    /// A helper that takes the connection and never answers: the wall clock's
+    /// attempt gives up at the stop's deadline, and so does the `destroy()` that
+    /// waited behind it for the gate. Both are unconfirmed stops, so everything
+    /// stays, and the same call closes the row once a helper answers.
+    #[tokio::test]
+    async fn a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active() {
+        const DEADLINE: Duration = Duration::from_secs(2);
+        let pipe = scripted_helper_pipe("no-answer");
+        let mute = proxenos_ipc::Listener::bind_pipe(pipe.clone()).expect("bind");
+        let rig =
+            WallClockRig::with_helper(HelperClient::new(pipe.clone()).with_stop_deadline(DEADLINE))
+                .await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(1), retry_slow);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while rig.gate.cleanup_in_progress.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the wall clock's attempt holds the gate");
+
+        let destroy = |pass| {
+            rig.env
+                .backend
+                .destroy(pass, rig.sandbox_id, "operator cleanup".into())
+        };
+        let error =
+            tokio::time::timeout(Duration::from_secs(20), destroy(destroy_pass(&rig).await))
+                .await
+                .expect("neither stop waits past its deadline")
+                .expect_err("nobody confirmed the stop");
+        assert!(error.to_string().contains("no answer"), "{error}");
+        rig.assert_retained("after two stops with no answer").await;
+
+        supervisor.abort();
+        let _ = supervisor.await;
+        drop(mute);
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let (closed, ()) = tokio::join!(
+            destroy(destroy_pass(&rig).await),
+            helper.answer_next(rig.vm_id, FakeReply::Confirm, "destroy asks again")
+        );
+        closed.expect("the confirmed destroy succeeds");
+        rig.assert_released(TerminationReason::Killed { signal: 9 })
             .await;
     }
 
