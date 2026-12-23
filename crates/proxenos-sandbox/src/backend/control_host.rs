@@ -826,7 +826,7 @@ impl ControlHost {
                     return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
                 }
                 let elapsed = started_at.elapsed();
-                let output = collected_output(sandbox_id, output_collector.await);
+                let collected = output_collector.await;
                 self.audit_exec_failed(
                     sandbox_id,
                     &argv_hash,
@@ -834,6 +834,7 @@ impl ControlHost {
                     &format!("wall_time_ms={wall_time_ms}; {observed}"),
                 )
                 .await;
+                let output = collected_output(sandbox_id, want_stdout || want_stderr, collected)?;
                 return Ok(ExecutionReport {
                     exit_code: None,
                     termination: Some(TerminationReason::WallClockExceeded),
@@ -859,7 +860,7 @@ impl ControlHost {
         };
 
         let elapsed = started_at.elapsed();
-        let output = collected_output(sandbox_id, output_collector.await);
+        let collected = output_collector.await;
 
         let (exit_code_opt, termination) = if exit_frame.signal != 0 {
             (
@@ -870,20 +871,6 @@ impl ControlHost {
             )
         } else {
             (Some(exit_frame.exit_code), None)
-        };
-
-        let report = ExecutionReport {
-            exit_code: exit_code_opt,
-            termination: termination.clone(),
-            stdout: want_stdout.then_some(output.stdout),
-            stdout_left_out: want_stdout.then_some(output.stdout_left_out),
-            stderr: want_stderr.then_some(output.stderr),
-            stderr_left_out: want_stderr.then_some(output.stderr_left_out),
-            wall_time_elapsed: elapsed,
-            // Peak-memory reporting is backend-specific and deferred
-            // (Linux: cgroup peak, 4.4d; AVF/HCS expose no
-            // host-visible guest cgroup).
-            peak_memory_bytes: 0,
         };
 
         // Audit completion / failure.
@@ -907,7 +894,20 @@ impl ControlHost {
                 .await;
         }
 
-        Ok(report)
+        let output = collected_output(sandbox_id, want_stdout || want_stderr, collected)?;
+        Ok(ExecutionReport {
+            exit_code: exit_code_opt,
+            termination,
+            stdout: want_stdout.then_some(output.stdout),
+            stdout_left_out: want_stdout.then_some(output.stdout_left_out),
+            stderr: want_stderr.then_some(output.stderr),
+            stderr_left_out: want_stderr.then_some(output.stderr_left_out),
+            wall_time_elapsed: elapsed,
+            // Peak-memory reporting is backend-specific and deferred
+            // (Linux: cgroup peak, 4.4d; AVF/HCS expose no
+            // host-visible guest cgroup).
+            peak_memory_bytes: 0,
+        })
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
@@ -1015,6 +1015,11 @@ const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 /// The error a stopped exec returns; its caller is gone, so nobody reads it.
 const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 
+/// The error of an exec whose captured output was lost. It does not say that the
+/// command ended: past the wall time its exit may not have been seen.
+const OUTPUT_LOST_DETAIL: &str =
+    "the exec's captured output was lost; its outcome is in the audit log";
+
 /// What a captured exec keeps of stdout and stderr together: one IPC frame,
 /// less 64 KiB for the report's other fields and its envelopes, so the answer
 /// always fits its frame. Without it the command decides how much proxd holds,
@@ -1022,14 +1027,20 @@ const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 const EXEC_OUTPUT_LIMIT: usize = proxenos_ipc::MAX_FRAME_BYTES - 64 * 1024;
 
 /// What the collector task of one exec kept. The task fails only on a fault of
-/// proxd's own; the report then has no output, and the log says why.
+/// proxd's own. A report would then call the lost output whole, so an exec that
+/// captured a stream returns an error instead; its callers write the exec's audit
+/// row first. An exec without capture has lost nothing.
 fn collected_output(
     sandbox_id: SandboxId,
+    captured: bool,
     collected: Result<FinishedOutput, tokio::task::JoinError>,
-) -> FinishedOutput {
-    collected.unwrap_or_else(|error| {
-        tracing::error!(%sandbox_id, %error, "an exec's captured output is lost: its collector failed");
-        FinishedOutput::default()
+) -> Result<FinishedOutput, SandboxError> {
+    collected.or_else(|error| {
+        tracing::error!(%sandbox_id, captured, %error, "the task that collects an exec's output failed");
+        if captured {
+            return Err(SandboxError::Backend(OUTPUT_LOST_DETAIL.into()));
+        }
+        Ok(FinishedOutput::default())
     })
 }
 
@@ -3801,6 +3812,22 @@ mod tests {
             })),
         };
         assert!(frame.encoded_len() <= proxenos_ipc::MAX_FRAME_BYTES);
+    }
+
+    /// A collector that failed gives an error, never empty output that the
+    /// counts call whole. Without capture nothing was lost, and nothing changes.
+    #[tokio::test]
+    async fn output_lost_with_its_collector_is_an_error_only_when_captured() {
+        async fn failed() -> Result<FinishedOutput, tokio::task::JoinError> {
+            tokio::spawn(async { panic!("the collector fails") }).await
+        }
+        let id = SandboxId(Uuid::new_v4());
+        match collected_output(id, true, failed().await) {
+            Err(SandboxError::Backend(msg)) => assert_eq!(msg, OUTPUT_LOST_DETAIL),
+            other => panic!("expected the lost-output error, got {other:?}"),
+        }
+        let uncaptured = collected_output(id, false, failed().await).unwrap();
+        assert_eq!(uncaptured, FinishedOutput::default());
     }
 
     // ============================================================
