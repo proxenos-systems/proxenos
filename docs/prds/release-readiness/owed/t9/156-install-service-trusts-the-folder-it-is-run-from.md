@@ -23,6 +23,7 @@ Why medium: as for `t9/20`, on a seat with a standard user this is a step from t
 - `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed.
 - `uninstall-service` needs the same rights, and the README's update steps run it, so a swapped helper reaches it too.
 - An administrator can turn redirection back on for the whole machine: by `<exe>.local` (`DevOverrideEnable`) or by `<exe>.manifest` (`PreferExternalManifest`). A DLL that is loaded by its full path, or with search flags of its own, is not limited.
+- The linker settings are for Microsoft's linker (`build.rs`). A helper built for a `windows-gnu` target, the local cross-check's, has none of them: Windows still looks beside it first for the DLLs it is linked to.
 - `install-daemon-task` without `--proxd` registers the `proxd.exe` that lies beside the helper as a logon task, without administrator rights. One that another user put there would run as the person who ran the command.
 - Today the README and the doc of `install_service` tell the administrator to make sure that nobody else can change the folder. Nothing enforces it.
 - A helper that was swapped before it starts cannot check itself: the program that runs is the user's. The swap during the install can be narrowed from inside the helper.

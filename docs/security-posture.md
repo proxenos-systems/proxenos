@@ -12,7 +12,7 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
-## Accepted until the first signed Windows binary (8)
+## Accepted until the first signed Windows binary (9)
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
 signed Windows binary ships.
@@ -26,6 +26,7 @@ signed Windows binary ships.
 | `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it can get administrator or SYSTEM rights when an administrator runs the command there (read from the code and Windows' documentation, unmeasured) | For `install-service`, this was part of t9/20, accepted at the source gate (PRD SRC-2), and the README says to make sure first that no other user can change the folder. Fixed before the first signed Windows binary. | rr-posture-install-source-1 |
+| `owed/release-readiness/t9/168` | On Windows, a program or DLL that lies beside `proxd` or `proxenos-doctor` can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first signed Windows binary. | rr-posture-rows-4 |
 | `owed/release-readiness/t9/111` | Before PR #948, an elevated or SYSTEM daemon could load a key file another account owns; an unelevated one refuses it (read from the code, unmeasured). The owner check that refuses it is in the code since PR #948 and has not run on a Windows seat. The same gap as `future/0307` above | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-src2-list2-picks-1 |
 
 ## Accepted and named

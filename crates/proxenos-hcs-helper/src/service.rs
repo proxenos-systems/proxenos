@@ -428,8 +428,9 @@ fn install_service_in(
 /// call. Setting `vmcompute` to auto-start makes the tier survive reboots without a
 /// manual `Start-Service`. Best-effort and elevated (`install_service` already
 /// holds SCM rights, and the doctor shells `sc` likewise): the helper install still
-/// succeeds if this can't be applied — the operator can run the command that the
-/// warning prints, and `proxenos-doctor virtualization` reports a stopped HCS.
+/// succeeds if this can't be applied. When `sc.exe` ran and failed, the warning
+/// prints the command to run by hand; `proxenos-doctor virtualization` reports a
+/// stopped HCS.
 fn ensure_vmcompute_autostart() {
     match vmcompute_autostart_command().and_then(|mut sc| Ok((sc.output()?, sc))) {
         Ok((out, _)) if out.status.success() => {

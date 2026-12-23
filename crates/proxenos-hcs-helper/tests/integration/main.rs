@@ -79,7 +79,8 @@ fn starts_beside(case: &str, plant: impl FnOnce(&Path)) {
 }
 
 /// Planted under the name of every DLL in the system folder, so the DLLs that
-/// Windows' own DLLs load in turn are covered too.
+/// Windows' own DLLs load in turn are covered too, as far as `--help` loads them:
+/// no command runs here.
 #[test]
 fn a_dll_planted_beside_the_helper_is_not_loaded() {
     let names: Vec<OsString> = std::fs::read_dir(proxenos_hcs::system_dir().unwrap())

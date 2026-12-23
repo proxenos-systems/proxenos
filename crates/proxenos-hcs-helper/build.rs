@@ -10,7 +10,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // Microsoft's linker only: mingw's, which the local cross-check uses, has
-    // none of these options.
+    // none of these options. An exe linked with it still takes the DLLs it is
+    // linked to from its own folder first, so it is not one to install.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
