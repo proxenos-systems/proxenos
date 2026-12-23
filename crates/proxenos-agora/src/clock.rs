@@ -7,8 +7,8 @@
 //! ahead at the start drops every member as expired, which does not heal
 //! (README, "The box clock must be synced"). So on Linux `main` waits here,
 //! before the boot snapshot is read and before anything binds, until the
-//! kernel says that a time service has synchronised the clock. It waits
-//! [`WAIT`] at most and then starts anyway, with a loud warning: a box whose
+//! kernel says that a time service has synchronised the clock. It waits 5
+//! minutes at most and then starts anyway, with a loud warning: a box whose
 //! clock is right but whose time service is down must not lose its relay.
 //! While it waits, agora serves nobody.
 //!
@@ -89,7 +89,7 @@ impl Reloads {
     }
 }
 
-/// Waits, on Linux, until the box clock is synchronised, for [`WAIT`] at most.
+/// Waits, on Linux, until the box clock is synchronised, for 5 minutes at most.
 /// No other platform has the question, so agora starts there at once.
 ///
 /// # Errors
