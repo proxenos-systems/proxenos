@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/161 — the two release jobs that build the desktop app also hold signing secrets
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
 > **Blocking:** The first version tag, for the whole item, the split included (operator ruling rr-signing-split-2, 2026-12-22)
 > **Filed:** 2026-12-22 — release-licences, from the arbiter's read of release.yml's job order for t13/72
+> **Fixed:** PR #1039 (2026-12-23) — shipped .github/workflows/release.yml::sign-appimage; deviation the split protects the keys and not the content, so bad code in a build still ends up in an app that is then signed, and tauri-cli and the runner's own tools still run beside the secrets, and the signing jobs run the scripts of the tag's commit, and the pin reads the workflow's text, so whether the jobs run on GitHub as written shows only at the first tag; pin scripts/ci-gate-table.py::release-signing-jobs-found; run 20261223-201933Z-70766-000000 VIOLATED; applies when a version tag runs release.yml
 
 ## The gap
 
@@ -42,8 +43,11 @@ So every build script and build tool in those two steps runs beside those secret
 secret and no id-token. `release` and `sign-appimage` hold the secrets and build nothing: they fetch the finished files,
 sign them and upload them. `attest-proxd` makes the attestation and does nothing else. "The gap" describes the time before.
 
-What the split does not give: bad code in a build still ends up in the app, and the app is then signed, so the split
-protects the keys and not the content. tauri-cli and the runner's own tools still run beside the secrets, on macOS on the
-machine that held the Apple credentials. The signing jobs run the scripts of the tag's commit, so whoever can put a
-commit under a tag can change them; the approval and `tag-policy` stand there.
-Only a tag runs these jobs, so none of this has run on GitHub.
+What the split does not give stands in the close line above; against a commit that changes the signing scripts stand the
+approval and `tag-policy`. Only a tag runs these jobs, so none of this has run on GitHub.
+
+Proof, one batch of suite `ci-gate-table` at 92e748e808d8eb8d1cebeb3ae7384a223d914fee, the rows read from each run's log:
+the updater key in `build-app-macos`, `20261223-201933Z-70766-000000` VIOLATED (`release-signing-jobs-found`,
+`release-environment-build-app-macos`); an id-token in `appimage-linux`, `20261223-201955Z-98868-000000` VIOLATED
+(`release-appimage-permissions`); a draft that does not wait for `attest-proxd`, `20261223-202057Z-62819-000000` VIOLATED
+(`release-one-draft-write`); controls `20261223-201912Z-48114-000000` and `20261223-202118Z-92778-000000` MET, no row failing.
