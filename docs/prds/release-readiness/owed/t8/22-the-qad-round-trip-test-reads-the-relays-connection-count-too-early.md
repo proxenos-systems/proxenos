@@ -20,7 +20,8 @@ Four `macos` jobs on GitHub's runners failed on it and passed on the second try:
 
 ## Bounds
 
-- A fault of the test. The relay counts every connection, only later than the test read it.
+- A fault of the test. The relay counts every connection whose handshake finishes, but it can do so after the test
+  read the count.
 - **The cause, shown:** with the relay's count delayed by 500 ms, the old test fails at that assertion (run
   20261223-073339Z-76509-000000, MET 0/1) and the new one passes (run 20261223-073309Z-63605-000000, VIOLATED 1/0).
 - **On the published relay:** on a loaded Mac (36 busy loops on 18 cores, 36 tests at once at utility priority) the
@@ -34,6 +35,6 @@ Four `macos` jobs on GitHub's runners failed on it and passed on the second try:
 
 Shipped: the test waits for the count inside the 15 s that it already had for the address. No longer limit, no retry.
 
-The test still fails when the relay does not count: with that line taken out of a copy of iroh-relay 1.7.0, it fails
-with "the relay counts the QAD connection in time" (the run in the close line). Control on the published relay: run
-20261223-073217Z-60378-000000, VIOLATED 1/0.
+The test still fails when the relay does not count: with `metrics.qad_connections.inc()` taken out of a copy of
+iroh-relay 1.7.0, it fails with "the relay counts the QAD connection in time" (the run in the close line). Control on
+the published relay: run 20261223-073217Z-60378-000000, VIOLATED 1/0.
