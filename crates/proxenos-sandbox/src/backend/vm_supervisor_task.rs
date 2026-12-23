@@ -64,8 +64,9 @@
 //! by the poll, by the re-read under the gate or by the stop's `canStop` guard
 //! (`StopOutcome::ObservedStopped`, read in the same queue block) is one
 //! input. A Paused VM stopped by a destroy's late stop records the Paused
-//! reason, not `Killed { 9 }` (ruled rr-avf-port-s2-14 (2)); the destroy's own
-//! record is t11/06's gap on every path. `exit_reason_table` pins every
+//! reason, not `Killed { 9 }` (ruled rr-avf-port-s2-14 (2)), and its event stays
+//! `sandbox.unexpected_termination`, which carries that reason: the destroy's
+//! own record is not audited there. `exit_reason_table` pins every
 //! combination. That a Paused VM can be stopped at all (`canStop` true) is
 //! assumed, not measured: nothing live pauses a VM.
 //!
@@ -95,7 +96,6 @@ use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_avf::{Vm, VmState};
-use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -530,7 +530,8 @@ async fn run<S, SF, F, Fut>(
 }
 
 /// Close the row the supervisor owns: walk back the per-sandbox state,
-/// record `reason`, emit `sandbox.unexpected_termination`. Called under
+/// record `reason`, emit the terminal event
+/// (`super::supervisor_terminal_event`). Called under
 /// the gate, after a stop or a terminal state was OBSERVED.
 async fn close(ctx: &Context, reason: TerminationReason) {
     // Walk-back of all per-sandbox state. Match destroy()'s
@@ -568,20 +569,16 @@ async fn close(ctx: &Context, reason: TerminationReason) {
         .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
         .await;
 
-    let payload = SandboxUnexpectedTerminationPayload {
-        sandbox_id: ctx.sandbox_id.to_string(),
-        termination_reason: crate::codec::termination_reason_str(&reason).to_string(),
+    let event = super::supervisor_terminal_event(
+        &ctx.gate,
+        ctx.sandbox_id,
+        &reason,
         // Documented sentinel: AVF doesn't expose a guest exit
         // code to the host (the guest's `init` exit doesn't
         // propagate through the framework's VM-level state
         // transitions).
-        exit_code: -1,
-    };
-    let event = proxenos_audit::build_event(
-        payload,
-        Some(ctx.actor_user),
-        None,
-        None,
+        -1,
+        ctx.actor_user,
         Some(ctx.sandbox_id),
     );
     ctx.audit.append_or_log(event).await;

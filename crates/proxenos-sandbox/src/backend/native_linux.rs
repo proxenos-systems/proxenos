@@ -25,7 +25,7 @@ use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello,
 };
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, HostFacts};
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
@@ -1342,7 +1342,10 @@ impl NativeLinuxBackend {
     ///   at the bound ⇒ NOTHING is recorded: no ownership stored, no host
     ///   teardown, no libcontainer delete; the row stays ACTIVE and the
     ///   active entry, cgroup and state dir are retained, so a retry is
-    ///   the ordinary call. Returns `Err(SandboxError::Backend)`.
+    ///   the ordinary call. Returns `Err(SandboxError::Backend)`. If the init
+    ///   dies later, the supervisor audits this destroy's `sandbox.destroyed`
+    ///   (owed/release-readiness/t11/06); a retry that observes the death
+    ///   itself claims, and audits its own.
     ///
     /// A fourth `Err`: the close claimed the row and released everything but
     /// the terminal-row write failed — the row stays ACTIVE with no entry, a
@@ -1379,8 +1382,9 @@ impl NativeLinuxBackend {
         F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
         Fut: std::future::Future<Output = StopEvidence>,
     {
+        let record = DestroyRecord::new(&pass, reason);
         if !self
-            .close_with_stop(sandbox_id, CloseFor::Destroy, stop)
+            .close_with_stop(sandbox_id, CloseFor::Destroy(record.clone()), stop)
             .await?
         {
             return Ok(());
@@ -1394,7 +1398,7 @@ impl NativeLinuxBackend {
             .map(|r| r.sandbox.owner_user)
             .ok_or(SandboxError::NotFound)?;
         let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+            super::destroyed_payload(sandbox_id, &record.reason, &record.authorizing_capability);
         let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
         self.audit
             .append(event)
@@ -1464,13 +1468,16 @@ impl NativeLinuxBackend {
 
         let evidence = stop(init_pid, container_root, sandbox_id).await;
         if matches!(evidence.kill, Some(Ok(()))) {
-            // A reason hint for the supervisor if it turns out to be
-            // the observer (gate.rs); ownership is decided below.
-            gate.destroy_signalled.store(true, Ordering::Release);
+            // A hint, and a destroy's record, for the supervisor if it turns
+            // out to be the observer (gate.rs); ownership is decided below.
+            gate.mark_destroy_signalled(match &closer {
+                CloseFor::Destroy(record) => Some(record.clone()),
+                CloseFor::CreateRollback => None,
+            });
         }
         let terminal = match classify_destroy(init_pid, &evidence) {
             DestroyOutcome::Dead => TerminationReason::Killed { signal: 9 },
-            DestroyOutcome::Unaddressable if closer == CloseFor::Destroy => {
+            DestroyOutcome::Unaddressable if matches!(closer, CloseFor::Destroy(_)) => {
                 // The wall-clock arm reads the same evidence and keeps the row
                 // ACTIVE; a destroy is the operator's handle, and orphans it.
                 // INFO: the stop's WARN is the one WARN this outcome carries.
@@ -2079,9 +2086,11 @@ pub(super) struct StopEvidence {
 /// future/0155 rollback is nobody's request and keeps the row ACTIVE with its
 /// entry, as the wall-clock arm does (owed/release-readiness/t11/07, ruling
 /// rr-t11-03-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 enum CloseFor {
-    Destroy,
+    /// With what its `sandbox.destroyed` carries, for a supervisor that
+    /// observes the exit after this close gave up.
+    Destroy(DestroyRecord),
     CreateRollback,
 }
 
@@ -3975,7 +3984,7 @@ mod tests {
         let gate = active_gate(&backend, sandbox_id).await;
 
         let err = backend
-            .destroy_with_stop(pass, sandbox_id, "test".into(), |_, _, _| {
+            .destroy_with_stop(pass, sandbox_id, "first".into(), |_, _, _| {
                 std::future::ready(container_kill_observed(false))
             })
             .await
@@ -4042,8 +4051,9 @@ mod tests {
 
         // The retry: the init is now observed dead.
         let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        let retry_record = DestroyRecord::new(&retry, "retry".into());
         backend
-            .destroy_with_stop(retry, sandbox_id, "test".into(), |_, _, _| {
+            .destroy_with_stop(retry, sandbox_id, "retry".into(), |_, _, _| {
                 std::future::ready(container_kill_observed(true))
             })
             .await
@@ -4067,17 +4077,24 @@ mod tests {
             vec!["sandbox.destroyed".to_string()],
             "exactly one terminal event across the failed call and the retry"
         );
+        assert_eq!(
+            super::super::destroyed_records(&backend.audit).await,
+            vec![retry_record],
+            "the destroy that observed the exit audits itself, not the first's record"
+        );
     }
 
     /// T16 (future/0088), ordering A: after an unconfirmed destroy the
     /// SUPERVISOR is the observer, and the hint makes it record
     /// `Killed { 9 }` — the kill destroy issued is what this exit is —
-    /// with the ordinary unobserved-exit teardown and audit. A later
-    /// `destroy()` is then the idempotent no-entry arm: `Ok`, and still
+    /// with the ordinary unobserved-exit teardown, audited as the FIRST
+    /// destroy whose kill was delivered (owed/release-readiness/t11/06). A
+    /// later `destroy()` is then the idempotent no-entry arm: `Ok`, and still
     /// exactly one terminal event.
     ///
     /// Discrimination: with the `destroy_signalled` read removed from
-    /// `handle_exited`, the row reads `Graceful`.
+    /// `handle_exited`, the row reads `Graceful`; with `close_with_stop`
+    /// leaving no record, the event is `sandbox.unexpected_termination`.
     #[tokio::test]
     async fn supervisor_records_killed_after_an_unconfirmed_destroy() {
         let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
@@ -4086,12 +4103,16 @@ mod tests {
             register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
         let gate = active_gate(&backend, sandbox_id).await;
 
-        backend
-            .destroy_with_stop(pass, sandbox_id, "test".into(), |_, _, _| {
-                std::future::ready(container_kill_observed(false))
-            })
-            .await
-            .expect_err("unconfirmed");
+        let first = DestroyRecord::new(&pass, "first".into());
+        let second = second_pass(&store, backend.audit.clone(), session, cap).await;
+        for (pass, reason) in [(pass, "first"), (second, "second")] {
+            backend
+                .destroy_with_stop(pass, sandbox_id, reason.into(), |_, _, _| {
+                    std::future::ready(container_kill_observed(false))
+                })
+                .await
+                .expect_err("unconfirmed");
+        }
 
         assert!(
             backend
@@ -4131,7 +4152,11 @@ mod tests {
         .await;
         assert_eq!(
             terminal_event_kinds(&backend).await,
-            vec!["sandbox.unexpected_termination".to_string()]
+            vec!["sandbox.destroyed".to_string()]
+        );
+        assert_eq!(
+            super::super::destroyed_records(&backend.audit).await,
+            vec![first]
         );
 
         // The operator retries: the entry is gone, so this is the
@@ -4945,7 +4970,7 @@ mod tests {
         );
         assert_eq!(
             terminal_event_kinds(&backend).await,
-            vec!["sandbox.unexpected_termination".to_string()]
+            vec!["sandbox.destroyed".to_string()]
         );
     }
 

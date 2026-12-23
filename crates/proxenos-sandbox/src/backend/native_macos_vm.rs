@@ -41,7 +41,7 @@ use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
     ReconcileReport, orphan_active_rows, read_bound_control_hello,
 };
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{DestroyRecord, ExitGate};
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
@@ -685,7 +685,7 @@ impl NativeMacOsVmBackend {
         self.rollback_pre_start_registrations(sandbox_id, cid).await;
         // A VM that never reached `active_vms` has no supervisor, so the
         // destroy hint this stop may set has no reader: a gate of its own.
-        let _ = Self::stop_vm_async(sandbox_id, vm, &Arc::new(ExitGate::default())).await;
+        let _ = Self::stop_vm_async(sandbox_id, vm, &Arc::new(ExitGate::default()), None).await;
     }
 
     /// The VM-free half of [`Self::rollback_started_vm`]: drop the
@@ -741,21 +741,20 @@ impl NativeMacOsVmBackend {
     /// returns `Ok` later — leaves the native-Linux reason hint on the gate
     /// (`ExitGate::destroy_signalled`), so the supervisor that then
     /// observes the `Stopped` records it `Killed { 9 }`, not as the guest's
-    /// own exit (`record_destroy_stop`).
+    /// own exit (`record_destroy_stop`), and audits it as the destroy
+    /// `record` describes (`None` for a create rollback).
     pub(super) async fn stop_vm_async(
         sandbox_id: SandboxId,
         vm: &Arc<Vm>,
         gate: &Arc<ExitGate>,
+        record: Option<DestroyRecord>,
     ) -> Result<bool, SandboxError> {
-        let hint = Arc::clone(gate);
+        let (hint, late) = (Arc::clone(gate), record.clone());
         let outcome = Self::stop_vm_classified(sandbox_id, vm, move || {
-            let flag = Arc::clone(&hint);
-            store_under_gate(hint, move || {
-                flag.destroy_signalled.store(true, Ordering::Release);
-            })
+            mark_late_destroy_signalled(hint, late)
         })
         .await;
-        record_destroy_stop(gate, outcome)
+        record_destroy_stop(gate, record, outcome)
     }
 
     /// [`Self::stop_vm_async`] keeping whether a failed stop was SENT
@@ -1112,9 +1111,13 @@ impl NativeMacOsVmBackend {
                     .rollback_pre_start_registrations(sandbox_id, cid)
                     .await;
                 // Unregistered VM: no supervisor reads the hint (a gate of its own).
-                let _ =
-                    Self::stop_vm_async(sandbox_id, &rollback_vm, &Arc::new(ExitGate::default()))
-                        .await;
+                let _ = Self::stop_vm_async(
+                    sandbox_id,
+                    &rollback_vm,
+                    &Arc::new(ExitGate::default()),
+                    None,
+                )
+                .await;
             },
         );
         let started = match tokio::time::timeout(Duration::from_secs(30), started).await {
@@ -1421,7 +1424,7 @@ impl NativeMacOsVmBackend {
         if let Err(e) = self.audit.append(event).await {
             return Err(self
                 .roll_back_failed_append(sandbox_id, e, |vm, gate| async move {
-                    Self::stop_vm_async(sandbox_id, &vm, &gate).await
+                    Self::stop_vm_async(sandbox_id, &vm, &gate, None).await
                 })
                 .await);
         }
@@ -1532,12 +1535,13 @@ impl NativeMacOsVmBackend {
     /// VM had already stopped on its own and the supervisor records the
     /// exit by `exit_reason`'s order (the Paused reason if a read saw
     /// `Paused`, the wall clock's if an attempt sent, `Killed { 9 }` from an
-    /// earlier unconfirmed destroy's hint, else `Graceful`), with
-    /// `sandbox.unexpected_termination` either way (this call returns `Ok`
+    /// earlier unconfirmed destroy's hint, else `Graceful`), with that
+    /// earlier destroy's `sandbox.destroyed` when the reason is its
+    /// `Killed { 9 }` (`super::supervisor_terminal_event`), else
+    /// `sandbox.unexpected_termination`: this call stopped nothing, so its
+    /// own capability and reason reach no audit event (it returns `Ok`
     /// while the row is still ACTIVE for at most one poll, so a `get_sandbox`
-    /// in that window reads ACTIVE — the Firecracker `Ok(false)` window, and
-    /// t11/06's gap: the destroy's own
-    /// capability and reason reach no audit event on this path either):
+    /// in that window reads ACTIVE — the Firecracker `Ok(false)` window):
     /// the Firecracker rule for a VMM found exited before the signal
     /// (invariants.md §Firecracker; a destroy must not record its own kill
     /// over a real exit), applied here by #796's third delta (findings 1
@@ -1564,9 +1568,11 @@ impl NativeMacOsVmBackend {
         if harness_image {
             self.control.flush_harness_image(sandbox_id).await;
         }
+        let record = DestroyRecord::new(&pass, reason);
+        let late = record.clone();
         let closed = self
             .close_vm_with(sandbox_id, |vm, gate| async move {
-                Self::stop_vm_async(sandbox_id, &vm, &gate).await
+                Self::stop_vm_async(sandbox_id, &vm, &gate, Some(late)).await
             })
             .await?;
         if closed != Closed::Claimed {
@@ -1582,7 +1588,7 @@ impl NativeMacOsVmBackend {
             .map(|r| r.sandbox.owner_user)
             .ok_or(SandboxError::NotFound)?;
         let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+            super::destroyed_payload(sandbox_id, &record.reason, &record.authorizing_capability);
         let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
         self.audit
             .append(event)
@@ -1918,11 +1924,13 @@ fn classify_stop_error(
 /// observation of a VM already stopped — `Ok(false)`, nothing claimed and the
 /// hint untouched, the supervisor records the exit (the Firecracker peek rule);
 /// a failure — the error, and one whose stop is known to have gone out (`sent`)
-/// leaves the reason hint on the gate first, so the supervisor that observes
-/// the `Stopped` records `Killed { 9 }`. Pure over the outcome, so the table
+/// leaves the hint and the destroy's `record` on the gate first, so the
+/// supervisor that observes the `Stopped` records `Killed { 9 }` and audits
+/// that destroy. Pure over the outcome, so the table
 /// pins it (`record_destroy_stop_table`).
 fn record_destroy_stop(
     gate: &ExitGate,
+    record: Option<DestroyRecord>,
     outcome: Result<super::vm_supervisor_task::StopOutcome, super::vm_supervisor_task::StopFailure>,
 ) -> Result<bool, SandboxError> {
     use super::vm_supervisor_task::StopOutcome;
@@ -1931,7 +1939,7 @@ fn record_destroy_stop(
         Ok(StopOutcome::ObservedStopped) => Ok(false),
         Err(failure) => {
             if failure.sent {
-                gate.destroy_signalled.store(true, Ordering::Release);
+                gate.mark_destroy_signalled(record);
             }
             Err(SandboxError::Backend(failure.message))
         }
@@ -1952,6 +1960,13 @@ fn record_destroy_stop(
 pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
     let _guard = gate.cleanup_in_progress.lock().await;
     store();
+}
+
+/// What destroy's late-returning dispatch leaves for the supervisor: the hint
+/// and the destroy's record, under the cleanup mutex.
+async fn mark_late_destroy_signalled(gate: Arc<ExitGate>, record: Option<DestroyRecord>) {
+    let marked = Arc::clone(&gate);
+    store_under_gate(gate, move || marked.mark_destroy_signalled(record)).await;
 }
 
 /// The dispatch half of a stop that outlived its budget: await it anyway, in a
@@ -2844,7 +2859,8 @@ mod tests {
             sent,
             message: "avf stop: scripted".into(),
         };
-        // (what, the stop's outcome, the close's claim, the hint left)
+        // (what, the stop's outcome, the close's claim, the hint and the
+        // destroy's record left)
         type Row = (
             &'static str,
             Result<StopOutcome, StopFailure>,
@@ -2869,7 +2885,11 @@ mod tests {
         ];
         for (what, outcome, claim, hint) in cases {
             let gate = ExitGate::default();
-            let got = record_destroy_stop(&gate, outcome);
+            let record = DestroyRecord {
+                authorizing_capability: "cap-1".into(),
+                reason: "operator".into(),
+            };
+            let got = record_destroy_stop(&gate, Some(record.clone()), outcome);
             assert_eq!(got.as_ref().ok().copied(), claim, "{what}");
             if let Err(e) = got {
                 assert_eq!(e.to_string(), "backend error: avf stop: scripted", "{what}");
@@ -2878,6 +2898,11 @@ mod tests {
                 gate.destroy_signalled.load(Ordering::Acquire),
                 hint,
                 "{what}: the hint"
+            );
+            assert_eq!(
+                gate.destroy_record(),
+                hint.then_some(&record),
+                "{what}: the record goes with the hint"
             );
             assert!(
                 !gate.destroy_owns_cleanup.load(Ordering::Acquire),
@@ -2911,6 +2936,36 @@ mod tests {
             .expect("the store runs once the mutex is free")
             .unwrap();
         assert!(stored.load(Ordering::Acquire));
+    }
+
+    /// owed/release-readiness/t11/06: a dispatch that outlived destroy's
+    /// budget and then went out leaves that destroy's record with the hint.
+    ///
+    /// Discrimination: with the late store passing no record, the record
+    /// reads `None`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_destroy_dispatch_leaves_the_destroys_record() {
+        let gate = Arc::new(ExitGate::default());
+        let record = DestroyRecord {
+            authorizing_capability: "cap-1".into(),
+            reason: "operator".into(),
+        };
+        let (release, answer) = std::sync::mpsc::channel::<Result<(), AvfError>>();
+        let dispatch = tokio::task::spawn_blocking(move || answer.recv().unwrap());
+        late_upgrade(SandboxId(Uuid::new_v4()), dispatch, {
+            let (gate, record) = (Arc::clone(&gate), record.clone());
+            move || mark_late_destroy_signalled(gate, Some(record))
+        });
+        assert_eq!(gate.destroy_record(), None, "nothing has gone out yet");
+        release.send(Ok(())).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !gate.destroy_signalled.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the late dispatch leaves the hint");
+        assert_eq!(gate.destroy_record(), Some(&record));
     }
 
     /// R22 (repo-correctness hardening), the testable half: the
@@ -4599,9 +4654,26 @@ mod tests {
             panic!("the row never closed");
         }
 
+        /// The hint and record destroy leaves when its stop went out
+        /// unconfirmed.
+        fn leave_destroy_record(&self) -> DestroyRecord {
+            let record = DestroyRecord {
+                authorizing_capability: "cap-1".into(),
+                reason: "operator".into(),
+            };
+            self.gate.mark_destroy_signalled(Some(record.clone()));
+            record
+        }
+
         /// The close the supervisor owns: `reason`, everything released, one
-        /// terminal audit.
+        /// terminal audit, `sandbox.unexpected_termination`.
         async fn assert_closed(&self, reason: TerminationReason) {
+            self.assert_released(reason).await;
+            assert_eq!(self.events("sandbox.unexpected_termination").await, 1);
+            assert_eq!(self.events("sandbox.destroyed").await, 0);
+        }
+
+        async fn assert_released(&self, reason: TerminationReason) {
             assert_eq!(self.row().await.sandbox.termination_reason, Some(reason));
             assert_eq!(self.backend.attribution.lookup_vsock(self.cid).await, None);
             assert!(
@@ -4614,7 +4686,6 @@ mod tests {
                     .contains_key(&self.sandbox_id)
             );
             assert!(!self.egress.is_registered(self.sandbox_id).await);
-            assert_eq!(self.events("sandbox.unexpected_termination").await, 1);
         }
     }
 
@@ -4825,8 +4896,8 @@ mod tests {
             ),
             // The ruled precedence on this arm too (rr-avf-port-s2-14 (2)):
             // the Paused reason outranks a destroy's hint — the anomaly a
-            // host actor caused is the row's reason; the destroy's own record
-            // is t11/06's gap on every path.
+            // host actor caused is the row's reason, and the event that
+            // carries it stays `sandbox.unexpected_termination`.
             (
                 "a Paused VM started the attempt and a destroy's stop had gone out",
                 VmState::Paused,
@@ -4847,7 +4918,7 @@ mod tests {
                 // Not an attempt: destroy's unconfirmed sent stop leaves the
                 // hint while this first attempt awaits its answer.
                 Earlier::DestroyHint => {
-                    rig.gate.destroy_signalled.store(true, Ordering::Release);
+                    rig.leave_destroy_record();
                 }
             }
             // The guest stops itself between the re-read and the guard.
@@ -4865,22 +4936,30 @@ mod tests {
     /// `gate.destroy_signalled` (as `record_destroy_stop` stores it, or
     /// destroy's late-returning dispatch does), and the `Stopped` the poll
     /// then observes — before any wall clock — is recorded `Killed { 9 }`,
-    /// not `Graceful`; `sandbox.unexpected_termination` is still the event
-    /// (the supervisor owns the row: destroy claimed nothing). The wall
-    /// clock's own sent stop still outranks the hint (the precedence table).
+    /// not `Graceful`, and audited as that destroy, with its capability and
+    /// reason (owed/release-readiness/t11/06), though the supervisor owns the
+    /// row. The wall clock's own sent stop still outranks the hint (the
+    /// precedence table).
+    ///
+    /// Discrimination: with the supervisor building
+    /// `sandbox.unexpected_termination` unconditionally, no destroy is audited.
     #[tokio::test]
     async fn a_destroys_sent_stop_labels_the_vm_it_then_stops_killed() {
         let mut rig = AvfWallClockRig::new(VmState::Running).await;
         let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
         rig.assert_retained("before destroy's unconfirmed stop")
             .await;
-        rig.gate.destroy_signalled.store(true, Ordering::Release);
+        let record = rig.leave_destroy_record();
         rig.set_state(VmState::Stopped);
         rig.wait_for_close().await;
         join_supervisor(supervisor).await;
-        rig.assert_closed(TerminationReason::Killed { signal: 9 })
+        rig.assert_released(TerminationReason::Killed { signal: 9 })
             .await;
-        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
+        assert_eq!(
+            super::super::destroyed_records(&rig.backend.audit).await,
+            vec![record]
+        );
         rig.assert_no_stop(StdDuration::from_millis(200)).await;
     }
 
@@ -4993,7 +5072,9 @@ mod tests {
             (true, VmState::Error, error),
         ] {
             let mut rig = AvfWallClockRig::new(VmState::Running).await;
-            rig.gate.destroy_signalled.store(hint, Ordering::Release);
+            if hint {
+                rig.leave_destroy_record();
+            }
             let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let supervisor =
                 rig.spawn_supervisor_over(StdDuration::from_secs(600), avf_retry_slow, move || {
@@ -5427,7 +5508,7 @@ mod tests {
             .backend
             .roll_back_failed_append(id, "refused", move |vm, gate| async move {
                 *seen.lock().unwrap() = Some(rig_ref.pending(id).await);
-                NativeMacOsVmBackend::stop_vm_async(id, &vm, &gate).await
+                NativeMacOsVmBackend::stop_vm_async(id, &vm, &gate, None).await
             })
             .await;
 
@@ -5467,7 +5548,7 @@ mod tests {
                 // What `stop_vm_async` does on a sent failure, so the close's
                 // wiring is pinned: the gate it hands the stop is the one the
                 // registered entry (and its supervisor) holds.
-                gate.destroy_signalled.store(true, Ordering::Release);
+                gate.mark_destroy_signalled(None);
                 Err(SandboxError::Backend("stop timed out".into()))
             })
             .await;
