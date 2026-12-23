@@ -75,7 +75,7 @@ ignored):
 |---|---|---|
 | `/health` | `reachable` (HTTP 2xx, not a body match) | a connection failure is a clean `reachable: false`, **not** an `Err` |
 | `/openapi.json` → `.info.version` | `backend_version` | best-effort: a missing/garbled doc yields `None`, never an `Err` |
-| `/v1/models/status` | the per-model snapshot + `final_ceiling` | **mandatory once live**: any failure is an `Err` |
+| `/v1/models/status` | the per-model snapshot + `final_ceiling` | **mandatory once live**: any failure, an empty list included, is an `Err` |
 
 Two subtleties are load-bearing:
 
@@ -145,10 +145,10 @@ per-engine specifics (decision 7's seam):
    the OpenAI `/v1/models` list. LM Studio has **no `/health`**, so this single
    call is *both* liveness and discovery: a connection failure is a clean
    `reachable:false` (no-churn); a backend that *answered* with a non-success
-   status or unparseable body is an `Err` (the destructive-empty rule — never
-   reachable-with-no-pools). The discovery path lives at the server root
-   (`/api/v1/...`) while inference rides `/v1/...` on the same origin, so
-   `inference_url` is unchanged.
+   status, an unparseable body or an empty model list is an `Err` (the
+   destructive-empty rule: such an answer never removes pools). The discovery
+   path lives at the server root (`/api/v1/...`) while inference rides
+   `/v1/...` on the same origin, so `inference_url` is unchanged.
 2. **Residency.** From the **`loaded_instances`** array (no flat `state` field):
    non-empty → `Evictable`, empty → `PagedOut`. **`Resident` is reserved** — LM
    Studio exposes no pin/lock guarantee (a loaded model can be JIT-evicted), and
@@ -503,10 +503,12 @@ The down-vs-fault distinction is the whole reason `ProbeResult.reachable` and
 `AdapterError` are different types. **A backend that is simply down is a
 normal `Ok(reachable: false)` with empty pools.** **An `Err` is reserved for a
 genuine fault** — a response the adapter cannot parse, or a rejected
-credential. Critically, a reachable backend whose model list is unreadable
-returns `Err`, **never** `Ok(reachable: true)` with no pools: an
+credential. Critically, a reachable backend whose model list is unreadable or
+empty returns `Err`, **never** `Ok(reachable: true)` with no pools: an
 empty-but-reachable result would make the reconcile remove *every* pool on the
-backend over a single transient blip.
+backend over a single transient blip. Every adapter checks the list as the
+backend sent it, before any generative filter: a list of embedding models alone
+is a complete answer, and pools it no longer names are removed.
 
 Failure is isolated at the backend grain: a registry/DB error for one backend
 is logged, counted in the `ReconcileReport`, and the pass continues. Only an

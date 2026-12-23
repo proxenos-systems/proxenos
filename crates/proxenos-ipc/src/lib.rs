@@ -25,6 +25,9 @@ mod error;
 
 pub use error::IpcError;
 
+// Owed release-readiness/t8/05: whether the system clock is synchronised (the
+// Linux read; elsewhere it cannot tell).
+mod clock_sync;
 // Cross-platform modules. The frame codec and `Connection`/`Listener`/
 // `PeerInfo` shapes are shared; per-target internals (UDS/vsock vs named
 // pipe/HvSocket) cfg-gate inside each module, mirroring `peer.rs`'s existing
@@ -79,6 +82,7 @@ mod user_lookup;
 #[cfg(unix)]
 mod vsock;
 
+pub use clock_sync::{ClockSync, clock_sync};
 #[cfg(any(unix, windows))]
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]

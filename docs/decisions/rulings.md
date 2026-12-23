@@ -9964,7 +9964,7 @@ Field meanings:
 
 - **Date:** 2026-11-04
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-private-address-gloss-1
 - **Question:** #812's normative wording had been held back until the operator ruled the text: the 16 network denial glosses, a CLAUDE.md bullet on the egress refusal, and the invariants.md lines on the refusal, the notice and its tag.
 - **Decision:** The operator accepted a technical writer's rewrite of the 16 glosses, fact-checked by the builder with one row corrected, and the normative lines as proposed. They land in one commit: the glosses in proxenos-audit, with a test that holds them verbatim; a three-line CLAUDE.md bullet beside the unchanged egress bullet; and the invariants.md blocks. Operator-approved wording lands without a review round of its own. The arbiter approved the commit with one edit: the message paraphrases the operator instead of quoting.
 - **Why:** Not recorded for the text. The message edit follows the standing rule that public text paraphrases the operator.
@@ -10973,7 +10973,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-empty-model-list-1
 - **Question:** #786's first review found that the empty-catalog change (LM Studio and oMLX erring on an empty model list), combined with the new 503, made a user who deleted every model see 503 "restarting or stopped" with Retry-After indefinitely, instead of 404. Accept that, drop the change from this PR, or record the probe's fault kind in the registry?
 - **Decision:**
   1. The empty-catalog change leaves #786. The destructive-empty gap becomes owed t13/29 and a stated residual in future/0194's as-built. The planned correction of invariants.md's claim about LM Studio moves to that item. On return, the operator confirmed this and asked for a probe first: does either engine answer an empty 200 while restarting?
