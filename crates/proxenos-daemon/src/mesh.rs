@@ -143,7 +143,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // Read raw: `start` judges it ONCE against the pinned root it reads
         // from `root_pub_path` above, override included, and presents it only
         // if it names that root (R4b, `docs/future/0215`).
-        relay_auth_token: crate::entitlement::read_cached_voucher(&mesh_dir),
+        relay_auth_token: crate::entitlement::read_cached_voucher_at_start(&mesh_dir),
         managed_relay_suffixes: entitlement.managed_suffixes,
         // Wired by main beside the events sender: the channel's other half is
         // the refresh task, which config resolution never sees.

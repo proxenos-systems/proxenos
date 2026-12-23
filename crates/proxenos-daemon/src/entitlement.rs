@@ -24,10 +24,12 @@
 //! entitlement-service outage before a paying mesh blips.
 //!
 //! The voucher is a bearer credential, not a secret in the signing-key sense —
-//! it entitles relay transit for one mesh and nothing else — so the cache is
-//! an ordinary file. It is still written atomically (temp + rename): a
-//! half-written cache read at the next startup would bind with a malformed
-//! token and eat a deny.
+//! it entitles relay transit for one mesh and nothing else — so a cache that
+//! others can read never stops the seat. On Windows it is closed to them at
+//! start and at each write (`docs/future/0306`); elsewhere the state directory's
+//! `0700` does that. It is written atomically (temp + rename): a half-written
+//! cache read at the next startup would bind with a malformed token and eat a
+//! deny.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -109,14 +111,89 @@ pub fn read_cached_voucher(mesh_dir: &Path) -> Option<String> {
     (!token.is_empty()).then_some(token)
 }
 
+/// [`read_cached_voucher`] for the first bind, and the one place that looks at
+/// who else can open the cache (`docs/future/0306`). On Windows a cache that is
+/// not this account's and SYSTEM's alone is replaced by one that is. The voucher
+/// is used either way: it opens nothing in the seat, and withholding it takes
+/// nothing back from whoever read it.
+pub fn read_cached_voucher_at_start(mesh_dir: &Path) -> Option<String> {
+    let token = read_cached_voucher(mesh_dir)?;
+    #[cfg(windows)]
+    close_loose_cache(mesh_dir, &token);
+    Some(token)
+}
+
+/// Replace the cache holding `token` if it fails the state files' custody rule.
+/// Only the file is judged, not its directory: the new file carries its own
+/// entries and takes none from there.
+#[cfg(windows)]
+fn close_loose_cache(mesh_dir: &Path, token: &str) {
+    let path = mesh_dir.join(VOUCHER_CACHE_FILE);
+    let Err(e) = proxenos_ipc::read_trusted_file(&path) else {
+        return;
+    };
+    let Some(refusal) = proxenos_ipc::custody_refusal(&e) else {
+        return;
+    };
+    let found = &refusal.found;
+    let Err(e) = write_cached_voucher(mesh_dir, token) else {
+        tracing::warn!(
+            target: "mesh",
+            path = %path.display(),
+            found,
+            "the cached relay voucher could be read by another account on this machine; it was \
+             replaced by a file that only this account and SYSTEM can open. If someone copied it, \
+             the copy works until it runs out, at most 7 days."
+        );
+        return;
+    };
+    match clear_cached_voucher(mesh_dir) {
+        Ok(()) => tracing::warn!(
+            target: "mesh",
+            path = %path.display(),
+            found,
+            error = %e,
+            "the cached relay voucher could be read by another account on this machine and could \
+             not be replaced; the file was deleted, and this run of proxd goes on using the voucher"
+        ),
+        Err(delete_error) => tracing::warn!(
+            target: "mesh",
+            path = %path.display(),
+            found,
+            error = %e,
+            %delete_error,
+            "the cached relay voucher can be read by another account on this machine, and the file \
+             could be neither replaced nor deleted; delete it by hand"
+        ),
+    }
+}
+
 /// Write the voucher cache atomically (temp + rename within the same
 /// directory, so the rename is a same-filesystem swap).
 pub fn write_cached_voucher(mesh_dir: &Path, token: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(mesh_dir)?;
     let final_path = mesh_dir.join(VOUCHER_CACHE_FILE);
     let temp_path = mesh_dir.join(format!("{VOUCHER_CACHE_FILE}.tmp"));
-    std::fs::write(&temp_path, token)?;
+    write_temp(&temp_path, token)?;
     std::fs::rename(&temp_path, &final_path)
+}
+
+#[cfg(not(windows))]
+fn write_temp(path: &Path, token: &str) -> std::io::Result<()> {
+    std::fs::write(path, token)
+}
+
+/// A new file that only this account and SYSTEM can open, from the moment it
+/// exists. One that an earlier write left behind goes first: written into, it
+/// would keep its own entries, and the rename would bring them into the cache.
+#[cfg(windows)]
+fn write_temp(path: &Path, token: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    proxenos_ipc::create_custody_file(path)?.write_all(token.as_bytes())
 }
 
 /// Delete the cached voucher. An ABSENT cache is success: the state this is
@@ -1177,5 +1254,169 @@ mod tests {
             "a cache that was not presented is never held"
         );
         assert!(cache.is_dir(), "nothing was removed");
+    }
+
+    /// Who can open the cache on Windows (`docs/future/0306`). `icacls` gives
+    /// Everyone (`S-1-1-0`) the entry that the rule refuses.
+    #[cfg(windows)]
+    mod windows_custody {
+        use super::*;
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        const TOKEN: &str = "dG9rZW4tdDA";
+        const REPLACED: &str = "the cached relay voucher could be read by another account on this \
+             machine; it was replaced by a file that only this account and SYSTEM can open. If \
+             someone copied it, the copy works until it runs out, at most 7 days.";
+
+        struct Rig {
+            state: tempfile::TempDir,
+            mesh_dir: PathBuf,
+            cache: PathBuf,
+            temp: PathBuf,
+        }
+
+        /// A state directory in custody with an empty `mesh\` in it.
+        fn rig() -> Rig {
+            let state = tempfile::tempdir().unwrap();
+            crate::custody_dir(state.path());
+            let mesh_dir = state.path().join("mesh");
+            std::fs::create_dir(&mesh_dir).unwrap();
+            Rig {
+                cache: mesh_dir.join(VOUCHER_CACHE_FILE),
+                temp: mesh_dir.join(format!("{VOUCHER_CACHE_FILE}.tmp")),
+                mesh_dir,
+                state,
+            }
+        }
+
+        fn grant_everyone(path: &Path, entry: &str) {
+            let status = std::process::Command::new("icacls")
+                .arg(path)
+                .args(["/grant", &format!("*S-1-1-0:{entry}")])
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(status.success(), "INSTRUMENT: icacls {entry} {path:?}");
+        }
+
+        /// Whether the file rule admits `path`.
+        fn closed(path: &Path) -> bool {
+            match proxenos_ipc::read_trusted_file(path) {
+                Ok(_) => true,
+                Err(e) => {
+                    assert!(proxenos_ipc::custody_refusal(&e).is_some(), "{path:?}: {e}");
+                    false
+                }
+            }
+        }
+
+        /// The voucher that a start takes for the first bind, through the daemon's
+        /// own config path, and what it logs.
+        fn start(rig: &Rig) -> (Option<String>, String) {
+            let table = toml::from_str("lan_discovery = false").expect("mesh table");
+            let log = tempfile::NamedTempFile::new().unwrap();
+            let token = {
+                // Thread-local, never global (F-51).
+                let _subscriber = tracing::subscriber::set_default(
+                    tracing_subscriber::fmt()
+                        .without_time()
+                        .with_ansi(false)
+                        .with_writer(log.reopen().unwrap())
+                        .finish(),
+                );
+                crate::mesh::config_from_file(table, rig.state.path())
+                    .unwrap()
+                    .relay_auth_token
+            };
+            let logged = std::fs::read_to_string(log.path()).unwrap();
+            assert!(!logged.contains(TOKEN), "the voucher is in the log");
+            (token, logged)
+        }
+
+        #[test]
+        fn a_cache_others_can_read_is_replaced_and_still_used() {
+            let rig = rig();
+            std::fs::write(&rig.cache, TOKEN).unwrap();
+            grant_everyone(&rig.cache, "(R)");
+            assert!(!closed(&rig.cache), "INSTRUMENT: the entry is there");
+
+            let (token, logged) = start(&rig);
+
+            assert_eq!(token.as_deref(), Some(TOKEN), "still used");
+            assert!(closed(&rig.cache), "closed to everyone else");
+            assert_eq!(read_cached_voucher(&rig.mesh_dir).as_deref(), Some(TOKEN));
+            assert_eq!(logged.matches(REPLACED).count(), 1, "{logged}");
+            let (_, again) = start(&rig);
+            assert_eq!(again, "", "the next start finds nothing to do");
+        }
+
+        #[test]
+        fn a_closed_cache_is_left_alone() {
+            let rig = rig();
+            std::fs::write(&rig.cache, TOKEN).unwrap();
+            assert!(
+                closed(&rig.cache),
+                "INSTRUMENT: it inherits the closed entries"
+            );
+            assert_eq!(start(&rig), (Some(TOKEN.into()), String::new()));
+        }
+
+        /// A write into a file that is there already keeps the entries it has.
+        #[test]
+        fn a_left_over_temp_file_opens_no_cache() {
+            let rig = rig();
+            std::fs::write(&rig.temp, "left over").unwrap();
+            grant_everyone(&rig.temp, "(R)");
+            write_cached_voucher(&rig.mesh_dir, TOKEN).unwrap();
+            assert_eq!(read_cached_voucher(&rig.mesh_dir).as_deref(), Some(TOKEN));
+            assert!(closed(&rig.cache), "the left-over file's entry came along");
+        }
+
+        #[test]
+        fn a_cache_written_into_an_open_folder_is_closed() {
+            let rig = rig();
+            grant_everyone(&rig.mesh_dir, "(OI)(CI)(R)");
+            let beside = rig.mesh_dir.join("beside");
+            std::fs::write(&beside, "x").unwrap();
+            assert!(!closed(&beside), "INSTRUMENT: a plain file inherits it");
+            write_cached_voucher(&rig.mesh_dir, TOKEN).unwrap();
+            assert!(closed(&rig.cache));
+        }
+
+        /// The new file cannot be made: a directory holds the temp file's name.
+        #[test]
+        fn a_cache_that_cannot_be_replaced_is_deleted_and_still_used() {
+            let rig = rig();
+            std::fs::write(&rig.cache, TOKEN).unwrap();
+            grant_everyone(&rig.cache, "(R)");
+            std::fs::create_dir(&rig.temp).unwrap();
+
+            let (token, logged) = start(&rig);
+
+            assert_eq!(token.as_deref(), Some(TOKEN));
+            assert!(!rig.cache.exists(), "deleted");
+            assert!(logged.contains("the file was deleted"), "{logged}");
+            assert!(!logged.contains(REPLACED), "{logged}");
+        }
+
+        /// Another program holds the file and lets nobody replace or delete it.
+        #[test]
+        fn a_cache_that_is_held_open_is_still_used_and_named() {
+            const FILE_SHARE_READ: u32 = 1;
+            let rig = rig();
+            std::fs::write(&rig.cache, TOKEN).unwrap();
+            grant_everyone(&rig.cache, "(R)");
+            let _held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&rig.cache)
+                .unwrap();
+
+            let (token, logged) = start(&rig);
+
+            assert_eq!(token.as_deref(), Some(TOKEN));
+            assert!(logged.contains("neither replaced nor deleted"), "{logged}");
+            assert!(!logged.contains(REPLACED), "{logged}");
+        }
     }
 }

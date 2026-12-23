@@ -289,6 +289,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still
     refuses the file WARNs and appends it.
+  - The relay voucher's cache is checked too, but never refused: a loose file
+    is replaced and a WARN says so, because the voucher opens nothing in the
+    seat.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, and their Windows rigs.
