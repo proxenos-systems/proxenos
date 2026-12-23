@@ -3694,10 +3694,22 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   demand-starts it — and proxd's guest-image unpack grants the `S-1-5-83-0`
   (`NT VIRTUAL MACHINE\Virtual Machines`) SID read access on the kernel/initrd, a SID
   that only RESOLVES while vmcompute runs; a stopped HCS aborts proxd boot (the
-  `icacls` grant fails `ERROR_NONE_MAPPED`) before any helper call. `install_service`
-  therefore best-effort runs `sc config vmcompute start= auto`; `proxenos-doctor
-  virtualization` gates the tier on capability (vmcompute/HCS presence + firmware
-  virt) not edition.
+  `icacls` grant fails `ERROR_NONE_MAPPED`) before any helper call.
+  `install_service` therefore best-effort runs
+  `sc.exe config vmcompute start= auto`, with `sc.exe` by its full path in the
+  Windows system folder; `proxenos-doctor virtualization` gates the tier on
+  capability (vmcompute/HCS presence + firmware virt) not edition.
+
+- **The Windows helper takes Windows' own programs and DLLs from the Windows
+  system folder only** (owed release-readiness/t9/156). An administrator runs it
+  from wherever it was downloaded, and a file that lies beside it must not run
+  with those rights. It starts a program of Windows by its full path, from
+  `proxenos_hcs::system_dir`, never by its bare name. For DLLs, `build.rs` sets
+  the linker flag and embeds the manifest, and the first call in `main` is
+  `load_dlls_from_system_dir_only`; if Windows refuses that call, the helper
+  stops. The flag and the manifest come only with Microsoft's linker: a helper
+  built for a `windows-gnu` target has neither and is not one to install. This
+  does not protect the helper exe itself.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
