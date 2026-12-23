@@ -101,8 +101,9 @@ If the Mac app's proxd keeps no log yet (5), the captures are the only evidence,
 restart.
 
 **All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
-and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was
-the same DNS server or a different one.
+and host names, and device ids. Send it to us privately. What 1 to 4 show is never posted: in public, say only
+whether it was the same DNS server or a different one. Whether you share proxd's log (5) is your own choice; check
+it first (`docs/user/daemon-log-on-a-mac.md`, "Sharing the log").
 
 Not tried: `tcpdump` and the Linux commands were not run, and nothing was run on a seat with the fault. There
 is no list for Windows.

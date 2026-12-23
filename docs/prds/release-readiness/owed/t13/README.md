@@ -427,7 +427,7 @@
 
 **[212](./212-a-cloned-child-can-wait-for-ever-on-stdout-s-lock-while-it-makes-a-container.md)** a cloned child can wait for ever on stdout's lock while it makes a container — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/213: unfiled -->
+**[213](./213-a-start-that-fails-after-the-log-is-up-leaves-no-reason-in-proxd-log.md)** a start that fails after the log is up leaves no reason in proxd.log — Owed · hardening · low · fix-optimization.
 
 <!-- owed/release-readiness/t13/214: unfiled -->
 
