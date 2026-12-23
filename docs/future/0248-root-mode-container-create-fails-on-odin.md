@@ -78,3 +78,10 @@ Read from the code, not from a root run:
   "Measurement"). The root run itself was not repeated, since root is
   descoped.
 
+## 0.7.0 (2026-12-23, owed/release-readiness/t7/03)
+
+libcontainer is pinned at 0.7.0 now. Its root remount restates the current flags
+of the mount (`statfs("/")`, `process/init/process.rs`), which is the way out that
+the hypothesis above names. **No root run has been made on 0.7.0**, so this note
+stays Open: the likely cause is gone from the code, and nothing shows yet that a
+root create works.

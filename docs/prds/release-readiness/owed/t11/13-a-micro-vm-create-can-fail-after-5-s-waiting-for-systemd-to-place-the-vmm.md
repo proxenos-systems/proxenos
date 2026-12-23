@@ -15,7 +15,7 @@
 **What happens.**
 
 1. `place_vmm` (`crates/proxenos-sandbox/src/backend/fc_cgroup.rs`) calls libcgroups' `add_task`. That sends `StartTransientUnit` to the user's systemd for a scope that holds the VMM's pid.
-2. systemd answers with the path of a JOB: accepted, not done. libcgroups 0.6.0 drops that path (`systemd/dbus_native/dbus.rs`, `start_transient_unit`), so it never learns how the job ended.
+2. systemd answers with the path of a JOB: accepted, not done. libcgroups 0.6.0 drops that path, and so does 0.7.0, which `owed/release-readiness/t7/03` pins (`systemd/dbus_native/dbus.rs`, `start_transient_unit`), so it never learns how the job ended.
 3. It then reads the scope's `cgroup.procs` every 20 ms until the pid is there, for at most 5 s (`systemd/manager.rs`, `PROCESS_IN_CGROUP_TIMEOUT_DURATION`). The 5 s is a constant in the crate: libcgroups' public `create_cgroup_manager`, which we call, takes no other value.
 4. A scope directory that does not exist yet reads as "not yet". So these four look the same, and all end in the same words: systemd is slow; the job failed; the job was cancelled; the VMM died before the move.
 
