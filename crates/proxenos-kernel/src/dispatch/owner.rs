@@ -60,8 +60,8 @@ mod tests {
     use proxenos_store::Store;
     use std::sync::Arc;
 
-    const OWN: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
-    const OTHER: &str = "S-1-5-21-720390108-2935705586-3133287330-1005";
+    const OWN: &str = "S-1-5-21-1111111111-2222222222-3333333333-1000";
+    const OTHER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1005";
 
     fn unix(uid: u32) -> PeerInfo {
         PeerInfo {
