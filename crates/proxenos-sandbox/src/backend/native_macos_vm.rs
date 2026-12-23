@@ -1166,22 +1166,9 @@ impl NativeMacOsVmBackend {
             let sid = sandbox_id;
             std::thread::Builder::new()
                 .name(format!("proxenos-vm-console-{cid}"))
-                .spawn(move || {
-                    use std::io::BufRead;
-                    // The closure owns the File before spawn: a spawn error
-                    // drops it even though this body never runs.
-                    let reader = std::io::BufReader::new(file);
-                    for line in reader.lines() {
-                        match line {
-                            Ok(l) => tracing::info!(
-                                sandbox_id = %sid,
-                                "guest console: {}",
-                                l
-                            ),
-                            Err(_) => break,
-                        }
-                    }
-                })
+                // The closure owns the File before spawn: a spawn error
+                // drops it even though its body never runs.
+                .spawn(move || log_console(file, sid))
                 .ok();
         }
 
@@ -2116,6 +2103,21 @@ impl PeerAttribution for NativeMacOsVmBackend {
     }
 }
 
+/// Log the guest's console line by line until it reaches EOF.
+fn log_console(file: std::fs::File, sandbox_id: SandboxId) {
+    use std::io::BufRead;
+    for line in std::io::BufReader::new(file).lines() {
+        match line {
+            Ok(l) => tracing::info!(
+                sandbox_id = %sandbox_id,
+                "guest console: {}",
+                super::cmdline::loggable(&l)
+            ),
+            Err(_) => break,
+        }
+    }
+}
+
 /// Per-VM `VZVirtioSocketListener` accept loop. The macOS
 /// equivalent of `proxenos-daemon`'s centralized accept loop —
 /// see main.rs's WARN message for why it lives here per-VM
@@ -2431,6 +2433,19 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
+
+    /// owed/release-readiness/t9/172: a guest's start line reaches proxd's log
+    /// without the nonce and the env values; the lines around it are logged.
+    #[test]
+    fn the_console_is_logged_without_the_start_values() {
+        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        let dir = TempDir::new().unwrap();
+        let console = dir.path().join("console");
+        std::fs::write(&console, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
+        let (log, _guard) = Log::of_this_thread();
+        log_console(std::fs::File::open(&console).unwrap(), SandboxId(uuid::Uuid::new_v4()));
+        log.assert_holds(1, 1);
+    }
 
     /// `build_vm` produces a valid AVF configuration from a
     /// minimal spec + placeholder image paths.

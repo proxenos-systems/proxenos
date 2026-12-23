@@ -346,9 +346,9 @@
 
 **[171](./171-on-windows-the-first-look-at-a-trusted-file-skips-it-when-its-drive-or-share-is-gone-for-a-moment.md)** On Windows, the first look at a trusted file skips it when its drive or share is gone for a moment — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/172: unfiled -->
+**[172](./172-proxd-s-log-holds-a-vm-sandbox-s-control-nonce-and-environment-values.md)** proxd's log holds a VM sandbox's control nonce and environment values — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t9/173: unfiled -->
+**[173](./173-the-error-text-of-a-failed-vm-create-is-passed-on-unread.md)** the error text of a failed VM create is passed on unread — Owed · hardening · minor · cost.
 
 <!-- owed/release-readiness/t9/174: unfiled -->
 

@@ -2041,7 +2041,6 @@ async fn run_hvsocket_inference_loop(
 /// over the pipe path is the safe client side; no new dependency.
 fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
     std::thread::spawn(move || {
-        use std::io::Read;
         // The vmwp server appears shortly after start — retry the client open
         // for a few seconds (ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY while it is
         // coming up), then give up quietly.
@@ -2055,7 +2054,7 @@ fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
             }
         }
-        let Some(mut file) = file else {
+        let Some(file) = file else {
             tracing::debug!(
                 sandbox_id = %sandbox_id,
                 "com0: pipe server never appeared; no boot-console capture"
@@ -2063,41 +2062,48 @@ fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
             return;
         };
         tracing::info!(sandbox_id = %sandbox_id, "com0: serial console attached");
-        let mut buf = [0u8; 4096];
-        let mut line: Vec<u8> = Vec::new();
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break, // pipe closed (UVM gone)
-                Ok(n) => {
-                    for &b in &buf[..n] {
-                        match b {
-                            b'\n' => {
-                                tracing::info!(
-                                    target: "proxenos::guest_console",
-                                    sandbox_id = %sandbox_id,
-                                    "{}",
-                                    String::from_utf8_lossy(&line)
-                                );
-                                line.clear();
-                            }
-                            b'\r' => {}
-                            _ => line.push(b),
-                        }
-                    }
-                }
-                Err(_) => break, // broken pipe on UVM shutdown
-            }
-        }
-        if !line.is_empty() {
-            tracing::info!(
-                target: "proxenos::guest_console",
-                sandbox_id = %sandbox_id,
-                "{}",
-                String::from_utf8_lossy(&line)
-            );
-        }
+        log_com0(file, sandbox_id);
         tracing::debug!(sandbox_id = %sandbox_id, "com0: serial console detached");
     });
+}
+
+/// Log the guest's COM0 output line by line until the pipe closes, an unfinished
+/// last line included.
+fn log_com0(mut file: std::fs::File, sandbox_id: SandboxId) {
+    use std::io::Read;
+    let mut buf = [0u8; 4096];
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break, // pipe closed (UVM gone)
+            Ok(n) => {
+                for &b in &buf[..n] {
+                    match b {
+                        b'\n' => {
+                            tracing::info!(
+                                target: "proxenos::guest_console",
+                                sandbox_id = %sandbox_id,
+                                "{}",
+                                super::cmdline::loggable(&String::from_utf8_lossy(&line))
+                            );
+                            line.clear();
+                        }
+                        b'\r' => {}
+                        _ => line.push(b),
+                    }
+                }
+            }
+            Err(_) => break, // broken pipe on UVM shutdown
+        }
+    }
+    if !line.is_empty() {
+        tracing::info!(
+            target: "proxenos::guest_console",
+            sandbox_id = %sandbox_id,
+            "{}",
+            super::cmdline::loggable(&String::from_utf8_lossy(&line))
+        );
+    }
 }
 
 /// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
@@ -2137,6 +2143,24 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
     use time::format_description::well_known::Rfc3339;
+
+    /// owed/release-readiness/t9/172: a guest's start line reaches proxd's log
+    /// without the nonce and the env values, also when the console ends in the
+    /// middle of it; the lines around it are logged.
+    #[test]
+    fn com0_is_logged_without_the_start_values() {
+        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        let dir = TempDir::new().unwrap();
+        let com0 = dir.path().join("com0");
+        std::fs::write(
+            &com0,
+            format!("{START_LINE}\r\n{PLAIN_LINE}\r\n{START_LINE}"),
+        )
+        .unwrap();
+        let (log, _guard) = Log::of_this_thread();
+        log_com0(std::fs::File::open(&com0).unwrap(), SandboxId(uuid::Uuid::new_v4()));
+        log.assert_holds(2, 1);
+    }
 
     /// The cheap, always-run half of the create path: the pure millicore ->
     /// whole-vCPU round-up (no HCS). Mirrors the AVF twin's test.
