@@ -5850,7 +5850,7 @@ dependencies = [
  "clap",
  "landlock",
  "proxenos-credentials",
- "proxenos-hcs",
+ "proxenos-ipc",
  "rustix 1.1.6",
  "tokio",
  "toml 0.9.12+spec-1.1.0",

@@ -37,10 +37,11 @@ rustix.workspace = true
 toml.workspace = true
 
 # `system_dir`: asking Windows for its system folder takes `unsafe`, which this
-# crate may not hold (owed release-readiness/t9/168). The doctor must start on a
-# machine without HCS, so it calls nothing there that needs an HCS DLL.
+# crate may not hold (owed release-readiness/t9/168). Never `proxenos-hcs`: the
+# doctor must start on a machine without HCS, and that crate can bring a link to
+# an HCS DLL. `proxenos-ipc` is in the graph already, through proxenos-credentials.
 [target.'cfg(windows)'.dependencies]
-proxenos-hcs.workspace = true
+proxenos-ipc.workspace = true
 
 [lints]
 workspace = true

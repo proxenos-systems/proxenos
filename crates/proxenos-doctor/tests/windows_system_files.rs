@@ -47,7 +47,6 @@ fn report(case: &str, prepare: impl FnOnce(&Path, &mut Command)) -> String {
         std::thread::sleep(Duration::from_millis(50));
     };
     let text = String::from_utf8_lossy(&std::fs::read(&written).unwrap()).into_owned();
-    std::fs::remove_dir_all(&folder).unwrap();
     // The first line, a component's line and the last check's line.
     for part in ["capability probe", "computecore.dll", "  token"] {
         assert!(
@@ -55,13 +54,16 @@ fn report(case: &str, prepare: impl FnOnce(&Path, &mut Command)) -> String {
             "no report ({part:?} is missing), ended {ended:?}: {text}"
         );
     }
+    // Last, and a failure is let go: after the deadline a program that the doctor
+    // started can still hold the report open, and that must not hide the report.
+    let _ = std::fs::remove_dir_all(&folder);
     text
 }
 
 /// The doctor says whether a machine has HCS, so it must start on one that has
-/// not. The crate that names the system folder for it also calls HCS: were the
-/// doctor linked to one of these DLLs, Windows would take the planted file, which
-/// is no DLL, and the doctor would not start.
+/// not. A dependency on `proxenos-hcs` can link it to one of these DLLs: Windows
+/// would then take the planted file, which is no DLL, and the doctor would not
+/// start.
 #[test]
 fn the_doctor_is_not_linked_to_hcs() {
     report("hcs", |folder, _| {

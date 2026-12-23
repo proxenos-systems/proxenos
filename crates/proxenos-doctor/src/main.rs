@@ -233,7 +233,7 @@ async fn clean_test() -> Result<()> {
 // `proxenos-doctor` is not an allowed-`unsafe` crate, so every check shells out to
 // a read-only system tool (`sc query`, `systeminfo`, `whoami /groups`) or uses
 // `std::fs`; the one call that needs FFI, for the system folder, is
-// `proxenos_hcs::system_dir`. The pure parsers below take the captured
+// `proxenos_ipc::system_dir`. The pure parsers below take the captured
 // stdout, so they unit-test in the normal macOS/Linux gate; the Windows probe is
 // the thin shell-out layer over them (mirrors `proxenos-hcs::service`).
 // ---------------------------------------------------------------------------
@@ -662,7 +662,7 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
 /// The Windows probe body: the capability checks that form the gate (1 + 2) plus
 /// the advisory hypervisor signal (3) and the elevation posture (4). Shells out to
 /// read-only tools and uses `std::fs`; the `unsafe` FFI that names the system
-/// folder is in `proxenos-hcs`.
+/// folder is in `proxenos-ipc`.
 ///
 /// VERIFY ON WINDOWS: this arm cannot run in the macOS/Linux gate; exercise it on
 /// the Windows fleet box (Mjolnir). On a capable host `proxenos-doctor
@@ -674,7 +674,7 @@ fn virtualization_windows() -> Result<()> {
 
     // Asked of Windows: for a bare program name Rust looks beside this exe first,
     // and an account can set `SystemRoot` for itself (owed release-readiness/t9/168).
-    let system32 = proxenos_hcs::system_dir().context("find the Windows system folder")?;
+    let system32 = proxenos_ipc::system_dir().context("find the Windows system folder")?;
 
     println!("Native-Windows HCS sandbox-tier capability probe (v1.0/phase-12):");
 

@@ -20,9 +20,11 @@ The DLLs are open in the same way. Only the helper's `build.rs` sets the linker 
 
 Why low: whoever can change the folder can also swap the program itself. What this adds is a file that only lies beside it, as in a download folder. Neither program needs administrator rights.
 
-**2026-12-23: the programs are done in the code, the DLLs are open.** `proxd` and `proxenos-doctor` start the four by their full path, from the folder that Windows names (`proxenos_hcs::system_dir`), and the doctor no longer reads `SystemRoot`. The tests for it need Windows, and no run has shown yet that they catch the fault. The DLLs wait for `t9/167`: if that item is closed by shipping Microsoft's DLL beside our programs, a program that takes DLLs from the system folder only would not find it.
+**2026-12-23: the programs are done in the code, the DLLs are open.** `proxd` and `proxenos-doctor` start the four by their full path, from the folder that Windows names, and the doctor no longer reads `SystemRoot`. `proxd` asks through `proxenos_hcs::system_dir`. The doctor asks through a second small function, `proxenos_ipc::system_dir`: it must start on a machine without HCS, and a dependency on `proxenos-hcs` can link it to an HCS DLL. The two become one with the DLL half, where the sentence of `invariants.md` that names the first is likely to change. The tests for it need Windows, and no run has shown yet that they catch the fault. The DLLs wait for `t9/167`: if that item is closed by shipping Microsoft's DLL beside our programs, a program that takes DLLs from the system folder only would not find it.
 
 Whoever gives the doctor the linker flag also has to replace its test `the_doctor_is_not_linked_to_hcs`. The test plants a file under the name of an HCS DLL beside the doctor. With the flag Windows no longer looks there, so on a machine that has HCS the test would pass whatever the doctor is linked to. Reading the built program's imports would do.
+
+When this merges, this item's row in `docs/security-posture.md` has to be narrowed to the DLLs, since it names the programs too.
 
 ## Bounds
 
