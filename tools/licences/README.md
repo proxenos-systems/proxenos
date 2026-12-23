@@ -84,8 +84,10 @@ Debian published it. A source with neither stops the fetch, and at a release tag
 person decides. For Ubuntu each file is compared with the sum Launchpad gives, which shows that it is
 Launchpad's file, not who signed it. The
 `archive` and `sources` of an entry in `components.json` say where a part's source is, by sha256 or
-commit, and which archive it goes into, or which ones (the kernel's); a new version there needs new ones. A commit's git submodules are
-not fetched. linuxdeploy and AppImageKit have some, and none is part of what we ship from them: `AppRun`
+commit, and which archive it goes into, or which ones (the kernel's); a new version there needs new ones. The
+script stops when a `version` that is a number is missing from the first source's file name or address; it
+does not see a git commit left behind. A commit's git submodules are not fetched.
+linuxdeploy and AppImageKit have some, and none is part of what we ship from them: `AppRun`
 is a script that linuxdeploy's own code writes, and `AppRun.wrapped` is AppImageKit's `src/AppRun.c`.
 `licences.mjs generate --crates` lists the crates whose source goes along.
 The runtime's build used Alpine 3.21's packages, so its zstd, zlib, musl and mimalloc come with Alpine's

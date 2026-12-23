@@ -113,6 +113,11 @@ def parts(archive, folder):
         for one in named:
             if one not in DISTRIBUTION:
                 raise Failed(f"components.json, {name}: {one} is no archive")
+        # A bump that leaves the source behind would fetch the old one, whose sum is right.
+        version, first = component["version"], component["sources"][0]
+        for text in (first["file"], first.get("url", first["file"])):
+            if " " not in version and version not in text:
+                raise Failed(f"components.json, {name} {version}: its source is another version's, {text}")
         if archive in named:
             ours[name] = component
     return ours
