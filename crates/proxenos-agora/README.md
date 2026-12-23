@@ -116,10 +116,53 @@ the machines refuse one another too.
 
 The box contract that prevents a wrong clock:
 - agora's system unit orders `After=` and `Wants=time-sync.target`;
-- a wait unit is enabled, so that the target means "synced":
-  `systemd-time-wait-sync.service` for systemd-timesyncd, or
-  `chrony-wait.service` for chrony. Without one, `time-sync.target` is
-  reached before the clock syncs.
+- a time service sets the clock, such as systemd-timesyncd or chrony;
+- only where agora cannot check the clock itself (below), a wait unit is
+  enabled, so that the target means "synced": `systemd-time-wait-sync.service`
+  for systemd-timesyncd, or `chrony-wait.service` for chrony. Without one,
+  `time-sync.target` is reached before the clock syncs.
+
+**Give `systemd-time-wait-sync` a start limit wherever it is enabled.** systemd
+ships it with none: while no time service sets the clock, `time-sync.target` is
+not reached, and agora is never started. With this drop-in
+(`systemctl edit systemd-time-wait-sync`), the target is reached after 3
+minutes at most, and agora starts:
+
+```
+[Service]
+TimeoutStartSec=180
+```
+
+**On Linux, agora also checks the clock at its start.** Before it reads the boot
+snapshot or binds a port, it asks the kernel whether a time service has
+synchronised the clock:
+- if so, it starts at once;
+- if not, it waits for 5 minutes at most and starts as soon as the clock is
+  synchronised. Meanwhile it serves nobody and logs a warning every minute.
+  After 5 minutes it starts anyway and logs `THE BOX CLOCK IS STILL NOT
+  SYNCHRONISED`: if the clock is far ahead then, every member is dropped, as
+  above. There is no setting for this;
+- if the box cannot tell, it starts at once and logs that the clock was `NOT
+  CHECKED`. Once the box has answered "no", a later question that fails does not
+  end the wait.
+
+**Without a working time service, every start takes the full 5 minutes.** The
+kernel stops counting a clock as synchronised just under 9 hours after its time
+service last set it, or sooner, even while the clock is still right. So a relay
+restarted long after its time service stopped waits too. To see what agora will
+find, run `timedatectl show -p NTPSynchronized`: `yes` means that it starts at
+once.
+
+**A unit with a system-call filter must allow the question.** Agora asks it in a
+short-lived child process, so a filter that kills the caller does not take the
+relay down, but the clock then goes unchecked. systemd's `@system-service` group
+leaves the call out: add `adjtimex` and `clock_adjtime` to `SystemCallFilter=`.
+A hand-written filter must also let agora start a child and wait for it.
+`ProtectClock=yes` refuses the call whatever the filter allows; a wait unit
+(above) is then the only guard.
+
+The check covers the start only, not a clock that jumps later. On macOS and
+Windows there is no check.
 
 ## The hosted relay box's per-source caps (`[transport]`)
 
@@ -234,6 +277,26 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   refusal's also holds the door's accept loop and its stop (owed t9/106).
   A stalled sink write inside a handler holds the door's stop too: the stop's
   abort cannot interrupt a synchronous write, and the stop joins its handlers.
+- **To see the address a machine comes from,** watch the door's port on the box
+  while that machine tries again. No door line names a source address, at any
+  level. This needs tcpdump on the box; where it is not there, installing it is
+  the relay operator's own decision.
+
+  ```
+  sudo env TZ=UTC tcpdump -n -q -tttt -Q in -i any udp dst port <the door's port>
+  ```
+
+  It prints a line for each packet that arrives, with its time in UTC, as in
+  agora's log, and the address it came from; also for a machine that is turned
+  away before the door decides. Whether the attempt was installed, already
+  current or refused is in the next `door counts` line, at most `sweep_secs`
+  after the decision (2 when absent).
+  It does not tell apart two machines behind one address, or two attempts
+  before the same `door counts` line, and it also shows everyone else who uses
+  the door meanwhile. **Keep it on the screen:** no `-w` and no redirect, so
+  that no address is stored. End it with Ctrl-C. **Never on a free relay:** it
+  has no door, and ADR 0028's free-tier amendment (binding rule 9) forbids
+  packet capture there.
 - **Deploy the binary before writing the table** (the config refuses unknown
   tables). No relay runs the door before its security review.
 

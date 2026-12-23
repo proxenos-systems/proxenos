@@ -582,6 +582,19 @@ unit's `RUST_LOG=info`.
 
 ### B6. The unit, and start
 
+First the box's clock. Agora judges certificates by it, and at its start waits
+up to 5 minutes for a time service to have set it, serving nobody meanwhile:
+
+```
+! ssh root@<beta relay IP> 'timedatectl show -p NTPSynchronized; systemctl is-active systemd-timesyncd chrony; systemctl is-enabled systemd-time-wait-sync'
+```
+
+Expect `NTPSynchronized=yes`, one `active`, and `disabled` (or `not-found`).
+With no time service, install one first: without it every start of the relay
+takes the 5 minutes. If the last line is `enabled`, run `systemctl disable
+systemd-time-wait-sync` on the box: that unit waits without a limit, so with a
+dead time service agora would never start.
+
 ```
 ! git -C ~/workspace/proxenos show <sha>:docs/beta/proxenos-agora-beta.service | ssh root@<beta relay IP> 'cat > /etc/systemd/system/proxenos-agora-beta.service'
 ! ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff - <(ssh root@<beta relay IP> 'systemctl cat proxenos-agora-beta')

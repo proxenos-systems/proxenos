@@ -417,9 +417,8 @@ pub struct AllowedDestinationView {
     pub protocols: Vec<String>,
     /// The private-address opt-in (future/0158): `true` lets the egress
     /// proxy dial a PRIVATE address this row's name resolves to. Absent =
-    /// false. Carried verbatim — the editor has no control for it yet
-    /// (owed/release-readiness/t13/27) — so a save never drops it; a row the
-    /// editor adds leaves it absent.
+    /// false: the editor's Private address box writes `true` or removes the
+    /// field, so a row turned on and off again saves as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub allow_private_addresses: Option<bool>,
@@ -461,6 +460,10 @@ pub struct EgressGroupToggleView {
     /// rows as `wildcard_notes` so the tags, the summary and the notes are
     /// always one draft.
     pub row_membership: Vec<RowMembershipView>,
+    /// One entry per row of `destinations`, in order: whether the editor
+    /// offers the private-address opt-in there. `false` on a `.mesh` row,
+    /// whose name is never resolved.
+    pub private_opt_in_applies: Vec<bool>,
 }
 
 /// One row's catalog membership (D6): exact host-name membership in the

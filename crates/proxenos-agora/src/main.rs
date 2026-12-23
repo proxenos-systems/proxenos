@@ -10,6 +10,12 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The probe child of the start-up clock check: it answers by its exit code
+    // and touches nothing else, no log, config or key.
+    if std::env::args().nth(1).as_deref() == Some(proxenos_agora::clock::PROBE_ARG) {
+        std::process::exit(proxenos_agora::clock::probe_exit_code());
+    }
+
     let rust_log = std::env::var("RUST_LOG").ok();
     // `try_init` rather than `set_global_default`: it also bridges `log`
     // records, as the `fmt().init()` this replaced did.
@@ -24,5 +30,8 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let config = proxenos_agora::Config::load(&config_path)?;
+    // Here and not in `run`, whose tests must not hang on the clock of the
+    // machine they run on.
+    let _reloads = proxenos_agora::clock::wait_until_synchronised().await?;
     proxenos_agora::run(config).await
 }

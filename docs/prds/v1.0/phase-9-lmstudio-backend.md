@@ -77,6 +77,7 @@ App onboarding: detect a running LM Studio at the configured/default endpoint an
 - **LM Studio is `Local`** — it routes without `allow_hosted`; mis-classifying it `Hosted` is a regression that severs Claude Code from local Linux inference.
 - **Residency is honest** — `loaded`→`Evictable` (never `Resident`); the probe still **never benchmarks** and never faults a model in to measure (the bench stays operator-triggered and, for LM Studio, `Unsupported`).
 - **The probe's empty result is destructive** — a reachable LM Studio with an unreadable/failed `/api/v1/models` is `Err`, never reachable-with-no-pools (the phase-2 rule).
+  *(2026-12-22: until this date a 200 answer with an empty list was still read as reachable with no pools, for LM Studio and oMLX, and removed every pool. It is an `Err` now; a list that names only non-generative models still removes them. `owed/release-readiness/t13/29`.)*
 - **No translation, no transport change** — both flavors pass through byte-for-byte; the broker channel and egress posture are untouched; audit kinds stay **43**; no new credential code.
 - **Engine management stays out** — the app never loads/unloads/downloads/quantizes LM Studio models (the oMLX tenets, per-engine).
 - (Generalization) the four per-backend specifics (probe, residency, flavor, calibration) are the *only* per-engine surface; downstream stays backend-generic.

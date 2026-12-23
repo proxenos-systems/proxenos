@@ -38,5 +38,6 @@ clears, and the endpoint cannot answer differently.
   non-retryable status, or the 503 without `Retry-After`), and the cross-node view would carry
   the cause. The view is a mesh wire field, so this needs a plan, and an old requester must read
   an absent cause as today's behaviour.
-- The same cause would let owed t13/29's candidate fix (an empty catalog as a fault) avoid its
-  stated cost.
+- The same cause would let the endpoint avoid the stated cost of t13/29's fix (PR #1024), which
+  takes an empty model list as a failed check: a user who deleted every model reads the "retry
+  shortly" 503.
