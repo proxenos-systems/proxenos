@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-10 — the arbiter's ruling on the post checks of #920 and #921 (2026-12-09); number assigned by the orchestrator
 
 ## The gap

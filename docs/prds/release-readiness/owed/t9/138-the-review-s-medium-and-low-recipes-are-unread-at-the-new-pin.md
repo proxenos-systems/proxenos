@@ -21,6 +21,12 @@ Until the recipes are read, the rule stands on 2.1.293's reading. The re-read al
 `high` as the review's default effort and the T1 pull-request-open review's, now that 2.1.345's
 high recipe is recall-first with no verify vote.
 
+**2026-12-22: read,** in real 2.1.345 sessions run through the pinned action's code, on five models. `medium` and
+`high` send the review agent the same request, byte for byte once the commit ids are replaced: recall first, at most
+10 findings, no verify step. So 2.1.293's medium recipe, with its verify vote, is gone at this pin. `low` has its own:
+one pass over the diff, at most 4 findings, in plain lines. Whether the CLI also sets the model's thinking effort
+from the word was not measured. What is left is to judge the rule's basis in review-process.md again.
+
 ## Candidate fix
 
 Read the medium and low recipes from a real 2.1.345 session's loaded skill text (a

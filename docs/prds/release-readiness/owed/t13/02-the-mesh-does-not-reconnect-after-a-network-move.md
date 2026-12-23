@@ -3,10 +3,9 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (T13: the tracks table names this item in T13's row, README.md:312;
-> its fate under REL-9): A laptop seat that changes networks can lose the whole mesh (no ssh dial,
-> no fleet inference, no fleet view) until someone restarts proxd; the item's Filed line records
-> it as a public-release blocker (rr-owed-gates-1117-1).
+> **Blocking:** Does not block the release (operator ruling rr-t13-02-gate-1, 2026-12-22): it stays
+> open and is watched. A new sighting is fixed when it is seen and does not make it a blocker again. A
+> decision on it is due by the full public app store release.
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: a public-release blocker; test more to prove the cause and get it resolved, since seamless mesh reconnection is a selling point)
 
 ## The gap
@@ -53,6 +52,35 @@ resolver held, so this is unverified.
   failures while the host resolver answers, rate-bounded; pin it with a test that injects a stale
   resolver.
 - **Upstream:** report the major-change-only reset to iroh, with the repro.
+
+*2026-12-22: the operator decided against a self-repair in proxd for now, and set the bound: at most 2 minutes
+off the mesh once the network is back (rr-t13-02-gate-1).*
+
+## What to save when it is seen
+
+For a seat that stays off the mesh after a network change. **Take 1 to 4 before proxd is restarted:** the
+suspected cause is that proxd still asks the old network's DNS servers, and a restart loses which ones it asks.
+
+1. The time now, and when the network changed.
+2. One minute of `sudo tcpdump -n -i any port 53` (macOS and Linux): the address that the queries for the
+   relay's name go to. This is the one that can name the cause.
+3. The system's own DNS servers, routes and addresses. macOS: `scutil --dns`, `route -n get default`,
+   `netstat -rn`, `ifconfig`. Linux: `resolvectl status`, `cat /etc/resolv.conf`, `ip route`,
+   `ip -6 route`, `ip addr`.
+4. Whether the system itself finds the relay, by its host name. macOS: `dscacheutil -q host -a name RELAY`.
+   Linux: `getent hosts RELAY`.
+5. proxd's log from ten minutes before the change; a restart does not lose it. Linux, for the app's service:
+   `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd keeps no log file.
+6. After the restart: how long the seat took to come back.
+
+If the address in 2 is not among the servers in 3, the suspected cause is shown. If it is, the cause is another.
+
+**All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
+and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was
+the same DNS server or a different one.
+
+Not tried: `tcpdump` and the Linux commands were not run, and nothing was run on a seat with the fault. There
+is no list for Windows.
 
 ## Evidence the close needs
 

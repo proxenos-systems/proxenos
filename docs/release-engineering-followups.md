@@ -1005,8 +1005,10 @@ links here rather than carrying the detail inline.
      (2026-10-18; dev builds stay unpinned). The
      emulated-against-native comparison ran on 2026-12-22: the content of
      one file differs, the entrypoint, which is compiled outside the container
-     (`owed/release-readiness/t9/02`, its Bounds). The control shows an arm64 runner
-     would not remove the variance by itself.
+     (`owed/release-readiness/t9/02`, its Bounds). Two causes are measured there:
+     the `rust-src` component, and the platform that the compiler runs on. An
+     arm64 runner would not remove the difference by itself: with no `rust-src`
+     on either side, a Mac and an arm64 Linux container give different bytes.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped

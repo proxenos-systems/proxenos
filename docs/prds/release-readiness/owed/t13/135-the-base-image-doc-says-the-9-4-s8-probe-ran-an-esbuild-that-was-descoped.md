@@ -4,6 +4,7 @@
 > **Kind:** defect
 > **Severity:** trivial
 > **Owed-because:** later-phase
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-08 — the s8-exec lane (fix/fc-s8-small-exec), from the t13/134 prose sweep; number assigned by the orchestrator
 
 ## The gap

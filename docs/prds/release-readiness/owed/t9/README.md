@@ -48,7 +48,7 @@
 
 **[22](./22-a-branch-cut-before-c7acab73-cannot-take-main-by-merge.md)** a branch cut before `c7acab73` cannot take main by merge — Owed · hardening · later-phase.
 
-**[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Owed · hardening · cost.
+**[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Fixed · hardening · cost. Fixed: PR #775 (2026-10-29) — CI's `agent-hooks` job runs `ios/tools/assert-bounded-egress.sh` on the real tree, against the event's own base, as its last step (`.github/workflows/ci.yml`); the deviations and the pins stand under "Close text" below
 
 **[24](./24-can-a-ruleset-path-rule-carry-the-signing-file-approvals.md)** can a ruleset path rule carry the signing-file approvals? — Owed · hardening · cost.
 

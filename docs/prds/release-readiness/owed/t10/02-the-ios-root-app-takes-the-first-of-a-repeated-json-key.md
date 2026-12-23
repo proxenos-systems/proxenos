@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-16 — the Android root app's S1 session (android-s1), on the operator's ruling that the shared ceremony crate refuses a repeated key; number assigned by the orchestrator
 
 ## The gap
