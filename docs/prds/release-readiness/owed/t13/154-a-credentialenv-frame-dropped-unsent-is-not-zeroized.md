@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-10 — the control-channel split lane (fix/control-channel-duplex-stall), from its plan's custody table (owed/release-readiness/t13/151; the operator picked an owed item, under rr-st-plan-1's third condition); number assigned by the orchestrator
 
 ## The gap

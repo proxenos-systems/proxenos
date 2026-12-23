@@ -28,7 +28,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-posture-rows-7
 - **Question:** The security posture statement names every known open item of its kind, and two had no row. Owed release-readiness/t13/207: the recorded duration of a closed ssh stream or agent connection leaves out host sleep on Linux and macOS and counts it on Windows. Owed release-readiness/t13/211: a session can be recorded as closed with no `session.closed` row in the audit log. Name both, and in which words?
 - **Decision:** Name both, in the words put to the operator. t13/207 takes the place of t13/16, which its own fix closes, also in the sentence above the table. t13/211 is a new row, and goes in with the change that files the item.
 - **Why:** The operator took the recommended option and gave no reasons of their own. The reason put to them: without the rows the statement would claim to be complete and would not be.

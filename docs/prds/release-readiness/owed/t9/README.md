@@ -42,13 +42,13 @@
 
 **[19](./19-the-hcs-helper-service-folder-sits-under-a-user-modifiable-parent.md)** the HCS helper service's folder sits under a user-modifiable parent — Owed · hardening · low · later-phase.
 
-**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Owed · hardening · medium · later-phase.
+**[20](./20-install-service-registers-the-helper-wherever-its-exe-sits.md)** `install-service` registers the HCS helper wherever its exe sits — Fixed · hardening · medium · later-phase. Fixed: PR #1010 (2026-12-22) — shipped crates/proxenos-hcs-helper/src/service.rs::place_helper; deviation the copy goes to Program Files and not ProgramData, where ordinary users may create folders, no access list is set or read because the new folder and the new copy take what Program Files hands down, the guard of fix 2 was not built and the folder that install-service is run from is still unchecked (owed t9/156), an install folder that is already there is refused and an administrator deletes it by hand before each later install, an older install keeps its old path until it is installed again, and the pin runs without admin rights in a test folder, so the real install is shown only by the elevated test, run once by hand; pin proxenos-hcs-helper::the_service_runs_a_new_copy_in_a_new_folder; run 20261222-082313Z-30848-000000 MET 0/1; applies when an administrator runs install-service on Windows
 
 **[21](./21-a-plumbing-rewrite-skips-commit-signing-and-the-commit-msg-hook.md)** a plumbing rewrite skips commit signing and the commit-msg hook — Owed · hardening · later-phase.
 
 **[22](./22-a-branch-cut-before-c7acab73-cannot-take-main-by-merge.md)** a branch cut before `c7acab73` cannot take main by merge — Owed · hardening · later-phase.
 
-**[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Owed · hardening · cost.
+**[23](./23-the-ios-bounded-egress-check-never-runs-in-ci-on-the-real-tree.md)** the iOS bounded-egress check never runs in CI on the real tree — Fixed · hardening · cost. Fixed: PR #775 (2026-10-29) — CI's `agent-hooks` job runs `ios/tools/assert-bounded-egress.sh` on the real tree, against the event's own base, as its last step (`.github/workflows/ci.yml`); the deviations and the pins stand under "Close text" below
 
 **[24](./24-can-a-ruleset-path-rule-carry-the-signing-file-approvals.md)** can a ruleset path rule carry the signing-file approvals? — Owed · hardening · cost.
 
@@ -320,11 +320,11 @@
 
 <!-- owed/release-readiness/t9/158: unfiled -->
 
-**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Owed · defect · medium · later-phase.
+**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Fixed · defect · medium · later-phase. Fixed: PR #1021 (2026-12-22) — shipped tools/review/report.py::agent_message; deviation two additions, `/review low` is refused because no list came back at that effort, and the default model is claude-opus-5-6; pin tools/review/test_report.py::test_a_list_that_cannot_be_read_is_red_and_shows_the_final_message; run 20261223-010028Z-57996-000000 MET 115/5; applies when always
 
 **[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/161: unfiled -->
+**[161](./161-the-two-release-jobs-that-build-the-desktop-app-also-hold-signing-secrets.md)** the two release jobs that build the desktop app also hold signing secrets — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t9/162: unfiled -->
 
@@ -334,11 +334,11 @@
 
 <!-- owed/release-readiness/t9/165: unfiled -->
 
-<!-- owed/release-readiness/t9/166: unfiled -->
+**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/167: unfiled -->
+**[167](./167-the-windows-binaries-may-not-start-on-a-clean-windows-the-c-runtime-is-not-shipped.md)** the Windows binaries may not start on a clean Windows: the C runtime is not shipped — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/168: unfiled -->
+**[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Owed · hardening · low · later-phase.
 
 **[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
 

@@ -18,13 +18,17 @@ place, against the tester notice's promise that the database is destroyed within
 beta's end (`docs/beta/README.md`). For Part A, the "As run in W2" note is what says to run the
 commands on `proxenos-entitlement-beta-1`.
 
+**Update, 2026-12-22: A2 is done, the rest of Part A is not.** A2's three commands that reach a host
+now name `<beta entitlement host>`, and the "As run in W2" note says so. The other 26 command lines of
+Part A still name the shared host, 7 of them in A10.
+
 ## Smaller stale lines
 
-- `docs/prds/release-readiness/README.md:465-466` (the Defaults bullet on the beta ring's hosts: a
-  second compose project on the existing entitlement host; its as-built sentence says otherwise) and
-  `:569` (the custody table's "while co-hosted") read as co-hosted.
-- `docs/beta/operator-runbook.md:5`: "Nothing here has been run yet."
-- `docs/beta/operator-runbook.md:338`: Part B's "The operator rules before W2."
+- `docs/prds/release-readiness/README.md`: the Defaults bullet "The beta ring's hosts" (a second
+  compose project on the existing entitlement host; its as-built sentence says otherwise) and the
+  custody table's row "Beta issuer key" ("while co-hosted") read as co-hosted.
+- `docs/beta/operator-runbook.md`: the opening's "Nothing here has been run yet."
+- `docs/beta/operator-runbook.md`: Part B's "The operator rules before W2."
 
 ## Candidate fix
 

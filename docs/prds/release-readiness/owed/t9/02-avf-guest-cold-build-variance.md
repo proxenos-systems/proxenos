@@ -63,9 +63,22 @@ byte-identical `vmlinuz` and `initrd.img`. In the rootdisk one file differs,
 - thor: `77871e29fb3919d916621cd00c7f7b4d9682ee488f3d705cc8e6ba377247311e`
 
 Each side compiles that file outside the container, so emulation does not
-touch it. The compile hosts differ (x86_64 Linux, a Mac); that they are the
-cause is not shown. thor's archive is `675e9b6d…` again, so three cold native
-builds agree.
+touch it. The compile hosts differ (x86_64 Linux, a Mac). thor's archive is
+`675e9b6d…` again, so three cold native builds agree.
+
+**The cause, measured the same day** on a Mac, at the same commit, with
+`build.sh`'s own compile step and rustc 1.98.0:
+
+| The compiler runs on | `rust-src` | The file |
+|---|---|---|
+| macOS, arm64 | installed | `77871e29fb3919d916621cd00c7f7b4d9682ee488f3d705cc8e6ba377247311e`, as on thor |
+| macOS, arm64 | absent | `c7832a2c2aacfa5fb90e1e333a90e863f21882a3ce60f198365f7c7651bce74b` |
+| Linux, arm64, in two containers | absent | `18f7b59ed897e90fc124d123ef41631f05ea7715a1ef4f162cf669edd83b2d59`, twice |
+
+So two things change the file: the `rust-src` component, as owed t9/03 has it
+for the Linux guests, and the platform that the compiler runs on. Not shown:
+CI's own file was not made again, whether CI had `rust-src` was not read, and
+the platform's effect is shown on two arm64 hosts, not on CI's x86_64.
 
 **For anyone who checks an image:** an archive CI builds and one built on a
 Mac cannot be compared by one hash. Compare their files, and expect the
@@ -76,7 +89,8 @@ Not shown: that two emulated builds agree (CI built one), the own times of
 layout.
 
 The archives still differ, so the runner question is back with the operator,
-with this measurement.
+with this measurement. The operator has since approved a plan for how the
+guests are built (2026-12-22); nothing of it is on main yet.
 
 ## Candidate fixes
 
