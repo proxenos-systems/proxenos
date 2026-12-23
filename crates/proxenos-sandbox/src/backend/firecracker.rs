@@ -2182,6 +2182,7 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = super::cmdline::loggable(&line);
                 tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
             }
         });
@@ -2190,6 +2191,7 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = super::cmdline::loggable(&line);
                 tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
             }
         });
@@ -2199,6 +2201,38 @@ fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: Sandbox
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// owed/release-readiness/t9/172: a guest's start line, on the VMM's stdout or
+    /// its stderr, reaches proxd's log without the nonce and the env values; the
+    /// lines around it are logged.
+    #[tokio::test]
+    async fn the_vmm_output_is_logged_without_the_start_values() {
+        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        let dir = tempfile::TempDir::new().unwrap();
+        let output = dir.path().join("output");
+        std::fs::write(&output, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
+        let (log, _guard) = Log::of_this_thread();
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "cat \"$1\"; cat \"$1\" >&2", "sh"])
+            .arg(&output)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        spawn_console_drainers(&mut child, SandboxId(uuid::Uuid::new_v4()));
+        assert!(child.wait().await.unwrap().success());
+        for _ in 0..400 {
+            if log.text().matches(PLAIN_LINE).count() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        log.assert_holds(2, 2);
+        let text = log.text();
+        for from in ["guest console: ", "firecracker stderr: "] {
+            assert_eq!(text.matches(from).count(), 2, "{from:?} in\n{text}");
+        }
+    }
 
     /// `future/0185`: the decision names EVERY missing prerequisite, in
     /// check order, over all eight (kvm × binary × image) combinations, and

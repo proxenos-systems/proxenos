@@ -346,9 +346,9 @@
 
 **[171](./171-on-windows-the-first-look-at-a-trusted-file-skips-it-when-its-drive-or-share-is-gone-for-a-moment.md)** On Windows, the first look at a trusted file skips it when its drive or share is gone for a moment — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/172: unfiled -->
+**[172](./172-proxd-s-log-holds-a-vm-sandbox-s-control-nonce-and-environment-values.md)** proxd's log holds a VM sandbox's control nonce and environment values — Fixed · defect · moderate · cost. Fixed: PR #1040 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/cmdline.rs::loggable; deviation the tests feed each backend's reader a made-up console, the log of a real guest was searched on Linux only, once and before the review, a value that a guest program prints without one of the two tokens is logged as before, logs written before are not cleaned, and the error text of a failed create is owed t9/173; pin crates/proxenos-sandbox/src/backend/cmdline.rs::a_line_with_the_nonce_or_an_env_value_is_left_out_of_the_log; run 20261223-201006Z-18411-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
 
-<!-- owed/release-readiness/t9/173: unfiled -->
+**[173](./173-the-error-text-of-a-failed-vm-create-is-passed-on-unread.md)** the error text of a failed VM create is passed on unread — Owed · hardening · minor · cost.
 
 <!-- owed/release-readiness/t9/174: unfiled -->
 

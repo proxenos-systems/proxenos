@@ -24,12 +24,14 @@ Steps 1 and 3, on a Windows seat under an elevated token, at 15f96b23 (PR #1036'
 `discriminate-ignored-package`):
 
 - `a_key_file_owned_outside_the_trusted_set_is_refused`: a key file owned by NETWORK SERVICE or by
-  Users is refused by all four loaders. Control `20261223-092954Z-27328-000000` VIOLATED, 1 run / 1
-  passed. With the refusal of a foreign owner taken out: `20261223-092957Z-2276-000000` MET, 1 run /
-  1 failed, on the missing refusal.
+  Users is refused by all four loaders. Control `20261223-092954Z-27328-000000` VIOLATED, 1 run /
+  1 passed. With the refusal of a foreign owner taken out of `check_permissions`
+  (`crates/proxenos-mesh/src/keyfile.rs`, patch `f8ef08cc15036b73`):
+  `20261223-092957Z-2276-000000` MET, 1 run / 1 failed, on the missing refusal.
 - `a_key_file_owned_by_administrators_loads`: control `20261223-092955Z-11488-000000` VIOLATED, 1
-  run / 1 passed. With Administrators taken out of the set: `20261223-093010Z-18936-000000` MET, 1
-  run / 1 failed, on the foreign owner.
+  run / 1 passed. With Administrators taken out of `file_owner_admitted`
+  (`crates/proxenos-ipc/src/dir_custody.rs`, patch `d3144da75dc540b2`):
+  `20261223-093010Z-18936-000000` MET, 1 run / 1 failed, on the foreign owner.
 - Both tests are `#[ignore]`d, because they need an elevated token, so CI does not run them.
 
 The owners of the key files on both installed Windows seats were read on 2026-12-16: each is the

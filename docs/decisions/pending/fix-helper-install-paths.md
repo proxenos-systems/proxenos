@@ -33,7 +33,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** partly superseded by rr-t9-156-plan-2
+- **Status:** partly superseded by rr-posture-rows-12; rr-t9-156-plan-2
 - **Question:** The security posture page's row for t9/168 named two programs, and four are affected. Its row for t9/156 did not name one way
   in: `install-daemon-task` registers `proxd.exe` where it lies to start at logon, so a user who can change that file decides what runs then.
   May both rows say so, in the words shown, and is that way in fixed before the first signed Windows binary, like the rest of t9/156?

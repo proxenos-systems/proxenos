@@ -45,6 +45,9 @@ If the framework's queue hangs, nothing detects it:
   `Refused { Stopped }` through `classify_stop_error` into the loop (the table pins the map, the rig pins
   the loop's arm with a scripted answer; the wiring between them takes a guest that stops itself inside the
   guard's window).
+  **Note (2026-12-22):** since PR #1028 the same late store also carries the destroy's capability and reason
+  (`mark_late_destroy_signalled`, `native_macos_vm.rs`). When it lands after the supervisor's close, both are
+  lost with the hint, and the event is `sandbox.unexpected_termination`.
 - **A caller dropped mid-dispatch records nothing.** A destroy future cancelled while its dispatch is on the
   blocking thread orphans it: the stop goes out, no `late_upgrade` is spawned, and a later `Stopped` reads
   `Graceful` (`stop_vm_classified`'s doc).

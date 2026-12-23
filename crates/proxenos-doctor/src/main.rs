@@ -232,12 +232,13 @@ async fn clean_test() -> Result<()> {
 //
 // `proxenos-doctor` is not an allowed-`unsafe` crate, so every check shells out to
 // a read-only system tool (`sc query`, `systeminfo`, `whoami /groups`) or uses
-// `std::fs` — no `windows-sys` FFI. The pure parsers below take the captured
+// `std::fs`; the one call that needs FFI, for the system folder, is
+// `proxenos_ipc::system_dir`. The pure parsers below take the captured
 // stdout, so they unit-test in the normal macOS/Linux gate; the Windows probe is
 // the thin shell-out layer over them (mirrors `proxenos-hcs::service`).
 // ---------------------------------------------------------------------------
 
-/// HCS components whose presence under `%SystemRoot%\System32` is the practical
+/// HCS components whose presence in the Windows system folder is the practical
 /// "the Host Compute Service is installed" signal (the 0013 spike's host matrix).
 /// The first field is the sub-path relative to `System32` (forward slashes —
 /// `Path` accepts them on Windows); the second is a human label for the report.
@@ -660,7 +661,8 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
 
 /// The Windows probe body: the capability checks that form the gate (1 + 2) plus
 /// the advisory hypervisor signal (3) and the elevation posture (4). Shells out to
-/// read-only tools and uses `std::fs` — no `unsafe` FFI.
+/// read-only tools and uses `std::fs`; the `unsafe` FFI that names the system
+/// folder is in `proxenos-ipc`.
 ///
 /// VERIFY ON WINDOWS: this arm cannot run in the macOS/Linux gate; exercise it on
 /// the Windows fleet box (Mjolnir). On a capable host `proxenos-doctor
@@ -668,8 +670,11 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
 /// prints `FAIL:` with the remediation hint and exits 1.
 #[cfg(windows)]
 fn virtualization_windows() -> Result<()> {
-    use std::path::PathBuf;
     use std::process::Command as ProcCommand;
+
+    // Asked of Windows: for a bare program name Rust looks beside this exe first,
+    // and an account can set `SystemRoot` for itself (owed release-readiness/t9/168).
+    let system32 = proxenos_ipc::system_dir().context("find the Windows system folder")?;
 
     println!("Native-Windows HCS sandbox-tier capability probe (v1.0/phase-12):");
 
@@ -677,7 +682,10 @@ fn virtualization_windows() -> Result<()> {
     let mut failures: Vec<String> = Vec::new();
 
     // (1) vmcompute — the load-bearing capability (HCS is what the backend drives).
-    let vmcompute_running = match ProcCommand::new("sc").args(["query", "vmcompute"]).output() {
+    let vmcompute_running = match ProcCommand::new(system32.join("sc.exe"))
+        .args(["query", "vmcompute"])
+        .output()
+    {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let running = service_is_running(&stdout);
@@ -699,9 +707,7 @@ fn virtualization_windows() -> Result<()> {
         failures.push("the `vmcompute` (Hyper-V Host Compute Service) is not running".to_string());
     }
 
-    // (2) HCS components in %SystemRoot%\System32 (std::fs — no FFI).
-    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-    let system32 = PathBuf::from(&system_root).join("System32");
+    // (2) HCS components in the Windows system folder (std::fs — no FFI).
     for (rel, label) in HCS_BINARIES {
         let path = system32.join(rel);
         if path.is_file() {
@@ -714,7 +720,7 @@ fn virtualization_windows() -> Result<()> {
 
     // (3) Hypervisor / firmware virtualization — advisory (vmcompute running
     //     already implies a loaded hypervisor; this is a friendly cross-check).
-    match ProcCommand::new("systeminfo").output() {
+    match ProcCommand::new(system32.join("systeminfo.exe")).output() {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             match hypervisor_signal(&stdout) {
@@ -735,7 +741,10 @@ fn virtualization_windows() -> Result<()> {
     }
 
     // (4) Elevation / Hyper-V-Administrators posture — informational, never gates.
-    match ProcCommand::new("whoami").arg("/groups").output() {
+    match ProcCommand::new(system32.join("whoami.exe"))
+        .arg("/groups")
+        .output()
+    {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let elevated = groups_contains_sid(&stdout, SID_HIGH_INTEGRITY);

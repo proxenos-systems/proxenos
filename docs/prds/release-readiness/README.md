@@ -7371,9 +7371,11 @@ Windows run.)*
     the table and `the_state_files_rule_agrees_with_the_owner_set`. Control: `20261216-191254Z-95116-000000`.
   - **Not pinned by a run:** the Win32 owner read and the two Windows tests (ignored without an
     elevated token); their run on a Windows seat needs the operator's word, and t9/111 stays
-    Owed until it.
+    Owed until it. (2026-12-23: both tests ran; see **Status** below.)
   - **Deviations:** the splice names keep their working prefixes: S18v2 (`t9111-`) is a
     t9/110 pin.
+  - **Status.** Moved to Fixed in PR #1036 (2026-12-23): both Windows tests ran on a Windows seat,
+    elevated, each with a control and a splice. The runs are in the owed item.
 
 *Close texts (2026-12-16, release-readiness/T9f — the referenced form, as T9e's block above: the
 items below are indexed by `results/T9f.jsonl`, registered in `results/evidence-registry.json`, and
