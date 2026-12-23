@@ -691,7 +691,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0329](./0329-rootless-machine-pairing.md)** Rootless machine pairing: local inference between two machines without a phone root — Open · design-input. Not blocking. A design note, not a plan: it records the shape agreed for pairing two machines that have no phone root, the rules that shape touches, and three open questions. No code, no rule change. Trigger: a plan to build pairing, which first takes the note's open questions and the rule changes it names to the operator.
 
-<!-- future/0330: unfiled -->
+**[0330](./0330-a-way-in-the-product-to-send-a-log-or-settings-to-support.md)** A way in the product to send a log or settings to support — Open · deferred-feature. Not blocking. Trigger: testers other than the operator report problems, or a report needs a log that its sender found hard to give.
 
 <!-- future/0331: unfiled -->
 

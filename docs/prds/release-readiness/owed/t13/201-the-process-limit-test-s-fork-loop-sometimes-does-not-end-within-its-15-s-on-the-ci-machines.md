@@ -20,8 +20,11 @@ A failed try shows neither that the limit broke nor that it worked. Earlier step
 no refused fork was reported, and the test stopped before it read the guest's own count of them.
 
 2026-12-22, a third case, outside the count above: job 158124358925 (hlin-1, #1019, run 51195230206). The same message;
-the first try took 23.9 s, the second passed in 13.8 s. `live_fc_share_link_semantics_and_installers` took 99.5 s in
-that job.
+the first try took 23.9 s, the second passed in 13.8 s.
+
+2026-12-23, a second count: 6 of the 108 finished `linux` jobs whose runs started from 2026-12-22 05:38 to 2026-12-23
+10:12 UTC have it, the three above among them. The other three: 158264391916, 158361447597, 158494630179. All passed
+on the second try.
 
 ## Bounds
 
@@ -34,7 +37,8 @@ that job.
   one after (18.4 s). That points at the machines more than at the code, and does not prove it: versions were read at
   each job's head commit, while a PR's job tests that head merged into its base. The machines' load was not looked at.
 - `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where this
-  test took over 12 s, and in 9 of the other 44. Logs from before about 2026-12-18 can no longer be read.
+  test took over 12 s, and in 9 of the other 44. It took 99.5 s in the third case above. Logs from before
+  about 2026-12-18 can no longer be read.
 - `retries = 1` in `.config/nextest.toml` hides it: two such tries in a row would fail the job.
 
 ## Candidate fix
@@ -43,3 +47,13 @@ Find the cause first: print the time each step takes, and on a failure the guest
 set a slow run beside the machine's load. The slow guest boots of owed/release-readiness/t13/199 and the page-fault
 stall of t13/129 are on the same machines; a link to either is possible, not shown. Until the cause is named, the 15 s,
 the loop's count and the retry stay as they are.
+
+`notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` failed twice in a similar way (jobs 158494630179
+and 158602301858): an exec ended with no exit code after earlier samples had worked. By reading, its own 30 s limit ended it.
+
+`live_vm_oom_classified_memory_limit_exceeded` failed twice at the step before it tightens a limit: a `node` command
+that fills 64 MiB in the guest came back with no output ("guest RAM faulting failed; stdout= stderr="). Job
+157528867661 (hlin-1, 2026-12-22): 18.1 s, then a pass in 3.6 s. Job 158573836039 (gna-1, 2026-12-23, #1040): 19.5 s,
+then a pass in 4.0 s. No other of the 214 finished `linux` jobs whose runs were created from 2026-12-20 to 2026-12-23
+12:22 UTC has it. Each failed try took about 15 s longer than the pass after it, and such a command has a limit of
+15 s; the message does not print how the command ended, so that is likely, not shown.

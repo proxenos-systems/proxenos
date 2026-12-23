@@ -429,7 +429,7 @@
 
 **[213](./213-a-start-that-fails-after-the-log-is-up-leaves-no-reason-in-proxd-log.md)** a start that fails after the log is up leaves no reason in proxd.log — Owed · hardening · low · fix-optimization.
 
-<!-- owed/release-readiness/t13/214: unfiled -->
+**[214](./214-two-handshake-tests-failed-once-each-in-two-full-gates-that-ran-side-by-side.md)** two handshake tests failed once each, in two full gates that ran side by side — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/215: unfiled -->
 
