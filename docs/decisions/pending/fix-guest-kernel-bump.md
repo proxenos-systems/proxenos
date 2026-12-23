@@ -1,6 +1,17 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-guest-debian-image-1 | 2026-12-22 | Operator: the pinned Debian image of the four guests moves to a current one with the kernel update, and invariants.md no longer spells its digest. [§](#rr-guest-debian-image-1--the-guests-debian-image-moves-to-a-current-one) |
 | rr-guest-kernel-618-1 | 2026-12-22 | Operator: the two kernels we build for guests, Firecracker's and Windows's, move from 6.6.87 to kernel.org's 6.18 line, with 6.6.166 as the fallback. [§](#rr-guest-kernel-618-1--the-self-built-guest-kernels-move-to-linux-618) |
+
+### rr-guest-debian-image-1 — the guests' Debian image moves to a current one
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The guests are built on a Debian image pinned in May, and no guest build upgrades the packages that come with it. Does the image move to a current one now?
+- **Decision:** Yes, in the pull request of the guest kernels' update. The macOS guest's rule in invariants.md says that the image is pinned by index digest and no longer spells the digest, so a later move does not change the rule.
+- **Why:** The operator gave no reason. Facts at the time: of the macOS guest's 144 packages, 28 were older than Debian's of 2026-12-15, the C library among them.
+- **Supersedes:** none
 
 ### rr-guest-kernel-618-1 — the self-built guest kernels move to Linux 6.18
 

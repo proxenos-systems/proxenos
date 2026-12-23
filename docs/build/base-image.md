@@ -73,13 +73,14 @@ Not Distroless: forecloses tenant-driven `apt install` workflows.
 Current pins (in `assets/base-image/Containerfile`):
 
 ```
-FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 ```
 
-Debian digest captured 2026-05-07 via `skopeo inspect
-docker://debian:trixie-slim`. Node donor digest (multi-arch index;
+Debian digest (13.8, made 2026-12-18) captured 2026-12-22 via `docker buildx
+imagetools inspect debian:trixie-slim` (was 13.4, `cedb1ef4…`, captured
+2026-05-07). Node donor digest (multi-arch index;
 Node v24.22.1, the Active LTS) captured 2026-10-21 via `docker buildx
 imagetools inspect node:24-trixie-slim` (was Node v24.16.0, `05c08ce4…`,
 captured 2026-06-09; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
@@ -92,7 +93,8 @@ Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 all four files. The Debian digest is also the build container of
 `assets/firecracker-guest/build-kernel.sh` and
 `assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
-kernel-cache keys, so the next `main` run of each job rebuilds its kernel once).
+kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
+and in `tools/licences/source-archive.sh`, whose container it is as well.
 
 To bump:
 
@@ -410,6 +412,10 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# A newer Debian image (2026-12-22): `faa19aad…` in place of `cedb1ef4…`. The two
+# kernels in the next block were built in the older one. No guest image has been
+# measured again: every image hash below is of an older recipe.
+#
 # The two self-built guest kernels, linux-6.18.70 (2026-12-22) — the Firecracker
 # guest's and the Windows guest's moved from 6.6.87 together
 # (owed/release-readiness/t9/165). Each was built on a Mac (Docker 29.10.2, x86_64

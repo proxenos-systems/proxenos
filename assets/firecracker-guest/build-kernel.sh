@@ -72,7 +72,7 @@ mkdir -p "$OUT_DIR"
 log() { echo "build-firecracker-kernel: $*" >&2; }
 
 # The build container, by digest (lockstep with ./Containerfile's Debian pin).
-BUILD_IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+BUILD_IMAGE="debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
 # linux-6.18.70.tar.xz per kernel.org's signed sha256sums.asc (see the header).
 if [[ "$KERNEL_VERSION" == "6.18.70" ]]; then

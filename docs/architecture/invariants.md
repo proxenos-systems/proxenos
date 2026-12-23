@@ -4108,7 +4108,7 @@ CLAUDE.md "Versioning conventions" carries the short rule).
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
   `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
-  convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
+  convention (`debian:trixie-slim` by index digest — the same digest as
   `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
   static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
