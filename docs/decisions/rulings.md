@@ -6070,7 +6070,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** partly superseded by rr-t13-10-gate-1
+- **Status:** partly superseded by rr-t13-10-gate-1; rr-t9-43-coordinator-cap-1
 - **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
 - **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
 - **Why:** None given beyond the decision.
@@ -6081,7 +6081,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** partly superseded by rr-app-cap-cache-5
+- **Status:** partly superseded by rr-app-cap-cache-5; rr-t13-02-gate-1
 - **Question:** Approve the owed items the triage newly gave a gating value: 28 at Gate RELEASE and 4 at before public launch?
 - **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1.
 - **Why:** None given beyond the decision.
@@ -7031,7 +7031,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-t9-43-coordinator-cap-1
 - **Question:** At the relay's submission door, a few idle connections with no credential can hold every slot, so a real joiner is refused, and a shorter deadline does not help. Should one source's share of connections be capped?
 - **Decision:** Yes, in the transport: refuse before the handshake, by validated source address, counting live connections only and keeping nothing after they close. The cap also covers the coordinator endpoint that relay boxes run today (owed t9/43). It applies to direct paths only. A direction for the door's build; its size is not yet known.
 - **Why:** The reason the arbiter put to the operator: it answers a flood measured on one machine at its first step, and it fixes the existing coordinator endpoint too. Many source addresses still defeat it. The operator gave no reason of their own.
@@ -9964,7 +9964,7 @@ Field meanings:
 
 - **Date:** 2026-11-04
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-private-address-gloss-1
 - **Question:** #812's normative wording had been held back until the operator ruled the text: the 16 network denial glosses, a CLAUDE.md bullet on the egress refusal, and the invariants.md lines on the refusal, the notice and its tag.
 - **Decision:** The operator accepted a technical writer's rewrite of the 16 glosses, fact-checked by the builder with one row corrected, and the normative lines as proposed. They land in one commit: the glosses in proxenos-audit, with a test that holds them verbatim; a three-line CLAUDE.md bullet beside the unchanged egress bullet; and the invariants.md blocks. Operator-approved wording lands without a review round of its own. The arbiter approved the commit with one edit: the message paraphrases the operator instead of quoting.
 - **Why:** Not recorded for the text. The message edit follows the standing rule that public text paraphrases the operator.
@@ -10430,7 +10430,7 @@ Field meanings:
 
 - **Date:** 2026-11-01
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-late-destroy-plan-1
 - **Question:** The fix drafted under rr-avf-port-s2-8 had destroy claim a VM it found already stopped, recording Killed 9 and `sandbox.destroyed`, on the ground that native Linux does the same. But the Firecracker rule for this exact race is the opposite, and the drafted shape made the audit label depend on whether destroy or the 100 ms poll saw the stop first.
 - **Decision:**
   1. On an observed stop, destroy claims nothing: it closes no row, writes no `sandbox.destroyed`, and does not abort the supervisor. It returns that it closed nothing, logs at INFO, and its doc gains Firecracker's clause about a VM that already stopped on its own.
@@ -10973,7 +10973,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-empty-model-list-1
 - **Question:** #786's first review found that the empty-catalog change (LM Studio and oMLX erring on an empty model list), combined with the new 503, made a user who deleted every model see 503 "restarting or stopped" with Retry-After indefinitely, instead of 404. Accept that, drop the change from this PR, or record the probe's fault kind in the registry?
 - **Decision:**
   1. The empty-catalog change leaves #786. The destructive-empty gap becomes owed t13/29 and a stated residual in future/0194's as-built. The planned correction of invariants.md's claim about LM Studio moves to that item. On return, the operator confirmed this and asked for a probe first: does either engine answer an empty 200 while restarting?
@@ -11570,7 +11570,7 @@ Field meanings:
 
 - **Date:** 2026-10-26
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-late-destroy-plan-1
 - **Question:** The residual sentence ruled in rr-t11-01-10 said a destroy whose kill is confirmed only after its bound is not attributed to its requestor. In fact both audit events name the sandbox owner as actor. What the retry loses is the destroy's authorizing capability id and its reason. Correct the sentence?
 - **Decision:** Corrected. The late exit audits `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the destroy's capability and reason are not recorded (owed t11/06). Before #762 the reaped case was the same. Owed t11/06's severity stays medium pending the operator, argued from the missing payload rather than from the requestor rule.
 - **Why:** A measured correction of a fact, checked at the code sites. It describes a residual and changes no rule.

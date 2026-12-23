@@ -18,10 +18,11 @@
 //! Unlike oMLX there is no separate `/health` liveness endpoint, so the single
 //! `/api/v1/models` GET serves as both liveness and discovery: a connection
 //! failure is a clean `reachable: false`; a backend that *answered* with a
-//! non-success status or an unparseable body is an `Err` (the destructive-empty
-//! rule — a reachable probe with no pools would make reconcile remove every
-//! pool). LM Studio exposes no benchmark surface, so `trigger_bench` inherits the
-//! default [`AdapterError::Unsupported`] (a generic calibrator is a follow-up).
+//! non-success status, an unparseable body or an empty model list is an `Err`
+//! (the destructive-empty rule — reconcile would otherwise remove every pool
+//! over such an answer). LM Studio exposes no benchmark surface, so
+//! `trigger_bench` inherits the default [`AdapterError::Unsupported`] (a generic
+//! calibrator is a follow-up).
 //!
 //! The response structs are **allow-unknown** (no `deny_unknown_fields`): LM
 //! Studio adds fields over time. The 2026-06-20 capture
@@ -40,6 +41,9 @@ use std::time::{Duration, Instant};
 /// cold model-list snapshot, short enough that a hung backend never stalls the
 /// reconcile interval.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The native model list: liveness and discovery in one call.
+const MODELS_ENDPOINT: &str = "/api/v1/models";
 
 /// Whole-request budget for the on-demand `POST /api/v1/models/load`. A cold
 /// large model loads in tens of seconds — far longer than the 10s probe budget —
@@ -116,16 +120,18 @@ impl LmStudioAdapter {
     ///   pools would make the reconcile remove EVERY pool on the backend over a
     ///   transient blip; the `Err` routes through `record_backend_probe(_, false,
     ///   …)`, which preserves them (the phase-2 destructive-empty rule).
+    ///
+    /// An empty list is returned as it is: refusing it is the probe's rule, and
+    /// `ensure_loaded` reads the list only to find one model.
     async fn fetch_models(&self, origin: &str) -> Result<Option<ModelsResponse>, AdapterError> {
-        const ENDPOINT: &str = "/api/v1/models";
-        let url = format!("{origin}{ENDPOINT}");
+        let url = format!("{origin}{MODELS_ENDPOINT}");
         let resp = match self.http.get(&url).send().await {
             Ok(resp) => resp,
             // Connection refused / DNS / timeout: the backend is simply down.
             Err(_) => return Ok(None),
         };
         let malformed = |detail: String| AdapterError::MalformedResponse {
-            endpoint: ENDPOINT.to_string(),
+            endpoint: MODELS_ENDPOINT.to_string(),
             detail,
         };
         let resp = resp
@@ -160,6 +166,16 @@ impl BackendAdapter for LmStudioAdapter {
                 backend_version: None,
                 observed_memory_ceiling_bytes: None,
                 pools: Vec::new(),
+            }),
+            // The destructive-empty rule, on the RAW list: `models` is
+            // `#[serde(default)]`, so any 200 JSON body (`{}`, an error
+            // envelope) parses to no models, and a reachable probe with no
+            // pools makes the reconcile remove every pool. A list that names
+            // only non-generative models is a complete answer and passes.
+            Some(body) if body.models.is_empty() => Err(AdapterError::MalformedResponse {
+                endpoint: MODELS_ENDPOINT.to_string(),
+                detail: "reachable but listed no models; refusing to report an empty pool set"
+                    .to_string(),
             }),
             Some(body) => Ok(ProbeResult {
                 reachable: true,

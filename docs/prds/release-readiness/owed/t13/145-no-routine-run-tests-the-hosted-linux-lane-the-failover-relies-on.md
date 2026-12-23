@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-09 — the queue-on-guests change (ci/queue-linux-on-guests), from its PR review's finding 2, filed on the operator's pick (rr-919-triage-1); number assigned by the orchestrator
 
 ## The gap

@@ -55,11 +55,11 @@
 
 **[26](./26-a-windows-seat-keeps-the-post-sleep-wedge.md)** a Windows seat keeps the post-sleep wedge on its cached ssh and agent connections — Owed · limitation · later-phase.
 
-**[27](./27-the-recipe-editor-cannot-set-the-private-address-opt-in.md)** the recipe editor cannot set a destination's private-address opt-in — Owed · deferred-feature · cost.
+**[27](./27-the-recipe-editor-cannot-set-the-private-address-opt-in.md)** the recipe editor cannot set a destination's private-address opt-in — Fixed · deferred-feature · cost. Fixed: PR #1024 (2026-12-22) — shipped: each destination row of the app's recipe editor has a Private address box, off by default, with help that says what a private address is and that loopback and link-local stay refused, and a warning icon with hover text while it is on (ea974c26, 8755d6f3); the app's core says on which rows it means something (`private_opt_in_applies_to`, `app/src-tauri/src/recipes.rs`), and `app/src/lib/privateOptIn.ts` holds when a row is offered it and that off removes the field; the refusal's line names the recipe editor (33afd7c4); the host groups read a row with the setting as the same row, as they did before (test in PR #1014); deviation: a `.mesh` row that already carries the setting shows the box, so that it can be turned off, and a row can still get there when its host is changed to a `.mesh` name; the pane itself has no component test; removing a full host group drops the setting of a row of that group (t13/192); pins, one cited batch at 51cacc10 on macOS with its predictions frozen first, each run read MET: the core offers it on a `.mesh` row (`d2431a399065187f`), `the_private_opt_in_applies_to_every_row_but_a_mesh_one`, 1 run, 1 failed: `20261223-033758Z-7252-000000`; the core reads the whole row, not its host (`4473b1f96e7a842c`), the same test, 1 run, 1 failed: `20261223-033811Z-14659-000000`; the refusal's old line (`273da09367a1742b`), `the_network_glosses_are_the_operators_ruled_words`, 1 run, 1 failed: `20261223-033816Z-16666-000000`; in `app/tests/privateOptIn.test.ts`, no box on a row that has the setting (`010d909655744f55`), 5 run, 2 failed: `20261223-033820Z-17254-000000`; a box before the core has answered (`352f5f40bea748c9`), 5 run, 1 failed: `20261223-033820Z-17436-000000`; off writes `false` (`f550845a401a0cab`), 1 run, 1 failed: `20261223-033821Z-17614-000000`; controls VIOLATED, every test passed: `20261223-033825Z-19183-000000`, `20261223-033833Z-22185-000000`, `20261223-033835Z-22925-000000`; the host-group test, `a_group_row_with_the_private_opt_in_reads_as_the_same_row`, in #1014's cited batch at bd5fec7d on macOS, each MET with 1 run, 1 failed: a removal that skips such a row (`46847b1a11f63dc4`): `20261222-195031Z-58031-000000`; a count that skips it (`4f40487c2fa87bfa`): `20261222-195036Z-58268-000000`; its control VIOLATED, 1 passed: `20261222-195225Z-67045-000000`
 
 **[28](./28-the-backend-down-warn-is-per-request.md)** the backend-down WARN fires on every refused request — Fixed · hardening · fix-optimization. Fixed: PR #993 (2026-12-21) — shipped crates/proxenos-endpoint/src/down_warned.rs::is_news; deviation only a request resets the set, so a backend that recovers and fails again with no request in between stays in one outage, and overlapping requests can log one outage's first refusal at debug or warn twice, and an outage is the backend's, so a peer that leaves or returns during one does not warn again, and no test observes the log line itself; pin crates/proxenos-endpoint::a_down_backend_warns_once_per_outage; run 20261222-031153Z-62795-000000 MET 2/1; applies when always
 
-**[29](./29-lm-studio-and-omlx-take-an-empty-catalog-as-reachable.md)** LM Studio and oMLX take an empty catalog as a reachable probe with no pools — Owed · defect · moderate · cost.
+**[29](./29-lm-studio-and-omlx-take-an-empty-catalog-as-reachable.md)** LM Studio and oMLX take an empty catalog as a reachable probe with no pools — Fixed · defect · moderate · cost. Fixed: PR #1024 (2026-12-22) — shipped: both adapters refuse an empty model list as a failed check, read before the generative filter (`probe` in `crates/proxenos-backends/src/lmstudio.rs`, `fetch_models_status` in `mlx.rs`, afa4881b), so the pools stay and a request for one of those models by name gets the 503 with `Retry-After`; `invariants.md` names both adapters, CLAUDE.md's headline is true as it stands, and the closed v1.0/phase-9 PRD has a dated note; deviation: a user who deletes every model, or runs an engine with none yet, reads the engine as unreachable until it has a model or is removed, a cost the operator accepted (rr-empty-model-list-1); whether either engine answers empty while it restarts was not measured, and the operator dropped that measurement; the tests use a mock server; pins, one cited batch at 51cacc10 on macOS with its predictions frozen first, each a `discriminate-package` run read MET with 1 run, 1 failed: LM Studio's check removed (`33c5a721a10e94c0`), `lmstudio_wiremock_e2e::an_empty_model_list_marks_unreachable_and_keeps_pools`: `20261223-033739Z-97529-000000`; oMLX's removed (`92e9d290d2e9a167`), `wiremock_e2e::an_empty_model_list_marks_unreachable_and_keeps_pools`: `20261223-033745Z-1867-000000`; LM Studio's check moved behind the filter (`2dd470d97b6afa49`), `lmstudio_wiremock_e2e::a_list_of_only_embedding_models_is_reachable_and_removes_pools`: `20261223-033749Z-3661-000000`; oMLX's moved behind it (`057226eac31bb4bc`), `wiremock_e2e::a_list_of_only_embedding_models_is_reachable_and_removes_pools`: `20261223-033754Z-5642-000000`; control VIOLATED, all 4 passed: `20261223-033821Z-17827-000000`
 
 **[30](./30-hcs-create-call-into-its-append-rollback-is-unpinned.md)** HCS create's call into its append rollback is unpinned — Owed · defect · low · cost.
 
@@ -219,7 +219,7 @@
 
 **[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Fixed · defect · medium · cost. Fixed: e79c4000 (2026-11-27), with bf1a799c (2026-11-27), 3d0b383f (2026-11-28) and 131a919f (2026-11-28) — each inbound handshake `IrohTransport::accept` drives has a deadline, `INBOUND_HANDSHAKE_DEADLINE` (30 s, a stated reason equal to proxenos-mesh's dial bounds, not a measurement): one not complete by it fails, is logged at debug and frees its slot, in the accept arm and the endpoint-closed drain. A compile-time check beside each of the five dial bounds holds it not above the deadline. Pinned by `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`, proved to discriminate at 131a919f (record T13za): splice S1r (`cf3f982f73ab6e4c`, the deadline removed) `20261128-162531Z-53076-000000` MET, 1 selected / 1 failed; splice S2 (`a6960b6677cb5cd3`, the stalled dialers take no slot) `20261128-162525Z-52933-000000` MET, 1 selected / 1 failed; control `20261128-162544Z-53274-000000` VIOLATED, 1 selected / 0 failed. Not pinned: the abandoned connection's release on expiry, read from iroh 1.5.0's and noq 1.5.0's source. Deviations: the constant is public; an expired handshake logs its own message; the pin asserts more than `MAX_INFLIGHT_HANDSHAKES` started, not exactly one more. The full close text is T13za's (README).
 
-**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Owed · defect · medium · cost.
+**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Fixed · defect · medium · cost. Fixed: PR #1020 (2026-12-22) — shipped crates/proxenos-ipc/src/transport.rs::SEAT_HANDSHAKE_SHARES; deviation the limit is by proven address, not one that holds without the address, so a flood from several real addresses can still fill the slots; pin proxenos-ipc::one_proven_source_cannot_hold_the_last_slot; run 20261223-001357Z-44258-000000 MET 0/1; applies when the endpoint is a seat's, not a relay's
 
 **[110](./110-a-seat-gives-no-warning-before-the-mesh-certificates-lapse.md)** A seat gives no warning before the mesh certificates lapse — Owed · hardening · cost.
 
@@ -237,7 +237,7 @@
 
 **[117](./117-an-attenuated-capabilitys-expiry-and-binding-are-not-bounded-by-its-parents.md)** an attenuated capability's expiry and binding are not bounded by its parent's — Owed · defect · low · second-opinion.
 
-**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** The relay ceiling is not applied to a relay that LAN discovery returns — Owed · defect · medium · later-phase.
+**[118](./118-a-coordinator-connections-path-at-connect-is-unmeasured.md)** The relay ceiling is not applied to a relay that LAN discovery returns — Fixed · defect · medium · later-phase. Fixed: PR #1016 (2026-12-22) — shipped crates/proxenos-ipc/src/transport.rs::DirectAddrsOnly; deviation every relay URL that LAN discovery names is dropped, a permitted one too, because the mDNS record is not signed, and a seat also stops announcing its own relay on the LAN, and a peer that answers on no direct address is reached only through a relay that the directory or the config names (nothing warns about an entry without one, owed t13/204), and a relay that iroh remembers for a peer can still be used after it leaves the ceiling (owed t13/203), and the tests inject the lookup's answer, so real mDNS was not run; pin crates/proxenos-ipc/src/transport.rs::a_lan_answer_gives_a_dial_its_direct_address_and_no_relay; run 20261222-201506Z-36548-000000 MET 0/2; applies when a seat uses LAN discovery
 
 **[119](./119-a-utf-16-file-with-no-bom-is-read-as-a-binary-by-the-address-check.md)** A UTF-16 file with no BOM is read as a binary by the address check — Owed · defect · low · fix-optimization.
 
@@ -347,7 +347,7 @@
 
 **[172](./172-replacing-a-machine-s-keys-makes-it-a-new-member-and-misses-no-relay-and-coordinator-meshes.md)** replacing a machine's keys makes it a new member, and misses no-relay and coordinator meshes — Owed · limitation · cost.
 
-**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Owed · defect · minor · cost.
+**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Fixed · defect · minor · cost. Fixed: PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls, lan_discovery and ssh_agent_forward_seat; pin none a user guide text, which no test can pin; run none; applies when always
 
 **[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
 
@@ -385,7 +385,7 @@
 
 **[191](./191-a-silent-connection-that-recovers-while-a-new-one-is-dialed-is-closed-with-the-streams-on-it.md)** a silent connection that recovers while a new one is dialed is closed with the streams on it — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/192: unfiled -->
+**[192](./192-removing-a-host-group-drops-a-row-s-private-address-opt-in.md)** removing a host group drops a row's private-address opt-in — Owed · hardening · cost.
 
 **[193](./193-a-session-close-leaves-its-grants-live-when-the-store-does-not-answer.md)** A session close leaves its grants live when the store does not answer — Owed · defect · low · second-opinion.
 
@@ -405,7 +405,7 @@
 
 **[201](./201-the-process-limit-test-s-fork-loop-sometimes-does-not-end-within-its-15-s-on-the-ci-machines.md)** the process-limit test's fork loop sometimes does not end within its 15 s on the CI machines — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/202: unfiled -->
+**[202](./202-a-self-hosted-agora-s-coordinator-has-no-bound-on-direct-strangers.md)** a self-hosted agora's coordinator has no bound on direct strangers — Owed · hardening · later-phase.
 
 **[203](./203-a-seat-can-go-back-to-a-relay-that-its-ceiling-no-longer-permits.md)** a seat can go back to a relay that its ceiling no longer permits — Owed · defect · minor · later-phase.
 
@@ -413,17 +413,17 @@
 
 **[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
-**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
+**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Fixed · defect · moderate · fix-optimization. Fixed: PR #1018 (2026-12-22) — shipped ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::LayoutCounting; deviation none; pin none the change is to how long a test takes, not to what it judges, so a test of it would have to time that test; run none; applies when the iOS test suite runs on a GitHub-hosted Mac
 
 **[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/208: unfiled -->
+**[208](./208-on-a-mac-proxd-s-log-grows-without-a-limit-under-selfhost-and-is-not-kept-at-all-under-the-app.md)** on a Mac, proxd's log grows without a limit under selfhost and is not kept at all under the app — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/209: unfiled -->
 
-<!-- owed/release-readiness/t13/210: unfiled -->
+**[210](./210-no-test-pins-that-proxd-s-stop-waits-for-the-closing-records-before-it-closes-the-store.md)** no test pins that proxd's stop waits for the closing records before it closes the store — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/211: unfiled -->
+**[211](./211-a-session-can-be-recorded-closed-with-no-audit-row-for-its-close.md)** A session can be recorded closed with no audit row for its close — Owed · hardening · low · second-opinion.
 
 **[212](./212-a-cloned-child-can-wait-for-ever-on-stdout-s-lock-while-it-makes-a-container.md)** a cloned child can wait for ever on stdout's lock while it makes a container — Owed · defect · low · second-opinion.
 

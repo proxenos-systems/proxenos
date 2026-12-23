@@ -4,6 +4,7 @@
 > **Kind:** deferred-feature
 > **Severity:** minor
 > **Owed-because:** later-phase
+> **Blocking:** After 1.0 (operator, 2026-12-22).
 > **Filed:** 2026-12-15 — the iroh 1.7.0 bump lane (rr-iroh17-plan-1)
 
 ## The gap

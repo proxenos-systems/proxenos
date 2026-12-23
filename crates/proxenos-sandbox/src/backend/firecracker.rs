@@ -59,7 +59,7 @@ use crate::backend::control_host::{
     orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::fc_api::FcApiClient;
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, VMM_PIDFD_REQUIREMENT};
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
 use crate::backend::native_linux::DESTROY_KILL_BOUND;
@@ -1503,7 +1503,7 @@ impl FirecrackerBackend {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
         self.forfeit_pending_handshake(sandbox_id).await;
-        let Err(close) = self.close_vm(sandbox_id).await else {
+        let Err(close) = self.close_vm(sandbox_id, None).await else {
             return SandboxError::Backend(format!("audit append: {audit_err}"));
         };
         // An Unconfirmed stop (nothing claimed: the supervisor and the wall
@@ -1639,16 +1639,16 @@ impl FirecrackerBackend {
     ///   the real exit (the same loser shape as the `ESRCH` arm below).
     ///   A retry after an unconfirmed destroy whose SIGKILL later kills the
     ///   VMM finds it exited (or reaped) and returns without claiming. The
-    ///   supervisor records `Killed { 9 }` from the hint but audits
-    ///   `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the
-    ///   destroy's capability and reason are not recorded
-    ///   (`owed/release-readiness/t11/06`). Before #762 the reaped case was
-    ///   the same.
+    ///   supervisor then audits the exit by the gate's rule
+    ///   (`super::supervisor_terminal_event`): as the destroy whose kill was
+    ///   delivered first, when the hint decides the reason
+    ///   (`owed/release-readiness/t11/06`).
     /// - the pidfd refuses the signal with `ESRCH` ⇒ the VMM is
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
     ///   future/0087 loser shape: the supervisor writes the row from
-    ///   `classify_exit` and emits `sandbox.unexpected_termination`).
+    ///   `classify_exit` and emits `super::supervisor_terminal_event`'s
+    ///   event, an earlier destroy's own where the gate's rule names it).
     ///   Destroy returns while the supervisor may still be in its
     ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
     ///   ACTIVE row for a sub-100 ms window; it converges without
@@ -1658,8 +1658,9 @@ impl FirecrackerBackend {
     ///   on exit, so a zombie made by this signal counts: the supervisor
     ///   reaps): dead ⇒ claim + `Killed { 9 }`; alive at the bound, or no
     ///   observation ⇒ `Err`, no claim, entry intact — the retry is the ordinary
-    ///   call, and if the VMM dies later the supervisor records
-    ///   `Killed { 9 }` from the hint.
+    ///   call, and if the VMM dies later the supervisor audits the exit by
+    ///   that same rule. A retry that observes the death itself claims, and
+    ///   audits its own.
     /// - dead, claimed and released, but the terminal-row write fails ⇒
     ///   `Err` that says so; the row stays ACTIVE with no entry, a retried
     ///   destroy returns `Ok(())` without closing it, and the next start's
@@ -1670,7 +1671,8 @@ impl FirecrackerBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        if !self.close_vm(sandbox_id).await? {
+        let record = DestroyRecord::new(&pass, reason);
+        if !self.close_vm(sandbox_id, Some(record.clone())).await? {
             return Ok(());
         }
 
@@ -1681,7 +1683,7 @@ impl FirecrackerBackend {
             .map(|r| r.sandbox.owner_user)
             .ok_or(SandboxError::NotFound)?;
         let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+            super::destroyed_payload(sandbox_id, &record.reason, &record.authorizing_capability);
         let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
         self.audit
             .append(event)
@@ -1701,7 +1703,14 @@ impl FirecrackerBackend {
     /// - **claimed, released, row write failed** — the row stays ACTIVE with
     ///   NO entry, so a retry reads "no entry" and cannot close it; the next
     ///   start's reconcile does (future/0238).
-    async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
+    ///
+    /// `record` is left on the gate when the signal is delivered, for a
+    /// supervisor that outlives this call's bound; the rollback has none.
+    async fn close_vm(
+        &self,
+        sandbox_id: SandboxId,
+        record: Option<DestroyRecord>,
+    ) -> Result<bool, SandboxError> {
         let (gate, harness_image) = match self
             .active_vms
             .read()
@@ -1771,7 +1780,7 @@ impl FirecrackerBackend {
         }
         let kill = rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL);
         match kill {
-            Ok(()) => gate.destroy_signalled.store(true, Ordering::Release),
+            Ok(()) => gate.mark_destroy_signalled(record),
             Err(rustix::io::Errno::SRCH) => {
                 // A pidfd refuses a signal only once its process is
                 // reaped: here, reaped between the peek and the signal.
@@ -2472,9 +2481,9 @@ mod tests {
             assert!(self.dir.exists());
         }
 
-        async fn finish_with_external_sigkill(&self) {
-            // Signal only this fixture's child, independently of destroy. The
-            // real supervisor must classify this exit without a destroy hint.
+        /// Signal only this fixture's child, independently of destroy, and
+        /// wait for the real supervisor's terminal event.
+        async fn sigkill_and_await_the_supervisor(&self) {
             rustix::process::kill_process(
                 rustix::process::Pid::from_raw(self.pid).unwrap(),
                 rustix::process::Signal::KILL,
@@ -2487,6 +2496,11 @@ mod tests {
             })
             .await
             .expect("supervisor records the independent exit");
+        }
+
+        async fn finish_with_external_sigkill(&self) {
+            // The supervisor must classify this exit without a destroy hint.
+            self.sigkill_and_await_the_supervisor().await;
             assert!(matches!(
                 self.reason().await,
                 Some(TerminationReason::BackendError(_))
@@ -2948,12 +2962,19 @@ mod tests {
     #[tokio::test]
     async fn a_delivered_signal_sets_the_hint_and_records_one_destroy() {
         let mut fixture = destroy_fixture().await;
+        let pass = fixture.pass.take().unwrap();
+        let record = DestroyRecord::new(&pass, "test".into());
         fixture
             .backend
-            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .destroy(pass, fixture.id, "test".into())
             .await
             .unwrap();
         assert!(fixture.gate.destroy_signalled.load(Ordering::Acquire));
+        assert_eq!(
+            fixture.gate.destroy_record(),
+            Some(&record),
+            "the delivered signal leaves its destroy's record for a late exit"
+        );
         assert!(fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire));
         assert_eq!(
             fixture.reason().await,
@@ -2971,6 +2992,45 @@ mod tests {
         assert!(
             fixture.pidfd_closed(),
             "a confirmed destroy closes the pidfd"
+        );
+    }
+
+    /// owed/release-readiness/t11/06: a kill that lands after its destroy gave
+    /// up is audited as that destroy, by the real supervisor: one
+    /// `sandbox.destroyed` with its capability and reason. The retry finds no
+    /// entry and adds nothing. No process here outlives a SIGKILL for the
+    /// bound, so the gate is left as an unconfirmed destroy leaves it, which
+    /// `a_delivered_signal_sets_the_hint_and_records_one_destroy` pins.
+    ///
+    /// Discrimination: with the supervisor building
+    /// `sandbox.unexpected_termination` unconditionally, no destroy is audited.
+    #[tokio::test]
+    async fn a_kill_that_lands_after_destroy_gave_up_is_audited_as_that_destroy() {
+        let mut fixture = destroy_fixture().await;
+        let retry = fixture.pass.take().unwrap();
+        let record = DestroyRecord::new(&retry, "gave up waiting".into());
+        {
+            let _guard = fixture.gate.cleanup_in_progress.lock().await;
+            fixture.gate.mark_destroy_signalled(Some(record.clone()));
+        }
+        fixture.sigkill_and_await_the_supervisor().await;
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(
+            !fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire),
+            "the supervisor owned the row"
+        );
+        fixture
+            .backend
+            .destroy(retry, fixture.id, "retry".into())
+            .await
+            .expect("no entry: idempotent Ok");
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert_eq!(
+            super::super::destroyed_records(&fixture.backend.audit).await,
+            vec![record]
         );
     }
 
@@ -3244,7 +3304,7 @@ mod tests {
                 .contains_key(&fixture.id)
         );
         assert!(
-            !fixture.backend.close_vm(fixture.id).await.unwrap(),
+            !fixture.backend.close_vm(fixture.id, None).await.unwrap(),
             "future/0238 residual: the retry's close reads no entry"
         );
         assert_eq!(fixture.reason().await, None);

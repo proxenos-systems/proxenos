@@ -1,5 +1,5 @@
 # owed/release-readiness/t11/06 — a destroy whose kill lands after its bound is not audited as a destroy
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -8,6 +8,56 @@
 > owner but loses the destroy's capability id and reason. The item says its AVF half would
 > otherwise have been filed under t13 (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-26 — PR #762's delta review (run 40390160077, finding 1) and its pre-check; operator ruling rr-t11-01-10 (2026-10-26); number claimed by proxenos-cf
+> **Fixed:** PR #1028 (2026-12-22) — shipped: a destroy whose kill is delivered leaves its
+> capability id and reason beside the kill hint on the `ExitGate` (`destroy_record`,
+> `crates/proxenos-sandbox/src/backend/gate.rs`), and the one function that picks a supervisor's
+> terminal event (`supervisor_terminal_event`, `backend/mod.rs`) writes `sandbox.destroyed` with the
+> record of the first delivered kill when the hint alone decides the reason, on Firecracker, AVF and
+> native Linux, which had the gap too (33e4683e, 50ae4541, rr-late-destroy-plan-1); `invariants.md`
+> states the rule; deviation: an exit stays `sandbox.unexpected_termination` when the first
+> delivered kill was a create rollback's, when proxd's wait for every stop that was sent ended in
+> AVF's own error, or when the recorded reason is not the hint's; a destroy that finds the guest
+> already stopped, with no earlier kill delivered, still leaves no record of its own on Firecracker
+> and AVF, so the no-claim arm below is unchanged (the trade-off accepted in `future/0087`); a
+> sandbox that ends by itself just as a destroy arrives can still be recorded as killed by it on AVF
+> and native Linux (`owed/release-readiness/t11/15`); on AVF a late record that waits behind the
+> supervisor's close is lost, a stop whose late error nobody hears counts as delivered, and of two
+> stops the one that takes the cleanup lock first is named; proxd's own stop can drop a destroy that
+> is still waiting (read from the code); not shown by a run: no test makes a process outlive SIGKILL
+> for the whole bound, so Firecracker's two halves are tested apart, and no test forces a real AVF
+> stop to time out, so the hand-over inside `destroy()` is by reading
+> (`owed/release-readiness/t13/43`); the 8 `base_image` tests that this change's own Linux run could
+> not do passed in CI at 45d1eb32; pins, one cited batch at 884b74aa on macOS and native Linux with
+> its predictions frozen first, each a `discriminate-package` run read MET with 1 run, 1 failed:
+> `the_first_delivered_destroys_record_stands`, the last record wins (`86dc5a80cc2ff123`):
+> `20261223-055051Z-82750-000000` on macOS, `20261223-055046Z-2627609-000000` on Linux, and a
+> rollback's kill does not hold the place (`4e81d1b315fe9aa5`): `20261223-055044Z-82111-000000` on
+> macOS, `20261223-055042Z-2626290-000000` on Linux; `supervisor_terminal_event_table`, the reason
+> is not read (`0b9a320b5e7ff1ea`): `20261223-055102Z-83312-000000` on macOS,
+> `20261223-055056Z-2629936-000000` on Linux, and the record is not read (`87b0479c254086b3`):
+> `20261223-055112Z-83968-000000` on macOS, `20261223-055106Z-2631262-000000` on Linux; on macOS,
+> `record_destroy_stop_table`, a sent stop leaves no record (`8e391eb77db76e13`):
+> `20261223-055119Z-84652-000000`, and an answered error keeps its record (`f597f73bc525b68c`):
+> `20261223-055154Z-90463-000000`; `a_late_destroy_dispatch_leaves_the_destroys_record`, a late
+> dispatch leaves no record (`8da725208446bc52`): `20261223-055125Z-85137-000000`;
+> `a_destroys_sent_stop_labels_the_vm_it_then_stops_killed`, the supervisor does not read the gate
+> (`c81f5a84db470aa7`): `20261223-055134Z-86289-000000`;
+> `a_reread_after_a_polled_pause_closes_the_row_by_the_order`, the reason is not read
+> (`0b9a320b5e7ff1ea`): `20261223-055143Z-87128-000000`;
+> `a_stop_answered_with_an_error_names_no_destroy_and_leaves_the_next_one_named`, an answered error
+> takes the one place (`0adcd96a9f0f310d`): `20261223-055202Z-95796-000000`;
+> `classify_stop_error_table`, an answered error is not told apart (`2ad4d96a9d9e6eb8`):
+> `20261223-055210Z-983-000000`; on Linux, `supervisor_records_killed_after_an_unconfirmed_destroy`,
+> the close leaves no record (`07a7c0cf52df57dd`): `20261223-055111Z-2633585-000000`;
+> `an_attempt_that_signalled_nothing_leaves_the_exit_to_the_destroy_hint`, the supervisor does not
+> read the gate (`864067e42350b10c`): `20261223-055117Z-2634910-000000`;
+> `destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds`, a destroy that sees the exit
+> audits the first one's record (`ee8a337fa235c860`): `20261223-055123Z-2636841-000000`;
+> `a_delivered_signal_sets_the_hint_and_records_one_destroy`, the signal leaves no record
+> (`59c6e9f9d0bf975b`): `20261223-055131Z-2638560-000000`;
+> `a_kill_that_lands_after_destroy_gave_up_is_audited_as_that_destroy`, the supervisor does not read
+> the gate (`7ab5be03def35f62`): `20261223-055138Z-2640585-000000`; controls VIOLATED, every test
+> passed: `20261223-055025Z-78755-000000` (8, macOS), `20261223-055027Z-2622685-000000` (7, Linux)
 
 ## The gap
 

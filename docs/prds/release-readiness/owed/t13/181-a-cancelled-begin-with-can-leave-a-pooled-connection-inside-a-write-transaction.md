@@ -2,8 +2,8 @@
 > **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Before 1.0 (operator, 2026-12-21).
 > **Owed-because:** cost
+> **Blocking:** Before 1.0 (operator, 2026-12-21).
 > **Filed:** 2026-12-22 — a live outage on the Mac seat, 2026-12-22 02:12Z to its restart
 > **Fixed:** PR #1004 (2026-12-21) — shipped crates/proxenos-store/src/lib.rs::leaves_no_transaction; deviation candidate 3, which closes a connection left inside a transaction and does not stop a caller from dropping the begin, and which caller did so on 2026-12-21, if one did, is not known, and a BEGIN run as a plain query is not seen; pin proxenos-store::a_begin_dropped_before_it_returns_gives_the_write_lock_back; run 20261222-054532Z-22342-000000 MET 1/1; applies when always
 
