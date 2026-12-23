@@ -2641,24 +2641,72 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 // byzantion/8.2 live lane (Odin, env-gated: PROXENOS_LIVE_FIRECRACKER_TESTS=1)
 // ============================================================
 
+/// How long every live arm waits for the guest's vsock handshake.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+
 /// Wait for the guest's vsock `SandboxControlHello` handshake, or
 /// panic after 10s (shared by every live arm; byzantion/8.4 extracted
-/// it from the 8.2 boot test).
-async fn wait_for_handshake(fx: &Fixture, id: SandboxId) {
-    if let Err(e) = try_wait_for_handshake(fx, id).await {
-        panic!("{e}");
-    }
+/// it from the 8.2 boot test). Returns when the handshake was seen.
+async fn wait_for_handshake(fx: &Fixture, id: SandboxId) -> std::time::Instant {
+    handshake_or_destroy(fx, id, HANDSHAKE_LIMIT).await
 }
 
 /// [`wait_for_handshake`] that reports a timeout instead of panicking, for a
 /// test that must destroy its VM before it asserts.
-async fn try_wait_for_handshake(fx: &Fixture, id: SandboxId) -> Result<(), String> {
-    wait_for_handshake_within(fx, id, Duration::from_secs(10))
-        .await
-        .map_err(|missed| {
+async fn try_wait_for_handshake(fx: &Fixture, id: SandboxId) -> Result<std::time::Instant, String> {
+    print_handshake(fx, id, HANDSHAKE_LIMIT).await
+}
+
+/// Panics when the handshake does not come, once the VM is destroyed.
+async fn handshake_or_destroy(fx: &Fixture, id: SandboxId, limit: Duration) -> std::time::Instant {
+    match print_handshake(fx, id, limit).await {
+        Ok(seen) => seen,
+        Err(e) => destroy_and_panic(fx, id, e).await,
+    }
+}
+
+/// [`wait_for_handshake_within`], its figures printed either way: a boot in
+/// time is what a missed one is compared with.
+async fn print_handshake(
+    fx: &Fixture,
+    id: SandboxId,
+    limit: Duration,
+) -> Result<std::time::Instant, String> {
+    match wait_for_handshake_within(fx, id, limit).await {
+        Ok(handshake) => {
+            eprintln!("{}", handshake.machine);
+            Ok(handshake.seen)
+        }
+        Err(missed) => {
             eprintln!("{}", missed.machine);
-            missed.error
-        })
+            Err(missed.error)
+        }
+    }
+}
+
+/// End a failed test's VM, then fail with the test's own words. A guest that
+/// stands still does not end by itself when the test's process is gone, and it
+/// would run beside the next try. The destroy is bounded, so that such a guest
+/// cannot hold the test either.
+async fn destroy_and_panic(fx: &Fixture, id: SandboxId, error: String) -> ! {
+    eprintln!("failed, destroying {id} before the panic: {error}");
+    let destroy = fx
+        .backend
+        .destroy(fx.mint_pass().await, id, "the test failed".into());
+    match tokio::time::timeout(Duration::from_secs(30), destroy).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => eprintln!("{id} could not be destroyed: {e:?}"),
+        Err(_) => eprintln!("the destroy of {id} did not end within 30s"),
+    }
+    panic!("{error}");
+}
+
+/// A handshake that came: when it was seen, and the machine's own figures from
+/// the start of the wait and from then.
+#[derive(Debug)]
+struct Handshake {
+    seen: std::time::Instant,
+    machine: String,
 }
 
 /// A handshake that did not come: the error, and the machine's own figures from
@@ -2669,13 +2717,9 @@ struct MissedHandshake {
     machine: String,
 }
 
-async fn wait_for_handshake_within(
-    fx: &Fixture,
-    id: SandboxId,
-    limit: Duration,
-) -> Result<(), MissedHandshake> {
-    let reading = std::time::Instant::now();
-    let vmm = match fx.store.get_sandbox(id).await {
+/// The pid of a sandbox's VMM, from its record, or why it is not known.
+async fn vmm_of(fx: &Fixture, id: SandboxId) -> Result<i32, String> {
+    match fx.store.get_sandbox(id).await {
         Ok(Some(record)) => record
             .backend_handle
             .as_deref()
@@ -2684,7 +2728,16 @@ async fn wait_for_handshake_within(
             .ok_or_else(|| format!("its record's handle is {:?}", record.backend_handle)),
         Ok(None) => Err("the store has no record of it".to_string()),
         Err(e) => Err(format!("the store could not be read: {e}")),
-    };
+    }
+}
+
+async fn wait_for_handshake_within(
+    fx: &Fixture,
+    id: SandboxId,
+    limit: Duration,
+) -> Result<Handshake, MissedHandshake> {
+    let reading = std::time::Instant::now();
+    let vmm = vmm_of(fx, id).await;
     let before = machine_state(&vmm);
     // Not part of the limit: on a slow machine it would come out of the guest's
     // time. It is part of what a test measures from create on, so it is printed.
@@ -2692,10 +2745,19 @@ async fn wait_for_handshake_within(
         "the machine's figures before the wait took {:?} to read",
         reading.elapsed()
     );
-    let deadline = std::time::Instant::now() + limit;
+    let start = std::time::Instant::now();
+    let deadline = start + limit;
     while std::time::Instant::now() < deadline {
         if fx.backend.has_live_control_channel(id).await {
-            return Ok(());
+            let seen = std::time::Instant::now();
+            let after = machine_state(&vmm);
+            return Ok(Handshake {
+                seen,
+                machine: format!(
+                    "handshake of {id} after {:?}\n== at the start of the wait\n{before}== when it was seen\n{after}",
+                    seen - start
+                ),
+            });
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -2755,6 +2817,27 @@ fn machine_state(vmm: &Result<i32, String>) -> String {
     out
 }
 
+/// The machine's figures and the VMM's threads are in `machine` once from before
+/// and once from after.
+fn assert_figures_twice(machine: &str, vmm: i32) {
+    let main_thread = format!("/proc/{vmm}/task/{vmm}");
+    for want in [
+        "/proc/loadavg: ".to_string(),
+        "/proc/pressure/cpu: ".to_string(),
+        "/proc/pressure/io: ".to_string(),
+        "/proc/pressure/memory: ".to_string(),
+        "/proc/stat: cpu ".to_string(),
+        format!("{main_thread}/stat: {vmm} (fc-fake-vmm) "),
+        format!("{main_thread}/schedstat: "),
+    ] {
+        assert_eq!(
+            machine.matches(&want).count(),
+            2,
+            "want {want:?} twice in:\n{machine}"
+        );
+    }
+}
+
 /// A missed handshake keeps its words and names the machine's figures and the
 /// VMM's threads, before and after. The fake VMM never answers the handshake.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2788,24 +2871,8 @@ async fn a_missed_handshake_shows_the_machine_and_the_vmm_threads() {
             sandbox.id
         )
     );
-    // Each once before the wait and once after it.
+    assert_figures_twice(&missed.machine, vmm.pid);
     let main_thread = format!("/proc/{0}/task/{0}", vmm.pid);
-    for want in [
-        "/proc/loadavg: ".to_string(),
-        "/proc/pressure/cpu: ".to_string(),
-        "/proc/pressure/io: ".to_string(),
-        "/proc/pressure/memory: ".to_string(),
-        "/proc/stat: cpu ".to_string(),
-        format!("{main_thread}/stat: {} (fc-fake-vmm) ", vmm.pid),
-        format!("{main_thread}/schedstat: "),
-    ] {
-        assert_eq!(
-            missed.machine.matches(&want).count(),
-            2,
-            "want {want:?} twice in:\n{}",
-            missed.machine
-        );
-    }
     let unknown = machine_state(&Err("no such row".into()));
     assert!(
         unknown.contains("no such row"),
@@ -2827,6 +2894,164 @@ async fn a_missed_handshake_shows_the_machine_and_the_vmm_threads() {
     }
 }
 
+/// A sandbox over the fake VMM, and the VMM's pid.
+async fn create_over_the_fake_vmm(fx: &Fixture) -> (SandboxId, i32) {
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let vmm = vmm_of(fx, sandbox.id).await.expect("the VMM's pid");
+    (sandbox.id, vmm)
+}
+
+/// The words a task panicked with, and whether the VMM was gone soon after. One
+/// that was not is destroyed here, so that a failing test leaves none.
+async fn panic_and_vmm_gone<T: std::fmt::Debug>(
+    fx: &Fixture,
+    id: SandboxId,
+    vmm: i32,
+    task: tokio::task::JoinHandle<T>,
+) -> (String, bool) {
+    let panic = task.await.expect_err("the task must panic").into_panic();
+    let words = panic
+        .downcast_ref::<String>()
+        .expect("a formatted panic")
+        .clone();
+    let gone = wait_pid_gone(vmm, Duration::from_secs(5)).await;
+    if !gone {
+        let _ = fx
+            .backend
+            .destroy(fx.mint_pass().await, id, "test done".into())
+            .await;
+    }
+    (words, gone)
+}
+
+/// A wait that fails its test ends the VM first, and the test keeps its words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missed_handshake_destroys_the_vm_before_the_panic() {
+    let fx = Arc::new(build_fixture().await);
+    let (id, vmm) = create_over_the_fake_vmm(&fx).await;
+    let waiting = Arc::clone(&fx);
+    let wait = tokio::spawn(async move {
+        handshake_or_destroy(&waiting, id, Duration::from_millis(100)).await
+    });
+    let (words, gone) = panic_and_vmm_gone(&fx, id, vmm, wait).await;
+    assert_eq!(
+        words,
+        format!("guest did not complete the vsock handshake within 100ms (sandbox_id={id})")
+    );
+    assert!(gone, "the VMM {vmm} must be gone after the panic");
+}
+
+/// A handshake that came gives the same figures as a missed one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_handshake_in_time_shows_the_machine_and_the_vmm_threads() {
+    let fx = build_fixture().await;
+    let (id, vmm) = create_over_the_fake_vmm(&fx).await;
+    let _guest = handshake_as_guest(&fx, id).await;
+    let handshake = wait_for_handshake_within(&fx, id, Duration::from_secs(5)).await;
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "test done".into())
+        .await
+        .unwrap();
+    let handshake = handshake.expect("the played guest has shaken hands");
+    assert!(
+        handshake
+            .machine
+            .starts_with(&format!("handshake of {id} after ")),
+        "{}",
+        handshake.machine
+    );
+    assert_figures_twice(&handshake.machine, vmm);
+}
+
+/// A guest that shakes hands and then says nothing: the exec that runs into the
+/// host's cap gives the machine's figures, and the form that panics ends the VM
+/// first. The words are the test's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_guests_exec_shows_the_machine_and_destroys_the_vm() {
+    let fx = Arc::new(build_fixture().await);
+    let (id, vmm) = create_over_the_fake_vmm(&fx).await;
+    let _guest = handshake_as_guest(&fx, id).await;
+    let command = || captured(&["/bin/true"], vec![], Duration::from_secs(5));
+    let cap = Duration::from_millis(300);
+    let want = "exec_in(\"/bin/true\") timed out after 300ms (guest not responding)";
+
+    let exec = exec_within(&fx, fx.mint_pass().await, id, command(), cap).await;
+    let execing = Arc::clone(&fx);
+    let command = command();
+    let panicking = tokio::spawn(async move { exec_or_destroy(&execing, id, command, cap).await });
+    let (words, gone) = panic_and_vmm_gone(&fx, id, vmm, panicking).await;
+
+    assert_eq!(exec.result.expect_err("the guest never answers"), want);
+    assert_figures_twice(&exec.machine.expect("the cap gives the figures"), vmm);
+    assert_eq!(words, want);
+    assert!(gone, "the VMM {vmm} must be gone after the panic");
+}
+
+/// A report without an exit code (a stopped command) gives the figures too, and
+/// one with an exit code gives none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_exec_without_an_exit_code_shows_the_machine() {
+    use proxenos_proto::sandbox_control::{
+        ExitFrame, SandboxControlFrame, sandbox_control_frame::Body,
+    };
+    let fx = build_fixture().await;
+    let (id, vmm) = create_over_the_fake_vmm(&fx).await;
+    let mut guest = handshake_as_guest(&fx, id).await;
+    let mut execs = Vec::new();
+    for (exit_code, signal) in [(-1, 15), (0, 0)] {
+        let command = captured(&["/bin/true"], vec![], Duration::from_secs(5));
+        let exec = exec_within(
+            &fx,
+            fx.mint_pass().await,
+            id,
+            command,
+            Duration::from_secs(5),
+        );
+        let answer = async {
+            let frame: SandboxControlFrame = guest.recv().await.unwrap().unwrap();
+            let Some(Body::ExecRequest(request)) = frame.body else {
+                panic!("want the exec, got {:?}", frame.body);
+            };
+            guest
+                .send(&SandboxControlFrame {
+                    body: Some(Body::ExitFrame(ExitFrame {
+                        exec_id: request.exec_id,
+                        exit_code,
+                        signal,
+                    })),
+                })
+                .await
+                .unwrap();
+        };
+        execs.push(tokio::join!(exec, answer).0);
+    }
+    fx.backend
+        .destroy(fx.mint_pass().await, id, "test done".into())
+        .await
+        .unwrap();
+
+    let ended = execs.pop().unwrap();
+    let stopped = execs.pop().unwrap();
+    assert_eq!(stopped.result.unwrap().exit_code, None);
+    assert_figures_twice(
+        &stopped.machine.expect("no exit code gives the figures"),
+        vmm,
+    );
+    assert_eq!(ended.result.unwrap().exit_code, Some(0));
+    assert_eq!(ended.machine, None);
+}
+
 /// Run `argv` in the live guest with an explicit wall budget,
 /// capturing stdout+stderr. Mints a fresh lifecycle pass per exec (the
 /// container `exec_in_echo_hello` idiom).
@@ -2837,10 +3062,7 @@ async fn exec_with_wall(
     env: Vec<EnvEntry>,
     wall: Duration,
 ) -> ExecutionReport {
-    let pass = fx.mint_pass().await;
-    try_exec_with_wall(fx, pass, id, argv, env, wall)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
+    exec_or_destroy(fx, id, captured(argv, env, wall), wall + EXEC_HOST_GRACE).await
 }
 
 /// [`exec_with_wall`] with a caller-minted pass, reporting a timeout or an
@@ -2854,31 +3076,107 @@ async fn try_exec_with_wall(
     env: Vec<EnvEntry>,
     wall: Duration,
 ) -> Result<ExecutionReport, String> {
-    let argv_dbg = argv.join(" ");
-    let fut = fx.backend.exec_in(
+    print_exec(
+        fx,
         pass,
         id,
-        ExecCommand {
-            argv: argv.iter().map(|s| s.to_string()).collect(),
-            env,
-            cwd: None,
-            stdin: None,
-            capture_stdout: true,
-            capture_stderr: true,
-            wall_time: wall,
-        },
-    );
+        captured(argv, env, wall),
+        wall + EXEC_HOST_GRACE,
+    )
+    .await
+}
+
+/// How far past an exec's own wall time the host waits for its report.
+const EXEC_HOST_GRACE: Duration = Duration::from_secs(10);
+
+fn captured(argv: &[&str], env: Vec<EnvEntry>, wall_time: Duration) -> ExecCommand {
+    ExecCommand {
+        argv: argv.iter().map(|s| s.to_string()).collect(),
+        env,
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time,
+    }
+}
+
+/// Panics when the exec fails or runs into the host's cap, once the VM is
+/// destroyed.
+async fn exec_or_destroy(
+    fx: &Fixture,
+    id: SandboxId,
+    command: ExecCommand,
+    host_cap: Duration,
+) -> ExecutionReport {
+    match print_exec(fx, fx.mint_pass().await, id, command, host_cap).await {
+        Ok(report) => report,
+        Err(e) => destroy_and_panic(fx, id, e).await,
+    }
+}
+
+/// [`exec_within`], its figures printed when it has any.
+async fn print_exec(
+    fx: &Fixture,
+    pass: CapabilityCheckPass,
+    id: SandboxId,
+    command: ExecCommand,
+    host_cap: Duration,
+) -> Result<ExecutionReport, String> {
+    let exec = exec_within(fx, pass, id, command, host_cap).await;
+    if let Some(machine) = &exec.machine {
+        eprintln!("{machine}");
+    }
+    exec.result
+}
+
+/// An exec's report or error and, when the guest did not answer in time or the
+/// report has no exit code, the machine's own figures from its start and its end
+/// (owed/release-readiness/t13/201): they tell a guest that ran all the time
+/// from one that waited.
+struct CappedExec {
+    result: Result<ExecutionReport, String>,
+    machine: Option<String>,
+}
+
+async fn exec_within(
+    fx: &Fixture,
+    pass: CapabilityCheckPass,
+    id: SandboxId,
+    command: ExecCommand,
+    host_cap: Duration,
+) -> CappedExec {
+    let argv_dbg = command.argv.join(" ");
+    let reading = std::time::Instant::now();
+    let vmm = vmm_of(fx, id).await;
+    let before = machine_state(&vmm);
+    let read_in = reading.elapsed();
+    let fut = fx.backend.exec_in(pass, id, command);
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
-    let host_cap = wall + Duration::from_secs(10);
-    match tokio::time::timeout(host_cap, fut).await {
-        Err(_) => Err(format!(
-            "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
-            host_cap.as_secs()
-        )),
-        Ok(Err(e)) => Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
-        Ok(Ok(report)) => Ok(report),
-    }
+    let (result, silent) = match tokio::time::timeout(host_cap, fut).await {
+        Err(_) => (
+            Err(format!(
+                "exec_in({argv_dbg:?}) timed out after {host_cap:?} (guest not responding)"
+            )),
+            true,
+        ),
+        Ok(Err(e)) => (
+            Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
+            false,
+        ),
+        Ok(Ok(report)) => {
+            let no_exit_code = report.exit_code.is_none();
+            (Ok(report), no_exit_code)
+        }
+    };
+    let machine = silent.then(|| {
+        format!(
+            "exec_in({argv_dbg:?}) on {id} gave no exit code\n== before it (read in {read_in:?})\n{before}== after it\n{}",
+            machine_state(&vmm)
+        )
+    });
+    CappedExec { result, machine }
 }
 
 /// [`exec_with_wall`] at the 8.2 default 15s budget.
@@ -3017,7 +3315,6 @@ async fn live_fc_writable_bind_roundtrip() {
         // cannot map, then runs the program), so the program prints its own maps
         // and each file must have an executable mapping by its path on the share.
         // Both maps are private, so S8 pins exec-mappability, not the cache mode.
-        let s8_started = std::time::Instant::now();
         let x = try_exec_with_wall(
             &fx,
             s8_pass,
@@ -3036,7 +3333,7 @@ async fn live_fc_writable_bind_roundtrip() {
         )
         .await
         .map_err(|e| format!("S8 mmap-exec: {e}"))?;
-        let s8_ms = s8_started.elapsed().as_millis();
+        let s8_ms = x.wall_time_elapsed.as_millis();
         let maps = out(&x);
         if x.exit_code != Some(0) {
             return Err(format!(
@@ -3107,8 +3404,7 @@ async fn live_boot_handshake_exec_and_mac_stack() {
 
     // Handshake: guest boots vmlinux -> /sbin/proxenos-init -> the x86_64-musl
     // entrypoint -> AF_VSOCK 2:52000 -> SandboxControlHello nonce handshake.
-    wait_for_handshake(&fx, sandbox.id).await;
-    let handshake_elapsed = t0.elapsed();
+    let handshake_elapsed = wait_for_handshake(&fx, sandbox.id).await - t0;
     eprintln!(
         "FC-LIVE: create -> handshake-ready in {:.2}s (2s boot budget)",
         handshake_elapsed.as_secs_f64()
