@@ -1343,7 +1343,9 @@ impl NativeLinuxBackend {
     ///   teardown, no libcontainer delete; the row stays ACTIVE and the
     ///   active entry, cgroup and state dir are retained, so a retry is
     ///   the ordinary call. Returns `Err(SandboxError::Backend)`. If the init
-    ///   dies later, the supervisor audits this destroy's `sandbox.destroyed`
+    ///   dies later, the supervisor audits the exit by the gate's rule
+    ///   (`super::supervisor_terminal_event`): as the destroy whose kill was
+    ///   delivered first, when the hint decides the reason
     ///   (owed/release-readiness/t11/06); a retry that observes the death
     ///   itself claims, and audits its own.
     ///

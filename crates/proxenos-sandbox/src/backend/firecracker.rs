@@ -1639,9 +1639,10 @@ impl FirecrackerBackend {
     ///   the real exit (the same loser shape as the `ESRCH` arm below).
     ///   A retry after an unconfirmed destroy whose SIGKILL later kills the
     ///   VMM finds it exited (or reaped) and returns without claiming. The
-    ///   supervisor records `Killed { 9 }` from the hint and audits
-    ///   `sandbox.destroyed` with the capability and reason of the destroy
-    ///   that delivered the kill (`owed/release-readiness/t11/06`).
+    ///   supervisor then audits the exit by the gate's rule
+    ///   (`super::supervisor_terminal_event`): as the destroy whose kill was
+    ///   delivered first, when the hint decides the reason
+    ///   (`owed/release-readiness/t11/06`).
     /// - the pidfd refuses the signal with `ESRCH` ⇒ the VMM is
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
@@ -1657,9 +1658,9 @@ impl FirecrackerBackend {
     ///   on exit, so a zombie made by this signal counts: the supervisor
     ///   reaps): dead ⇒ claim + `Killed { 9 }`; alive at the bound, or no
     ///   observation ⇒ `Err`, no claim, entry intact — the retry is the ordinary
-    ///   call, and if the VMM dies later the supervisor records
-    ///   `Killed { 9 }` and this destroy's `sandbox.destroyed` from the hint.
-    ///   A retry that observes the death itself claims, and audits its own.
+    ///   call, and if the VMM dies later the supervisor audits the exit by
+    ///   that same rule. A retry that observes the death itself claims, and
+    ///   audits its own.
     /// - dead, claimed and released, but the terminal-row write fails ⇒
     ///   `Err` that says so; the row stays ACTIVE with no entry, a retried
     ///   destroy returns `Ok(())` without closing it, and the next start's

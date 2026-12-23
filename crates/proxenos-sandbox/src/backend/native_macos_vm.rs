@@ -741,9 +741,9 @@ impl NativeMacOsVmBackend {
     /// returns `Ok` later — leaves the native-Linux reason hint on the gate
     /// (`ExitGate::destroy_signalled`), so the supervisor that then
     /// observes the `Stopped` records it `Killed { 9 }`, not as the guest's
-    /// own exit (`record_destroy_stop`), and audits it as the destroy
-    /// `record` describes (`None` for a create rollback). A stop the handler
-    /// answered with an error leaves the hint and names no destroy.
+    /// own exit (`record_destroy_stop`), and audits it from the first
+    /// delivered stop's `record` (`None` for a create rollback). A stop the
+    /// handler answered with an error leaves the hint and names no destroy.
     pub(super) async fn stop_vm_async(
         sandbox_id: SandboxId,
         vm: &Arc<Vm>,

@@ -49,7 +49,7 @@
 //! observe the VMM dead within its bound returns `Err` without claiming;
 //! this task is then the observer, and `gate.destroy_signalled` makes a
 //! SIGKILL exit classify `Killed { signal: 9 }` rather than a
-//! `BackendError`, audited as that destroy's own `sandbox.destroyed`
+//! `BackendError`, audited as the destroy whose kill was delivered first
 //! (`super::supervisor_terminal_event`). OOM evidence still wins.
 
 use crate::attribution::Attribution;
