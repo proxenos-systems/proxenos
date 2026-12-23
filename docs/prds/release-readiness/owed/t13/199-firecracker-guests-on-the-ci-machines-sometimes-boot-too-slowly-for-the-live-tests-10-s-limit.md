@@ -38,7 +38,7 @@ one test missed on both tries: the first red job.
   That item measured a stall on the same machines (nested page faults fixed by the outer host) whose cause is also
   not established. Whether it slows these boots too was not tested.
 - Being the first test after the guest's disk image is unpacked does not explain it: that test missed in 2 of the 9
-  jobs. In the red job the machine showed almost no CPU, memory or IO pressure while both guests were waited for.
+  jobs. In the first red job the machine showed almost no CPU, memory or IO pressure while both guests were waited for.
 
 ## Candidate fix
 
@@ -54,3 +54,6 @@ per job.
 A test in the daemon's own suite, `notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured`, failed its
 first try in three jobs of 2026-12-22 and 23 (157550681060, 157961236288, 158475232987) with "sandbox not found" after
 about 17 s, where it waits 15 s for the guest. By reading this is the same slow start; those logs hold no boot line.
+
+2026-12-23, the second red job, 158863220130 (eir-1, the merge queue's run for #1037): it missed on both tries, with the
+same message. That log holds no boot line either, so the daemon's suite has to print the guest's boot on a failure too.
