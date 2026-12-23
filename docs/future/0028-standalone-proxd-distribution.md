@@ -66,9 +66,9 @@ rearchitecture:
 binary with the base image already embedded via `include_bytes!`, plus
 `proxenos-test-client`, a manifest, `SHA256SUMS`, an SBOM, and `selfhost`
 itself so the seat can fetch the next one. `ci.yml`'s `proxd-artifact-linux`
-publishes one on a `workflow_dispatch` on `main` (kept 3 days; until
-2026-10-14 it published one per merge); `release.yml` attaches
-one to each tag. The consumer verifies a build-provenance attestation pinned to
+publishes one on a `workflow_dispatch` on `main` (kept 3 days, its `source-*`
+archives beside it; until 2026-10-14 it published one per merge);
+`release.yml` attaches one to each tag. The consumer verifies a build-provenance attestation pinned to
 the producing workflow and ref, the checksums, the attested commit against the
 manifest, and the platform — then runs the existing isolated smoke before
 swapping. Versioning stays lockstep with the workspace; `proxd` did not gain a

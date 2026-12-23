@@ -135,9 +135,10 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   `docs/prds/release-readiness/owed/t13/151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md`).
   - **The reliable way:** an image built from the exact commit you build
     proxd at, with `assets/firecracker-guest/build.sh`. CI uploads one
-    (`firecracker-guest-image`, kept for one day) only in a run that builds the
-    Linux bundle: a dispatched run, or a release tag's. Put it on its own path: never overwrite an image another run may be using. Then
-    point the variable at it and rebuild proxd.
+    (in the artifact `linux-guest-images`, beside the base image; kept for one day)
+    only in a run that builds the Linux bundle: a dispatched run, or a release
+    tag's. Put it on its own path: never overwrite an image another run may be
+    using. Then point the variable at it and rebuild proxd.
   - **A quick catch, one way only:** an image whose mtime
     (`ls -l --time-style=full-iso <image>`) is older than
     `git log -1 --format=%ci -- crates/proxenos-agent-entrypoint assets/firecracker-guest`

@@ -11,6 +11,8 @@
 #
 # Outputs:
 #   $OUT_DIR/proxenos-macos-guest.tar.zst   -- the embedded archive
+#   $OUT_DIR/proxenos-macos-guest-packages.jsonl -- its Debian packages
+#   $OUT_DIR/proxenos-macos-guest-LICENSES.txt   -- its licence texts
 #
 # ## Pipeline
 #
@@ -29,7 +31,9 @@
 #      cross-toolchain).
 #   2. Build both Containerfile stages: `rootfs` (production
 #      rootfs + kernel + entrypoint + e2fsprogs) and `builder`
-#      (rootfs as the tool image, for mkfs.ext4).
+#      (rootfs as the tool image, for mkfs.ext4). Record the
+#      rootfs's packages and licence texts
+#      (tools/licences/guest-licences.sh).
 #   3. Create a Docker volume. Run `rootfs` once to seed it
 #      with the trimmed rootfs at `/proxenos-build/rootfs` plus the
 #      kernel + initrd at `/proxenos-build/stage/{vmlinuz,initrd.img}`.
@@ -202,6 +206,12 @@ cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
     --tag "$BUILDER_TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
+
+# Its packages and licence texts, beside the archive. The kernel is one of its
+# Debian packages here.
+PLATFORM=linux/arm64 bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
+    "$ENGINE" "$BUILD_CONTEXT/Containerfile" "$ROOTFS_TAG" \
+    "$OUT_DIR/proxenos-macos-guest" bun musl node
 log "  done ($(elapsed "$T_STEP")s)"
 
 # ---- 3. Seed the build volume with rootfs + kernel + initrd ----

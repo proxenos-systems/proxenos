@@ -4,7 +4,7 @@
 // Third-party licence texts for every outside-distributed artifact
 // (owed/release-readiness/t13/59; ruling rr-licence-texts-34).
 //
-//   node tools/licences/licences.mjs generate --artifact <name> --out <file> [--js-packages <file>]
+//   node tools/licences/licences.mjs generate --artifact <name> --out <file> [--js-packages <file>] [--crates <file>]
 //   node tools/licences/licences.mjs check [--js-packages <file>]
 //
 // The Rust side is cargo-about (pinned: CARGO_ABOUT_VERSION) over each
@@ -161,6 +161,7 @@ export function collect(name, opts) {
   if (!a) throw new Error(`unknown artifact ${name}; known: ${Object.keys(ARTIFACTS).join(', ')}`);
   const groups = new Map();
   const sources = new Set();
+  const crates = new Set();
   const add = (id, text, label) => {
     const k = `${id}\0${norm(text)}`;
     if (!groups.has(k)) groups.set(k, { id, text: text.replace(/\r\n/g, '\n').trimEnd(), users: new Set() });
@@ -176,6 +177,7 @@ export function collect(name, opts) {
         if (l.id.startsWith('MPL-')) {
           if (u.crate.source !== CRATES_IO) throw new Error(`${u.crate.name} ${u.crate.version} ships under ${l.id} and is not from crates.io: say where its source is`);
           sources.add(`Source for ${u.crate.name} ${u.crate.version}: https://crates.io/crates/${u.crate.name}/${u.crate.version}`);
+          crates.add(`${JSON.stringify({ crate: u.crate.name, version: u.crate.version })}\n`);
         }
       }
     }
@@ -184,7 +186,7 @@ export function collect(name, opts) {
     if (!opts.jsPackages) throw new Error(`${name} bundles the app's frontend: pass --js-packages (app/vite.config.ts writes it)`);
     for (const p of npmPackages(opts.jsPackages)) for (const t of p.texts) add(t.id, t.text, p.label);
   }
-  return { groups, sources };
+  return { groups, sources, crates };
 }
 
 export function render(name, { groups, sources }, binaries = []) {
@@ -212,6 +214,7 @@ function main() {
     const arg = argv.shift();
     if (arg === '--artifact') opts.artifact = argv.shift();
     else if (arg === '--out') opts.out = argv.shift();
+    else if (arg === '--crates') opts.crates = argv.shift();
     else if (arg === '--js-packages') opts.jsPackages = resolve(argv.shift());
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -219,7 +222,10 @@ function main() {
   if (v !== `cargo-about ${CARGO_ABOUT_VERSION}`) throw new Error(`${opts.bin} is "${v}"; pinned to cargo-about ${CARGO_ABOUT_VERSION} (cargo install --locked cargo-about --version ${CARGO_ABOUT_VERSION} --features cli)`);
   if (cmd === 'generate') {
     if (!opts.artifact || !opts.out) throw new Error('generate takes --artifact and --out');
-    writeFileSync(opts.out, render(opts.artifact, collect(opts.artifact, opts), ARTIFACTS[opts.artifact].binaries));
+    const found = collect(opts.artifact, opts);
+    writeFileSync(opts.out, render(opts.artifact, found, ARTIFACTS[opts.artifact].binaries));
+    // The crates whose source we publish, for source-archive.sh.
+    if (opts.crates) writeFileSync(opts.crates, [...found.crates].sort().join(''));
     console.error(`licences: wrote ${opts.out}`);
   } else if (cmd === 'check') {
     if (opts.jsPackages) {
@@ -234,7 +240,7 @@ function main() {
     for (const n of names) render(n, collect(n, opts), ARTIFACTS[n].binaries);
     console.error(`licences: OK (${names.join(', ')})`);
   } else {
-    throw new Error(`usage: licences.mjs generate --artifact <name> --out <file> [--js-packages <file>] | check [--js-packages <file>]`);
+    throw new Error(`usage: licences.mjs generate --artifact <name> --out <file> [--js-packages <file>] [--crates <file>] | check [--js-packages <file>]`);
   }
   reportLapsed();
 }

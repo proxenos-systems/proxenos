@@ -340,7 +340,7 @@
 
 <!-- owed/release-readiness/t9/168: unfiled -->
 
-<!-- owed/release-readiness/t9/169: unfiled -->
+**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/170: unfiled -->
 

@@ -220,7 +220,7 @@ def structure(text, all_jobs):
                   and "always()" not in guard, guard)
     guest = all_jobs["guest-image-firecracker"]
     check("guard-guest-image-all-but-dispatch-off-main", job_key(guest, "if") == GUEST_IMAGE_GUARD
-          and needs_of(guest) == [], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
+          and needs_of(guest) == ["licence-texts"], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
     licences = all_jobs["licence-texts"]
     check("guard-licence-texts-all-but-dispatch-off-main", job_key(licences, "if") == GUEST_IMAGE_GUARD
           and needs_of(licences) == [], f"needs {needs_of(licences)}, if: {job_key(licences, 'if')}")
