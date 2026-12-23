@@ -84,7 +84,8 @@ fn main() -> anyhow::Result<()> {
         InstallDaemonTask {
             /// Path to `proxd`; defaults to a sibling `proxd.exe` next to this exe.
             /// The installed copy in Program Files has none beside it, so from
-            /// there this is needed.
+            /// there this is needed. Refused if another account can change that
+            /// file, its folder or a folder above it, or if it is on a share.
             #[arg(long)]
             proxd: Option<String>,
         },

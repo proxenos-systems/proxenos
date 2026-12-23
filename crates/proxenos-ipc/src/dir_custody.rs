@@ -60,14 +60,19 @@ pub const CONTAINER_INHERIT_ACE: u8 = 0x02;
 /// a file created two levels down (`mesh\<file>`) falls back to the creating
 /// token's default DACL (Astra review A8-05).
 const NO_PROPAGATE_INHERIT_ACE: u8 = 0x04;
+/// `INHERIT_ONLY_ACE` (winnt.h): the entry is for what is created beneath and
+/// says nothing about the object that carries it.
+const INHERIT_ONLY_ACE: u8 = 0x08;
+
 /// One DACL entry as the custody rule reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaclEntry {
     /// An access-allowed ACE (`ACCESS_ALLOWED_ACE_TYPE` or its callback
-    /// variant) for `sid`. Mask-blind, like the key-file check: ANY allow
-    /// entry is a grant, inherit-only included (it is a grant to everything
-    /// created beneath). The flags matter only for the directory's own two
-    /// entries, which must be inherited by files and subdirectories.
+    /// variant) for `sid`. The custody rules are mask-blind, like the key-file
+    /// check: ANY allow entry is a grant, inherit-only included (it is a grant
+    /// to everything created beneath). To them the flags matter only for the
+    /// directory's own two entries, which must be inherited by files and
+    /// subdirectories. [`others_who_can_change`] reads the mask.
     Allow {
         /// The SID as `ConvertSidToStringSidW` writes it. A refusal renders
         /// its account name only when it names it (the read's job, on the
@@ -75,6 +80,8 @@ pub enum DaclEntry {
         sid: String,
         /// The ACE header's `AceFlags`, as read.
         flags: u8,
+        /// The ACE's access mask, as read: the rights it allows.
+        mask: u32,
     },
     /// An access-denied ACE of any kind: never a grant.
     Deny,
@@ -229,7 +236,7 @@ pub fn state_custody(
         const INHERIT_MASK: u8 = INHERITED_BY_BOTH | NO_PROPAGATE_INHERIT_ACE;
         for required in [daemon_sid, LOCAL_SYSTEM_SID] {
             let inherited = entries.iter().any(|entry| {
-                matches!(entry, DaclEntry::Allow { sid, flags }
+                matches!(entry, DaclEntry::Allow { sid, flags, .. }
                     if sid == required && flags & INHERIT_MASK == INHERITED_BY_BOTH)
             });
             if !inherited {
@@ -249,6 +256,94 @@ pub fn state_custody(
 /// Exact string comparison, as [`state_custody`].
 pub fn file_owner_admitted(owner_sid: &str, daemon_sid: &str) -> bool {
     [daemon_sid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID].contains(&owner_sid)
+}
+
+/// `NT SERVICE\TrustedInstaller`, the account of Windows' own installer service.
+const TRUSTED_INSTALLER_SID: &str =
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+// Access rights, from winnt.h. Frozen NT ABI, declared here so the rule reads
+// them on every lane.
+const FILE_WRITE_DATA: u32 = 0x0002;
+const FILE_APPEND_DATA: u32 = 0x0004;
+/// On a directory, `FILE_WRITE_DATA`'s bit: create a file in it.
+const FILE_ADD_FILE: u32 = 0x0002;
+/// On a directory, `FILE_APPEND_DATA`'s bit: create a subdirectory in it.
+const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
+const FILE_DELETE_CHILD: u32 = 0x0040;
+const DELETE: u32 = 0x0001_0000;
+const WRITE_DAC: u32 = 0x0004_0000;
+const WRITE_OWNER: u32 = 0x0008_0000;
+const GENERIC_ALL: u32 = 0x1000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+
+/// What a step of a program's path is, for [`others_who_can_change`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramStep {
+    /// A directory above the one that holds the program.
+    DirectoryAbove,
+    /// The directory that holds the program.
+    Directory,
+    /// The program.
+    Program,
+}
+
+impl ProgramStep {
+    /// The rights that let their holder decide what runs. On every step: to
+    /// rename or delete it, or to give oneself more rights. A directory above
+    /// may let others create something new in it, as a drive's root can: that
+    /// replaces nothing on the path. In the program's own directory it counts,
+    /// because Windows looks there for the program's DLLs.
+    fn changing_rights(self) -> u32 {
+        const ANY: u32 = DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
+        ANY | match self {
+            Self::DirectoryAbove => FILE_DELETE_CHILD,
+            Self::Directory => FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+            Self::Program => FILE_WRITE_DATA | FILE_APPEND_DATA,
+        }
+    }
+}
+
+/// Who, besides `account` and Windows itself, can change what runs from one
+/// step of a program's path (owed release-readiness/t9/156). Empty: nobody.
+///
+/// `account`, `LocalSystem`, `BUILTIN\Administrators` and `TrustedInstaller`
+/// may. Any other owner is named, because an owner can rewrite the DACL whatever
+/// it says; so is any other SID that an entry allows one of the step's
+/// `changing_rights`, once. A NULL DACL and an entry of a type that is not read
+/// are named too. An inherit-only entry says nothing about the step itself. A
+/// deny entry is ignored, so a grant that one takes back still counts.
+pub fn others_who_can_change(
+    security: &ObjectSecurity,
+    step: ProgramStep,
+    account: &str,
+) -> Vec<CustodyViolation> {
+    let admitted = |sid: &str| file_owner_admitted(sid, account) || sid == TRUSTED_INSTALLER_SID;
+    let mut found = Vec::new();
+    if !admitted(&security.owner_sid) {
+        found.push(CustodyViolation::Owner(security.owner_sid.clone()));
+    }
+    let Some(entries) = &security.dacl else {
+        found.push(CustodyViolation::NullDacl);
+        return found;
+    };
+    for entry in entries {
+        let other = match entry {
+            DaclEntry::Allow { sid, flags, mask }
+                if flags & INHERIT_ONLY_ACE == 0
+                    && mask & step.changing_rights() != 0
+                    && !admitted(sid) =>
+            {
+                CustodyViolation::Grant(sid.clone())
+            }
+            DaclEntry::Allow { .. } | DaclEntry::Deny => continue,
+            DaclEntry::Other(kind) => CustodyViolation::UnrecognizedAce(*kind),
+        };
+        if !found.contains(&other) {
+            found.push(other);
+        }
+    }
+    found
 }
 
 /// Whether an EXISTING state directory that fails [`state_custody`] may be
@@ -553,6 +648,7 @@ mod tests {
         DaclEntry::Allow {
             sid: sid.to_string(),
             flags,
+            mask: 0x001f_01ff, // FILE_ALL_ACCESS
         }
     }
 

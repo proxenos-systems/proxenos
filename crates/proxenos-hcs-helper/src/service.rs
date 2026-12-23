@@ -53,12 +53,13 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
+use proxenos_ipc::ProgramStep;
 use tokio_util::sync::CancellationToken;
 use windows_service::define_windows_service;
 use windows_service::service::{
@@ -546,6 +547,82 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
     )
 }
 
+/// The full path of `program`, every link on it followed, as other programs read
+/// a path: a drive letter and no `\\?\`. Refused when the program is not on a
+/// drive of this machine: who can change a file on a share is the server's to say.
+fn resolve_program(program: &Path) -> anyhow::Result<PathBuf> {
+    let resolved = program
+        .canonicalize()
+        .with_context(|| format!("find the full path of {}", program.display()))?;
+    let full = on_a_drive(&resolved).with_context(|| {
+        format!(
+            "{} is not on a drive of this machine ({}). Get it from a source that you trust, into \
+             a folder of your own, and use that one.",
+            program.display(),
+            resolved.display()
+        )
+    })?;
+    // Without `\\?\` Windows reads some names differently, such as one that ends
+    // in a dot.
+    if full.canonicalize().ok().as_ref() != Some(&resolved) {
+        anyhow::bail!("{} is not a path that Windows can run", resolved.display());
+    }
+    Ok(full)
+}
+
+/// `resolved`, a path that `canonicalize` returned, without its `\\?\`: `None`
+/// when it starts with anything but a drive letter.
+fn on_a_drive(resolved: &Path) -> Option<PathBuf> {
+    let mut parts = resolved.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return None;
+    };
+    let Prefix::VerbatimDisk(letter) = prefix.kind() else {
+        return None;
+    };
+    let mut full = PathBuf::from(format!("{}:", char::from(letter)));
+    full.extend(parts);
+    Some(full)
+}
+
+/// Refuse `program`, a path from [`resolve_program`], when an account other than
+/// `account` and Windows' own can change it, its folder or a folder above it
+/// ([`proxenos_ipc::others_who_can_change`]; owed release-readiness/t9/156).
+/// Everything found is named, so one look at the message is enough to repair it.
+///
+/// This is one look, now. Somebody who had the right earlier may have used it,
+/// and a file that was opened for writing before stays open. Other files that
+/// already lie beside the program are not looked at one by one.
+fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<()> {
+    let mut steps: Vec<&Path> = program.ancestors().collect();
+    // The drive's root first: once nobody else can replace a folder, what is
+    // read below it stays where it was read.
+    steps.reverse();
+    let mut found = Vec::new();
+    for (index, path) in steps.iter().enumerate() {
+        let step = match steps.len() - index {
+            1 => ProgramStep::Program,
+            2 => ProgramStep::Directory,
+            _ => ProgramStep::DirectoryAbove,
+        };
+        let read = proxenos_ipc::read_object_security(path)
+            .with_context(|| format!("read who can change {}", path.display()))?;
+        for other in proxenos_ipc::others_who_can_change(read.security(), step, account) {
+            found.push(format!("  {}: {}", path.display(), read.describe(&other)));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "another account can change what runs from {}:\n{}\nThey may have changed it already. Get it \
+         again, into a folder that only you can change, such as one under your user folder, and \
+         use that one.",
+        program.display(),
+        found.join("\n")
+    )
+}
+
 /// Register the per-user daemon (`proxd`) as a **logon scheduled task** at the
 /// LIMITED (medium-integrity) run level — the Windows analog of the macOS
 /// LaunchAgent / systemd user service for the daemon itself. The daemon must NOT
@@ -553,15 +630,19 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
 /// minimal, unprivileged-by-design mechanism: it shells `schtasks` (no `unsafe`,
 /// no extra dep).
 ///
+/// The task runs `proxd` from where it lies, at every logon, as the account that
+/// runs this command. So a `proxd` that another account can change is refused,
+/// and the task gets the full path that was looked at. A task that is there
+/// already is not looked at until this command runs again.
+///
 /// Minimal by intent (the task is "don't over-build"): the task runs at the
 /// current user's logon. Operators who want to scope it to a specific account or
 /// tweak triggers can edit the task or re-run `schtasks` by hand; this is the
 /// convenience path, not the only one.
 pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
-    let proxd_path = resolve_proxd_path(proxd)?;
-    let status = create_daemon_task_command(&proxd_path)?
-        .status()
-        .context("spawn `schtasks /create`")?;
+    let account = proxenos_hcs::current_user_sid().context("find this account's SID")?;
+    let (proxd_path, mut create) = daemon_task(proxd, &account)?;
+    let status = create.status().context("spawn `schtasks /create`")?;
     if !status.success() {
         anyhow::bail!("schtasks /create exited with {status}");
     }
@@ -571,6 +652,16 @@ pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
         "installed per-user daemon logon task (LIMITED run level)"
     );
     Ok(())
+}
+
+/// The `proxd` that the logon task will run, by its full path, and the command
+/// that registers it. There is none for a `proxd` that another account can
+/// change.
+fn daemon_task(proxd: Option<&str>, account: &str) -> anyhow::Result<(PathBuf, Command)> {
+    let program = resolve_program(&resolve_proxd_path(proxd)?)?;
+    refuse_if_others_can_change(&program, account)?;
+    let create = create_daemon_task_command(&program)?;
+    Ok((program, create))
 }
 
 fn create_daemon_task_command(proxd: &Path) -> anyhow::Result<Command> {
@@ -742,13 +833,7 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::write(elsewhere.join("proxd.exe"), b"not ours").unwrap();
         let link = root.0.join("link");
-        // A junction: it needs no privilege, as a symbolic link does.
-        let status = Command::new("cmd")
-            .args(["/c", "mklink", "/J"])
-            .args([&link, &elsewhere])
-            .status()
-            .expect("INSTRUMENT: cmd runs");
-        assert!(status.success(), "INSTRUMENT: mklink /J");
+        mklink_junction(&link, &elsewhere);
         let taken = root.0.join("file");
         std::fs::write(&taken, b"a file").unwrap();
 
@@ -886,6 +971,108 @@ mod tests {
             let program = Path::new(command.get_program());
             assert_eq!(program, system.join(exe));
             assert!(program.is_file(), "{program:?}");
+        }
+    }
+
+    fn account() -> String {
+        proxenos_hcs::current_user_sid().unwrap()
+    }
+
+    /// `<root>\above\own\proxd.exe`, a file.
+    fn a_proxd(root: &Folder) -> PathBuf {
+        let own = root.0.join("above").join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let proxd = own.join("proxd.exe");
+        std::fs::write(&proxd, b"proxd").unwrap();
+        proxd
+    }
+
+    /// A junction: it needs no privilege, as a symbolic link does.
+    fn mklink_junction(link: &Path, to: &Path) {
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, to])
+            .status()
+            .expect("INSTRUMENT: cmd runs");
+        assert!(status.success(), "INSTRUMENT: mklink /J");
+    }
+
+    /// Owed release-readiness/t9/156: no logon task for a `proxd.exe` that
+    /// Everyone may change, whose folder they may change, or a folder above it.
+    /// The refusal names the place and the SID. The temp folder may itself let
+    /// others in, so what is looked for is the line of the place opened here,
+    /// and that Everyone is named nowhere else.
+    #[test]
+    fn a_proxd_that_another_account_can_change_gets_no_logon_task() {
+        for (case, up) in [("file", 0), ("folder", 1), ("above", 2)] {
+            let root = Folder::new(&format!("proxenos-t9-156-task-{case}"));
+            let proxd = a_proxd(&root);
+            let opened = proxd.ancestors().nth(up).unwrap();
+            open_to_everyone(opened);
+            let refusal = daemon_task(proxd.to_str(), &account())
+                .expect_err(case)
+                .to_string();
+            let named: Vec<&str> = refusal
+                .lines()
+                .filter(|line| line.contains(EVERYONE))
+                .collect();
+            let place = format!("  {}: ", resolve_program(opened).unwrap().display());
+            assert!(
+                matches!(named[..], [line] if line.starts_with(&place)),
+                "{case}: {place:?} in {refusal}"
+            );
+        }
+    }
+
+    /// The other side: one of Windows' own programs passes the whole walk, from
+    /// the drive's root down. Nothing this test makes could show that, because
+    /// the temp folder's access list is the machine's.
+    #[test]
+    fn a_program_that_only_windows_can_change_gets_a_logon_task() {
+        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let (registered, command) = daemon_task(program.to_str(), &account()).unwrap();
+        assert_eq!(registered, resolve_program(&program).unwrap());
+        let quoted = format!("\"{}\"", registered.display());
+        assert!(
+            command.get_args().any(|arg| arg == quoted.as_str()),
+            "{command:?}"
+        );
+    }
+
+    /// The task gets the path that was looked at: absolute, and with no link on
+    /// it that could be pointed elsewhere later.
+    #[test]
+    fn a_program_is_resolved_to_its_full_path_without_links() {
+        let root = Folder::new("proxenos-t9-156-resolve");
+        let proxd = a_proxd(&root);
+        let link = root.0.join("link");
+        mklink_junction(&link, proxd.parent().unwrap());
+        let real = resolve_program(&proxd).unwrap();
+        assert!(real.is_absolute(), "{real:?}");
+        assert!(!real.to_string_lossy().contains('?'), "{real:?}");
+        assert_eq!(resolve_program(&link.join("proxd.exe")).unwrap(), real);
+        // Relative to this crate's folder, where the test runs.
+        assert_eq!(
+            resolve_program(Path::new("Cargo.toml")).unwrap(),
+            resolve_program(&std::env::current_dir().unwrap().join("Cargo.toml")).unwrap()
+        );
+    }
+
+    #[test]
+    fn only_a_path_on_a_drive_is_kept() {
+        for (resolved, full) in [
+            (r"\\?\C:\own\proxd.exe", Some(r"C:\own\proxd.exe")),
+            (r"\\?\C:\", Some(r"C:\")),
+            (r"\\?\UNC\server\share\proxd.exe", None),
+            (r"\\server\share\proxd.exe", None),
+            (r"\\?\Volume\proxd.exe", None),
+            (r"own\proxd.exe", None),
+        ] {
+            assert_eq!(
+                on_a_drive(Path::new(resolved)).as_deref(),
+                full.map(Path::new),
+                "{resolved}"
+            );
         }
     }
 

@@ -666,8 +666,9 @@ impl SecurityRead {
 
 /// `path`'s owner and DACL in [`crate::state_custody`]'s terms, read by name
 /// (gortyn/phase-8 review W44): the owner's SID, whether the DACL is protected
-/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string
-/// and ACE flags (the directory rule reads `OI` / `CI`), a deny entry typed
+/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string,
+/// ACE flags (the directory rule reads `OI` / `CI`) and access mask
+/// ([`crate::others_who_can_change`] reads it), a deny entry typed
 /// only, any other ACE type by number (its SID is not located — the same
 /// fail-closed reading as [`acl_grants_beyond_owner`]). A NULL DACL reads as
 /// `dacl: None`. No account name is looked up here (see [`SecurityRead`]).
@@ -817,11 +818,15 @@ unsafe fn security_read(
                 // read in place inside `guard`'s descriptor.
                 let sid =
                     unsafe { &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart } as PSID;
+                // SAFETY: as above; `Mask` is the fixed-size u32 between the
+                // header and the SID.
+                let mask = unsafe { (*(ace as *const ACCESS_ALLOWED_ACE)).Mask };
                 let sid_str = sid_string(sid)?;
                 sids.push((sid_str.clone(), sid));
                 DaclEntry::Allow {
                     sid: sid_str,
                     flags: header.AceFlags,
+                    mask,
                 }
             }
             ACCESS_DENIED_ACE_TYPE
@@ -1214,7 +1219,7 @@ mod tests {
             .iter()
             .flatten()
             .filter_map(|entry| match entry {
-                DaclEntry::Allow { sid, flags } => Some((sid.as_str(), *flags)),
+                DaclEntry::Allow { sid, flags, .. } => Some((sid.as_str(), *flags)),
                 _ => None,
             })
             .collect();
@@ -1236,6 +1241,39 @@ mod tests {
         assert_eq!(
             create_owner_only_dir(&dir, &sid).unwrap_err().kind(),
             std::io::ErrorKind::AlreadyExists
+        );
+    }
+
+    /// Owed release-readiness/t9/156: each entry's own rights come back, not
+    /// another's and not a fixed value.
+    #[test]
+    fn an_entrys_rights_are_read_as_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("proxd.exe");
+        std::fs::write(&path, b"x").unwrap();
+        let owner = file_owner_sid_string(&path).unwrap();
+        apply_sddl(
+            &path,
+            &format!("D:P(A;;FA;;;{owner})(A;;0x1200a9;;;BU)(A;;0x4;;;AU)"),
+        );
+        let read = read_object_security(&path).unwrap();
+        let rights: Vec<(&str, u32)> = read
+            .security()
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                DaclEntry::Allow { sid, mask, .. } => Some((sid.as_str(), *mask)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rights,
+            [
+                (owner.as_str(), 0x001f_01ff),
+                ("S-1-5-32-545", 0x0012_00a9),
+                ("S-1-5-11", 0x4),
+            ]
         );
     }
 
