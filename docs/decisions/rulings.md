@@ -8395,7 +8395,7 @@ Field meanings:
 
 - **Date:** 2026-11-10
 - **Decided by:** operator (the fix lands on the night's evidence; t13/81 stays open until the Linux mesh test after W2/W3); arbiter (which non-mesh evidence stands in on Linux)
-- **Status:** in force
+- **Status:** partly superseded by rr-dial-leak-fix-7
 - **Question:** Condition c3 of rr-dial-leak-fix-1 asks for a live kill and bulk leg on Linux, but no ssh-admission grant has odin-dev as the dialer, so real OpenSSH cannot run over the mesh from Linux before a grant ceremony. Should the fix land now with the item left open, wait whole until after the grant, or land and close now with the Linux gap stated?
 - **Decision:** The fix lands when its PR is cleared, on the macOS mesh leg and, on Linux, the odin gate with `tests/dial_exit.rs` (the real dial process losing its stdout reader), the per-fd and relay pins, the splices with their control, and a scratch 100 MB run through the relay with the watch armed (not committed). It does not close owed t13/81, which stays open with DIST-12 unchanged until the Linux kill and bulk leg over the mesh with real OpenSSH runs after W2/W3, once an odin-dev-dialer ssh-admission grant exists. A later docs PR closes it.
 - **Why:** The operator gave no reasons beyond wanting the Linux test run once it can be. The arbiter's reason for the stand-in: what differs on Linux is the kernel's readiness reporting, which the probes, `dial_exit.rs` and the bulk run measure there; which process holds the pipe is OpenSSH's own logic, the same on both.
