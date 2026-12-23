@@ -603,6 +603,10 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
 
 impl Fixture {
     async fn mint_pass(&self) -> CapabilityCheckPass {
+        self.try_mint_pass().await.unwrap()
+    }
+
+    async fn try_mint_pass(&self) -> Result<CapabilityCheckPass, String> {
         self.capabilities
             .check(
                 self.cap_id,
@@ -615,7 +619,7 @@ impl Fixture {
                 },
             )
             .await
-            .unwrap()
+            .map_err(|e| format!("{e:?}"))
     }
 }
 
@@ -2686,16 +2690,21 @@ async fn print_handshake(
 
 /// End a failed test's VM, then fail with the test's own words. A guest that
 /// stands still does not end by itself when the test's process is gone, and it
-/// would run beside the next try. The destroy is bounded, so that such a guest
-/// cannot hold the test either.
+/// would run beside the next try. The destroy is bounded, its capability check
+/// included, so that it cannot hold the test either, and its own failure is only
+/// printed: it must not replace the first error.
 async fn destroy_and_panic(fx: &Fixture, id: SandboxId, error: String) -> ! {
     eprintln!("failed, destroying {id} before the panic: {error}");
-    let destroy = fx
-        .backend
-        .destroy(fx.mint_pass().await, id, "the test failed".into());
+    let destroy = async {
+        let pass = fx.try_mint_pass().await?;
+        fx.backend
+            .destroy(pass, id, "the test failed".into())
+            .await
+            .map_err(|e| format!("{e:?}"))
+    };
     match tokio::time::timeout(Duration::from_secs(30), destroy).await {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => eprintln!("{id} could not be destroyed: {e:?}"),
+        Ok(Err(e)) => eprintln!("{id} could not be destroyed: {e}"),
         Err(_) => eprintln!("the destroy of {id} did not end within 30s"),
     }
     panic!("{error}");
