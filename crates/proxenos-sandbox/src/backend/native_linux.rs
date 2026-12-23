@@ -47,7 +47,7 @@ use proxenos_credentials::Broker;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::SandboxCreatedPayload;
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::process::{Pid, PidfdFlags, kill_process, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
@@ -323,7 +323,15 @@ pub struct NativeLinuxBackend {
     /// production build.
     #[cfg(any(test, feature = "test-seams"))]
     fail_pidfd_open: std::sync::atomic::AtomicBool,
+    /// Stands in for the read of a new init's cgroup; never in a production
+    /// build.
+    #[cfg(any(test, feature = "test-seams"))]
+    init_cgroup_read: std::sync::OnceLock<InitCgroupRead>,
 }
+
+/// What a test answers for the cgroup of the init with this pid.
+#[cfg(any(test, feature = "test-seams"))]
+type InitCgroupRead = Box<dyn Fn(i32) -> Option<PathBuf> + Send + Sync>;
 
 impl std::fmt::Debug for NativeLinuxBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -441,6 +449,8 @@ impl NativeLinuxBackend {
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
             #[cfg(any(test, feature = "test-seams"))]
             fail_pidfd_open: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(any(test, feature = "test-seams"))]
+            init_cgroup_read: std::sync::OnceLock::new(),
         }
     }
 
@@ -450,6 +460,17 @@ impl NativeLinuxBackend {
     #[doc(hidden)]
     pub fn fail_pidfd_open_for_tests(&self) {
         self.fail_pidfd_open.store(true, Ordering::Release);
+    }
+
+    /// Test seam: every later `create` asks `read` for its init's cgroup
+    /// instead of `/proc`. The first call wins.
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    pub fn read_init_cgroup_with_for_tests(
+        &self,
+        read: impl Fn(i32) -> Option<PathBuf> + Send + Sync + 'static,
+    ) {
+        let _ = self.init_cgroup_read.set(Box::new(read));
     }
 
     /// The facts a create is judged on: the construction-time facts, with
@@ -793,58 +814,60 @@ impl NativeLinuxBackend {
         // daemon restart). Compensating cleanup on start failure is
         // simpler — no row to mark, just unwind filesystem state +
         // pending-nonce + pending-credentials.
-        let init_pid =
-            match Self::start_container(sandbox_id, &bundle_path, &container_root, self.host_uid) {
-                Ok(pid) => pid,
-                Err(err) => {
-                    let swap_written = oci
-                        .linux()
-                        .as_ref()
-                        .and_then(|l| l.resources().as_ref())
-                        .and_then(|r| r.memory().as_ref())
-                        .is_some_and(|m| m.swap().is_some());
-                    let err = match err {
-                        SandboxError::Backend(detail) => {
-                            // The swap probe only matters where a ceiling was written.
-                            let swap_note_fired =
-                                swap_written && !super::host_has_cgroup_swap_accounting();
-                            let note = super::presumed_swap_note(swap_note_fired, false);
-                            // Row R6a (operator ruling 2026-10-15, option B): under
-                            // the AppArmor userns restriction a libcontainer failure
-                            // is most likely that restriction, and `internal` would
-                            // reach the client as a bare "internal error". Refuse
-                            // `unavailable` with the hedged cause and its fixes,
-                            // logging the full libcontainer error. Where the swap
-                            // presumption ALSO fired, both likely causes are named:
-                            // neither is proof, so neither may hide the other.
-                            if host_posture::relabel_as_apparmor(&facts) {
-                                tracing::warn!(
-                                    sandbox_id = %sandbox_id,
-                                    error = %detail,
-                                    "container create failed under the AppArmor userns restriction"
-                                );
-                                SandboxError::TierUnavailable(format!(
-                                    "{}{note}",
-                                    host_posture::apparmor_likely_cause(
-                                        true,
-                                        Some(self.state_dir.join("apparmor/proxd"))
-                                            .filter(|p| p.is_file())
-                                            .as_deref(),
-                                    )
-                                ))
-                            } else {
-                                SandboxError::Backend(format!("{detail}{note}"))
-                            }
+        let init_pid = match self
+            .start_container(sandbox_id, &bundle_path, &container_root)
+            .await
+        {
+            Ok(pid) => pid,
+            Err(err) => {
+                let swap_written = oci
+                    .linux()
+                    .as_ref()
+                    .and_then(|l| l.resources().as_ref())
+                    .and_then(|r| r.memory().as_ref())
+                    .is_some_and(|m| m.swap().is_some());
+                let err = match err {
+                    SandboxError::Backend(detail) => {
+                        // The swap probe only matters where a ceiling was written.
+                        let swap_note_fired =
+                            swap_written && !super::host_has_cgroup_swap_accounting();
+                        let note = super::presumed_swap_note(swap_note_fired, false);
+                        // Row R6a (operator ruling 2026-10-15, option B): under
+                        // the AppArmor userns restriction a libcontainer failure
+                        // is most likely that restriction, and `internal` would
+                        // reach the client as a bare "internal error". Refuse
+                        // `unavailable` with the hedged cause and its fixes,
+                        // logging the full libcontainer error. Where the swap
+                        // presumption ALSO fired, both likely causes are named:
+                        // neither is proof, so neither may hide the other.
+                        if host_posture::relabel_as_apparmor(&facts) {
+                            tracing::warn!(
+                                sandbox_id = %sandbox_id,
+                                error = %detail,
+                                "container create failed under the AppArmor userns restriction"
+                            );
+                            SandboxError::TierUnavailable(format!(
+                                "{}{note}",
+                                host_posture::apparmor_likely_cause(
+                                    true,
+                                    Some(self.state_dir.join("apparmor/proxd"))
+                                        .filter(|p| p.is_file())
+                                        .as_deref(),
+                                )
+                            ))
+                        } else {
+                            SandboxError::Backend(format!("{detail}{note}"))
                         }
-                        other => other,
-                    };
-                    let _ = std::fs::remove_dir_all(&bundle_path);
-                    let _ = std::fs::remove_dir_all(&container_root);
-                    let _ = std::fs::remove_dir_all(&control_socket_dir);
-                    self.forfeit_pending_handshake(sandbox_id).await;
-                    return Err(err);
-                }
-            };
+                    }
+                    other => other,
+                };
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                let _ = std::fs::remove_dir_all(&control_socket_dir);
+                self.forfeit_pending_handshake(sandbox_id).await;
+                return Err(err);
+            }
+        };
 
         // Persist the SandboxRecord with `backend_handle` populated
         // so `reconcile_at_startup` can find this PID after a
@@ -1259,14 +1282,15 @@ impl NativeLinuxBackend {
     }
 
     /// Run the libcontainer create + start sequence. Returns the
-    /// init process's PID. Synchronous because libcontainer's API
-    /// is synchronous; we run it inside the create() async path
-    /// directly because it doesn't block on I/O for long.
-    fn start_container(
+    /// init process's PID. libcontainer's API is synchronous; we run
+    /// it inside the create() async path directly because it doesn't
+    /// block on I/O for long. Between the two, the init must be in the
+    /// sandbox's own cgroup ([`check_init_cgroup`]).
+    async fn start_container(
+        &self,
         sandbox_id: SandboxId,
         bundle: &std::path::Path,
         container_root: &std::path::Path,
-        host_uid: u32,
     ) -> Result<i32, SandboxError> {
         // Cgroup driver selection must match the cgroup path that
         // `oci_spec::build_linux` wrote, AND be persisted into the
@@ -1280,7 +1304,7 @@ impl NativeLinuxBackend {
         // at create when a user namespace is configured, but the
         // persisted flag governs teardown, so it must be set
         // explicitly).
-        let use_systemd = host_uid != 0;
+        let use_systemd = self.host_uid != 0;
         // libcontainer's root path is the PARENT of the per-container dir:
         // it writes state to `<root_path>/<sandbox_id>/state.json`, which is
         // the `container_root` the rest of the backend loads back. Passing
@@ -1297,15 +1321,35 @@ impl NativeLinuxBackend {
             .with_detach(true)
             .build()
             .map_err(|e| SandboxError::Backend(format!("libcontainer create: {e}")))?;
+        let init_pid = container
+            .pid()
+            .ok_or_else(|| SandboxError::Backend("container has no init pid".into()))?
+            .as_raw();
+
+        // The init exists now and waits for `start`: none of the sandbox's
+        // programs has run.
+        let cgroup = super::cgroup_fs_path_for_pid(init_pid);
+        #[cfg(any(test, feature = "test-seams"))]
+        let cgroup = match self.init_cgroup_read.get() {
+            Some(read) => read(init_pid),
+            None => cgroup,
+        };
+        if let Err(refusal) = check_init_cgroup(cgroup.as_deref(), sandbox_id) {
+            if discard_unstarted(&mut container, init_pid, sandbox_id).await {
+                return Err(refusal);
+            }
+            // The caller never learns this id; say what may be left.
+            return Err(SandboxError::TierUnavailable(format!(
+                "nothing shows that the container's process is in its own cgroup, and it \
+                 could not be stopped: process {init_pid} of sandbox {sandbox_id} may still \
+                 exist, with none of its programs started"
+            )));
+        }
 
         container
             .start()
             .map_err(|e| SandboxError::Backend(format!("libcontainer start: {e}")))?;
-
-        let pid = container
-            .pid()
-            .ok_or_else(|| SandboxError::Backend("container has no init pid".into()))?;
-        Ok(pid.as_raw())
+        Ok(init_pid)
     }
 
     /// Run a command inside an existing sandbox (4.4c-1) — delegates
@@ -2059,6 +2103,80 @@ fn cgroup_belongs_to_sandbox(cgroup_path: &Path, sandbox_id: SandboxId) -> bool 
         let component = c.as_os_str();
         component == std::ffi::OsStr::new(&id) || component == std::ffi::OsStr::new(&scope)
     })
+}
+
+/// Whether a container may start, from the cgroup its init was read in
+/// (`None`: the read failed). The limits are written to the sandbox's own
+/// cgroup, so they hold only for a process in it. libcgroups 0.7.0's cgroupfs
+/// driver goes on when the kernel refuses to move the init there and proxd is
+/// uid 0 inside a user namespace; 0.6.0 failed the create.
+fn check_init_cgroup(cgroup: Option<&Path>, sandbox_id: SandboxId) -> Result<(), SandboxError> {
+    match cgroup {
+        Some(path) if cgroup_belongs_to_sandbox(path, sandbox_id) => Ok(()),
+        Some(_) => Err(SandboxError::TierUnavailable(
+            "the container's process is not in its own cgroup, so its memory, CPU and task \
+             limits would not hold; it was stopped before any of its programs ran. If proxd \
+             runs as root inside a container, run it as a normal user on the host instead."
+                .into(),
+        )),
+        None => Err(SandboxError::TierUnavailable(
+            "the cgroup of the container's process could not be read, so nothing shows that \
+             its memory, CPU and task limits hold; it was stopped before any of its programs \
+             ran"
+            .into(),
+        )),
+    }
+}
+
+/// Kill the init of a container that will not be started, and remove its cgroup
+/// and state. Returns false when the init may still exist: its kill failed and
+/// its death was not seen.
+///
+/// The kill goes straight to the pid libcontainer has just returned. That is
+/// safe here: the init is proxd's own child and nothing in proxd waits for it,
+/// so its pid cannot be reused. A pidfd opened from that pid would prove no
+/// more, and needs a descriptor. The init is PID 1 of its own pid namespace, so
+/// nothing in the container outlives it.
+///
+/// `Container::kill` would not do: its `all` form reads the pids from the
+/// sandbox's cgroup, where this init may not be, and both forms first open
+/// `/proc/<pid>` and read every error as "stopped". A proxd that is out of file
+/// descriptors lands here, because the cgroup read failed, and would then send
+/// no signal at all. For the same reason a failed look at the init is repeated
+/// within the bound. The delete comes last, since it reads `/proc` too.
+async fn discard_unstarted(
+    container: &mut Container,
+    init_pid: i32,
+    sandbox_id: SandboxId,
+) -> bool {
+    let kill = Pid::from_raw(init_pid)
+        .ok_or(rustix::io::Errno::INVAL)
+        .and_then(|pid| kill_process(pid, rustix::process::Signal::KILL));
+    let deadline = tokio::time::Instant::now() + DESTROY_KILL_BOUND;
+    let init_dead = loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match wait_for_death(init_pid, left).await {
+            Err(_) if !left.is_zero() => tokio::time::sleep(Duration::from_millis(50)).await,
+            seen => break seen.map_err(|e| e.to_string()),
+        }
+    };
+    if init_dead != Ok(true) {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            init_pid,
+            ?kill,
+            ?init_dead,
+            "create: the init of a refused container was not seen to die; it may still exist"
+        );
+    }
+    if let Err(e) = container.delete(true) {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %e,
+            "create: libcontainer delete failed for a refused container; its cgroup may leak"
+        );
+    }
+    init_dead == Ok(true) || matches!(kill, Ok(()) | Err(rustix::io::Errno::SRCH))
 }
 
 /// The `cgroup.kill` path reconcile may write for a *live but
@@ -2879,6 +2997,41 @@ mod tests {
             &PathBuf::from(format!("/sys/fs/cgroup/proxenos/{other}")),
             id
         ));
+    }
+
+    /// A container starts only when its init was read in the sandbox's own
+    /// cgroup. Another cgroup is refused with the way out, and one that cannot
+    /// be read is refused as what it is.
+    #[test]
+    fn a_container_starts_only_in_its_own_cgroup() {
+        let id = SandboxId(Uuid::new_v4());
+        let other = SandboxId(Uuid::new_v4());
+        for own in [
+            format!("/sys/fs/cgroup/proxenos/{id}"),
+            format!("/sys/fs/cgroup/user.slice/user@1000.service/user.slice/proxenos-{id}.scope"),
+        ] {
+            let res = check_init_cgroup(Some(Path::new(&own)), id);
+            assert!(res.is_ok(), "{own}: {res:?}");
+        }
+        for foreign in [
+            "/sys/fs/cgroup".to_string(),
+            "/sys/fs/cgroup/proxenos".to_string(),
+            "/sys/fs/cgroup/user.slice/user-1000.slice/session-690.scope".to_string(),
+            format!("/sys/fs/cgroup/proxenos/{other}"),
+        ] {
+            let res = check_init_cgroup(Some(Path::new(&foreign)), id);
+            assert!(
+                matches!(&res, Err(SandboxError::TierUnavailable(m))
+                    if m.contains("not in its own cgroup") && m.contains("normal user")),
+                "{foreign}: {res:?}"
+            );
+        }
+        let res = check_init_cgroup(None, id);
+        assert!(
+            matches!(&res, Err(SandboxError::TierUnavailable(m))
+                if m.contains("could not be read")),
+            "{res:?}"
+        );
     }
 
     /// Build a minimal real backend (in-memory broker, sqlite store +

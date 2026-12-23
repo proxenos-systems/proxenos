@@ -23,7 +23,12 @@ What the bump costs, read in the source of 0.8.0:
 - It builds `libbpf`, which needs `libelf` and `zlib` on every Linux build host. Whether proxd would need them at run time is not known.
 - One API change: `build()` returns a tuple.
 
-Not a cost of that bump, because 0.7.0 already does it and 0.6.0 did not: the cgroupfs driver, which only root mode uses, goes on when the kernel refuses it the cgroup and proxd is uid 0 inside a user namespace. The container then stays in its parent's cgroup. proxd warns that root mode is unsupported.
+Not a cost of that bump, because 0.7.0 already does it and 0.6.0 did not: when proxd is uid 0 inside a user namespace, the cgroupfs driver, which only root mode uses, goes on after one refusal.
+
+- The kernel refuses to make the sandbox's cgroup: the create still fails, because the limits are then written into a folder that is not there.
+- The cgroup is made, and the kernel refuses to move the container's process into it (no permission, or a read-only file system): 0.6.0 failed, 0.7.0 goes on, and the process stays in its parent's cgroup without its limits. proxd now reads the process's cgroup before it starts the container, and refuses the create if that is not the sandbox's own.
+
+The refused move was read in the library's source, not run. A test hands proxd a wrong cgroup instead.
 
 ## Candidate fix
 
