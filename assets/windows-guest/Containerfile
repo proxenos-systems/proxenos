@@ -32,7 +32,7 @@
 #                  them against a tar EXPORT of the `rootfs` stage).
 #
 # Kernel: this image ships NO kernel in the Containerfile; build.sh builds the
-# pinned 6.6.87 kernel (build-kernel.sh) with `CONFIG_HYPERV_VSOCKETS=y` built in
+# pinned 6.18.70 kernel (build-kernel.sh) with `CONFIG_HYPERV_VSOCKETS=y` built in
 # (the hv_sock transport), so the trampoline does NO modprobe and no kmod is
 # needed. The Debian-trixie-slim + Node + Bun digests match
 # `assets/macos-guest/Containerfile` / `assets/base-image/Containerfile` — same
@@ -41,12 +41,12 @@
 
 # ---- Stage 0: Node.js 24 LTS donor ----
 # Same multi-arch index digest as assets/macos-guest/Containerfile's donor
-# (Node v24.22.1, Active LTS until 2028-04); Docker/podman resolves the amd64
+# (Node v24.24.0, an LTS line until 2028-04); Docker/podman resolves the amd64
 # manifest under `--platform linux/amd64`. Donor-only, COPY'd below — trixie's
 # packaged nodejs is 20.x (past EOL), and the donor's trixie userland means the
 # binary's shared-lib needs are already met by the rootfs stage. Bump in lockstep
 # with the macOS guest.
-FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
 # ---- Stage 0b: Bun donor ----
 # Same role + pin as the macOS/Linux guests' Bun donor: the single binary links
@@ -55,7 +55,7 @@ FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7c
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 
 # ---- Stage 1: rootfs (packed into the ext4-in-VHDX rootdisk) ----
-FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS rootfs
 
 ENV DEBIAN_FRONTEND=noninteractive
 

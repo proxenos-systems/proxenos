@@ -48,6 +48,9 @@ its job, and no draft is made unless all four archives are there. The fetching r
 snapshot.debian.org, Launchpad and the upstream sites, so a failure there may pass: read the job's log,
 then follow §3. `tools/licences/README.md`, "The sources", says what is in each archive and what proves it.
 
+Before a release PR, read kernel.org's newest release of the line that both `build-kernel.sh` name
+(6.18). If it is newer than ours, move both guest kernels to it in that PR, or write there why not.
+
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
 often a generic text; re-pin or drop each entry (`tools/licences/README.md`). It never fails the run

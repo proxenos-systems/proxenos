@@ -16,7 +16,7 @@ compiled into each artifact. The artifacts also carry the following components, 
 does not cover. No artifact ships a source or a source offer for them, nor their licence texts
 beside the artifact's own:
 
-- **The Firecracker guest's kernel.** `vmlinux`, built from Linux 6.6.87 by
+- **The Firecracker guest's kernel.** `vmlinux`, built from Linux 6.18.70 (6.6.87 before #1033) by
   `assets/firecracker-guest/build-kernel.sh`, is in the guest image that the Linux proxd bundles
   and the AppImage carry.
 - **The macOS guest's kernel.** `assets/macos-guest/Containerfile` installs Debian's

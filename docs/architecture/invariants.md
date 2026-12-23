@@ -1312,12 +1312,13 @@ See also `docs/architecture/sandboxing.md`,
   `openpty`. That `/dev` is the guest kernel's FULL devtmpfs, every node the
   kernel registers (`/dev/vda`, `/dev/mem` and `/dev/kmsg` among them), all
   readable under the RO `/` rule, not the OCI default set. The Firecracker guest
-  kernel (6.6.87) is below landlock ABI 5, so `IoctlDev` is dropped there
-  (best-effort) and landlock gates no device ioctl; the in-guest seccomp filter
-  refuses `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` with `EPERM` instead
-  (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps every capability
-  (`docs/future/0182`). The AVF guest has devpts from its VM boot and applies no
-  landlock.
+  kernel (6.18.70) has landlock ABI 7, so `IoctlDev` is enforced there: on a
+  device node outside the list above, landlock refuses every ioctl but the few
+  generic ones it never gates. It cannot tell one ioctl from another on a node it
+  grants, so the in-guest seccomp filter still refuses `TIOCSTI`, `TIOCCONS` and
+  `TIOCLINUX` with `EPERM` (`DENIED_TTY_IOCTLS`); a Firecracker exec holds no
+  capability either (`docs/future/0182`). The AVF guest has devpts from its VM boot
+  and applies no landlock.
 - **Every guest mount path is validated at create: absolute, in normal form, not
   `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
   printable ASCII without `:`, `"` or whitespace.** `check_guest_mount_path`
@@ -3657,7 +3658,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   case-insensitivity shows through — `touch a A` yields ONE file — silently
   corrupting Linux workloads; the flag alone flips it, live-proven, no NTFS
   per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
-  HOST-side by vp9fs (A2: a root `mount -o remount,rw` retry genuinely remounts —
+  HOST-side by vp9fs (A2: root in the guest can remount the share read-write —
   the tier arms no in-guest seccomp — and the post-remount write still refuses,
   `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
   `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
@@ -3748,7 +3749,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
-  (`linux-6.6.87` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
+  (`linux-6.18.70` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
   rootdisk are embedded together, SHA-256-validated at unpack (with the
   `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
   (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with
@@ -4007,12 +4008,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
   `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
   without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
-  rule; anything else `EPERM`, as on the container tier, which matters most here
-  because an exec keeps every capability), pinned by
+  rule; anything else `EPERM`, as on the container tier), pinned by
   `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
-  the request compared as a 32-bit word, because a Firecracker exec keeps every
-  capability (`docs/future/0182`); the override narrows `ioctl` and adds no
+  the request compared as a 32-bit word; a Firecracker exec holds no
+  capability either (`docs/future/0182`); the override narrows `ioctl` and adds no
   syscall, pinned by `denied_tty_ioctls_return_eperm_and_other_ioctls_pass`;
   landlock with tier-local RW paths = the tmpfs mounts plus (byzantion/9.3) the
   writable-`Bind` 9p-share mountpoints, each granted every right but
@@ -4147,7 +4147,7 @@ CLAUDE.md "Versioning conventions" carries the short rule).
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
   `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
-  convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
+  convention (`debian:trixie-slim` by index digest — the same digest as
   `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
   static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest

@@ -45,7 +45,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0006](./0006-issuance-authority-bounding.md)** bounding capability-issuance authority for non-root principals — Open · hardening · minor. Not blocking v1 (ADR 0007 D1 closes the reachable escalation; only the host owner=root holds `CapabilityIssue`). Load-bearing once v2/v3 non-root principals can hold issue authority
 
-**[0007](./0007-landlock-abi-ratchet.md)** landlock ABI ratchet (best-effort v2 → v6) — Open · hardening. Not blocking any release; pure defense-in-depth (Landlock is already integrated at ABI V2). Bundle with the next guest-image/kernel bump
+**[0007](./0007-landlock-abi-ratchet.md)** landlock ABI ratchet (best-effort v2 → v6) — Open · hardening. Not blocking any release; pure defense-in-depth (the entrypoint asks for ABI 5, and the Firecracker guest's kernel has ABI 7). Bundle the rest with the next guest-image/kernel bump
 
 **[0008](./0008-destroy-during-boot-credential-sandbox-hang.md)** destroy() of a still-booting credential sandbox can wedge under high parallelism — Open · defect · minor. Not blocking; test-only (rootless, high parallelism). Production destroys *ready* sandboxes, which works. Mitigated in tests by not destroying a still-booting credential sandbox
 
