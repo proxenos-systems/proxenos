@@ -232,7 +232,8 @@ async fn clean_test() -> Result<()> {
 //
 // `proxenos-doctor` is not an allowed-`unsafe` crate, so every check shells out to
 // a read-only system tool (`sc query`, `systeminfo`, `whoami /groups`) or uses
-// `std::fs` — no `windows-sys` FFI. The pure parsers below take the captured
+// `std::fs`; the one call that needs FFI, for the system folder, is
+// `proxenos_hcs::system_dir`. The pure parsers below take the captured
 // stdout, so they unit-test in the normal macOS/Linux gate; the Windows probe is
 // the thin shell-out layer over them (mirrors `proxenos-hcs::service`).
 // ---------------------------------------------------------------------------
@@ -660,7 +661,8 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
 
 /// The Windows probe body: the capability checks that form the gate (1 + 2) plus
 /// the advisory hypervisor signal (3) and the elevation posture (4). Shells out to
-/// read-only tools and uses `std::fs` — no `unsafe` FFI.
+/// read-only tools and uses `std::fs`; the `unsafe` FFI that names the system
+/// folder is in `proxenos-hcs`.
 ///
 /// VERIFY ON WINDOWS: this arm cannot run in the macOS/Linux gate; exercise it on
 /// the Windows fleet box (Mjolnir). On a capable host `proxenos-doctor
