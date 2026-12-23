@@ -1,14 +1,28 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-2659-1 | 2026-12-23 | Operator: t9/156's row on the security posture page also names somebody who opened the `proxd.exe` for writing earlier and still has it open, and a logon task that was registered before the check. [§](#rr-operator-2659-1--a-proxdexe-still-open-and-a-task-that-is-there-already) |
 | rr-posture-rows-13 | 2026-12-23 | Operator: t9/156's row on the security posture page also names a `proxd.exe` that somebody changed before `install-daemon-task` looked at it; and no Windows build is published with an unsigned helper in it, a beta included. [§](#rr-posture-rows-13--a-proxdexe-changed-earlier-and-the-signed-helper) |
 | rr-t9-156-round-1 | 2026-12-23 | Operator: the Windows helper also refuses a program that is named by way of a link, a junction or a mounted volume, or that has a name on its path that ends in a dot or a space; a helper swapped before it is started stays an accepted limit, on the README's instruction alone and still on condition that the helper itself is signed. [§](#rr-t9-156-round-1--links-on-the-path-and-the-reason-for-the-accepted-limit) |
 | rr-t9-156-plan-2 | 2026-12-23 | Operator: the Windows helper refuses to install itself, or to register a `proxd.exe`, when another account can change that program; a helper swapped before it is started is an accepted limit, on condition that the helper itself is signed. [§](#rr-t9-156-plan-2--what-the-windows-helper-refuses-to-install) |
+
+### rr-operator-2659-1 — a `proxd.exe` still open, and a task that is there already
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** `install-daemon-task` looks once at who may change the `proxd.exe`. Somebody who opened the file for writing before that, and
+  still has it open, can write to it after they lost the right. And a logon task that was registered before the check is not looked at until the
+  command runs again. The item names both, the posture page did not. May t9/156's row say so, in the words shown?
+- **Decision:** Yes, the whole new row, word for word.
+- **Why:** The operator gave no reason. The reason shown: Windows lets a program that already has a file open keep writing to it after its
+  rights are removed. The check cannot see that, so the page should say so.
+- **Supersedes:** rr-posture-rows-13 (in part: the words of t9/156's row on the posture page)
 
 ### rr-posture-rows-13 — a `proxd.exe` changed earlier, and the signed helper
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-2659-1
 - **Question:** Two questions on t9/156. `install-daemon-task` refuses a `proxd.exe` that another user can change, but cannot see that somebody
   changed it earlier and has lost the right since. May the posture page's row say so, with why it is accepted, in the words shown? And the
   helper swapped before its start is accepted on condition that the released helper is signed, while t9/156 now blocks every published Windows
