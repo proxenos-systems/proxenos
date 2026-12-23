@@ -2135,6 +2135,9 @@ registered in `results/evidence-registry.json`.)*
   its own build. `launch_realization`'s rows for a launcher without the
   writable-binds axis stay guest tmpfs on the VM tiers; no such launcher
   exists yet (`recipe_launch` always holds the axis).
+  Superseded in part by t7/13, 2026-12-22: macOS and Windows refuse a
+  container recipe. The live proof on Windows `Native` above stands as a
+  record of what ran then; it cannot be run again.
 
 *Close texts (2026-10-15, release-readiness/T7d — the referenced form, as
 T9's block above: the item below is indexed by `results/T7d.jsonl`,
@@ -2391,6 +2394,10 @@ registered in `results/evidence-registry.json`.)*
     cost). The config key, the gate and the test
     rigs' per-test opt-in landed as one commit, since a key-only commit
     fails Linux clippy and a gate-only commit reds every container e2e.
+    Superseded in part: since the harness image (2026-10-20)
+    `--tier container` no longer restores the managed folder on Windows,
+    and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
+    container recipe, with or without the key.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,
@@ -2803,6 +2810,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   kind × role × path × axis table) and
   `harness_image_platform_door_admits_firecracker_and_hcs_only`; no splice
   ran on either.
+  Superseded in part by t7/13, 2026-12-22: Windows refuses a `Native`
+  launch, so only a `NativeVm` recipe gets the image there.
 - **H1 — a failed setup keeps its sandbox and image, and the relaunch
   refusal names the holder and the destroy command (design ruling H1)**
   Shipped with D11's text; the image is reserved in `HarnessFolderHolds`,
@@ -3652,6 +3661,10 @@ records what shipped and the evidence.)*
     adds each root's owner beside its session. A failed row append is logged
     at ERROR, the cascade's other rows are still appended, and the first
     error is returned.
+    *Later (2026-12-21, PR #998): a session close now also walks from live
+    rows that are not roots (one in a loop of damaged parent ids, or below a
+    root whose walk failed). Their `capability.revoked` rows name the owner of
+    the capability the walk started from.*
   - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
     no signature change). rr-audit-attribution-7 (the arbiter's PROCEED
     while the operator was away, confirmed by the operator on 2026-10-29):
@@ -3705,6 +3718,15 @@ records what shipped and the evidence.)*
       byte-identical through 07e22049.
   - **Residual.** A failing `list_by_session` snapshot still returns before
     any root.
+  - *Later (2026-12-21, PR #998): the residual is narrower. The close reads
+    its live rows with a query of its own, not `list_by_session`. It returns
+    before any root only when that read fails whole, because the store does
+    not answer; a row it cannot read is skipped. After the roots it now also
+    tries every other live row of the session that no walk has revoked, until
+    a storage error other than an undecodable column ends that pass. The
+    recorded patches of S3 and S6 no longer apply; both were cut again for
+    this code and repeated, and the runs are in t13/15, "Shipped (the snapshot
+    exit)".*
 
 *Close texts (2026-10-30, release-readiness/T13f — the referenced form, as
 T9's block above: the item below is indexed by `results/T13f.jsonl`,
@@ -5599,6 +5621,10 @@ renewal-status notice that names a later period, one still running when Apple si
 make a lapsed row active again. So splice E8's rule, and the third byzantion/phase-10 bound above, hold
 for every other such notice only (owed t13/76). The runs stand as run, at their own heads.*
 
+*Later (2026-12-22, PR #1011): that is narrower again. A renewal-status notice for an earlier period
+than the row's now stores nothing, its signing time included, and one that names a later period already
+over writes nothing on a row that is off (owed t13/195 and t13/196).*
+
 *Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
 the item below is indexed by `results/T13r.jsonl`, registered in
 `results/evidence-registry.json` with its own `id_pattern`. Branch `feat/relay-inputs-one-rule`
@@ -6909,6 +6935,8 @@ The commits after eba288d0 up to this record's rev change docs only.)*
     before eba288d0 and in the pre-push hook of the first two pushes (8e493219, 5ae001c0). CI
     at eba288d0: run 48453052828 green, the Firecracker live tier 14 of 14 on a self-hosted
     runner.
+  - *Dated note (2026-12-22, #1019):* the live-tier step lost its no-guest arm, so splices G1,
+    G2, G4 and G6 to G10 apply to trees before it. The row holds the step's new text.
 
 *Close texts (2026-12-09, release-readiness/T13zc — the referenced form, as T13za's block above:
 the item below is indexed by `results/T13zc.jsonl`, registered in

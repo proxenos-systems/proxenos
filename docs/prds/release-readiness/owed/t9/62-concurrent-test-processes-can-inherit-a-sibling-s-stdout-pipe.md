@@ -63,3 +63,15 @@ test, so a real one there is harder to see.
 - PR #864 (coordinator-roles part 1), where it was found when keyed fixtures
   let the g5 rigs connect.
 - owed t9/37: timing tests that fail under host load.
+
+**Added 2026-12-21 (Pacific), from the proxd-stop fix's branch.** The same marks
+show in `proxenos-sandbox` and in more of `proxenos-daemon`'s integration tests.
+Full runs of the two crates on mac-dev: 10 of 13 on the branch and 4 of 9 on its
+base commit had at least one mark, on tests that changed from run to run, some
+of them plain string checks. No test failed.
+
+The nine tests marked on the branch and every egress test of `proxenos-sandbox`
+(105 tests) were then run ten times each way at `26f3f8d7`: one test at a time
+(`--test-threads 1`), no run had a mark; in parallel, 3 of 10 runs had one (4
+marks). That fits a sibling process holding the pipe. It does not show the
+descriptor itself, and one at a time also removes load.

@@ -38,7 +38,8 @@ fn valid_recipe_proto(name: &str, enabled: bool) -> recipes_proto::HarnessRecipe
         recipe_version: "1.0.0".into(),
         setup_command: None,
         entrypoint: vec!["claude".into()],
-        // UNSPECIFIED (0) decodes as NATIVE per the sandbox.proto convention.
+        // UNSPECIFIED (0) decodes as the platform's own sandbox, per the
+        // sandbox.proto convention.
         kind_requested: 0,
         limits: Some(minimal_limits()),
         mount_spec: vec![],

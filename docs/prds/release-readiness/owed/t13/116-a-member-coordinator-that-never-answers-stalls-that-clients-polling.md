@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/116 — A member coordinator that never answers stalls that client's polling
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** After 1.0.
 > **Filed:** 2026-11-29 — the mesh-revocation lane (K1), from its third local review round (a pre-existing finding, read, not run) and the operator's pick; number assigned by the orchestrator
+> **Fixed:** PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::ANSWER_LIMIT; deviation the limit is 75 s for one whole exchange, a chosen margin above the two 30 s waits a coordinator allows itself and not measured, so on a link slower than about 35 kbit/s an answer for a mesh of 1,000 members that used to arrive late is now cut, and the same limit covers a Notify read, which has its own test (a_member_coordinator_that_never_finishes_a_notify_is_closed_at_the_limit), and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_member_coordinator_that_never_answers_a_request_is_closed_at_the_limit; run 20261222-121642Z-42275-000000 MET 0/1; applies when always
 
 ## The gap
 

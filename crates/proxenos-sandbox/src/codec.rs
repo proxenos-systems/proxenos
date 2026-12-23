@@ -338,17 +338,25 @@ pub fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequest
     }
 }
 
-/// Reverse of [`kind_request_to_proto`]. UNSPECIFIED and NATIVE both
-/// decode to `Native` per the sandbox.proto comment — the one decode rule
-/// for this enum everywhere it appears (sandbox specs and recipes alike).
-/// `pub` since v1.0/phase-4 — see [`kind_request_to_proto`].
+/// Reverse of [`kind_request_to_proto`] — the one decode rule for this enum
+/// everywhere it appears (sandbox specs and recipes alike). UNSPECIFIED is
+/// the platform's own sandbox, per the sandbox.proto comment: `Native` on
+/// Linux, `NativeVm` on macOS and Windows. `pub` since v1.0/phase-4 — see
+/// [`kind_request_to_proto`].
 pub fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
+    kind_request_on(i, cfg!(target_os = "linux"))
+}
+
+/// [`proto_to_kind_request`] with the platform as an argument, so both
+/// platforms' rows run on every lane.
+fn kind_request_on(i: i32, linux: bool) -> SandboxKindRequest {
     use proto::SandboxKindRequestProto as P;
-    match P::try_from(i).unwrap_or(P::SandboxKindRequestUnspecified) {
-        P::SandboxKindRequestWasm => SandboxKindRequest::Wasm,
-        P::SandboxKindRequestNativeVm => SandboxKindRequest::NativeVm,
-        // UNSPECIFIED and NATIVE both decode to Native per the
-        // proto comment.
+    match P::try_from(i) {
+        Ok(P::SandboxKindRequestWasm) => SandboxKindRequest::Wasm,
+        Ok(P::SandboxKindRequestNativeVm) => SandboxKindRequest::NativeVm,
+        Ok(P::SandboxKindRequestUnspecified) if !linux => SandboxKindRequest::NativeVm,
+        // NATIVE, and a value this build does not know: never read as the VM
+        // the caller did not name, so off Linux it is refused at create.
         _ => SandboxKindRequest::Native,
     }
 }
@@ -888,6 +896,24 @@ fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// owed/release-readiness/t7/13: a request that names no kind is the
+    /// platform's own sandbox; NATIVE and an unknown value stay `Native` on
+    /// both, which off Linux is a refusal.
+    #[test]
+    fn a_kind_left_out_decodes_to_the_platforms_own_sandbox() {
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        for (wire, on_linux, elsewhere) in [
+            (0, Native, NativeVm),
+            (1, Native, Native),
+            (2, Wasm, Wasm),
+            (3, NativeVm, NativeVm),
+            (99, Native, Native),
+        ] {
+            assert_eq!(kind_request_on(wire, true), on_linux, "{wire} on Linux");
+            assert_eq!(kind_request_on(wire, false), elsewhere, "{wire} elsewhere");
+        }
+    }
     use crate::spec::EnvValue;
 
     #[test]

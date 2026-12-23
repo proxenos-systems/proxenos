@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/164 — a keyless seat redials a seat that serves coordination about once a second
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** fix-optimization
 > **Filed:** 2026-12-16 — coordinator-roles part 1, read from the code, not seen on a fleet
+> **Fixed:** PR #1015 (2026-12-22) — shipped crates/proxenos-mesh/src/coordinator.rs::lengthens_the_wait; deviation the wait grows to about a minute when the coordinator ends a session before one whole pass is answered, not only before one completed request, and a keyless seat is not parked, so it still redials about once a minute, and a close that comes more than half a second (a chosen wait) after the stream ended counts as a lost connection and is redialed soon, and the tests run on a stand-in connection; pin crates/proxenos-mesh/src/coordinator.rs::a_coordinator_that_closes_before_any_answer_is_redialed_with_a_growing_wait; run 20261222-121713Z-43540-000000 MET 0/2; applies when always
 
 ## The gap
 

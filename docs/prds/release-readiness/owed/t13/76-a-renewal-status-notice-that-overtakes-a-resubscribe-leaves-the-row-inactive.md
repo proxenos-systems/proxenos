@@ -73,3 +73,4 @@ period ran.
 
 - **What it changes of t13/67's close.** That close lets a renewal-status notice store a later period on an ACTIVE row only, and its splice E8 pinned that an inactive row is not revived. That no longer holds for a row that is paid again. The other half, that such a notice moves an ACTIVE row to a later period, still holds: splice E7 was cut again and turned both of its tests red (`20261222-024150Z-80859-000000` and `20261222-024153Z-82742-000000`, each MET 0/1).
 - **Not tested.** Real delivery by Apple. No recorded Apple notice shows a resubscribe.
+- *Later (2026-12-22, PR #1011): narrower. A notice for an earlier period than the row's stores nothing, its signing time included. A notice for a later, running period counts also when a word on an earlier purchase was signed after it (rr-op-answers-1221-5; t13/196).*

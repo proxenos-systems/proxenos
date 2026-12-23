@@ -246,7 +246,8 @@ pub struct Kernel {
     pub harness_collection_canonical: std::sync::OnceLock<std::path::PathBuf>,
     /// The container-tier opt-in (release-readiness T7f, ADR 0038), the same
     /// value the sandbox registry gates on, so `recipe_launch` can refuse a
-    /// container-tier recipe on Linux before it mints anything. Set once by
+    /// container-tier recipe before it mints anything: on Linux without the
+    /// key, on macOS and Windows always. Set once by
     /// the daemon at startup; unset (kernel-level rigs) means the launch does
     /// not check it, and the registry's create gate still refuses.
     pub container_opt_in: std::sync::OnceLock<proxenos_sandbox::ContainerOptIn>,

@@ -295,20 +295,34 @@ Verified during the run: `/tmp` never exceeded 1%.
 read `GUEST_KERNEL`/`GUEST_ROOTDISK` from the runner's env file, pointing at a
 copy built by hand under `/var/lib/proxenos-ci/guest/`. That copy went stale
 whenever the guest changed, so a guest change was never tested here before it
-merged. Now the hosted `guest-image-firecracker` job builds the guest, the
-`linux` job `needs:` it, and the step unpacks the archive ONCE into
-`RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs, emptied per job) and
-deletes the unpack on exit. Since 2026-10-09 the download happens earlier, in
-the embed step, and the archive stays in the runner's tool cache. The runner
-env file's three
+merged. Now the `linux` job builds the guest itself, with
+`assets/firecracker-guest/build.sh` and the runner's podman, and the step unpacks
+the archive ONCE into `RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs,
+emptied per job) and deletes the unpack on exit. The archive stays in the
+runner's tool cache. The runner env file's three
 `PROXENOS_FIRECRACKER_*` paths are overridden and no longer read, and neither
-is `/usr/local/bin/firecracker` on the guests. The cost is the `linux` job's start: it waits for the image job.
-With a cached kernel that is estimated at ~5 min (the Windows guest job's
-cached run takes 4m44s); a change to `build-kernel.sh` or `build.sh` costs one
-cold kernel build on the 4-core hosted runner. If the image job fails, the lane
-still runs its tests, this step skips, and the lane's last step fails naming
-the image job: `linux` is a required check and the image job is not, so the
-failure has to surface on `linux` to block a merge.
+is `/usr/local/bin/firecracker` on the guests. (The job used to wait for the
+hosted `guest-image-firecracker` job and download its image. That job still
+builds the guest on every run, and `ci-gate` needs it.)
+
+So the lane tests a guest of its own making, not the hosted build. Both jobs print
+the archive's sha256, and equal sums mean the same guest: they were equal in run
+51184347895 (2026-12-22). Nothing in CI boots the image that a dispatched bundle or
+a release carries, and nothing did before (`owed/release-readiness/t9/164`).
+
+The build takes no layer from an earlier one, so the packages are installed twice in
+a job, once for each of the two images `build.sh` makes: 18 s more on `hlin` in that
+run. The guests have no mirror: a base image that is not in a runner's store comes
+from Docker Hub, and a failed pull stops the job. That run pulled none.
+
+The kernel is what takes minutes, so each runner keeps one at
+`$RUNNER_TOOL_CACHE/proxenos-fc-kernel/`, named after `FCGUEST_VMLINUX_SHA256` and
+the hash of `build-kernel.sh`. The step checks its copy against the pin on every run.
+A change to that script or to the pin, or a new runner, costs a kernel build, 196 s
+on `hlin`. A new kernel that matches the pin is kept as soon as it is built and
+replaces the kept one, so the next job there without that change builds its own again.
+One that misses the pin is used and not kept, with a warning. If the image does not
+build, the job stops there.
 
 The by-hand build this replaced (`assets/firecracker-guest/build.sh`, 7m37s
 on frigg) left one reproducibility datum worth recording: frigg's `vmlinux` came out
@@ -323,7 +337,8 @@ been enough: release-readiness/T9 (2026-10-17) measured an Odin build and a CI
 build of one commit differing in the entrypoint's link layout (the host `cc`),
 an empty `/etc/hosts` from the runner's podman, the apt mirror state, and on
 Odin the SELinux label `mkfs.ext4 -d` copied (`owed/release-readiness/t9/03`,
-`future/0183`).
+`future/0183`). The label, the link layout and the hosts file have been fixed in
+the recipe since; the mirror state has not.
 
 ### The daemon's Firecracker tests (2026-10-09)
 
@@ -337,8 +352,8 @@ their launches return `unavailable`. Until 2026-10-09 no CI lane embedded it,
 so they skipped everywhere and ran only by hand (`tools/m85/run-odin.sh`).
 Now, on the guests only:
 
-- **The embed step** runs before the first cargo step, right after the
-  fetch step downloads this commit's guest artifact. It stores the archive at
+- **The embed step** runs before the first cargo step, right after the step
+  that builds this commit's guest. It stores the archive at
   `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`, fetches the pinned
   VMM, and exports `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`,
   `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
@@ -354,7 +369,7 @@ Now, on the guests only:
   would skip because OpenSSH cannot run, on both runner kinds.
 - **Why a content-addressed path.** `build.rs` re-runs on the variable's
   value (`rerun-if-env-changed`) and on the archive's mtime
-  (`rerun-if-changed`). A re-download of the same bytes has a fresh mtime, so
+  (`rerun-if-changed`). A new build of the same bytes has a fresh mtime, so
   it would re-run the build script on every job and recompile
   `proxenos-sandbox` and everything that depends on it in the warm `target/`.
   The step writes the archive only when its sha256-named path is absent or
@@ -362,11 +377,15 @@ Now, on the guests only:
   the mtime alone, and a changed guest is a new path, so a new value. The cache
   keeps one archive. Every cargo step sees the same value, because a step
   without it would rebuild the same dependents again. The design rests on
-  CI's archive being byte-reproducible: six PR runs at six heads produced one
-  sha (`237e1bac…`). `future/0183` (Resolved) traced Odin's per-build
+  the archive being byte-reproducible: six hosted PR runs at six heads produced
+  one sha (`237e1bac…`). `future/0183` (Resolved) traced Odin's per-build
   difference to the SELinux label `mkfs.ext4 -d` copied, fixed by
-  `no_copy_xattrs`; hosted runners have no SELinux. If CI's archive stops reproducing, every job re-embeds and rebuilds
-  those dependents; the disk stays bounded.
+  `no_copy_xattrs`; hosted runners have no SELinux. Every job installs the
+  guest's Debian packages afresh, since the build takes no layer from an earlier
+  one (`BUILDAH_LAYERS`), so the archive changes when Debian publishes a new
+  version of one, and the next job on each runner rebuilds once. If it stops
+  reproducing, every job re-embeds and rebuilds those dependents; the disk stays
+  bounded.
 - **One unpack, shared.** Before every proxd spawn, the daemon tests'
   fixture `link_shared_firecracker_guest`
   (`crates/proxenos-daemon/tests/integration/common/mod.rs`) runs the
@@ -458,10 +477,7 @@ Now, on the guests only:
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
   host-tools skip and the opt-in tests' env gates do not go through it.
-- **If the image job fails**, both guest steps skip (the base-image step
-  still runs). No Firecracker guest embeds, the
-  daemon's Firecracker tests skip as on hosted, and the lane's last step still
-  fails naming the image job.
+- **If the guest does not build**, the job stops at that step, before any test.
 
 Costs: proxd and the daemon's integration test binary each carry the ~115 MB
 archive. Every test proxd on the guests hashes it at startup and, with the
@@ -1054,7 +1070,9 @@ soak completes — and the flip itself deliberately did NOT wait for the soak
 The second instance (milestone 7) waits for the 5900XT
 upgrade; a dedicated cache HDD is a further operator-offered lever, deferred
 until measurements show the 110 GiB cap actually binds (single-runner
-projection: ~51–61 GB steady state).
+projection: ~51–61 GB steady state). Before a second instance shares a podman
+store, the `linux` job's clean-up of left-over containers and images (`ci.yml`)
+has to go: it would end the neighbour's build.
 
 ### Nightly cache refresh — the Linux lanes
 
@@ -1253,8 +1271,8 @@ Recorded because each cost real time or would have failed silently.
   `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}`, so the workflow
   names no host-specific path. ci.yml's live tier no longer reads them: the
   embed step exports the VMM's path and the live-tier step the kernel's and
-  rootdisk's. Once the guest image job has succeeded, an unset or missing VMM,
-  kernel or rootdisk fails that step. Without read-write `/dev/kvm` the embed
+  rootdisk's. An unset or missing VMM, kernel or rootdisk fails that step.
+  Without read-write `/dev/kvm` the embed
   step's `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` should fail the daemon tests
   first, and the step, whose `if:` has no `always()`, is skipped (the FC step,
   above).

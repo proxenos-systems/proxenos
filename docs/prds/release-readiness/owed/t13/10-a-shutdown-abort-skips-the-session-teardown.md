@@ -6,7 +6,8 @@
 > **Owed-because:** cost
 > **Blocking:** after 1.0: After a shutdown that aborts a request still running past the 30 s
 > drain, the audit log shows a session that never closed and grants never revoked. A
-> session-bound grant left this way cannot be used after the restart. A user-bound
+> session-bound grant left this way cannot be used after the restart, except through a credential
+> handle that has not expired (owed/release-readiness/t13/183). A user-bound
 > grant whose mint the abort interrupted can be, by the owner who asked for it, until it expires or
 > is revoked, and the audit log never shows it being issued (rr-t13-10-gate-1).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the adversarial plan read for t13/03, finding 3; the coordinator routed it here as its own item the same day)
@@ -47,7 +48,9 @@ that the audit log never mentions.
 Whether that grant can be used after the restart depends on its binding:
 
 - Session-bound: no. `check_binding` wants the calling session to be the bound one, and that
-  session's connection is gone.
+  session's connection is gone. (A credential handle is checked under the session that made it, so
+  it is the exception for a grant left by an earlier request: `owed/release-readiness/t13/183`. A
+  mint cut short here never got as far as a handle.)
 - User-bound: yes. Nothing revokes it, `check_binding` passes a row with no session and no task,
   and `list_live_user_bound` returns it. It works for its owner until it expires or is revoked.
   Each use still writes `capability.checked` with the grant's id, so the log would show uses of a
@@ -82,12 +85,14 @@ before it closes the store.
 
 ## Bounds
 
-- No authority is reachable through the left-over SESSION-BOUND grants after the restart:
+- Almost no authority is reachable through the left-over SESSION-BOUND grants after the restart:
   a session id is only ever held by its live connection, and the sandboxes
   that could present the grants do not survive the daemon (Linux reconcile
   orphans every survivor; Windows reconcile shuts helper-owned UVMs down; an
-  AVF VM dies with proxd, `docs/future/0201`). A user-bound grant whose mint
-  the abort interrupted is the exception, above.
+  AVF VM dies with proxd, `docs/future/0201`). There are two exceptions: a
+  user-bound grant whose mint the abort interrupted, above, and a credential
+  handle that has not expired, which its owner can still name in a new
+  sandbox (`owed/release-readiness/t13/183`).
 - What is wrong is the record: the audit log shows a session that never
   closed and grants that were never revoked, and the store agrees.
 - Needs a request in flight past the 30 s drain.

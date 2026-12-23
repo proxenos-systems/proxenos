@@ -88,3 +88,12 @@ RELEASE (the public release), on the operator's ruling.
 - (ii) The teardown aborts or awaits the session's jobs before it revokes;
   an abort must be cleanup-safe in the middle of a VM create.
 - The choice between them is the fixing builder's plan question.
+
+## Later (2026-12-21, PR #998)
+
+The texts above name `list_by_session` as the close's snapshot. The close now
+reads its live rows with a query of its own (t13/15). The seal still comes
+before that read. Splices 11-A and 11-J name the replaced line, so their
+patches no longer apply; both were cut again for this code and repeated, and
+the runs are in t13/15, "Shipped (the snapshot exit)". The residual on
+`issue_handle` (t13/19) is closed by the same PR.

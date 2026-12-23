@@ -18,8 +18,9 @@ import "sandbox.proto";
 //   - Every recipe-owned enum has a `*_UNSPECIFIED = 0` proto3 default that
 //     is never a valid domain value; the decoder rejects it. The imported
 //     `SandboxKindRequestProto` keeps its OWNING file's decode convention
-//     (sandbox.proto: UNSPECIFIED decodes as NATIVE) — one decode rule per
-//     enum across the codebase, not two subtly different ones.
+//     (sandbox.proto: UNSPECIFIED decodes as the platform's own sandbox,
+//     NATIVE on Linux and NATIVE_VM on macOS and Windows) — one decode rule
+//     per enum across the codebase, not two subtly different ones.
 //   - Option<String> maps to a bare string with `"" = None`; the Rust
 //     validator rejects `Some("")`.
 //   - A message-typed field is always optional in prost. Required

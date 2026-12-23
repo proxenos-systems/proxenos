@@ -1,5 +1,9 @@
 # Windows CI lane (self-hosted runner saga; baldur retired, returning)
 
+> **Since 2026-12-21 the lane runs on GitHub's Windows machines.** The operator unset `vars.WINDOWS_RUNNER`.
+> saga is still registered and takes no gate job until the lever is set again. The rest of this page, the
+> 2026-09-21 state below included, describes the lane as it was before that.
+
 > **Current state (2026-09-21).** The `windows` lane routes to **saga**
 > (runner id 27) via `vars.WINDOWS_RUNNER`, flipped 2026-09-21T07:54:14Z
 > after its selftest passed 30/30 (M6.6 below). saga is a stopgap: baldur

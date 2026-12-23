@@ -64,7 +64,7 @@
 
 **[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7 — Owed · limitation · later-phase.
 
-**[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Owed · hardening · later-phase.
+**[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Fixed · hardening · later-phase. Fixed: PR #945 (2026-12-15) — shipped .github/workflows/ci.yml::upload-artifact; deviation `release.yml` has not run with these pins, and the first release tag will be its first run of them, and `fuzz-explore.yml`'s upload step has run with them but has had nothing to upload; pin none a version pin in a workflow file, which no test in the repository can run; run none; applies when always
 
 **[32](./32-splice-batches-as-one-multi-patch-file.md)** splice batches as one multi-patch file per batch — Owed · design-input · cost.
 
@@ -314,7 +314,7 @@
 
 **[155](./155-jobs-that-feed-ci-yml-s-attested-bundles-restore-caches.md)** Jobs that feed ci.yml's attested bundles restore caches — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/156: unfiled -->
+**[156](./156-install-service-trusts-the-folder-it-is-run-from.md)** `install-service` trusts the folder it is run from — Owed · hardening · medium · later-phase.
 
 <!-- owed/release-readiness/t9/157: unfiled -->
 
@@ -330,7 +330,7 @@
 
 <!-- owed/release-readiness/t9/163: unfiled -->
 
-<!-- owed/release-readiness/t9/164: unfiled -->
+**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/165: unfiled -->
 
@@ -343,5 +343,25 @@
 <!-- owed/release-readiness/t9/169: unfiled -->
 
 <!-- owed/release-readiness/t9/170: unfiled -->
+
+<!-- owed/release-readiness/t9/171: unfiled -->
+
+<!-- owed/release-readiness/t9/172: unfiled -->
+
+<!-- owed/release-readiness/t9/173: unfiled -->
+
+<!-- owed/release-readiness/t9/174: unfiled -->
+
+<!-- owed/release-readiness/t9/175: unfiled -->
+
+<!-- owed/release-readiness/t9/176: unfiled -->
+
+<!-- owed/release-readiness/t9/177: unfiled -->
+
+<!-- owed/release-readiness/t9/178: unfiled -->
+
+<!-- owed/release-readiness/t9/179: unfiled -->
+
+<!-- owed/release-readiness/t9/180: unfiled -->
 
 <!-- tracker:index:end -->
