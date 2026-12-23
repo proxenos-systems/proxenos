@@ -23,7 +23,7 @@
 - **Question:** A review found three texts that say less, or more, than what was decided or built: the list for outside distribution does not name the app half of owed t13/208, which is due before an outside tester gets a build; owed t13/64's list for the new US relays leaves out the per-source limit that the relay's README asks for on UDP 7842; and the security posture row of owed t13/211 says without a condition that a session's capabilities are revoked before its close. Are they completed, in the words shown?
 - **Decision:** Yes, all three as shown. The list gets DIST-19: the Mac app keeps proxd's log before an outside tester gets a build of it. Owed t13/64 names the limit. The row says that the capabilities are revoked first unless that revoke fails too, which is owed t13/193.
 - **Why:** The operator accepted the recommendations and gave no further reason. The reasons shown with them: someone who works through the list would miss the item, a relay built from the other list could be flooded from one address on that port, and the row promised slightly more than the code does.
-- **Supersedes:** none
+- **Supersedes:** rr-posture-rows-3 (in part: the words of the row for owed t13/211)
 
 ### rr-signing-split-1 — the signing secrets leave the build steps before the first version tag
 

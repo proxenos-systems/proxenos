@@ -59,8 +59,9 @@ off the mesh once the network is back (rr-t13-02-gate-1).*
 
 ## What to save when it is seen
 
-For a seat that stays off the mesh after a network change. **Take 1 to 4 before proxd is restarted:** the
-suspected cause is that proxd still asks the old network's DNS servers, and a restart loses which ones it asks.
+For a seat that stays off the mesh after a network change. **Take 1 to 4, and compare 2 with 3,
+before proxd is restarted:** the suspected cause is that proxd still asks the old network's DNS servers, and a
+restart loses which ones it asks.
 
 1. The time now, and when the network changed.
 2. One minute of `sudo tcpdump -n -i any port 53` (macOS and Linux): each address that a query for the
@@ -75,18 +76,22 @@ suspected cause is that proxd still asks the old network's DNS servers, and a re
    `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd keeps no log file.
 6. After the restart: how long the seat took to come back.
 
-Then compare 2 with 3:
+Compare 2 with 3 before the restart:
 
 - **A query went to a server that is not in 3:** the suspected cause is shown, if no other program on the
   machine uses a DNS server of its own.
 - **Every query went to servers in 3:** not decided. The capture does not say which program asked, so the
   system may have asked and proxd not.
 - **No query for the relay's name:** proxd may have no DNS server at all. It never falls back to public ones,
-  so it then asks nobody. Or it did not ask in that minute: take a second minute.
+  so it then asks nobody. Or it did not ask in that minute: take a second minute, still before the restart.
 
-In the last two cases, keep everything and look in proxd's log (5) for what its DNS part said, for example
-`failed to read system DNS configuration` or `no nameservers configured to query`. Both lines were read in the
-source of the resolver, not seen in a log.
+In the last two cases, keep everything and look in proxd's log (5) for what its DNS part said:
+
+- `failed to read system DNS configuration, using fallback` is a warning, so the default log level shows it.
+  proxd has no fallback, whatever the line says. Read in the source of the resolver, not seen in a log.
+- `no nameservers configured to query` is a debug line, seen in a test of proxd at debug level
+  (`docs/prds/release-readiness/results/transcripts/T13p/capture.txt`). The default level, `info`, does not
+  show it, so a log without it does not show that proxd had a DNS server.
 
 **All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
 and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was

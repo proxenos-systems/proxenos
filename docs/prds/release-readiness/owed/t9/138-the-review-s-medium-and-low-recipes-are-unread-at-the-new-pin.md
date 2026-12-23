@@ -30,5 +30,5 @@ from the word was not measured. What is left is to judge the rule's basis in rev
 ## Candidate fix
 
 The recipes are read (Bounds). What is left: re-word the basis of the `medium` rule in
-review-process.md, which still rests on 2.1.293's verify vote. Whether the rule itself changes is the
-operator's.
+review-process.md, which still rests on 2.1.293's verify vote, and judge `high` again as the default
+for a T1 PR's first review. Whether either rule changes is the operator's.
