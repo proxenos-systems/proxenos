@@ -45,7 +45,7 @@ ancestor, is judged by name.
 
 ## What was tried and withdrawn (2026-10-16)
 
-The local pre-check closed both gaps, and its one delta pass found that each
+The local pre-check closed the first two gaps, and its one delta pass found that each
 closing fix did more harm than the gap it closed:
 
 - **Opening with `FILE_SHARE_READ` only.** This refuses a reader while

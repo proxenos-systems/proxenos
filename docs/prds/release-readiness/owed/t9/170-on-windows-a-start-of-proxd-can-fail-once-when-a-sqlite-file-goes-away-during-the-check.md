@@ -43,4 +43,4 @@ The cost, accepted with it: a start still fails once when one of the two goes aw
 - The fix taken out: `20261223-065305Z-19976-000000`, MET, 1 run, 1 failed. It names `state.db-wal` and `state.db-shm`, each with the error of the CI failure, and no other file.
 - Every file may go: `20261223-065310Z-12248-000000`, MET, 1 run, 1 failed. It names `state.db`, `state.db-journal` and `config.toml` as opened, and neither of the two.
 
-No test holds these, and `owed/release-readiness/t9/171` tracks them: off Windows, that the check calls the function; and on any platform, that the second look it passes follows no link.
+No test holds these, and `owed/release-readiness/t9/171` tracks them: off Windows, that the check calls the function, and for which files; and on any platform, that the second look it passes is a real look at the name, one that follows no link (the Windows test removes the file, so there the answer is error 2 either way).
