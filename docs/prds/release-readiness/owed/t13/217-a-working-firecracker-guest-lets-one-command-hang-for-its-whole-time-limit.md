@@ -20,18 +20,20 @@ ignored the stop: the guest confirmed the command's end after a signal. So the g
 
 ## Bounds
 
-- The cause is not known. The script prints only at its end, so the logs do not name the step that hung.
+- The cause is not known. In those jobs the script printed only at its end, so the logs do not name the step that hung.
 - Two places are left by reading. One: `ssh-keygen` waits at the SSH-agent door; once connected, no hop on that way
   has a time limit (guest relay, vsock, the daemon's door, its upstream agent). Two: a process in the guest does not get on,
   as in owed/release-readiness/t13/129.
 - Not owed/release-readiness/t13/199: there the guest never became ready. The same test also fails in that way.
 - owed/release-readiness/t13/201's fork loop has the same outer shape without the agent door. One cause for both is
   possible only in the second place.
-- Seen in CI only. Whether a real host can have it was not looked at. `retries = 1` in `.config/nextest.toml` hides it.
+- Seen in CI only. On 2026-12-23 the same test ran in 80 guests, one after another, on a quiet Linux machine that is not
+  nested: 25 samples each, no hang. That does not clear CI's machines, which are nested. `retries = 1` in
+  `.config/nextest.toml` hides it.
 
 ## Candidate fix
 
-Find the cause first. Since this item's PR such a failure prints the time the command took, whether it had come to
-`ssh-keygen`, and the sandbox's newest audit rows: whether the hung sample's request reached the door, and whether the
+Find the cause first. Since this item's PR such a failure prints the time the command took, whether the script had
+started, and the sandbox's newest audit rows: whether the hung sample's request reached the door, and whether the
 guest confirmed the stop. Read those at the next case. Until the cause is named, the 30 s, the number of samples and
 the retry stay as they are.

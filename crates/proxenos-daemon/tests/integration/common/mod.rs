@@ -855,11 +855,16 @@ impl LiveDaemon {
         &mut self,
         deadline: Duration,
     ) -> Result<(Store, SqliteAuditLog)> {
-        let status = std::process::Command::new("kill")
-            .args(["-TERM", &self.pid.to_string()])
-            .status()
-            .context("kill -TERM proxd")?;
-        anyhow::ensure!(status.success(), "kill -TERM failed");
+        // A second call (a failure's diagnostics, after the test's own) finds
+        // proxd reaped: its pid may be another process's by now, so nothing is
+        // signalled, and `wait` gives the first call's status again.
+        if self.child.id().is_some() {
+            let status = std::process::Command::new("kill")
+                .args(["-TERM", &self.pid.to_string()])
+                .status()
+                .context("kill -TERM proxd")?;
+            anyhow::ensure!(status.success(), "kill -TERM failed");
+        }
         let exit = tokio::time::timeout(deadline, self.child.wait())
             .await
             .with_context(|| format!("proxd did not exit within {deadline:?}"))?

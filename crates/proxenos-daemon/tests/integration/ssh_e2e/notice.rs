@@ -68,8 +68,9 @@ const SSH_AGENTC_SIGN_REQUEST: u8 = 13;
 /// Every timestamp is the guest's `$EPOCHREALTIME` in microseconds, with the
 /// decimal separator stripped, whatever the locale. The step line on stderr is
 /// for a sample that never ends (owed/release-readiness/t13/217): with it and no
-/// NOTICE-SAMPLE line, the script hung at `ssh-keygen`, since the poll loop has
-/// its own cap. It is printed before `t0`, so it is in no measured time.
+/// NOTICE-SAMPLE line, the script had started, and either `ssh-keygen` did not
+/// end in time or the script itself did not get on (the poll loop has its own
+/// cap). It is printed before `t0`, so it is in no measured time.
 const SAMPLE_SH: &str = r#"f=/run/proxenos/agent-refusal
 d=/harness/notice
 printf 'NOTICE-STEP asking at %s\n' "$EPOCHREALTIME" >&2
@@ -401,7 +402,9 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
         Ok(())
     }
     .await;
-    if outcome.is_err() {
+    if let Err(error) = &outcome {
+        // First, as the rest can take a while: what failed.
+        eprintln!("{} failed, ending its VMs: {error:#}", tier.label());
         destroy_live_vms(&mut rig.daemon).await;
         if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
             eprintln!("no audit rows to show: {e:#}");
@@ -410,9 +413,8 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
     outcome
 }
 
-/// How many of the sandbox's newest audit rows a failure prints: about the last
-/// three samples.
-const ROWS_ON_FAILURE: usize = 20;
+/// How many of the sandbox's newest audit rows a failure prints.
+const ROWS_ON_FAILURE: usize = 60;
 
 /// For a sample that never ended (owed/release-readiness/t13/217): the sandbox's
 /// newest audit rows, oldest first. A request row for that sample says that its
