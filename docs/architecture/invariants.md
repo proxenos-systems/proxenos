@@ -1206,7 +1206,7 @@ See also `docs/architecture/sandboxing.md`,
   This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
   back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
   allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
-  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
+  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.7.0's
   operand order — so a fork or thread passes and a namespace request falls to the
   `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
   same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
@@ -1809,9 +1809,9 @@ See also `docs/architecture/sandboxing.md`,
   runs. CI installs `libseccomp-dev` (provides the shared object on Ubuntu);
   production hosts need the runtime package (typically `libseccomp` on Fedora,
   `libseccomp2` on Debian).
-- **`libcontainer` and `libcgroups` are pinned to exactly `=0.6.0`.** Per PRD line
+- **`libcontainer` and `libcgroups` are pinned to exactly `=0.7.0`.** Per PRD line
   854. Both crates ship from `youki` and their pre-1.0 API may break across minor
-  versions. Workspace `Cargo.toml` uses `version = "=0.6.0"` (note the leading
+  versions. Workspace `Cargo.toml` uses `version = "=0.7.0"` (note the leading
   `=`). Bumping the pin requires a deliberate review of: the `libseccomp` feature
   spelling, the `with_systemd` behavior, the `with_detach` reparenting semantics,
   the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.

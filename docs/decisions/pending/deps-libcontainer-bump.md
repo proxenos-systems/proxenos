@@ -1,0 +1,14 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-t7-03-words-1 | 2026-12-23 | Spent. Operator: `invariants.md` names 0.7.0 as the pinned version of `libcontainer` and `libcgroups`, in the pin's own rule and in the clone rule's operand order. |
+| rr-t7-03-plan-1 | 2026-12-23 | Arbiter: `libcontainer` and `libcgroups` move to 0.7.0, not to 0.8.0 or later, and a create that mounts a single socket file into a container sandbox may start to work. [§](#rr-t7-03-plan-1--libcontainer-moves-to-070-not-further) |
+
+### rr-t7-03-plan-1 — libcontainer moves to 0.7.0, not further
+
+- **Date:** 2026-12-23
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The release was to ship with a newer `libcontainer` than 0.6.0 (owed/release-readiness/t7/03). 0.7.0, 0.8.0 and 0.9.0 exist. Which one, and may the side effect stand that a single socket file can now be mounted into a container sandbox?
+- **Decision:** 0.7.0, and a new owed item for 0.9.x or later. The socket-file mount is accepted, and the changelog names it. Root mode stays unmeasured and is written as not run. `rootfs_ro_mount` and the swap ceiling's spelling stay as they are.
+- **Why:** 0.7.0 clears RUSTSEC-2024-0437 with no change to our source. From 0.8.0 on, the systemd driver attaches a device filter to every cgroup, which would change the placement of the default Linux tier, and it needs libbpf to build. The socket-file mount adds nothing that mounting the socket's folder does not already allow, and the existing warning on listener sockets covers it.
+- **Supersedes:** none
