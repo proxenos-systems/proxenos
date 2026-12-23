@@ -108,13 +108,18 @@ within a day of them: the unsigned macOS app is kept no longer (§3).
     git merge-base --is-ancestor <sha> origin/main && echo "on main"
     git merge-base --is-ancestor <sha> origin/release-readiness/beta-2 && echo "on beta-2"
     git merge-base --is-ancestor <release-env merge sha> <sha> && echo "has the release-env merge"
+    git merge-base --is-ancestor 56cede7186c0fca58fe9bbc3c8451eacd6565d76 <sha> && echo "has the signing split"
     [ "$(git rev-parse 'v<X.Y.Z>^{commit}')" = <sha> ] && echo "the tag points at it"
 
 `<release-env merge sha>` is the merge of the PR that made releases drafts and bound the updater
 signature to its version. A tag without it fails: its jobs name no environment, so they get no
 signing secrets and stop before any upload.
 
-Approve only if the last two lines print, and:
+The long commit id in the line after it is the commit that finished separating signing from building.
+A tag without it builds the app in the same jobs that get the signing secrets once you approve, and
+nothing in the run stops that, because a tag runs the workflow of its own commit. Reject it.
+
+Approve only if the last three lines print, and:
 - for a production tag, `on main` prints (CI has already checked this; it's re-checked here);
 - for a pre-release tag, `on main` or `on beta-2` prints.
 
