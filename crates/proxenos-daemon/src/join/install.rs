@@ -43,7 +43,9 @@
 //! recorded root; the snapshot is the join's while it verifies under the
 //! recorded root (a membership update the courier wrote in place included).
 //! A pathname or equal contents is never proof: with no record, an occupied
-//! destination refuses.
+//! destination refuses. The one exception is proxd's own kept member list
+//! (`kept_list.rs`), whose name is proxd's: leave removes it by name, a
+//! regular file only, and a join refuses beside it.
 
 use std::fs::File;
 use std::io::Write;
@@ -51,6 +53,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+use crate::kept_list::{KEPT_LIST_FILE, KEPT_LIST_TEMP};
 
 /// The trust files' names under `<state_dir>/mesh/` (the daemon's defaults,
 /// `mesh.rs` `config_from_file`).
@@ -219,6 +223,10 @@ pub struct Paths {
     pub record_temp: PathBuf,
     root_temp: PathBuf,
     snapshot_temp: PathBuf,
+    /// proxd's own kept member list and its temporary file: never the join's,
+    /// so no record names them. Their names are proxd's own.
+    kept: PathBuf,
+    kept_temp: PathBuf,
 }
 
 impl Paths {
@@ -233,6 +241,8 @@ impl Paths {
             record_temp: mesh.join(RECORD_TEMP),
             root_temp: mesh.join(ROOT_TEMP),
             snapshot_temp: mesh.join(SNAPSHOT_TEMP),
+            kept: mesh.join(KEPT_LIST_FILE),
+            kept_temp: mesh.join(KEPT_LIST_TEMP),
         }
     }
 
@@ -259,8 +269,19 @@ impl Paths {
     }
 
     /// The by-hand removal, for every refusal that leaves it to the person:
-    /// it names only `proved` files (proved to be this join's), or none.
+    /// it names only `proved` files (proved to be this join's), or none, and
+    /// says apart from them that proxd's own copy goes with the member list.
+    /// Left behind, that copy refuses the next join.
     pub fn by_hand(&self, proved: &[&PathBuf]) -> String {
+        format!(
+            "{}. proxd's own copy of the member list, {KEPT_LIST_FILE}, goes too if you remove \
+             the member list.",
+            self.by_hand_files(proved)
+        )
+    }
+
+    /// [`by_hand`](Self::by_hand)'s files alone.
+    fn by_hand_files(&self, proved: &[&PathBuf]) -> String {
         if proved.is_empty() {
             return "Nothing here is proved to be this join's, so no file is named for removal: \
                     with the daemon stopped, check each file under the mesh directory yourself \
@@ -336,6 +357,15 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
              leave` first, then join again",
             present.display()
         );
+    }
+    for path in [&paths.kept, &paths.kept_temp] {
+        if exists(path)? {
+            bail!(
+                "{} is there: a member list kept from an earlier mesh. Nothing was changed. Run \
+                 `proxd leave`, or remove it by hand with the daemon stopped.",
+                path.display()
+            );
+        }
     }
     for (path, what) in [
         (&paths.record, "not a regular file"),
@@ -620,6 +650,8 @@ pub fn leave(
         &paths.snapshot,
         &paths.root_temp,
         &paths.snapshot_temp,
+        &paths.kept,
+        &paths.kept_temp,
     ] {
         match std::fs::symlink_metadata(path) {
             Ok(meta) if !meta.file_type().is_file() => bail!(
@@ -648,6 +680,8 @@ pub fn leave(
             &paths.snapshot,
             &paths.root_temp,
             &paths.snapshot_temp,
+            &paths.kept,
+            &paths.kept_temp,
         ];
         // A temp that might be this machine's first record cannot be judged
         // without this machine's key: say so, naming the key, rather than
@@ -839,7 +873,7 @@ pub fn leave(
                  so `proxd leave` removes nothing. If the join placed it: {}. If another program \
                  placed it: keep it. {}",
                 dest.display(),
-                paths.by_hand(&with_dest),
+                paths.by_hand_files(&with_dest),
                 paths.by_hand(&proved)
             );
         }
@@ -850,6 +884,11 @@ pub fn leave(
         Some(&paths.root_temp),
         Some(&paths.snapshot_temp),
         record.files[1].linked.then_some(&paths.snapshot),
+        // Between the snapshot and the root: a leave stopped anywhere here
+        // leaves the newest list, no list or no root. The kept file first
+        // would leave the older list to start on.
+        Some(&paths.kept),
+        Some(&paths.kept_temp),
         record.files[0].linked.then_some(&paths.root),
         Some(&paths.record_temp),
         Some(&paths.record),

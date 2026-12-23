@@ -151,7 +151,8 @@ proxd leave
 ```
 
 It removes the root key, the member list and the join's own record, if
-`proxd join` installed them. It checks every file before deleting any, and
+`proxd join` installed them, and `snapshot.kept.bin`, proxd's own copy of
+the newest member list. It checks every file before deleting any, and
 if one fails a check it deletes nothing: a root key whose bytes differ from
 the one the join installed, a member list the join's root didn't sign, or
 any file it can't tell is the join's stays where it is. Then `proxd leave`
@@ -181,6 +182,8 @@ refuses too while the old join record is there. To clean up by hand:
    list), `join-install.json` (the join's record), and any
    `root-pub.sec1.join-tmp`, `snapshot.bin.join-tmp` or
    `join-install.json.tmp` left by a join that stopped part-way.
+   `snapshot.kept.bin` (and a `snapshot.kept.bin.tmp`) is proxd's own copy
+   of the member list: remove it too if you remove the member list.
 3. Check each one before removing it, and remove only the files you know
    came from a join you ran on this machine: `proxd leave` couldn't confirm
    any of them. Keep `transport.key`, `capability.key` and
@@ -213,7 +216,9 @@ Replace them:
    nothing brings it to them: each one keeps trusting the old keys until
    the new member list is put on it. To put a member list on a machine,
    copy `snapshot.bin` over the one its `[mesh]` table uses (by default in
-   the state directory's `mesh` folder). On Windows, copy it, do not move
+   the state directory's `mesh` folder). It must be newer than the list the
+   machine last had: proxd does not go back to an older one, also after a
+   restart. On Windows, copy it, do not move
    it: a moved file keeps its old permissions, so a running daemon
    ignores it and keeps the old list, and a daemon that starts with it
    refuses to start.

@@ -3438,13 +3438,14 @@ Capabilities above; this section covers the app + the distribution build.)
   lifetime without a gap at store open. Join and leave hold it from their
   checks through their mutations. A busy refusal precedes every mutation; the
   person stops the daemon before either command. The base join refuses ANY
-  installed root, including the same root, and writes no config keys. The
-  commands refuse relative or non-default root or snapshot paths, and the
-  grant set's when the join places one. Leave removes only files proven
-  installed by the join and config keys the join wrote; absent or ambiguous
-  ownership evidence refuses before deletion. A snapshot or grant set replaced
-  at its recorded destination stays the join's while it verifies under the
-  recorded root; the root stays the join's only while its bytes are the
+  installed root, including the same root, and a kept member list, and writes
+  no config keys. The commands refuse relative or non-default root or snapshot
+  paths, and the grant set's when the join places one. Leave removes only files
+  proven installed by the join, config keys the join wrote, and the kept member
+  list, whose name is proxd's own (regular files only; a link or folder there
+  refuses the whole leave); absent or ambiguous ownership evidence refuses
+  before deletion. A snapshot or grant set replaced at its recorded destination
+  stays the join's while it verifies under the recorded root; the root stays the join's only while its bytes are the
   recorded root's. A pre-existing operator-managed file is never adopted or
   deleted. The builder's ownership evidence must survive interruption and
   later commands; its format and custody require their own explicit design

@@ -821,6 +821,10 @@ forward on the new root (operator, 2026-10-29).
   set at its recorded `set_path`, host pins, the enrollment directory, every
   `--ref` — puts back the newest OLD-root voucher (the one the switch moved
   aside), and moves the new root's files aside, never deleting them.
+  The restore does not put back the seat's kept member list. If the kit holds
+  `mesh/snapshot.kept.bin`, copy it over the live one while the seat is stopped
+  (Windows: copy, do not move). The live one is the new root's; without this the
+  seat starts on the kit's `snapshot.bin`, which can be older.
   Rehearsed on loopback (§15 steps 6 and 9).
 - **Then the `state.db` references:** re-arm and re-register under the OLD
   uuids, revoke the new-uuid ones.

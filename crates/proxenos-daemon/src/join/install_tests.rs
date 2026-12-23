@@ -163,6 +163,114 @@ fn a_repeated_leave_tolerates_owned_files_already_gone() {
     assert_eq!(removed.files, vec![paths.record.clone()]);
 }
 
+/// The kept list beside a joined seat's files, as the daemon leaves it.
+fn keep_a_list(rig: &Rig) {
+    std::fs::write(rig.path(KEPT_LIST_FILE), b"the newest list").unwrap();
+    std::fs::write(rig.path(KEPT_LIST_TEMP), b"a write cut off").unwrap();
+}
+
+/// Leave removes proxd's own kept list and its temporary file with the join's
+/// files. However far it gets, a start afterwards is never on the older list:
+/// while the root and `snapshot.bin` are both there, so is the kept list.
+#[test]
+fn leave_removes_the_kept_list_and_a_cut_leave_never_uncovers_the_older_one() {
+    let rig = Rig::new();
+    let clean = names_in(&rig.mesh());
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    keep_a_list(&rig);
+    let paths = Paths::new(&rig.state_dir);
+    let mut left = names_in(&rig.mesh());
+    let removed = leave_here(&paths).unwrap();
+    assert_eq!(names_in(&rig.mesh()), clean, "leave left files behind");
+    for path in &removed.files {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        left.retain(|n| n != name);
+        let has = |name: &str| left.iter().any(|n| n == name);
+        assert!(
+            !(has(ROOT_FILE) && has(SNAPSHOT_FILE)) || has(KEPT_LIST_FILE),
+            "cut after {name}, a start would use the older list: {left:?}"
+        );
+    }
+    assert_eq!(left, clean, "INSTRUMENT: every removal was replayed");
+    install_stopping(&rig, None, &mut real_link).expect("a join after leave");
+}
+
+/// A link or a folder at either name refuses the whole leave, before anything
+/// is removed.
+#[test]
+fn leave_refuses_a_kept_list_that_is_not_a_regular_file() {
+    for name in [KEPT_LIST_FILE, KEPT_LIST_TEMP] {
+        let rig = Rig::new();
+        install_stopping(&rig, None, &mut real_link).unwrap();
+        std::fs::create_dir(rig.path(name)).unwrap();
+        let refuses = |what: &str| {
+            let before = tree(&rig.state_dir);
+            let err = format!("{:#}", leave_here(&Paths::new(&rig.state_dir)).unwrap_err());
+            assert!(err.contains("is not a regular file"), "{what}: {err}");
+            assert!(err.contains(name), "{what}: {err}");
+            assert_eq!(tree(&rig.state_dir), before, "{what} at {name}");
+        };
+        refuses("a folder");
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir(rig.path(name)).unwrap();
+            std::os::unix::fs::symlink(rig.state_dir.join("nowhere"), rig.path(name)).unwrap();
+            refuses("a link");
+        }
+    }
+}
+
+/// A kept list left behind refuses the next join, naming it: it would count
+/// beside the new list. Nothing is changed.
+#[test]
+fn a_join_refuses_beside_a_kept_list() {
+    for name in [KEPT_LIST_FILE, KEPT_LIST_TEMP] {
+        let rig = Rig::new();
+        std::fs::write(rig.path(name), b"kept from an earlier mesh").unwrap();
+        let before = tree(&rig.state_dir);
+        let err = format!(
+            "{:#}",
+            install_stopping(&rig, None, &mut real_link).unwrap_err()
+        );
+        assert_eq!(
+            err,
+            format!(
+                "{} is there: a member list kept from an earlier mesh. Nothing was changed. Run \
+                 `proxd leave`, or remove it by hand with the daemon stopped.",
+                rig.path(name).display()
+            )
+        );
+        assert_eq!(tree(&rig.state_dir), before);
+    }
+}
+
+/// Every by-hand text says that the kept list goes with the member list, once
+/// and apart from the files proved to be the join's.
+#[test]
+fn a_by_hand_text_says_the_kept_list_goes_too() {
+    let goes_too = "proxd's own copy of the member list, snapshot.kept.bin, goes too if you \
+                    remove the member list.";
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::RootLinked), &mut real_link).unwrap_err();
+    keep_a_list(&rig);
+    let paths = Paths::new(&rig.state_dir);
+    let marked = format!("{:#}", leave_here(&paths).unwrap_err());
+    std::fs::remove_file(&paths.record).unwrap();
+    let no_record = format!("{:#}", leave_here(&paths).unwrap_err());
+    for (case, text) in [("a record", &marked), ("no record", &no_record)] {
+        assert_eq!(text.matches(goes_too).count(), 1, "{case}: {text}");
+        assert!(text.ends_with(goes_too), "{case}: {text}");
+    }
+    assert!(
+        !named(&marked).iter().any(|f| f.contains("kept")),
+        "{marked}"
+    );
+    assert!(
+        rig.path(KEPT_LIST_FILE).exists(),
+        "a refused leave keeps it"
+    );
+}
+
 /// c2: no-replace AT THE LINK. A destination placed after the checks and
 /// before the link (a courier, a person) makes the link fail; the file is
 /// byte-unchanged and the join stops for leave. Runs on every platform lane.
@@ -796,6 +904,7 @@ fn named(text: &str) -> Vec<String> {
     };
     let list = list.split(". Then").next().unwrap();
     let list = list.split(". If another program").next().unwrap();
+    let list = list.split(". proxd's own copy").next().unwrap();
     list.split(", ").map(str::to_string).collect()
 }
 
