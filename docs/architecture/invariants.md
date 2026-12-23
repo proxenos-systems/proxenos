@@ -3653,7 +3653,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   case-insensitivity shows through — `touch a A` yields ONE file — silently
   corrupting Linux workloads; the flag alone flips it, live-proven, no NTFS
   per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
-  HOST-side by vp9fs (A2: a root `mount -o remount,rw` retry genuinely remounts —
+  HOST-side by vp9fs (A2: root in the guest can remount the share read-write —
   the tier arms no in-guest seccomp — and the post-remount write still refuses,
   `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
   `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
