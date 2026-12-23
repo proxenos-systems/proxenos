@@ -1,6 +1,6 @@
 # future/0216 — The voucher cache's failed-removal WARN has no privilege-free test
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** Not blocking. `settle_cached_voucher`
 > (`crates/proxenos-daemon/src/entitlement.rs`, R4b / `future/0215`) WARNs
@@ -9,6 +9,12 @@
 > is by identity, so the file must still read as the judged token, and a
 > readable file that cannot be removed needs a permission fault, which Linux
 > root ignores. A change that drops or downgrades that WARN passes every test.
+> **Resolved:** release-readiness (2026-12-23) — with `future/0306`, on the
+> branch `fix/windows-voucher-cache`: `a_withheld_cache_that_cannot_be_removed_is_named`
+> holds the cache open without `FILE_SHARE_DELETE` and reads the WARN. It runs on
+> Windows only. With the WARN taken out it failed there (run
+> `20261223-231050Z-2856-000000`); without a splice it passed (run
+> `20261223-230825Z-10252-000000`).
 > **Trigger:** a test-seam or platform helper that makes a readable file
 > unremovable without privileges (for example a Windows share-mode handle
 > without `FILE_SHARE_DELETE`, or a read-only parent directory on a non-root

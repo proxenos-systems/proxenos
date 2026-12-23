@@ -14,8 +14,8 @@
 > proxd replaces a cache that others can open by one that only its own account
 > and SYSTEM can open, WARNs, and goes on using the voucher. A cache that
 > cannot be replaced is deleted, and one that cannot be deleted either is
-> named in the WARN. Each write makes a new closed temporary file. See "How it
-> was fixed" below.
+> named in the WARN. Each write makes a new closed temporary file, and a start
+> removes one that an earlier write left behind. See "How it was fixed" below.
 > **Trigger:** voucher custody work (a pinned issuer key, or moving the cache
 > into the credential broker), or a seat whose `mesh\` directory or
 > `voucher.b64` is found carrying another account's entry.
@@ -86,27 +86,47 @@ broker's custody (DPAPI on Windows).
 None of the three: proxd keeps the voucher and closes the file (the `Resolved:`
 line above). Withholding the voucher takes nothing back from whoever has read
 it, and refusing to start would stop a seat over a file that opens nothing in
-it. A voucher that was copied works until it runs out, at most 7 days, and the
-WARN says so. The cache stays in the state directory. macOS and Linux are
-unchanged: there the state directory itself is closed to other accounts.
+it. A voucher that was copied works until it runs out, at most 7 days, and each
+of the three WARNs about a loose file says so. The cache stays in the state
+directory.
 
-Six tests in `crates/proxenos-daemon/src/entitlement.rs`
-(`tests::windows_custody`) ran on a Windows seat without administrator rights
-at `98a098a8a0c1604811fd4dc2bae833002d6e8e21`. Each passed there without a
-splice. Four of them were then shown to fail with one part of the fix taken
-out, one test run each:
+- **The WARN says "was not closed to other accounts"**, not that somebody read
+  the file: the check looks at the entries, whatever right they give. Its field
+  `found` names what was there. That includes the case where the owner and the
+  entries could not be read at all.
+- **A cache that could not be checked** (another program has it open, say)
+  causes a WARN of its own, and the next start checks again. No test shows this
+  WARN: the other program would have to open the file between two reads.
+- **A temporary file that a stopped write left behind** holds a voucher too. On
+  Windows a start removes it, with a cache or without one. That is silent when
+  it works, and a WARN when it does not. On macOS and Linux it stays until the
+  next write; other accounts cannot enter the state directory there.
+- **A write that fails** removes its own temporary file, on every platform. This
+  is the one change for macOS and Linux.
+- **On Windows the new file is synced** before the rename, so that a power cut
+  leaves no empty cache. No test can show that.
+
+Eight tests in `crates/proxenos-daemon/src/entitlement.rs`
+(`tests::windows_custody`) and one for all platforms (`tests`) ran on a Windows
+seat without administrator rights at
+`1b83281e8f9c1db62bc3bfee9c6f6ea0391c7fa4`. Each passed there without a splice.
+Eight of the nine were then shown to fail with one part of the fix taken out,
+one test run each:
 
 | What was taken out | Test that failed | Run |
 |---|---|---|
-| the check at the start | `a_cache_others_can_read_is_replaced_and_still_used` | `20261223-215310Z-7636-000000` |
-| the WARN | the same | `20261223-215323Z-19548-000000` |
-| the new file's own entries | `a_cache_written_into_an_open_folder_is_closed` | `20261223-215345Z-30940-000000` |
-| a new temporary file at each write | `a_left_over_temp_file_opens_no_cache` | `20261223-215410Z-23540-000000` |
-| the delete when the file cannot be replaced | `a_cache_that_cannot_be_replaced_is_deleted_and_still_used` | `20261223-215431Z-3860-000000` |
+| the check at the start | `a_cache_others_can_read_is_replaced_and_still_used` | `20261223-230828Z-30940-000000` |
+| the WARN | the same | `20261223-230841Z-31048-000000` |
+| the new file's own entries | `a_cache_written_into_an_open_folder_is_closed` | `20261223-230904Z-2348-000000` |
+| a new temporary file at each write | `a_left_over_temp_file_opens_no_cache` | `20261223-230928Z-11012-000000` |
+| the delete when the file cannot be replaced | `a_cache_that_cannot_be_replaced_is_deleted_and_still_used` | `20261223-230950Z-30732-000000` |
+| the removal at the start | `a_left_over_temp_file_is_gone_after_a_start` | `20261223-231015Z-24408-000000` |
+| the removal after a failed write | `a_cache_that_is_held_open_is_still_used_and_named` | `20261223-231028Z-13288-000000` |
+| the WARN of `future/0216` | `a_withheld_cache_that_cannot_be_removed_is_named` | `20261223-231050Z-2856-000000` |
+| the removal after a failed write | `a_failed_write_leaves_no_temp_file` | `20261223-231112Z-11556-000000` |
 
-The other two, `a_closed_cache_is_left_alone` and
-`a_cache_that_is_held_open_is_still_used_and_named`, have only passed: no part
-of the fix was taken out for them.
+The ninth, `a_closed_cache_is_left_alone`, has only passed: no part of the fix
+was taken out for it.
 
 Not shown: another account reading the file (the tests read its entries), and a
 running proxd (they call the daemon's own config path).

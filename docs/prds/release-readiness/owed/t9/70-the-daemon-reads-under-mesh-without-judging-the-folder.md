@@ -20,7 +20,7 @@ read or write anything under it. A sweep of every product path under
 - `crates/proxenos-daemon/src/grants.rs`: the default `grant-set.bin` path
   (:126), and `local_endpoint_id` (:150), which reads `mesh/transport.key`.
 - `crates/proxenos-daemon/src/entitlement.rs`, `write_cached_voucher`
-  (:173) and `clear_cached_voucher` (:202), which write and remove under
+  (:200) and `clear_cached_voucher` (:234), which write and remove under
   the mesh folder (no production caller outside entitlement.rs was found;
   a test calls the writer).
 

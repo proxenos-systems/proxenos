@@ -295,7 +295,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     instead; proxd goes on using the voucher it has read.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
-    `Store::open`, and their Windows rigs.
+    `Store::open`, `proxenos-daemon` `entitlement` (the voucher's cache,
+    tests `windows_custody`), and their Windows rigs.
 - **A mesh snapshot or grant set that exists but cannot be read refuses
   startup on every OS** (the Astra round's pre-check). Only an absent file
   means "none yet". On Windows a sharing violation at boot is retried,
