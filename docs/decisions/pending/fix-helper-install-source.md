@@ -1,13 +1,30 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-posture-rows-13 | 2026-12-23 | Operator: t9/156's row on the security posture page also names a `proxd.exe` that somebody changed before `install-daemon-task` looked at it; and no Windows build is published with an unsigned helper in it, a beta included. [§](#rr-posture-rows-13--a-proxdexe-changed-earlier-and-the-signed-helper) |
 | rr-t9-156-round-1 | 2026-12-23 | Operator: the Windows helper also refuses a program that is named by way of a link, a junction or a mounted volume, or that has a name on its path that ends in a dot or a space; a helper swapped before it is started stays an accepted limit, on the README's instruction alone and still on condition that the helper itself is signed. [§](#rr-t9-156-round-1--links-on-the-path-and-the-reason-for-the-accepted-limit) |
 | rr-t9-156-plan-2 | 2026-12-23 | Operator: the Windows helper refuses to install itself, or to register a `proxd.exe`, when another account can change that program; a helper swapped before it is started is an accepted limit, on condition that the helper itself is signed. [§](#rr-t9-156-plan-2--what-the-windows-helper-refuses-to-install) |
+
+### rr-posture-rows-13 — a `proxd.exe` changed earlier, and the signed helper
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two questions on t9/156. `install-daemon-task` refuses a `proxd.exe` that another user can change, but cannot see that somebody
+  changed it earlier and has lost the right since. May the posture page's row say so, with why it is accepted, in the words shown? And the
+  helper swapped before its start is accepted on condition that the released helper is signed, while t9/156 now blocks every published Windows
+  build, signed or not. May a Windows build be published with an unsigned helper in it, on the README's instruction alone?
+- **Decision:** Yes to both sentences of the row, word for word. No to the second: the condition stands, and every published Windows build that
+  contains the helper has it signed, a beta included.
+- **Why:** The operator gave no reason. The reasons shown: the page named this only for the helper; and with an unsigned helper the README's
+  instruction would be the only protection, and nobody could see who made the helper.
+- **Supersedes:** rr-t9-156-round-1 (in part: the words of t9/156's row on the posture page); rr-t9-156-plan-2 (in part: the words of that
+  row)
 
 ### rr-t9-156-round-1 — links on the path, and the reason for the accepted limit
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-posture-rows-13
 - **Question:** The review of t9/156's code found that `install-service` and `install-daemon-task` followed the links on a program's path before
   they looked at who can change it, so nobody looked at whoever can change such a link. May both refuse a program that is named by way of a
   link, a junction or a mounted volume, or that has a name on its path that ends in a dot or a space, and may the invariants say the first of
@@ -25,7 +42,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** partly superseded by rr-t9-156-round-1
+- **Status:** partly superseded by rr-t9-156-round-1; rr-posture-rows-13
 - **Question:** t9/156 leaves three ways in on Windows: the helper swapped while `install-service` runs, the `proxd.exe` that the logon
   task starts, and the helper swapped before it is started. May `install-service` and `install-daemon-task` refuse a program that an account
   other than the caller's, SYSTEM, Administrators and TrustedInstaller can change, itself or through its folder or a folder above it, and one
