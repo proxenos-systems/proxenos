@@ -277,9 +277,12 @@ so a clone and a source build is the way in. Roughly:
    and supply a guest image built on a Linux machine. The command copies the helper to
    `C:\Program Files\Proxenos` and the service runs that copy. Before you run it,
    make sure that other users cannot change the helper you run, its folder or any folder
-   above it: the command does not check that. If you let Windows start `proxd` when you
-   log on (`proxenos-hcs-helper install-daemon-task --proxd <full path>`), the same holds
-   for that `proxd.exe`, for as long as the task is there. To update the helper, run
+   above it: `install-service` refuses if they can, but it cannot tell whether somebody
+   changed the helper before you started it. If you let Windows start `proxd` when you
+   log on (`proxenos-hcs-helper install-daemon-task --proxd <full path>`), keep that
+   `proxd.exe` in a folder of your own: the command refuses one that another user can
+   change, or whose folder or a folder above it they can change. It checks once, when you
+   run it. To update the helper, run
    `uninstall-service`, delete that `Proxenos` folder by hand, then run `install-service`
    from the new build: it refuses while the folder is there.
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host

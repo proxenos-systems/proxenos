@@ -9,7 +9,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** partly superseded by rr-posture-rows-6
+- **Status:** partly superseded by rr-posture-rows-6; rr-t9-156-plan-2
 - **Question:** t9/20 closes: the Windows helper service now runs from Program Files. What is left of it is t9/156: nobody checks the folder
   that the install and uninstall commands are run from. May the public security posture page name that, in the words shown, in the place of
   t9/20's row?
@@ -33,7 +33,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-t9-156-plan-2
 - **Question:** The security posture page's row for t9/168 named two programs, and four are affected. Its row for t9/156 did not name one way
   in: `install-daemon-task` registers `proxd.exe` where it lies to start at logon, so a user who can change that file decides what runs then.
   May both rows say so, in the words shown, and is that way in fixed before the first signed Windows binary, like the rest of t9/156?
