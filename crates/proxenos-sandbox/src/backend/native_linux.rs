@@ -336,25 +336,32 @@ impl std::fmt::Debug for NativeLinuxBackend {
     }
 }
 
-/// Refuse a `Bind` whose host path is neither a directory nor a regular file:
-/// a socket, a pipe or a device node. libcontainer 0.6.0 could not mount one,
-/// so such a create always failed; 0.7.0 can, and this keeps it refused.
+/// Refuse a `Bind` whose host path is not a directory or a regular file: a
+/// socket, a pipe or a device node. libcontainer 0.6.0 could not mount one, so
+/// such a create always failed; 0.7.0 can, and this keeps it refused.
 ///
-/// Symbolic links are followed, as libcontainer does. A path whose metadata
-/// cannot be read is left to libcontainer, which fails that create. The check
-/// is made at create, so it does not bind a caller who swaps the path before
-/// the mount.
+/// It fails closed: a path proxd cannot check, a missing one included, is
+/// refused with the reason. Symbolic links are followed, as libcontainer does.
+/// The check is made at create, so it does not bind a caller who swaps the path
+/// before the mount.
 fn refuse_special_bind_sources(mounts: &[Mount]) -> Result<(), SandboxError> {
     for mount in mounts {
-        if let Mount::Bind { host, .. } = mount
-            && let Ok(meta) = std::fs::metadata(host)
-            && !meta.is_dir()
-            && !meta.is_file()
-        {
-            return Err(SandboxError::InvalidSpec(format!(
-                "bind source {host:?} is neither a folder nor a regular file: a container \
-                 sandbox mounts only those"
-            )));
+        let Mount::Bind { host, .. } = mount else {
+            continue;
+        };
+        match std::fs::metadata(host) {
+            Ok(meta) if meta.is_dir() || meta.is_file() => {}
+            Ok(_) => {
+                return Err(SandboxError::InvalidSpec(format!(
+                    "bind source {host:?} is neither a folder nor a regular file: a container \
+                     sandbox mounts only those"
+                )));
+            }
+            Err(error) => {
+                return Err(SandboxError::InvalidSpec(format!(
+                    "bind source {host:?} cannot be checked: {error}"
+                )));
+            }
         }
     }
     Ok(())
@@ -2222,32 +2229,57 @@ mod tests {
         for target in ["folder", "file", "socket"] {
             symlink(at(target), at(&format!("link-to-{target}"))).expect("link");
         }
+        let closed = at("closed");
+        std::fs::create_dir(&closed).expect("closed folder");
+        let _hidden =
+            std::os::unix::net::UnixListener::bind(closed.join("socket")).expect("hidden socket");
+        let set_mode = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).expect("mode")
+        };
 
-        for (host, refused) in [
-            (at("folder"), false),
-            (at("file"), false),
-            (at("link-to-folder"), false),
-            (at("link-to-file"), false),
-            // Left to libcontainer, which fails the create.
-            (at("missing"), false),
-            (at("socket"), true),
-            (at("link-to-socket"), true),
-            (at("pipe"), true),
-            (PathBuf::from("/dev/null"), true),
-        ] {
-            for readonly in [true, false] {
-                let verdict = refuse_special_bind_sources(&[Mount::Bind {
+        const SPECIAL: &str = "is neither a folder nor a regular file";
+        const UNCHECKED: &str = "cannot be checked";
+        // Root can look into a folder of mode 0000, and sees the socket.
+        let behind_closed = if rustix::process::geteuid().is_root() {
+            SPECIAL
+        } else {
+            UNCHECKED
+        };
+        let rows = [
+            (at("folder"), None),
+            (at("file"), None),
+            (at("link-to-folder"), None),
+            (at("link-to-file"), None),
+            (at("socket"), Some(SPECIAL)),
+            (at("link-to-socket"), Some(SPECIAL)),
+            (at("pipe"), Some(SPECIAL)),
+            (PathBuf::from("/dev/null"), Some(SPECIAL)),
+            (at("missing"), Some(UNCHECKED)),
+            (closed.join("socket"), Some(behind_closed)),
+        ];
+        set_mode(0o000);
+        let verdicts = rows.map(|(host, refused)| {
+            let verdict = [true, false].map(|readonly| {
+                refuse_special_bind_sources(&[Mount::Bind {
                     host: host.clone(),
                     guest: PathBuf::from("/mnt"),
                     readonly,
-                }]);
-                match verdict {
-                    Ok(()) => assert!(!refused, "{host:?} must be refused"),
-                    Err(SandboxError::InvalidSpec(why)) => {
-                        assert!(refused, "{host:?}: {why}");
-                        assert!(why.contains("neither a folder nor a regular file"), "{why}");
+                }])
+            });
+            (host, refused, verdict)
+        });
+        // Before any assertion, so the temp folder can be removed.
+        set_mode(0o700);
+
+        for (host, refused, both) in verdicts {
+            for verdict in both {
+                match (verdict, refused) {
+                    (Ok(()), None) => {}
+                    (Ok(()), Some(_)) => panic!("{host:?} must be refused"),
+                    (Err(SandboxError::InvalidSpec(why)), Some(reason)) => {
+                        assert!(why.contains(reason), "{host:?}: {why}");
                     }
-                    Err(other) => panic!("{host:?}: {other}"),
+                    (Err(other), _) => panic!("{host:?}: {other}"),
                 }
             }
         }

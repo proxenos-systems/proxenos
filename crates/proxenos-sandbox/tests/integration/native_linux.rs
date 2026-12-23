@@ -2799,11 +2799,12 @@ async fn a_containers_limits_reach_its_cgroup() {
     );
 }
 
-/// One socket as a bind source is refused at create, reached directly or
-/// through a symbolic link. libcontainer 0.6.0 failed such a create; 0.7.0
-/// would mount it, so without the refusal this create succeeds.
+/// One socket as a bind source is refused at create, reached directly, through
+/// a symbolic link, or below a folder without search permission. libcontainer
+/// 0.6.0 failed such a create; 0.7.0 can mount a socket.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_single_socket_file_is_refused_as_a_bind_source() {
+    use std::os::unix::fs::PermissionsExt as _;
     let _serial = serial_guard().await;
     const TEST: &str = "a_single_socket_file_is_refused_as_a_bind_source";
     if let Some(reason) = should_skip() {
@@ -2819,7 +2820,15 @@ async fn a_single_socket_file_is_refused_as_a_bind_source() {
     let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the host socket");
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&socket, &link).expect("link to the socket");
-    for host in [socket, link] {
+    let closed = dir.path().join("closed");
+    std::fs::create_dir(&closed).expect("closed folder");
+    // Bound while the folder is open; the mode is taken away for each create.
+    let hidden = closed.join("one.sock");
+    let _hidden = std::os::unix::net::UnixListener::bind(&hidden).expect("bind the hidden socket");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).expect("mode")
+    };
+    for host in [socket, link, hidden] {
         let mut spec = fixture_spec();
         // Under the guest's own `/tmp` tmpfs, so a create that succeeds leaves
         // no mount point in the shared base image
@@ -2830,6 +2839,7 @@ async fn a_single_socket_file_is_refused_as_a_bind_source() {
             readonly: true,
         });
         let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        set_mode(0o000);
         let created = harness
             .backend
             .create(
@@ -2841,11 +2851,12 @@ async fn a_single_socket_file_is_refused_as_a_bind_source() {
                 proxenos_sandbox::EgressCapabilities::default(),
             )
             .await;
+        // Before any assertion, so the temp folder can be removed.
+        set_mode(0o700);
         match created {
-            Err(proxenos_sandbox::SandboxError::InvalidSpec(why)) => assert!(
-                why.contains("is neither a folder nor a regular file"),
-                "{host:?}: {why}"
-            ),
+            Err(proxenos_sandbox::SandboxError::InvalidSpec(why)) => {
+                assert!(why.starts_with("bind source "), "{host:?}: {why}");
+            }
             Err(other) => panic!("{TEST}: {host:?}: refused for another reason: {other}"),
             Ok(sandbox) => {
                 let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
