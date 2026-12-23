@@ -12,7 +12,7 @@
 `medium`, because CLI 2.1.293's medium recipe asks that every finding be one a maintainer would
 act on, with a verify vote. The action at v1.0.298 bundles CLI 2.1.345. Its binary holds a
 rewritten high recipe (recall-first, no verify vote) and no medium or low recipe text, so their
-targets at this pin are unread, not known to have moved. A prompt put together at run time would
+targets at this pin were unread when this was filed (read since: Bounds). A prompt put together at run time would
 not show up as text in the binary.
 
 ## Bounds
@@ -29,6 +29,6 @@ from the word was not measured. What is left is to judge the rule's basis in rev
 
 ## Candidate fix
 
-Read the medium and low recipes from a real 2.1.345 session's loaded skill text (a
-`/code-review medium` and a `/code-review low` run's transcript), then confirm or re-word the
-rule's basis in review-process.md.
+The recipes are read (Bounds). What is left: re-word the basis of the `medium` rule in
+review-process.md, which still rests on 2.1.293's verify vote. Whether the rule itself changes is the
+operator's.

@@ -5,7 +5,8 @@
 > **Owed-because:** cost
 > **Blocking:** Does not block the release (operator ruling rr-t13-02-gate-1, 2026-12-22): it stays
 > open and is watched. A new sighting is fixed when it is seen and does not make it a blocker again. A
-> decision on it is due by the full public app store release.
+> decision on it is due by the full public app store release. If it is still open when the release is cut,
+> it moves to `docs/future/` and stays watched there.
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: a public-release blocker; test more to prove the cause and get it resolved, since seamless mesh reconnection is a selling point)
 
 ## The gap
@@ -62,8 +63,9 @@ For a seat that stays off the mesh after a network change. **Take 1 to 4 before 
 suspected cause is that proxd still asks the old network's DNS servers, and a restart loses which ones it asks.
 
 1. The time now, and when the network changed.
-2. One minute of `sudo tcpdump -n -i any port 53` (macOS and Linux): the address that the queries for the
-   relay's name go to. This is the one that can name the cause.
+2. One minute of `sudo tcpdump -n -i any port 53` (macOS and Linux): each address that a query for the
+   relay's name goes to, or that there was no such query. This is the one that can name the cause. Do step 4
+   before or after that minute, not in it: it makes the system ask for the same name.
 3. The system's own DNS servers, routes and addresses. macOS: `scutil --dns`, `route -n get default`,
    `netstat -rn`, `ifconfig`. Linux: `resolvectl status`, `cat /etc/resolv.conf`, `ip route`,
    `ip -6 route`, `ip addr`.
@@ -73,7 +75,18 @@ suspected cause is that proxd still asks the old network's DNS servers, and a re
    `journalctl --user -u proxd.service --since '2 hours ago'`. The Mac app's proxd keeps no log file.
 6. After the restart: how long the seat took to come back.
 
-If the address in 2 is not among the servers in 3, the suspected cause is shown. If it is, the cause is another.
+Then compare 2 with 3:
+
+- **A query went to a server that is not in 3:** the suspected cause is shown, if no other program on the
+  machine uses a DNS server of its own.
+- **Every query went to servers in 3:** not decided. The capture does not say which program asked, so the
+  system may have asked and proxd not.
+- **No query for the relay's name:** proxd may have no DNS server at all. It never falls back to public ones,
+  so it then asks nobody. Or it did not ask in that minute: take a second minute.
+
+In the last two cases, keep everything and look in proxd's log (5) for what its DNS part said, for example
+`failed to read system DNS configuration` or `no nameservers configured to query`. Both lines were read in the
+source of the resolver, not seen in a log.
 
 **All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
 and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was

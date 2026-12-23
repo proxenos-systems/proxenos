@@ -25,9 +25,9 @@
 - **The app's default managed-relay set names the US relays.**
 - **Each new relay carries the memory limit and the firewall rule.** Its unit has `MemoryMax` and
   `MemorySwapMax` as in `docs/beta/proxenos-agora-beta.service`, read back after the start. Its
-  firewall admits no UDP port but 7842, and the snapshot door's while a door runs;
-  `[coordinator]` has `lan_discovery = false`. When the hosts are described as code, these
-  settings move there (operator, 2026-12-22).
+  firewall admits no UDP port but 7842, that one with a per-source limit on new flows, and the
+  snapshot door's while a door runs; `[coordinator]` has `lan_discovery = false`. When the hosts
+  are described as code, these settings move there (operator, 2026-12-22).
 
 ## Fixed points
 

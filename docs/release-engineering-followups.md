@@ -1029,7 +1029,8 @@ links here rather than carrying the detail inline.
   the macOS build outright — which is what the first dry-run showed
   (`release: skipped`). With guest-image green, a branch dispatch now RUNS
   the DMG job, real signing and notarization included — dispatch
-  deliberately.) The AppImage half, by contrast, is
+  deliberately.) *(2026-12-22: no longer so. Since 2026-11-06 `release.yml`
+  runs only for a pushed `v*` tag.)* The AppImage half, by contrast, is
   now proven: `appimage-linux` built a complete, executable AppImage with the
   REAL embedded base image (so the `x86_64-unknown-linux-musl` cross-compile
   ran for real, not behind ci.yml's empty-file hatch) and failed only
