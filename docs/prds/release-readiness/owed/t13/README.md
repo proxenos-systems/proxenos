@@ -347,7 +347,7 @@
 
 **[172](./172-replacing-a-machine-s-keys-makes-it-a-new-member-and-misses-no-relay-and-coordinator-meshes.md)** replacing a machine's keys makes it a new member, and misses no-relay and coordinator meshes — Owed · limitation · cost.
 
-**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Fixed · defect · minor · cost. Fixed: PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls; pin none a user guide text, which no test can pin; run none; applies when always
+**[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Fixed · defect · minor · cost. Fixed: PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls, lan_discovery and ssh_agent_forward_seat; pin none a user guide text, which no test can pin; run none; applies when always
 
 **[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
 

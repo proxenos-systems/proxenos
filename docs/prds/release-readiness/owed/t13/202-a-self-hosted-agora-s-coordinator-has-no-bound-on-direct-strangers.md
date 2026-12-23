@@ -35,7 +35,8 @@ no firewall, or its router opens a port when iroh asks, that is any machine on t
 ## Candidate fix
 
 Give the single-mesh coordinator the handshake rule that owed/release-readiness/t13/109 gave to
-seats (PR #1020). It counts handshakes and not open connections, so many members behind one address
-are not refused. The cap that exists counts live connections, and at 16 or 4 it turned away members
-that dial by relay and directly at once (the t9/43 runs), so `[transport]` as it is does not fit.
+seats (PR #1020). It counts handshakes in flight and not open connections, so members that are
+already connected from one address use none of that address's share. The cap that exists counts live
+connections, and at 16 or 4 fetches by members that dial by relay and directly at once failed (the
+t9/43 runs), so `[transport]` as it is does not fit.
 For the memory, use the endpoint rebuild of t9/66 if it is built; a restart frees it today.

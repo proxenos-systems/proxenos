@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-17 — mesh-keys-doc, the /review of #964; read in the code, not run
-> **Fixed:** PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls; pin none a user guide text, which no test can pin; run none; applies when always
+> **Fixed:** PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls, lan_discovery and ssh_agent_forward_seat; pin none a user guide text, which no test can pin; run none; applies when always
 
 ## The gap
 
@@ -28,4 +28,4 @@ mesh's, and the guide says nothing about them.
 
 ## Candidate fix
 
-Shipped as proposed, with `relay_urls` added.
+Shipped as proposed, with `relay_urls`, `lan_discovery` and `ssh_agent_forward_seat` added.
