@@ -73,6 +73,52 @@ fn the_shipped_binary_checks_the_clock_between_its_config_and_its_boot_snapshot(
     assert!(line.is_empty(), "{line:?}");
 }
 
+/// The child that is asked comes from the binary that is running, also when an
+/// install has replaced its file. The config is a named pipe, so the file is
+/// replaced after agora has started and before it asks. The new file would
+/// answer "cannot tell", as would a child that does not start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_replaced_binary_still_gets_its_answer_about_the_clock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let at = |name: &str| dir.path().join(name);
+    std::fs::copy(env!("CARGO_BIN_EXE_proxenos-agora"), at("agora")).expect("copy");
+    std::fs::write(at("new"), "#!/bin/sh\nexit 12\n").expect("the new file");
+    std::fs::set_permissions(at("new"), PermissionsExt::from_mode(0o755)).expect("its mode");
+    std::fs::write(at("root.pub"), b"never judged").expect("root_pub");
+    let pipe = at("agora.toml");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo").success());
+    let config = format!(
+        "root_pub = {:?}\nboot_snapshot = {:?}\n[relay]\nhttp_bind = \"127.0.0.1:0\"\n",
+        at("root.pub"),
+        at("absent-snapshot"),
+    );
+
+    let mut agora = Command::new(at("agora"))
+        .arg("--config")
+        .arg(&pipe)
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("agora starts");
+    std::fs::rename(at("new"), at("agora")).expect("the install");
+    // On a thread of its own: an agora that has ended opens no pipe.
+    std::thread::spawn(move || std::fs::write(pipe, config));
+    let mut line = String::new();
+    std::io::BufReader::new(agora.stdout.take().expect("piped"))
+        .read_line(&mut line)
+        .expect("UTF-8");
+    let _ = agora.kill();
+    agora.wait().expect("its end");
+    // "is synchronised" or "is not synchronised", whatever this machine's is.
+    assert!(line.contains("the box clock is "), "{line:?}");
+}
+
 /// A reload sent while agora reads its boot snapshot is caught by the run
 /// loop's own listener, in both modes. This test runs itself once more, as
 /// agora, whose snapshot is a named pipe: the reload is sent while agora reads

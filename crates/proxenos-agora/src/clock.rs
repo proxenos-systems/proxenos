@@ -31,7 +31,7 @@
 //! [`PROBE_ARG`], and the child answers by its exit code. A child that is
 //! killed, or that does not end, is "cannot tell".
 
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use proxenos_ipc::ClockSync;
@@ -99,19 +99,15 @@ pub async fn wait_until_synchronised() -> std::io::Result<Reloads> {
         tracing::info!("the box clock is not checked on this platform");
         return Reloads::hold();
     }
-    hold_reloads_and_wait(|limit| async move {
-        match std::env::current_exe() {
-            Ok(agora) => {
-                let mut command = Command::new(agora);
-                command
-                    .arg(PROBE_ARG)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                ask(command, limit).await
-            }
-            Err(_) => ClockSync::Unknown,
-        }
+    hold_reloads_and_wait(|limit| {
+        // Not `current_exe`: its path is gone once an install replaces the file.
+        let mut command = Command::new("/proc/self/exe");
+        command
+            .arg(PROBE_ARG)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        ask(command, limit)
     })
     .await
 }
@@ -187,7 +183,14 @@ async fn ask(mut command: Command, limit: Duration) -> ClockSync {
     };
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return answer(status),
+            Ok(Some(status)) => {
+                return match status.code() {
+                    Some(EXIT_SYNCED) => ClockSync::Synced,
+                    Some(EXIT_UNSYNCED) => ClockSync::Unsynced,
+                    // A child killed by a signal has no exit code.
+                    _ => ClockSync::Unknown,
+                };
+            }
             Ok(None) if Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -199,15 +202,6 @@ async fn ask(mut command: Command, limit: Duration) -> ClockSync {
                 return ClockSync::Unknown;
             }
         }
-    }
-}
-
-/// A child killed by a signal has no exit code, so it is `Unknown` too.
-fn answer(status: ExitStatus) -> ClockSync {
-    match status.code() {
-        Some(EXIT_SYNCED) => ClockSync::Synced,
-        Some(EXIT_UNSYNCED) => ClockSync::Unsynced,
-        _ => ClockSync::Unknown,
     }
 }
 
