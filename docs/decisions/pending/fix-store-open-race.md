@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-t9-170-absent-1 | 2026-12-22 | Arbiter: in proxd's check of its trusted files on Windows, a file whose security read fails with "file not found" (code 2) is absent; every other error refuses the start. [§](#rr-t9-170-absent-1--which-error-means-that-a-trusted-file-is-gone) |
 | rr-t9-170-absent-2 | 2026-12-22 | Arbiter: in proxd's check of its trusted files on Windows, only `state.db-wal` and `state.db-shm` may be found absent after the first look, and only when both the security read and a second look say "file not found" (code 2). [§](#rr-t9-170-absent-2--which-trusted-files-may-be-found-gone-after-the-first-look) |
+| rr-posture-0309-link-1 | 2026-12-22 | Operator: the security posture statement's row for `future/0309` also says that the check of the store's files judges a link itself, not the file behind it. [§](#rr-posture-0309-link-1--a-link-in-the-stores-folder-named-in-the-posture-statement) |
 
 ### rr-t9-170-absent-1 — which error means that a trusted file is gone
 
@@ -22,3 +23,13 @@
 - **Decision:** Only `state.db-wal` and `state.db-shm` may be found absent after the first look, and only when the read says code 2 and a second look at the name, which does not follow a link, says code 2 too. In every other case the read's own error refuses the start. `state.db`, `state.db-journal` and `config.toml` refuse as they did before this change.
 - **Why:** SQLite removes those two when the last connection to the store closes, so only they need the exception. The read could give code 2 for a name that is still there, and what Windows answers for each kind of link and for long paths was not measured. The second look makes the skip depend on the name being gone. The cost: a start fails once, as before, when one of the two goes away and comes back between the looks, or when `state.db-journal` goes away.
 - **Supersedes:** rr-t9-170-absent-1
+
+### rr-posture-0309-link-1 — a link in the store's folder named in the posture statement
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The row for `future/0309` names two gaps in how proxd checks its trusted files on Windows. While fixing owed release-readiness/t9/170 a third was measured: the check of the store's files looks at a link itself, and not at the file behind it. Name it in the row, and in which words?
+- **Decision:** Name it, in the words put to the operator. The row's reason, its table and the count stay.
+- **Why:** The operator approved the recommended words and gave no reasons of their own. The reason put to them: without the clause the row would leave out a gap that is known.
+- **Supersedes:** none

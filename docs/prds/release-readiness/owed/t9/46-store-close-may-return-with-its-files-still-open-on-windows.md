@@ -79,4 +79,6 @@ differ on Windows.
 - `owed/release-readiness/t9/38`: the test rigs' leftover temp folders, which this behaviour makes
   worse (closing first does not prevent them).
 - The gortyn/phase-1 G4 close and its record `docs/prds/gortyn/results/M1.1-d.jsonl`.
+- `owed/release-readiness/t9/170`: a start of proxd that failed once. By a reading of the code, it
+  met the store's files while a close was still removing them.
 - Operator rulings rr-store-close-item-1 and rr-t9-46-run-1 (the rulings ledger).

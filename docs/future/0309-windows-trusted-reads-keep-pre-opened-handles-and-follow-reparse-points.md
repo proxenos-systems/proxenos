@@ -36,6 +36,10 @@ ancestor, is judged by name.
   custody directory, an account needs write access there, which the
   directory rule refuses. An ancestor above the judged directory is not
   checked.
+  **Update (2026-12-22):** the store's own check, which reads the security of
+  `state.db`, its side files and `config.toml` by name, judges a link itself
+  and not the file behind it. The reads above judge the target. Measured with
+  a junction only, not with a symbolic link.
 
 ## What was tried and withdrawn (2026-10-16)
 

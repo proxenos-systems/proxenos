@@ -342,7 +342,7 @@
 
 **[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/170: unfiled -->
+**[170](./170-on-windows-a-start-of-proxd-can-fail-once-when-a-sqlite-file-goes-away-during-the-check.md)** On Windows, a start of proxd can fail once when one of SQLite's files goes away during the check of the state folder — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/171: unfiled -->
 
@@ -363,5 +363,25 @@
 <!-- owed/release-readiness/t9/179: unfiled -->
 
 <!-- owed/release-readiness/t9/180: unfiled -->
+
+<!-- owed/release-readiness/t9/181: unfiled -->
+
+<!-- owed/release-readiness/t9/182: unfiled -->
+
+<!-- owed/release-readiness/t9/183: unfiled -->
+
+<!-- owed/release-readiness/t9/184: unfiled -->
+
+<!-- owed/release-readiness/t9/185: unfiled -->
+
+<!-- owed/release-readiness/t9/186: unfiled -->
+
+<!-- owed/release-readiness/t9/187: unfiled -->
+
+<!-- owed/release-readiness/t9/188: unfiled -->
+
+<!-- owed/release-readiness/t9/189: unfiled -->
+
+<!-- owed/release-readiness/t9/190: unfiled -->
 
 <!-- tracker:index:end -->
