@@ -54,7 +54,7 @@ image. The guests' `build.sh` scripts call it (`docs/build/base-image.md`, "Pack
 texts").
 `components.json` lists what no Debian package carries, with its version. The files in `texts/` are
 upstream's, unchanged: Bun's `LICENSE.md` at `bun-v1.4.4`; `COPYING`, `LICENSES/preferred/GPL-2.0`
-and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.6.87; musl 1.2.5's `COPYRIGHT`, the version
+and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.18.70; musl 1.2.5's `COPYRIGHT`, the version
 Rust 1.98.0 builds its musl targets with (`src/ci/docker/scripts/musl.sh` in rust-lang/rust). Node.js's
 `LICENSE` is read from the pinned donor image.
 

@@ -1307,12 +1307,13 @@ See also `docs/architecture/sandboxing.md`,
   `openpty`. That `/dev` is the guest kernel's FULL devtmpfs, every node the
   kernel registers (`/dev/vda`, `/dev/mem` and `/dev/kmsg` among them), all
   readable under the RO `/` rule, not the OCI default set. The Firecracker guest
-  kernel (6.6.87) is below landlock ABI 5, so `IoctlDev` is dropped there
-  (best-effort) and landlock gates no device ioctl; the in-guest seccomp filter
-  refuses `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` with `EPERM` instead
-  (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps every capability
-  (`docs/future/0182`). The AVF guest has devpts from its VM boot and applies no
-  landlock.
+  kernel (6.18.70) has landlock ABI 7, so `IoctlDev` is enforced there: on a
+  device node outside the list above, landlock refuses every ioctl but the few
+  generic ones it never gates. It cannot tell one ioctl from another on a node it
+  grants, so the in-guest seccomp filter still refuses `TIOCSTI`, `TIOCCONS` and
+  `TIOCLINUX` with `EPERM` (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps
+  every capability (`docs/future/0182`). The AVF guest has devpts from its VM boot
+  and applies no landlock.
 - **Every guest mount path is validated at create: absolute, in normal form, not
   `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
   printable ASCII without `:`, `"` or whitespace.** `check_guest_mount_path`
@@ -3708,7 +3709,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
-  (`linux-6.6.87` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
+  (`linux-6.18.70` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
   rootdisk are embedded together, SHA-256-validated at unpack (with the
   `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
   (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with

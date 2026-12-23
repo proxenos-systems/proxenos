@@ -32,7 +32,7 @@
 #                  them against a tar EXPORT of the `rootfs` stage).
 #
 # Kernel: this image ships NO kernel in the Containerfile; build.sh builds the
-# pinned 6.6.87 kernel (build-kernel.sh) with `CONFIG_HYPERV_VSOCKETS=y` built in
+# pinned 6.18.70 kernel (build-kernel.sh) with `CONFIG_HYPERV_VSOCKETS=y` built in
 # (the hv_sock transport), so the trampoline does NO modprobe and no kmod is
 # needed. The Debian-trixie-slim + Node + Bun digests match
 # `assets/macos-guest/Containerfile` / `assets/base-image/Containerfile` — same

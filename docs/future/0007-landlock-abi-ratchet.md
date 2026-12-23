@@ -110,3 +110,10 @@ was waiting on now exists — the phase ships a pinned from-source guest kernel
 Firecracker guest APPLIES landlock in-guest (tier-local RW paths), so a
 ratchet would harden both tiers at once. The next FC guest-kernel bump is the
 natural moment; the item stays Open.
+
+*Note of 2026-12-22:* the Firecracker guest's kernel is `linux-6.18.70` now, whose
+landlock reports ABI 7. The entrypoint already asks for ABI 5, not the ABI 2 that this
+item's header names, so the device-ioctl right (ABI 5) came into force with the kernel
+and `live_fc_landlock_refuses_a_device_ioctl_outside_the_list` pins it. Still open: the
+network rules (ABI 4), the scopes on signals and abstract sockets (ABI 6), and the
+question of a read-only root without landlock.
