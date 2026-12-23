@@ -90,8 +90,9 @@ Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
 all four files. The Debian digest is also the build container of
-`assets/firecracker-guest/build-kernel.sh`; bump it there too (that moves the
-CI kernel-cache key, so the next `main` run rebuilds the kernel once).
+`assets/firecracker-guest/build-kernel.sh` and
+`assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
+kernel-cache keys, so the next `main` run of each job rebuilds its kernel once).
 
 To bump:
 
@@ -116,9 +117,52 @@ re-runs `build.sh` when one of these inputs changes:
   only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
 - `assets/guest-trust-check.sh` (the trust check all four guest images run)
+- `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
+  `texts/` (the packages and licence texts, below)
 
 Cold build (first time, or after touching one of those inputs):
 3–5 minutes. Every cached build after that: milliseconds.
+
+### Packages and licence texts
+
+Each of the four guests' `build.sh` writes two files beside its archive, never
+into the image:
+
+- `<archive name>-packages.jsonl`: one JSON object for each Debian package, with
+  its version, its source package and the source's version;
+- `<archive name>-LICENSES.txt`: the copyright file of every package, Debian's
+  common licence texts, and the texts of what no package carries (Node.js, Bun,
+  musl and the kernels we build).
+
+The npm packages that come with Node.js keep their own licence files inside the
+image and are not in the second file.
+
+`tools/licences/guest-licences.sh` makes them from the image itself, and fails
+the build when a package has no copyright file, or when
+`tools/licences/components.json` names another Node.js or Bun than the image
+holds, or another kernel than the build was asked for. So a bump of one of these
+changes that file too, and the text under `tools/licences/texts/`. Nothing checks
+musl's version: it comes with the Rust toolchain.
+
+### Sources
+
+In a run that builds a bundle (a dispatch, or a release tag), the job that builds an
+image also packs the sources of its packages and its kernel, with
+`tools/licences/source-archive.sh`, and uploads them before the image:
+
+- `source-linux-guests`: the base image and the Firecracker guest. Both are built in
+  `guest-image-firecracker` there, and the bundle's job embeds the base image through
+  `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else;
+- `source-macos-guest`;
+- `source-windows-guest`, on a dispatch only, because no release has a Windows file.
+
+`source-runtimes` holds what the images and the bundles share: Bun, Node.js and the
+crates under the MPL-2.0. It goes up before any image, from `licence-texts` on a
+dispatch and from a job of its own at a tag.
+
+A dispatch's archives are kept 3 days, like its bundles. A release carries its own
+(`docs/build/release.md`). What is in an archive and what proves it:
+`tools/licences/README.md`, "The sources".
 
 ### Prerequisites
 
@@ -175,18 +219,18 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 hosted runner. The Linux bundle producers (`proxd-artifact-linux`, and
 `appimage-linux` in `release.yml`) point the hatch at it, so every Linux proxd
 bundle — and the release AppImage's proxd — embeds the real guest. Only the runs
-that build a bundle upload it, as the `firecracker-guest-image` artifact: a
-dispatch, or a release tag. On a pull request, a queue entry or a push the job
-shows that the guest builds.
+that build a bundle upload it, together with the base image, as the
+`linux-guest-images` artifact: a dispatch, or a release tag. On a pull request, a
+queue entry or a push the job shows that the guest builds.
 
 The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
 from the same commit and points the hatch at it for the whole job. The daemon's
 Firecracker-tier tests then run against this commit's guest, and the lane's
 Firecracker live step unpacks it once into `RUNNER_TEMP` and boots its two files.
 
-In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` under a key made
-of the doc-baseline sha below plus the hashes of `build-kernel.sh` and
-`build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
+In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
+configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
+plus the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
 only a kernel whose sha matches the baseline. `release.yml` restores nothing:
 it builds the kernel on every tag, and a sha that differs from the baseline is
 a warning. With a real
@@ -366,6 +410,20 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Linux rootfs with its licence texts (2026-12-22) — the image keeps every
+# package's copyright file (owed/release-readiness/t13/72), so the rootfs hash
+# in the next block is the recipe before this one. Built by build.sh in a
+# rust:1.98-trixie container on a Mac (Docker 29.10.2, x86_64 emulated, zstd
+# level 12, layers cached), once from build.rs and once from a shell, with the
+# same result:
+#     proxenos-base-image.tar.zst
+#       399475fc93e8edb2d39518af7e610ccd1e430d3fa802a9c5eae4a1501752ae10
+#       126,178,721 bytes
+# build.sh unpacks the rootfs under OUT_DIR, so OUT_DIR has to be on a
+# case-sensitive Linux file system. With OUT_DIR on a folder shared from macOS,
+# the same build merged directories such as terminfo/A and terminfo/a, changed
+# file modes and gave another hash, with no error.
+#
 # Linux-built images linked with rust-lld (2026-12-21) — the recipe of
 # `1a057c92` (owed/release-readiness/t9/03). Each image was built twice on Odin
 # by build.sh (podman 6.2.1, rustc 1.98.0); the second build had an empty

@@ -33,7 +33,7 @@
 
 **[15](./15-a-session-close-revoke-stops-at-its-first-root-error.md)** a session-close revoke stops at its first root error — Fixed · defect · low · cost. Fixed: PR #998 (2026-12-21) — shipped crates/proxenos-capabilities/src/store.rs::list_live_for_close; deviation neither filed candidate but a read of its own for the close, and a second pass over the live rows no root reached, and a revoke that ends on a loop of damaged parent ids, and a live capability whose parent was already revoked in the same session is now revoked too, and if the store does not answer the read at all nothing is revoked, as before; pin crates/proxenos-capabilities::a_session_close_revokes_past_a_grant_it_cannot_decode; run 20261222-052929Z-42294-000000 MET 1/2; applies when always
 
-**[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Owed · defect · low · later-phase.
+**[16](./16-a-tunnels-close-duration-omits-host-suspend.md)** a tunnel's close duration omits host suspend — Fixed · defect · low · later-phase. Fixed: PR #1023 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/proxy.rs::wall_span_ms; deviation the start is the connection attempt, as the proto's definition says, and not the admission this item names, and a step of the wall clock moves the value on every platform; pin crates/proxenos-sandbox::a_close_counts_wall_time_the_process_did_not_see; run 20261223-005303Z-65461-000000 MET 0/1; applies when always
 
 **[17](./17-the-sealed-session-set-is-never-pruned.md)** the engine's sealed-session set is never pruned — Owed · deferred-refinement · fix-optimization.
 
@@ -163,7 +163,7 @@
 
 **[80](./80-a-deletion-request-misses-a-moved-subscribers-older-row.md)** a deletion request misses a moved subscriber's older row — Fixed · defect · medium · later-phase. Fixed: PR #1003 (2026-12-21) — shipped ee/crates/proxenos-entitlementd/src/store.rs::request_rows; deviation one level of matching in place of repeating until nothing joins, because each row holds exactly one Apple id, and another root's row needs its own second flag for as long as it is marked active (rr-entitlement-delete-1, rr-entitlement-delete-2); pin ee/crates/proxenos-entitlementd/tests/retention.rs::a_deletion_request_takes_every_row_of_a_moved_purchase; run 20261222-045236Z-64988-000000 MET 0/1; applies when always, on a host whose build holds the change
 
-**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Owed · defect · low · cost.
+**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Fixed · defect · low · cost. Fixed: PR #843 (2026-11-10), PR #1022 (2026-12-22) — shipped crates/proxenos-ssh/src/dial.rs::stdout_reader_gone; deviation the Linux proof is a test that CI's `linux` job runs, two daemons on one machine over loopback iroh, and not the run on the live mesh that rr-dial-leak-fix-2 asked for, by the operator's decision (rr-dial-leak-fix-7), so two machines, a relay path and a release build are not covered on Linux; pin crates/proxenos-daemon/tests/integration/ssh_e2e/killed_ssh.rs::a_killed_ssh_ends_its_dial_and_frees_the_target; run 20261223-003558Z-12331-000000 MET 0/1; applies when an ssh on macOS or Linux dies without signalling its ProxyCommand
 
 **[82](./82-a-windows-dial-can-end-a-session-with-a-stdout-error-line.md)** on Windows a dial can end a session with a `stdout:` error line and exit 255 — Owed · defect · low · cost.
 
@@ -415,7 +415,7 @@
 
 **[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Fixed · defect · moderate · fix-optimization. Fixed: PR #1018 (2026-12-22) — shipped ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::LayoutCounting; deviation none; pin none the change is to how long a test takes, not to what it judges, so a test of it would have to time that test; run none; applies when the iOS test suite runs on a GitHub-hosted Mac
 
-<!-- owed/release-readiness/t13/207: unfiled -->
+**[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/208: unfiled -->
 

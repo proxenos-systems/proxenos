@@ -1,6 +1,6 @@
 # future/0184 — The Windows guest kernel build trusts unpinned downloads
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06).
@@ -17,6 +17,10 @@
 > **Trigger:** the next Windows guest kernel change, or before the first
 > tagged release that ships a Windows bundle.
 > **Owner:** founder.
+> **Resolved:** 2026-12-22, with owed release-readiness t13/72: the build
+> container is pinned by digest and the tarball is sha256-checked before it is
+> unpacked. The kernel built with both pins is `WINGUEST_BZIMAGE_SHA256`. The
+> optional last step below was not taken.
 
 ## What the code does
 
@@ -67,3 +71,20 @@ The same change as the Firecracker twin (`assets/firecracker-guest/build-kernel.
 Optionally, make a fresh bzImage that misses the baseline FAIL the image job
 instead of warning. That is a policy call: it trades a loud warning for a
 blocked bundle whenever Debian's toolchain moves the bytes.
+
+## Resolution
+
+Steps 1 and 2 are done as written, in `assets/windows-guest/build-kernel.sh`.
+"What the code does" above describes the script before them.
+
+Measured 2026-12-22 on a Mac (Docker, x86_64 emulated):
+
+- With both pins, the script built a bzImage of 13,067,264 bytes, sha256
+  `e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc`, which is
+  `WINGUEST_BZIMAGE_SHA256`. CI has not built it yet: `guest-image-windows`
+  runs only on a dispatch.
+- With a wrong `KERNEL_TARBALL_SHA256` it stops at the check, before unpacking.
+- With another `KERNEL_VERSION` and no checksum it stops before the download.
+
+Not done: a fresh bzImage that misses the baseline still only warns, and still
+ships in the Windows bundle. Making it fail is the operator's policy call.

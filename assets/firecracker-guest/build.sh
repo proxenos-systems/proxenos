@@ -5,17 +5,17 @@
 #
 # Like the Windows guest (and unlike the base image), this never runs at cargo
 # time: the kernel compile does not belong in a `cargo build`. CI's
-# guest-image-firecracker job runs it on a hosted runner; the Linux proxd
-# bundle producers embed the archive through the
-# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE env hatch, and the self-hosted
-# Firecracker live lane boots its two files. By hand it runs on a Linux box
-# with podman (Odin). It honors the OUT_DIR / WORKSPACE_DIR env contract; both
-# default for a standalone run.
+# guest-image-firecracker job runs it on a hosted runner, and the Linux proxd
+# bundle producers embed that archive through the
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE env hatch. The self-hosted `linux`
+# lane runs it too, and boots the two files of its own build. By hand it runs on
+# a Linux box with podman (Odin). It honors the OUT_DIR / WORKSPACE_DIR env
+# contract; both default for a standalone run.
 #
 # Inputs (env, optional):
 #   OUT_DIR        -- where to drop the artifact       (default: $SCRIPT_DIR/out)
 #   WORKSPACE_DIR  -- workspace root holding Cargo.toml (default: $SCRIPT_DIR/../..)
-#   KERNEL_VERSION -- linux-X.Y.Z (passed to build-kernel.sh; default 6.6.87)
+#   KERNEL_VERSION -- linux-X.Y.Z (default: build-kernel.sh's own)
 #
 # Output:
 #   $OUT_DIR/proxenos-firecracker-guest.tar.zst -- vmlinux + rootdisk.ext4 at
@@ -25,11 +25,15 @@
 #                            /drives/rootfs. Point
 #                            PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it to
 #                            embed it in proxd.
+#   $OUT_DIR/proxenos-firecracker-guest-packages.jsonl -- its Debian packages
+#   $OUT_DIR/proxenos-firecracker-guest-LICENSES.txt   -- its licence texts
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
 #      (static; deterministic flags mirror assets/base-image/build.sh).
-#   2. podman/docker build the `rootfs` + `builder` Containerfile stages.
+#   2. podman/docker build the `rootfs` + `builder` Containerfile stages, and
+#      record the rootfs's packages and licence texts
+#      (tools/licences/guest-licences.sh).
 #   3. Export the `rootfs` stage's filesystem as a tar.
 #   4. In the `builder` stage (has e2fsprogs), extract that tar, scrub volatile
 #      artifacts, and pack it into a reproducible READ-ONLY ext4 via
@@ -51,6 +55,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 WORKSPACE_DIR="${WORKSPACE_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 mkdir -p "$OUT_DIR"
+KERNEL_VERSION="$(bash "$SCRIPT_DIR/build-kernel.sh" --print-version)"
 
 SOURCE_DATE_EPOCH=1
 export SOURCE_DATE_EPOCH
@@ -127,6 +132,11 @@ trap cleanup EXIT
 "$ENGINE" build --platform linux/amd64 --target builder \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
+# Its packages and licence texts, beside the archive.
+PLATFORM=linux/amd64 KERNEL_VERSION="$KERNEL_VERSION" bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
+    "$ENGINE" "$BUILD_CONTEXT/Containerfile" "$ROOTFS_TAG" \
+    "$OUT_DIR/proxenos-firecracker-guest" bun linux musl node
+
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"
 "$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
@@ -181,7 +191,7 @@ if [[ -f "$OUT_DIR/vmlinux" ]]; then
     log "[5/6] vmlinux present, skipping kernel build (rm it to force a rebuild)"
 else
     log "[5/6] building kernel via build-kernel.sh"
-    OUT_DIR="$OUT_DIR" KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" \
+    OUT_DIR="$OUT_DIR" KERNEL_VERSION="$KERNEL_VERSION" \
         bash "$SCRIPT_DIR/build-kernel.sh"
 fi
 

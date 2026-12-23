@@ -5718,14 +5718,25 @@ pub async fn assert_killed_cli_closes_its_session(
         "{tier}: the session closed {took:?} after the kill, not well before the command's end"
     );
 
-    // The trail after the kill, in order.
-    let rows: Vec<(i64, String, Vec<u8>, Option<String>)> = sqlx::query_as(
-        "SELECT sequence, event_kind, payload, actor_session FROM audit_entries \
-         WHERE event_kind IN ('sandbox.exec_failed', 'capability.revoked', 'session.closed') \
-         ORDER BY sequence",
-    )
-    .fetch_all(&pool)
-    .await?;
+    // The trail after the kill, in order. The daemon commits `closed_at` first
+    // and appends `session.closed` after it, so the row can still be missing.
+    let row_deadline = Instant::now() + Duration::from_secs(15);
+    let rows = loop {
+        let rows: Vec<(i64, String, Vec<u8>, Option<String>)> = sqlx::query_as(
+            "SELECT sequence, event_kind, payload, actor_session FROM audit_entries \
+             WHERE event_kind IN ('sandbox.exec_failed', 'capability.revoked', 'session.closed') \
+             ORDER BY sequence",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let closed = rows
+            .iter()
+            .any(|(_, k, _, actor)| k == "session.closed" && actor.as_ref() == Some(&cli_session));
+        if closed || Instant::now() >= row_deadline {
+            break rows;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     let failed = rows
         .iter()
         .filter(|(_, k, _, _)| k == "sandbox.exec_failed")

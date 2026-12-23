@@ -519,7 +519,10 @@ pub(super) async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String>
         .collect()
 }
 
-async fn closes(rig: &Rig, sandbox: SandboxId) -> Vec<audit_proto::NetworkConnectionClosedPayload> {
+pub(super) async fn closes(
+    rig: &Rig,
+    sandbox: SandboxId,
+) -> Vec<audit_proto::NetworkConnectionClosedPayload> {
     rows(rig, "network.connection_closed", sandbox)
         .await
         .iter()

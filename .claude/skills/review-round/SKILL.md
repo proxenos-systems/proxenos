@@ -170,7 +170,8 @@ there, and never holds a push.
     refuses while a marked finding has no Fixed / Not changed reply by
     someone with write access, or still awaits a ruling (a later Not changed
     reply settles a pending one). A run from before
-    `report.py`'s markers needs `--legacy`, which checks nothing — say so.
+    `report.py`'s markers, or one whose status comment gives no inline count,
+    needs `--legacy`, which checks nothing — say so.
 - Replies post under the operator's account: only on the PR this session was
   asked to work on, never as a backfill (#565, #566).
 - Deltas follow the PR's risk tier (`docs/build/review-process.md`, "On the

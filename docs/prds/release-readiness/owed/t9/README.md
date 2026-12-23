@@ -320,9 +320,9 @@
 
 <!-- owed/release-readiness/t9/158: unfiled -->
 
-<!-- owed/release-readiness/t9/159: unfiled -->
+**[159](./159-every-review-since-the-action-moved-to-v1-0-298-shows-no-findings-and-stays-green.md)** Every review since the action moved to v1.0.298 shows no findings and stays green — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/160: unfiled -->
+**[160](./160-nothing-checks-that-a-finding-listed-only-in-the-status-comment-was-answered.md)** Nothing checks that a finding listed only in the status comment was answered — Owed · limitation · cost.
 
 **[161](./161-the-two-release-jobs-that-build-the-desktop-app-also-hold-signing-secrets.md)** the two release jobs that build the desktop app also hold signing secrets — Owed · hardening · second-opinion.
 
@@ -340,7 +340,7 @@
 
 <!-- owed/release-readiness/t9/168: unfiled -->
 
-<!-- owed/release-readiness/t9/169: unfiled -->
+**[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that a changed runtime version also changed its source — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/170: unfiled -->
 

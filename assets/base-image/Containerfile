@@ -45,7 +45,7 @@ FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7c
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 
 # ---- The base image ----
-FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
 
 # Base userland installed at build time. Tenants can `apt install`
 # whatever else their workload needs at sandbox runtime; the rootfs
@@ -98,7 +98,10 @@ RUN apt-get update \
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
 # locale data. Each line documented:
-#   /usr/share/doc           -- copyright, README; not load-bearing
+#   /usr/share/doc           -- README and the like. Every package's copyright
+#                               file stays: the image ships its licence texts,
+#                               and tools/licences/guest-licences.sh fails the
+#                               build when one is missing.
 #   /usr/share/man           -- man pages; not used inside containers
 #   /usr/share/info          -- info pages; same
 #   /usr/share/locale/<X>    -- non-en locale data
@@ -107,8 +110,8 @@ RUN apt-get update \
 #                               sandbox if a tenant needs it)
 #   /var/cache/apt/archives  -- downloaded .deb cache
 #   /var/log/*               -- empty install logs
-RUN rm -rf \
-      /usr/share/doc/* \
+RUN find /usr/share/doc -type f ! -name copyright -delete \
+ && rm -rf \
       /usr/share/man/* \
       /usr/share/info/* \
       /var/lib/apt/lists/* \

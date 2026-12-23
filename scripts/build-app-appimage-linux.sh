@@ -249,6 +249,26 @@ if compgen -G "${APPDIR}/usr/lib/libwayland-*.so*" >/dev/null \
     exit 1
 fi
 
+# What tauri and linuxdeploy took from the build host (owed release-readiness
+# t13/72): each library's package, the copyright files linuxdeploy left out, and
+# the texts of the parts that come from no package. Before our own files go in
+# below, so that it sees only theirs. It reads the host's package database
+# through python3-apt, so it needs Ubuntu or Debian. The same opt-out as the
+# licence texts further down.
+LICENCES_DIR="${APPDIR}/usr/share/licenses/proxenos"
+install -d "${LICENCES_DIR}"
+if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no record of the bundled libraries; this AppImage must not leave the PBC (t13/72)" >&2
+else
+    echo "==> recording the bundled libraries' packages and licence texts"
+    /usr/bin/python3 -I "${REPO_ROOT}/tools/licences/appimage-licences.py" "${APPDIR}" "${LICENCES_DIR}" || {
+        echo "build-app-appimage-linux.sh: an AppImage ships the record and licence texts of its bundled libraries: build it on Ubuntu 22.04 with python3-apt installed (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+        exit 1
+    }
+    # For release.yml, which packs these packages' sources next.
+    install -D -m 0644 "${LICENCES_DIR}/appimage-packages.jsonl" "${REPO_ROOT}/target/licences/appimage-packages.jsonl"
+fi
+
 # The pinned Firecracker VMM (ADR 0023 decision 7, as built 2026-10-01), added
 # to the AppDir here rather than as a Tauri externalBin so the `deb`
 # convenience target does not install a /usr/bin/firecracker. It sits beside
@@ -306,6 +326,20 @@ elif [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES
     echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no third-party licence texts; this AppImage must not leave the PBC (t13/59)" >&2
 else
     echo "build-app-appimage-linux.sh: an AppImage ships its third-party licence texts: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them (cargo install --locked cargo-about --version 0.9.3 --features cli; PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+    exit 1
+fi
+
+# The guest images' licence texts and package lists (owed release-readiness
+# t13/72), from beside the two archives embedded in proxd. The same opt-out as
+# above.
+if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest images' licence texts; this AppImage must not leave the PBC (t13/72)" >&2
+elif [[ -n "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
+    echo "==> adding the guest images' licence texts"
+    "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${APPDIR}/usr/share/licenses/proxenos" \
+        "${PROXENOS_PREBUILT_BASE_IMAGE}" "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
+else
+    echo "build-app-appimage-linux.sh: an AppImage ships its guest images' licence texts: build both guests first (assets/base-image/build.sh, assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_BASE_IMAGE and PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to their archives (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
     exit 1
 fi
 

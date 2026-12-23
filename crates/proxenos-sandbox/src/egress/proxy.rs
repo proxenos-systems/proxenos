@@ -22,7 +22,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
 use proxenos_capabilities::address::{AddressClass, classify};
@@ -143,11 +142,9 @@ pub(super) async fn serve<S>(
     };
 
     let event_id = Uuid::new_v4().to_string();
-    // Wall-clock birth of this connection, shared by the audit and the
-    // `network_connections` row. Captured here (not from the monotonic
-    // `Instant` below, which can't format to RFC3339) so the allow- and
-    // deny-paths — the latter returns before the `Instant` is taken —
-    // stamp one consistent `started_at`.
+    // Wall-clock birth of this connection: the `started_at` of its
+    // `network_connections` row, allowed or denied, and the start of the
+    // `duration_ms` its close records.
     let started_wall = OffsetDateTime::now_utc();
 
     // The one policy read (ADR 0037): which DECLARED protocol admits this
@@ -473,7 +470,6 @@ pub(super) async fn serve<S>(
     //    destination. `mesh_leg` is `None` only for a host outside the
     //    `.mesh` suffix: row 5 refused every `.mesh` request it did not admit,
     //    and every later `.mesh` refusal returned above.
-    let started = Instant::now();
     match mesh_leg {
         Some(leg) => {
             let actor = MeshDialActor {
@@ -485,7 +481,7 @@ pub(super) async fn serve<S>(
             let dialed = tokio::select! {
                 dialed = leg.seam.dial(&leg.seat, actor, leg.slot) => dialed,
                 () = proxy.shutdown.cancelled() => {
-                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started_wall)
                         .await;
                     return;
                 }
@@ -493,7 +489,14 @@ pub(super) async fn serve<S>(
             match dialed {
                 Ok(upstream) => {
                     splice(
-                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, judge,
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        upstream,
+                        started_wall,
+                        judge,
                     )
                     .await;
                 }
@@ -503,7 +506,7 @@ pub(super) async fn serve<S>(
                 // the stop: a refusal is the target's own answer, and the host
                 // key is judged once the dial has succeeded.
                 Err(MeshDialFailure::Dial(_)) if proxy.shutdown.is_cancelled() => {
-                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started_wall)
                         .await;
                 }
                 Err(e) => {
@@ -520,7 +523,7 @@ pub(super) async fn serve<S>(
                         &reg,
                         &event_id,
                         client,
-                        started,
+                        started_wall,
                         status.as_bytes(),
                     )
                     .await;
@@ -533,7 +536,7 @@ pub(super) async fn serve<S>(
                     connected
                 }
                 () = proxy.shutdown.cancelled() => {
-                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started)
+                    stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started_wall)
                         .await;
                     return;
                 }
@@ -541,7 +544,14 @@ pub(super) async fn serve<S>(
             match connected {
                 Ok(upstream) => {
                     splice(
-                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, judge,
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        upstream,
+                        started_wall,
+                        judge,
                     )
                     .await;
                 }
@@ -558,7 +568,7 @@ pub(super) async fn serve<S>(
                         &reg,
                         &event_id,
                         client,
-                        started,
+                        started_wall,
                         UPSTREAM_CONNECT_FAILED,
                     )
                     .await;
@@ -815,13 +825,13 @@ async fn stopped_while_opening<C>(
     reg: &RegisteredPolicy,
     event_id: &str,
     client: C,
-    started: Instant,
+    started_at: OffsetDateTime,
 ) {
     tracing::info!(
         sandbox_id = %sandbox_id.0,
         "egress connection ended at daemon shutdown, before its upstream was open"
     );
-    close_unopened(proxy, sandbox_id, reg, event_id, client, started).await;
+    close_unopened(proxy, sandbox_id, reg, event_id, client, started_at).await;
 }
 
 /// End an allowed connection whose upstream never opened: the client's end
@@ -832,20 +842,10 @@ async fn close_unopened<C>(
     reg: &RegisteredPolicy,
     event_id: &str,
     client: C,
-    started: Instant,
+    started_at: OffsetDateTime,
 ) {
     drop(client);
-    emit_closed(
-        proxy,
-        sandbox_id,
-        reg,
-        event_id,
-        0,
-        0,
-        started.elapsed(),
-        false,
-    )
-    .await;
+    emit_closed(proxy, sandbox_id, reg, event_id, 0, 0, started_at, false).await;
 }
 
 /// Step 8's failure shape, one for both upstreams: `status` after the
@@ -858,13 +858,13 @@ async fn upstream_failed<C>(
     reg: &RegisteredPolicy,
     event_id: &str,
     mut client: C,
-    started: Instant,
+    started_at: OffsetDateTime,
     status: &[u8],
 ) where
     C: AsyncWrite + Unpin,
 {
     answer(proxy, &mut client, status).await;
-    close_unopened(proxy, sandbox_id, reg, event_id, client, started).await;
+    close_unopened(proxy, sandbox_id, reg, event_id, client, started_at).await;
 }
 
 /// 9. Tell the client the tunnel is up, then splice the two streams until
@@ -884,7 +884,7 @@ async fn splice<C, U>(
     event_id: &str,
     mut client: C,
     mut upstream: U,
-    started: Instant,
+    started_at: OffsetDateTime,
     mut judge: Rejudge<'_>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
@@ -918,17 +918,7 @@ async fn splice<C, U>(
         {
             drop(client);
             drop(upstream);
-            emit_closed(
-                proxy,
-                sandbox_id,
-                reg,
-                event_id,
-                0,
-                0,
-                started.elapsed(),
-                false,
-            )
-            .await;
+            emit_closed(proxy, sandbox_id, reg, event_id, 0, 0, started_at, false).await;
             return;
         }
 
@@ -972,14 +962,7 @@ async fn splice<C, U>(
         }
     };
     emit_closed(
-        proxy,
-        sandbox_id,
-        reg,
-        event_id,
-        uploaded,
-        downloaded,
-        started.elapsed(),
-        clean,
+        proxy, sandbox_id, reg, event_id, uploaded, downloaded, started_at, clean,
     )
     .await;
     if let Ending::Cut(refusal) = ending {
@@ -1473,22 +1456,34 @@ async fn refuse<S>(
         .await;
 }
 
+/// The wall-clock time from `started_at` to `ended_at`. The wall clock, not
+/// `Instant`, because `Instant` leaves out the time the host slept on macOS
+/// and Linux and counts it on Windows (owed/release-readiness/t13/16). A clock
+/// set back during the connection can put the end before the start: that is 0.
+fn wall_span_ms(started_at: OffsetDateTime, ended_at: OffsetDateTime) -> u64 {
+    u64::try_from((ended_at - started_at).whole_milliseconds()).unwrap_or(0)
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn emit_closed(
+pub(super) async fn emit_closed(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     event_id: &str,
     bytes_uploaded: u64,
     bytes_downloaded: u64,
-    duration: std::time::Duration,
+    started_at: OffsetDateTime,
     clean_close: bool,
 ) {
+    // One reading for both records, so `duration_ms` is the row's `ended_at`
+    // minus its `started_at`, in whole milliseconds and never below 0. The
+    // audit log stamps its own time.
+    let ended_at = OffsetDateTime::now_utc();
     let payload = audit_proto::NetworkConnectionClosedPayload {
         event_id: event_id.to_string(),
         bytes_uploaded,
         bytes_downloaded,
-        duration_ms: duration.as_millis() as u64,
+        duration_ms: wall_span_ms(started_at, ended_at),
         clean_close,
     };
     proxy
@@ -1501,14 +1496,7 @@ async fn emit_closed(
             Some(sandbox_id),
         ))
         .await;
-    finish_or_log(
-        proxy,
-        event_id,
-        OffsetDateTime::now_utc(),
-        bytes_uploaded,
-        bytes_downloaded,
-    )
-    .await;
+    finish_or_log(proxy, event_id, ended_at, bytes_uploaded, bytes_downloaded).await;
 }
 
 /// Best-effort write of the `network_connections` row at the allow/deny

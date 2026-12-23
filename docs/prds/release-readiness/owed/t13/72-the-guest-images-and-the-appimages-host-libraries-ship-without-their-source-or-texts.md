@@ -65,8 +65,9 @@ The fix is engineering work, a later build session that proxenos-cf plans. It is
 2. The build records a manifest per artifact: its packages and their versions, the kernel with
    its config, and every binary copied in from outside a package manager (`node`, `bun`) with
    its image digest and version.
-3. Each bundle that goes outside the PBC carries its full source archive beside it; an artifact
-   whose manifest is identical to an earlier one's reuses that archive.
+3. Each bundle that goes outside the PBC has its full source on the same release, or in the same CI
+   run (rr-source-archives-gate-1). Every release carries all four archives itself, also when an
+   earlier one had the same.
 
 The source of the MPL-2.0 crates in each artifact's graph joins that archive too. Until then each
 artifact's licence file names where their source is published (rr-licence-texts-9). Pinning the

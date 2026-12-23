@@ -3531,6 +3531,13 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
   outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
   it under /etc.
+- **A release's container-tier image is built in the Firecracker guest's job
+  (2026-12-22).** `guest-image-firecracker` in `release.yml` builds
+  `proxenos-base-image.tar.zst` beside the guest, and `appimage-linux` embeds both
+  through `PROXENOS_PREBUILT_BASE_IMAGE` and
+  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, and refuses a missing or empty one. So the
+  image's package manifest reaches `source-linux-guests`, and the job that holds the
+  updater key builds no image.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -4329,6 +4336,20 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   compatible copyleft). The `deny.toml` license allow-list is the enforcement; a
   dependency with an incompatible or unknown license fails the gate. `GPL-2.0-only`
   is incompatible with the v3 family and is deliberately absent from the allow-list.
+
+- **Every release ships the licence texts and the source of its guest images and
+  bundled libraries (2026-12-22, rr-source-archives-gate-1).** The macOS app, the Linux
+  `proxd` bundle and the AppImage carry guest images, and the AppImage carries libraries
+  of its build host too. Each ships `GUEST-LICENSES.txt` beside
+  `THIRD-PARTY-LICENSES.txt`; the AppImage adds `APPIMAGE-LICENSES.txt` and its packages'
+  copyright files. The source is in four archives on the same release
+  (`source-linux-guests`, `source-macos-guest`, `source-runtimes`, `source-appimage`),
+  which the release page names; none is a link to an earlier release's. A public
+  repository's run is public, so `release.yml` uploads each archive before anything built
+  from it, and its last job makes no draft when one of the four is missing or empty. A
+  Debian source package counts only when its uploader's signature or Debian's signed
+  source index proves it, an Ubuntu one only when each of its files has the sum Launchpad
+  gives; otherwise the release stops (`tools/licences/README.md`, "The sources").
 
 - **Mobile apps ship AGPL-3.0-only; for app repos the HA-CAA is a DISTRIBUTION
   prerequisite, not relicense optionality** (decided 2026-07-03; full statement in
