@@ -18,8 +18,9 @@ the guest's console at `info`, its default level. The console repeats the comman
 - **Windows (HCS): two lines,** from the kernel. Seen under a real proxd that launched a recipe (M9.10).
 - **macOS (AVF): none seen.** The guest's console starts 0.13 s into the boot, after the kernel has printed the line.
 
-A recipe's `extra_env` and a create call's literal values are the user's own text. `invariants.md` says that the
-nonce is never persisted to disk; under systemd, and in a log file, it was.
+A recipe's `extra_env` and a create call's literal values are the user's own text. `invariants.md`,
+foundation/phase-4 (`phase-4-summary.md`) and byzantion/phase-7 (`phase-7-windows-seat.md`) say that the nonce is never
+persisted. That held for proxd's table and its store, but not for its log: under systemd, and in a log file, it was.
 
 ## Bounds
 
@@ -39,8 +40,9 @@ nonce is never persisted to disk; under systemd, and in a log file, it was.
 
 - **In the PR that files this item:** proxd leaves out a console line that contains `proxenos.nonce=` or
   `proxenos.env.`, its own two tokens, and logs that it did (`cmdline.rs`, `loggable`). One check for the three
-  backends, which also covers a cut line and an escaped one. A guest that prints one of the tokens itself keeps that
-  line of its own out of the log, and no more. A value that a guest program prints without a token stays.
+  backends, which also covers a cut line and an escaped one. A guest that prints one of the tokens itself loses
+  that whole line from the log, with anything else that was written on it before the next newline. A value that a guest
+  program prints without a token stays.
 - **Still owed: Windows.** Its reader has the check and a test; that the test fails without it is not yet shown there.
 - **Not taken:** the kernel's `quiet` setting. It hides the two kernel lines and every other boot line with them,
   which t13/199 needs, and it leaves the VMM's line. Nor replacing the exact values: a cut or escaped one is missed.
