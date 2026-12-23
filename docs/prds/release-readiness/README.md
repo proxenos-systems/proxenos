@@ -6380,6 +6380,12 @@ instrument is owed.
 t9/43 is closed as Accepted by the operator's ruling rr-t9-43-coordinator-cap-1: a hosted box keeps
 the coordinator's port closed.
 
+*Dated note (2026-12-22, #1026):* one test now runs `run_hosted`, which the weaker pins above say no
+test does: `a_reload_while_the_boot_snapshot_is_read_does_not_end_agora`
+(`crates/proxenos-agora/tests/coord/clock.rs`, Unix only). That run ends at the boot snapshot, which
+fails verification, before the door, the relay or the coordinator binds. The pins that read the
+source are still weaker than a run past that point.
+
 *Close texts (2026-11-24, release-readiness/T13t — the referenced form, as T13s's block above:
 the item below is indexed by `results/T13t.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
