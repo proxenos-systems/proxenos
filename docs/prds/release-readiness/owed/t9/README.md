@@ -342,9 +342,9 @@
 
 **[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that Bun's pinned commit is the one of its version — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/170: unfiled -->
+**[170](./170-on-windows-a-start-of-proxd-can-fail-once-when-a-sqlite-file-goes-away-during-the-check.md)** On Windows, a start of proxd can fail once when one of SQLite's files goes away during the check of the state folder — Fixed · defect · low · cost. Fixed: PR #1032 (2026-12-22) — shipped crates/proxenos-store/src/lib.rs::unless_gone; deviation only state.db-wal and state.db-shm may be found gone, and only when the read and a second look both give Windows' error 2, so a start still fails when another trusted file goes away during the check; pin proxenos-store::a_trusted_file_that_goes_away_during_the_check_table; run 20261223-065305Z-19976-000000 MET 0/1; applies when proxd opens its store on Windows
 
-<!-- owed/release-readiness/t9/171: unfiled -->
+**[171](./171-on-windows-the-first-look-at-a-trusted-file-skips-it-when-its-drive-or-share-is-gone-for-a-moment.md)** On Windows, the first look at a trusted file skips it when its drive or share is gone for a moment — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/172: unfiled -->
 
@@ -363,5 +363,25 @@
 <!-- owed/release-readiness/t9/179: unfiled -->
 
 <!-- owed/release-readiness/t9/180: unfiled -->
+
+<!-- owed/release-readiness/t9/181: unfiled -->
+
+<!-- owed/release-readiness/t9/182: unfiled -->
+
+<!-- owed/release-readiness/t9/183: unfiled -->
+
+<!-- owed/release-readiness/t9/184: unfiled -->
+
+<!-- owed/release-readiness/t9/185: unfiled -->
+
+<!-- owed/release-readiness/t9/186: unfiled -->
+
+<!-- owed/release-readiness/t9/187: unfiled -->
+
+<!-- owed/release-readiness/t9/188: unfiled -->
+
+<!-- owed/release-readiness/t9/189: unfiled -->
+
+<!-- owed/release-readiness/t9/190: unfiled -->
 
 <!-- tracker:index:end -->

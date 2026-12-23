@@ -31,8 +31,6 @@
 # Env:
 #   UPDATER_ENDPOINT             override the committed updater endpoint (a local
 #                                test manifest; sets dangerousInsecureTransportProtocol)
-#   CREATE_UPDATER_ARTIFACTS=1   emit the signed .AppImage.tar.gz + .sig for the
-#                                updater (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD])
 #   PROXENOS_PREBUILT_BASE_IMAGE passed through to proxd's build.rs (skip the
 #                                podman rootfs rebuild; must be an ABSOLUTE path)
 #   APPIMAGE_OUT                 also copy the final .AppImage into this dir (one
@@ -55,7 +53,10 @@
 #                                PROXENOS_THIRD_PARTY_LICENCES: either one
 #                                alone is refused
 #
-# Output: the .AppImage under <target>/release/bundle/appimage/.
+# Output: the .AppImage under <target>/release/bundle/appimage/. The updater's
+# tarball and its signature are release.yml's, in a later step: no build script
+# here runs with the updater key in its environment (owed release-readiness
+# t9/161).
 
 set -euo pipefail
 
@@ -63,6 +64,16 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     echo "build-app-appimage-linux.sh: skipping (not on Linux)" >&2
     exit 0
 fi
+
+# The updater key has no use here: release.yml signs in a later step. Refused, or
+# every build script below would have it in its environment. The flag goes with it:
+# this script made the signed tarball until 2026-12-22.
+for v in CREATE_UPDATER_ARTIFACTS TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+    if [[ -n "${!v:-}" ]]; then
+        echo "build-app-appimage-linux.sh: this script does not sign for the updater: unset ${v}" >&2
+        exit 1
+    fi
+done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
@@ -370,27 +381,7 @@ ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream --runtime-file "${RUNTIM
 
 check_runtime "repacked"
 
-# 5. Updater artifacts (release path). Tar + minisign-sign the REPACKED AppImage,
-#    mirroring the macOS .app.tar.gz step in release.yml. Signing AFTER the repack
-#    keeps the signature matching the shipped bytes — tauri's own
-#    createUpdaterArtifacts would have signed the pre-repack AppImage.
-if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
-    echo "==> signing the updater artifact (.AppImage.tar.gz)"
-    : "${TAURI_SIGNING_PRIVATE_KEY:?CREATE_UPDATER_ARTIFACTS=1 requires TAURI_SIGNING_PRIVATE_KEY}"
-    TARBALL="${APPIMAGE}.tar.gz"
-    tar -czf "${TARBALL}" -C "$(dirname "${APPIMAGE}")" "$(basename "${APPIMAGE}")"
-    # --app-version binds the signature to this release; the app refuses a
-    # tarball signed for another version (requireSignedVersion, owed t13/60).
-    # Same source as release.yml's latest.json version.
-    VERSION="$(grep -m1 '^version = ' "${REPO_ROOT}/Cargo.toml" | cut -d'"' -f2)"
-    KEYFILE="$(mktemp)"
-    printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "${KEYFILE}"
-    ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" \
-        --app-version "${VERSION}" "${TARBALL}" )
-    rm -f "${KEYFILE}"
-fi
-
-# 6. Staging (optional; nothing in CI sets APPIMAGE_OUT now). It gives the
+# 5. Staging (optional; nothing in CI sets APPIMAGE_OUT now). It gives the
 #    AppImage one path valid on both runner environments: on the self-hosted
 #    runner CARGO_TARGET_DIR points at a cache mount outside the workspace, so
 #    the in-target path isn't host-visible there. Optional so release.yml (which

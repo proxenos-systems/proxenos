@@ -71,7 +71,7 @@ fi
 # every build, the keychain re-prompted for every update, and `selfhost
 # update`'s health wait rolled the build back while the prompt sat open.
 # `proxd` is the identifier the DMG's embedded daemon gets
-# (scripts/build-app-dmg-macos.sh), so a seat-signed and a shipped proxd
+# (scripts/sign-app-dmg-macos.sh), so a seat-signed and a shipped proxd
 # are one app to the keychain. (Irrelevant to an ad-hoc signature, whose
 # requirement is its cdhash.)
 PROXD_CODESIGN_IDENTIFIER="proxd"

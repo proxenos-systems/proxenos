@@ -29,7 +29,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-signing-split-2
 - **Question:** Two release jobs compile the desktop app and hold signing secrets while they do: the Linux one the updater key, the macOS one the Apple credentials and the signing certificate (owed t9/161). Is that fixed in a small step before the first version tag with the full fix after 1.0, in full before that tag, or only after 1.0?
 - **Decision:** The small step comes before the first version tag: the build and the signing become separate steps, and the secrets are there only for the signing. The full split, one job that builds with no secret and a second that only signs, comes after 1.0.
 - **Why:** The operator accepted the recommendation and gave no further reason. The reasons shown with it: the small step takes the secrets away from the compilers and the dependencies, and the split is more work, mainly on macOS, where the inner programs are signed before the app that holds them. What the small step leaves was shown too: a hostile tool could still change what a later step of the same job runs.

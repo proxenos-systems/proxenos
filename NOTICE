@@ -48,8 +48,8 @@ every license their source carries:
 Third-party binaries in Proxenos distribution artifacts
 ================================================================================
 
-These are NOT part of this repository's source. Proxenos's release files carry
-them, each with its license texts:
+These are NOT part of this repository's source. Proxenos's distribution
+artifacts carry them, each with its license texts:
 
 - firecracker  (assets/firecracker-vmm)
   The Firecracker micro-VM monitor, upstream x86_64 release binary, version
@@ -68,7 +68,7 @@ them, each with its license texts:
   Linux proxd bundles and the AppImage carry it unmodified.
 
 - the sandbox guest images  (assets/base-image, assets/firecracker-guest,
-  assets/macos-guest)
+  assets/macos-guest, assets/windows-guest)
   Debian packages, a Linux kernel, Node.js and Bun, embedded in proxd, and the
   musl C library, linked into the guest agent.
   License:  each component's own, several of them under the GNU GPL or LGPL
@@ -76,7 +76,11 @@ them, each with its license texts:
   Source:   the source-* archives among the same release's files: every Debian
             package at the version used, the Firecracker guest's kernel with
             its configuration, Node.js, and Bun with the WebKit and TinyCC
-            sources it is built from
+            sources it is built from.
+            For the Windows guest, which only the Windows proxd bundle carries:
+            the source-windows-guest archive (its Debian packages, and its
+            kernel with its configuration) and the source-runtimes archive
+            (Node.js and Bun) of the workflow run that built the bundle
 
 - the libraries inside the AppImage
   Ubuntu packages (WebKitGTK, GTK and the libraries they need), and three parts

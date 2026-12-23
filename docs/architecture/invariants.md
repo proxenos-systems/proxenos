@@ -279,7 +279,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     for an absent one so does its first existing ancestor; `config.toml`'s
     directory is the state directory, which `Store::open` then judges by the
     directory rule.
-  - Only NotFound is absent. A refusal at startup refuses startup. At a
+  - Only NotFound is absent. In the store's check, a file that the first
+    look found may be taken as absent afterwards only if it is `-wal` or
+    `-shm`, and only when the read and a second look, which follows no link,
+    both give Windows' error 2. That check reads by name: a junction in a
+    file's place is judged itself, not what it leads to (`future/0309`). A
+    refusal at startup refuses startup. At a
     later poll it keeps the last verified set and WARNs once per refused
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still
@@ -3426,7 +3431,7 @@ Capabilities above; this section covers the app + the distribution build.)
   `codesign --deep` does NOT propagate a nested binary's entitlements, so `proxd`
   (which needs `com.apple.security.virtualization`) is signed FIRST with
   `proxd.entitlements`, then the app wrapper re-sealed over it
-  (`scripts/build-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
+  (`scripts/sign-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
   the DMG). `externalBin` is injected at BUNDLE time (`--config`), NEVER the
   committed `tauri.conf.json` — `tauri-build` validates the sidecar path at
   COMPILE time, which would break `cargo build`/CI. `release.yml` builds the AVF

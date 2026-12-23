@@ -66,3 +66,13 @@ could point a client at old, signed code, and the client would install it as the
   update by hand while the repository is private.
 - Freeze attacks (a stale but valid `latest.json` that withholds updates) are a separate gap:
   owed/release-readiness/t13/61.
+
+## Since the close (2026-12-23, PR #1034)
+
+- The Linux site is now a step of its own in `release.yml`'s `appimage-linux` job;
+  `build-app-appimage-linux.sh` no longer signs. Both sites still pass `--app-version "$VERSION"`,
+  and the same `ci-gate-table.py` rows check them.
+- As closed, neither site could have signed at a tag: both passed the key with `-f` while
+  `TAURI_SIGNING_PRIVATE_KEY` was set, and tauri-cli 2.12.3 refuses the two together. The rehearsal
+  above did not show it, and no tag had run. Fixed in 5fce0f71316a5e975fe64b41789c39573cf7b5bd.
+- Splices S1 and S2 of record T13s no longer apply to the new lines. A later proof cuts them again.
