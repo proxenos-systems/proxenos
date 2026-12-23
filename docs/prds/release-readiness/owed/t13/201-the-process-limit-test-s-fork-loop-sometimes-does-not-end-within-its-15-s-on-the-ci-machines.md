@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Blocking:** None (operator, 2026-12-22)
+> **Blocking:** Before 1.0, for the cause (operator, 2026-12-23). The gate of its fix is set when the cause is known.
 > **Filed:** 2026-12-22 — orchestrator, from a retry in #1015's `linux` job; counted from the job logs, not reproduced
 
 ## The gap
@@ -19,12 +19,12 @@ the merge queue's run for #1008) and job 157598737539 (eir-1, #1015). Both passe
 A failed try shows neither that the limit broke nor that it worked. Earlier steps had read the right limit, but
 no refused fork was reported, and the test stopped before it read the guest's own count of them.
 
-2026-12-22, a third case, outside the count above: job 158124358925 (hlin-1, #1019, run 51195230206). The same message;
-the first try took 23.9 s, the second passed in 13.8 s.
+2026-12-22, a third case, outside that count: job 158124358925 (hlin-1, #1019), 23.9 s, then a pass in 13.8 s. A second
+count: 6 of the 108 finished `linux` jobs whose runs started from 2026-12-22 05:38 to 2026-12-23 10:12 UTC have it,
+these three and 158264391916, 158361447597, 158494630179. All passed on the second try.
 
-2026-12-23, a second count: 6 of the 108 finished `linux` jobs whose runs started from 2026-12-22 05:38 to 2026-12-23
-10:12 UTC have it, the three above among them. The other three: 158264391916, 158361447597, 158494630179. All passed
-on the second try.
+2026-12-23, the first red job: 158887481843 (gna-1, #1042). A new form: no answer came at all, "timed out after 25s
+(guest not responding)", which is the command's 15 s and 10 s more. The second try missed the handshake (t13/199).
 
 ## Bounds
 
@@ -48,8 +48,8 @@ set a slow run beside the machine's load. The slow guest boots of owed/release-r
 stall of t13/129 are on the same machines; a link to either is possible, not shown. Until the cause is named, the 15 s,
 the loop's count and the retry stay as they are.
 
-`notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` failed twice in a similar way (jobs 158494630179
-and 158602301858): an exec ended with no exit code after earlier samples had worked. By reading, its own 30 s limit ended it.
+`notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` failed similarly in jobs 158494630179,
+158602301858 and 158874471968: after many good samples an exec ended with no exit code, by reading at its own 30 s.
 
 `live_vm_oom_classified_memory_limit_exceeded` failed twice at the step before it tightens a limit: a `node` command
 that fills 64 MiB in the guest came back with no output ("guest RAM faulting failed; stdout= stderr="). Job
