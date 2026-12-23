@@ -470,6 +470,33 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
+      - name: Build the app (unsigned)
+        # No signing secret in this step's environment and no keychain open yet:
+        # cargo, tauri and every build script they run come before both (owed
+        # release-readiness t9/161). APP_ONLY=1 refuses a signing setting here.
+        env:
+          APP_ONLY: "1"
+          PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          # The DMG's third-party licence texts, from licence-texts (no
+          # cargo-about in a job that holds signing secrets).
+          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
+          PROXENOS_REQUIRE_LICENCES: "1"
+          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
+          # base image on a non-Linux target, so this macOS job never invokes
+          # assets/base-image/build.sh and the level has nothing to act on.
+          # It is pinned anyway so the release path does not silently start
+          # shipping the fast-default (level 12, +13.5 MB) artifact if that
+          # short-circuit ever changes — a shipped-artifact size regression is
+          # exactly the kind of thing that would go unnoticed.
+          # NOTE: this does NOT govern the AVF guest image
+          # (assets/macos-guest/build.sh has its own zstd invocation, built in
+          # the separate `guest-image` job).
+          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
+          # app-frontend's build, so tauri builds none of its own.
+          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
+          # Keeps the dev-only Critic pane out of any frontend this step would build.
+          VITE_PROXENOS_CRITIC: "0"
+        run: scripts/build-app-dmg-macos.sh
       - name: Import Developer ID signing certificate
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -489,34 +516,14 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" \
             $(security list-keychains -d user | sed 's/"//g')
           rm -f "$RUNNER_TEMP/cert.p12"
-      - name: Build + sign + notarize the DMG
+      - name: Sign + notarize the app and the DMG
         env:
-          PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
-          # The DMG's third-party licence texts, from licence-texts (no
-          # cargo-about in a job that holds signing secrets).
-          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
-          PROXENOS_REQUIRE_LICENCES: "1"
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           NOTARIZE: "1"
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
-          # base image on a non-Linux target, so this macOS job never invokes
-          # assets/base-image/build.sh and the level has nothing to act on.
-          # It is pinned anyway so the release path does not silently start
-          # shipping the fast-default (level 12, +13.5 MB) artifact if that
-          # short-circuit ever changes — a shipped-artifact size regression is
-          # exactly the kind of thing that would go unnoticed.
-          # NOTE: this does NOT govern the AVF guest image
-          # (assets/macos-guest/build.sh has its own zstd invocation, built in
-          # the separate `guest-image` job).
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-          # app-frontend's build, so tauri builds none of its own.
-          PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
-          # Keeps the dev-only Critic pane out of any frontend this step would build.
-          VITE_PROXENOS_CRITIC: "0"
-        run: scripts/build-app-dmg-macos.sh
+        run: scripts/sign-app-dmg-macos.sh target/release/bundle/macos/Proxenos.app
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: dmg
@@ -526,8 +533,8 @@ jobs:
           retention-days: 12
           if-no-files-found: error
       - name: Build + sign the macOS updater artifact (.app.tar.gz)
-        # The notarized .app (left at target/release/bundle/macos by the DMG
-        # build), tarred + minisign-signed for tauri-plugin-updater (the updater
+        # The notarized .app (the signing step above signs and staples it in
+        # place), tarred + minisign-signed for tauri-plugin-updater (the updater
         # signature is separate from codesign). Authored-pending like the rest of
         # this workflow (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
         env:
@@ -543,10 +550,10 @@ jobs:
           # tauri.conf.json makes the app refuse a tarball signed for another
           # version (owed t13/60). Same source as latest.json's version.
           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
-          ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
-              --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
-          rm -f "$RUNNER_TEMP/updater.key"
+          # The key and its password come from this step's environment. No -f beside
+          # them: tauri-cli refuses a key file while TAURI_SIGNING_PRIVATE_KEY is set.
+          ( cd app && bun tauri signer sign --app-version "$VERSION" \
+              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
       - name: Upload the macOS updater artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: updater
@@ -837,19 +844,15 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
-      - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
-        # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
-        # Linux half of latest.json); tauri auto-signs via the env key. The
-        # base image is the real one, from guest-image-firecracker, so the
-        # bundled proxd can create sandboxes.
+      - name: Build the AppImage (real embedded base image + Firecracker guest)
+        # The base image is the real one, from guest-image-firecracker, so the
+        # bundled proxd can create sandboxes. The updater key is not in this
+        # step's environment: the signing is this job's last step but one.
         env:
-          CREATE_UPDATER_ARTIFACTS: "1"
           # The AppImage's third-party licence texts, from licence-texts (no
           # cargo-about in a job that holds signing secrets or an id-token).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/appimage.txt
           PROXENOS_REQUIRE_LICENCES: "1"
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
@@ -860,10 +863,9 @@ jobs:
       - name: Fetch, pack and check the sources of the AppImage's libraries
         # Here, because the list exists only once the AppImage is built, and before
         # the first upload, so that nothing of this job is public without its
-        # sources. The updater key is in the env of the step above alone; this one
-        # names no secret, runs after the signing, and makes nothing that goes into
-        # a signed file. The fetching runs in a container that gets one fresh folder
-        # and no environment (tools/licences/source-archive.sh).
+        # sources. It names no secret and makes nothing that goes into a signed
+        # file. The fetching runs in a container that gets one fresh folder and no
+        # environment (tools/licences/source-archive.sh).
         timeout-minutes: 60
         run: |
           mkdir "${RUNNER_TEMP}/sources"
@@ -943,6 +945,25 @@ jobs:
             ${{ env.PROXD_BUNDLE }}.sha256
           retention-days: 12
           if-no-files-found: error
+      - name: Sign the Linux updater artifact (.AppImage.tar.gz)
+        # The Linux half of latest.json. After every step of this job that
+        # compiles, fetches or packs, so that none of them runs with the updater
+        # key in its environment (owed release-readiness t9/161). The AppImage is
+        # the repacked one, so the signature matches the shipped bytes; tauri's own
+        # createUpdaterArtifacts would sign the one before the repack.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find "$PWD/target/release/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage')"
+          [ -f "$APPIMAGE" ] || { echo "expected exactly one AppImage, got: ${APPIMAGE}"; exit 1; }
+          tar -czf "${APPIMAGE}.tar.gz" -C "$(dirname "$APPIMAGE")" "$(basename "$APPIMAGE")"
+          # --app-version binds the signature to this release, as in the macOS job;
+          # the same source as latest.json's version (owed t13/60).
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          # No -f, as in the macOS job: the key comes from this step's environment.
+          ( cd app && bun tauri signer sign --app-version "$VERSION" "${APPIMAGE}.tar.gz" )
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: appimage-upload

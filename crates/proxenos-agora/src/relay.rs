@@ -280,8 +280,9 @@ mod tests {
             .find(SocketAddr::is_ipv4)
             .expect("an IPv4 socket");
 
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         let mut reports = client.net_report();
-        let observed = tokio::time::timeout(Duration::from_secs(15), async {
+        let observed = tokio::time::timeout_at(deadline, async {
             loop {
                 if let Some(v4) = reports.get().and_then(|r| r.global_v4) {
                     return SocketAddr::V4(v4);
@@ -292,7 +293,15 @@ mod tests {
         .await
         .expect("a QAD report in time");
         assert_eq!(observed, bound, "QAD returns the prober's own address");
-        assert!(server.metrics().server.qad_connections.get() >= 1);
+        // The relay counts a connection in that connection's own task, which can
+        // wake after the client has its report (owed t8/22).
+        tokio::time::timeout_at(deadline, async {
+            while server.metrics().server.qad_connections.get() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the relay counts the QAD connection in time");
 
         client.close().await;
         server.shutdown().await.expect("relay stops");
