@@ -324,7 +324,7 @@
 
 <!-- owed/release-readiness/t9/160: unfiled -->
 
-<!-- owed/release-readiness/t9/161: unfiled -->
+**[161](./161-the-two-release-jobs-that-build-the-desktop-app-also-hold-signing-secrets.md)** the two release jobs that build the desktop app also hold signing secrets — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t9/162: unfiled -->
 
@@ -334,7 +334,7 @@
 
 <!-- owed/release-readiness/t9/165: unfiled -->
 
-<!-- owed/release-readiness/t9/166: unfiled -->
+**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/167: unfiled -->
 

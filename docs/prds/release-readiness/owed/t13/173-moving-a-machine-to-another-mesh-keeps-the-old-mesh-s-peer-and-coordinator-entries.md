@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/173 — moving a machine to another mesh keeps the old mesh's peer and coordinator entries
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Blocking:** None
 > **Filed:** 2026-12-17 — mesh-keys-doc, the /review of #964; read in the code, not run
+> **Fixed:** PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls; pin none a user guide text, which no test can pin; run none; applies when always
 
 ## The gap
 
@@ -27,5 +28,4 @@ mesh's, and the guide says nothing about them.
 
 ## Candidate fix
 
-Unverified: say to remove the old mesh's `[[mesh.peers]]` and `[[mesh.coordinators]]` entries, and to check that the
-table's `verifier_policy`, `[mesh.entitlement]` and `relay_selection` suit the new mesh, before running `proxd join`.
+Shipped as proposed, with `relay_urls` added.

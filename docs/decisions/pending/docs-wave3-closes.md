@@ -1,0 +1,24 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-fc-version-line-1 | 2026-12-22 | Operator: Firecracker moves from v1.16 to v1.19 before the first release with a Linux bundle (owed t9/166). [§](#rr-fc-version-line-1--firecracker-moves-to-v119-before-the-first-linux-bundle) |
+| rr-signing-split-1 | 2026-12-22 | Operator: the build and the signing become separate steps of the two release jobs that compile the desktop app before the first version tag; splitting them into separate jobs waits until after 1.0 (owed t9/161). [§](#rr-signing-split-1--the-signing-secrets-leave-the-build-steps-before-the-first-version-tag) |
+
+### rr-fc-version-line-1 — Firecracker moves to v1.19 before the first Linux bundle
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Firecracker lists v1.16, the one line Proxenos ships and accepts, as out of support since 2026-12-03. No published fault was open against v1.16.2 that day. Does the line move before the first release with a Linux bundle, or does that release ship an unsupported line and say so?
+- **Decision:** It moves to v1.19 before that release. Owed t9/166 carries the work and is a gate for it.
+- **Why:** The operator accepted the recommendation and gave no further reason. The reason shown with it: the next fault found will not be fixed in v1.16.
+- **Supersedes:** none
+
+### rr-signing-split-1 — the signing secrets leave the build steps before the first version tag
+
+- **Date:** 2026-12-22
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two release jobs compile the desktop app and hold signing secrets while they do: the Linux one the updater key, the macOS one the Apple credentials and the signing certificate (owed t9/161). Is that fixed in a small step before the first version tag with the full fix after 1.0, in full before that tag, or only after 1.0?
+- **Decision:** The small step comes before the first version tag: the build and the signing become separate steps, and the secrets are there only for the signing. The full split, one job that builds with no secret and a second that only signs, comes after 1.0.
+- **Why:** The operator accepted the recommendation and gave no further reason. The reasons shown with it: the small step takes the secrets away from the compilers and the dependencies, and the split is more work, mainly on macOS, where the inner programs are signed before the app that holds them. What the small step leaves was shown too: a hostile tool could still change what a later step of the same job runs.
+- **Supersedes:** none

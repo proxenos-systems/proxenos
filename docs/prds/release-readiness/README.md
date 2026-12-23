@@ -253,6 +253,10 @@ outside user reaches runs a build that holds it.
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
+  *(2026-12-22, PR #1020: the item is Fixed. One source address can no longer
+  fill a seat's handshake slots; a flood from several real addresses still can,
+  which was decided with it (rr-t13-109-slots-1). A relay's coordinator relies
+  on its closed port instead (rr-t9-43-coordinator-cap-1).)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
