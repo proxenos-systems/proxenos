@@ -39,7 +39,7 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | `future/0308` | A planted entry in the dead-man state root can be accepted by a later elevated run | It needs the refusing run's own marker write to fail, in a folder that elevated run has just created and secured; that run still refuses and says to remove the entry. | rr-sweep-picks-1 |
-| `future/0309` | A write handle another account opened while a trusted file was loose keeps writing after the file is secured, and through a link or junction the folder judged is not the one holding the file | The held handle needs an account that already controlled the bytes while the file was loose; a link inside a custody folder needs write access the folder rule refuses, though an ancestor above that folder is not checked. Both fixes tried were withdrawn as worse. | rr-sweep-picks-1 |
+| `future/0309` | A write handle another account opened while a trusted file was loose keeps writing after the file is secured; through a link or junction the folder judged is not the one holding the file; and the check of the store's files judges a link itself, not the file behind it (measured with a junction only) | The held handle needs an account that already controlled the bytes while the file was loose; a link inside a custody folder needs write access the folder rule refuses, though an ancestor above that folder is not checked. Both fixes tried were withdrawn as worse. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/54` | On a macOS exFAT mount without ownership the owner-only checks pass on every state-directory file; what another account sees there is unmeasured | No such state folder is known; it is measured first, then refused or warned about. | rr-sweep-picks-1 |
 | `future/0179` | Another OS account on the machine can use the operator's backends and hosted spend, audited as the operator | The stated posture is a single-operator machine, and the guide says to turn the listener off on a shared one. | rr-sweep-picks-1 |
 | `future/0125` | A container sandbox given a bind over the runtime directory gains the owner's authority | It needs a bind over the runtime directory, which the product warns about when the sandbox is created; a path alias that the lexical warning misses is N12's documented residual. | rr-sweep-picks-1 |
@@ -75,7 +75,7 @@ more.
 | `owed/release-readiness/t9/35` | The request composer does not refuse a member that the installed member list shows as revoked when it is given as an existing one | No installed member list carries a revocation list today, and the runbook has a stop line. Due before the first revocation ceremony run from the phone. | rr-src2-delta-picks-1 |
 | Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
-### Faults, races and closed sessions (29)
+### Faults, races and closed sessions (30)
 
 Most rows need a store, kernel, host or environment fault. `future/0087`
 and `owed/release-readiness/t11/02` are races,
@@ -120,6 +120,7 @@ follows a daemon stop.
 | `future/0106` | An SSH server whose RSA host key is smaller than 2048 or larger than 4096 bits has its proof of identity refused, and the audit row says the signature is invalid when it could not be checked | It fails closed; only the reason is wrong. | rr-src2-delta-picks-1 |
 | `future/0175` | After a daemon crash, the capabilities bound to the sessions then open stay recorded as unrevoked, and a later session of the same user can derive from one a capability that outlives every session | The old capabilities cannot be used again themselves, except through a credential handle that has not expired (`owed/release-readiness/t13/183`). Deriving from one needs the owner's right to issue capabilities, which can mint the same capability directly, so no authority is gained today. | rr-src2-delta-picks-1 |
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t9/171` | On Windows, if the drive or share that holds proxd's state folder drops out while a start checks the files in it, and comes back before the store opens, a file can be used whose owner and access list were not checked (read from the code, not tried) | It needs that fault within one check of a start, and a file that another account can write in a folder that has just passed its own check. | rr-posture-t9-171-1 |
 
 ### Supply chain and release (9)
 
