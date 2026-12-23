@@ -57,9 +57,9 @@
 
 **[27](./27-build-rs-keeps-an-old-agent-entrypoint-in-the-image-when-only-a-crate-it-is-built-from-changes.md)** `build.rs` keeps an old agent entrypoint in the image when only a crate it is built from changes — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t7/28: unfiled -->
+**[28](./28-the-linux-container-tier-never-writes-sandbox-create-failed.md)** The Linux container tier never writes `sandbox.create_failed` — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/29: unfiled -->
+**[29](./29-libcontainer-to-0-9-or-later.md)** Move libcontainer and libcgroups from 0.7.0 to 0.9.x or later — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t7/30: unfiled -->
 

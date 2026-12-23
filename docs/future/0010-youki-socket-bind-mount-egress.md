@@ -66,6 +66,12 @@ The fully-upstream-correct fix — patch youki to bring `lo` up in its init
 phase *before* the spec's cap drop, removing even the transient grant — is
 tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
 
+**Since libcontainer 0.7.0 (2026-12-23, `owed/release-readiness/t7/03`).** 0.7.0
+can mount a single socket. Nothing here changes: proxd's own sockets still ride
+the directory bind, and a caller's bind of a single socket, pipe or device file
+is refused at create on the container tier (`refuse_special_bind_sources`,
+`native_linux.rs`).
+
 ## Proven live
 
 - `proxenos-sandbox/tests/native_linux.rs::egress_policy_registered_on_create_unregistered_on_destroy`

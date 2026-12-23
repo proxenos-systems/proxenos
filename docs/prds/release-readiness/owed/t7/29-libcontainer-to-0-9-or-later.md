@@ -1,0 +1,30 @@
+# owed/release-readiness/t7/29 — Move libcontainer and libcgroups from 0.7.0 to 0.9.x or later
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Owed-because:** later-phase
+> **Blocking:** After 1.0 (the arbiter's default; not an operator ruling, and the operator may set it), unless a measurement shows that proxd meets the hang below
+> **Filed:** 2026-12-23 — the libcontainer 0.7.0 bump (`owed/release-readiness/t7/03`), on the arbiter's ruling rr-t7-03-plan-1; number assigned by the orchestrator
+
+## The gap
+
+`t7/03` stopped at 0.7.0, because 0.8.0 changes how the default Linux tier is placed. Later versions fix these faults that 0.7.0 still has. All of them were there before the bump, and none was measured with proxd:
+
+- libcgroups never closes its D-Bus socket. Each micro-VM placement leaks such sockets in proxd, and so does each stop and delete of a container sandbox. 0.8.0 fixed it.
+- A container's init can hang for ever when another thread of proxd reads the environment at the moment of the clone. Container tier only. 0.9.0 fixed it (youki #3901).
+- libcontainer ignores a failed `no_new_privileges` call. Our entrypoint checks the flag itself and exits, so this does not reach a user. 0.8.0 fixed it.
+
+## Bounds
+
+What the bump costs, read in the source of 0.8.0:
+
+- With the `systemd` feature, which we need, libcgroups attaches an eBPF device filter to every cgroup it makes. `fc_cgroup.rs` builds its manager itself and does not mark it rootless, so a refused filter would fail every rootless micro-VM create until that changes.
+- The filter allows the usual container devices, and `/dev/kvm` is not among them.
+- It builds `libbpf`, which needs `libelf` and `zlib` on every Linux build host. Whether proxd would need them at run time is not known.
+- One API change: `build()` returns a tuple.
+
+Not a cost of that bump, because 0.7.0 already does it and 0.6.0 did not: the cgroupfs driver, which only root mode uses, goes on when the kernel refuses it the cgroup and proxd is uid 0 inside a user namespace. The container then stays in its parent's cgroup. proxd warns that root mode is unsupported.
+
+## Candidate fix
+
+Bump to the newest 0.9.x or later as a security review of its own. Give the VMM's scope a device rule that admits `/dev/kvm`, mark a rootless manager as such, and run the Firecracker live suite as the proof. Before it, measure the hang on 0.7.0 with upstream's reproduction: if proxd meets it, this item's gate is asked again.
