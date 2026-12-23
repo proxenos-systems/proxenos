@@ -300,10 +300,12 @@ async fn a_persisted_master_keeps_its_dial_until_it_exits() -> Result<()> {
         "the master carried the second ssh"
     );
 
-    let exit = rig
-        .ssh(&["-o", &control, "-O", "exit", "target"])?
-        .status()
-        .await?;
+    let exit = tokio::time::timeout(
+        PATIENCE,
+        rig.ssh(&["-o", &control, "-O", "exit", "target"])?.status(),
+    )
+    .await
+    .map_err(|_| anyhow!("ssh -O exit did not return: {}", rig.ssh_stderr()))??;
     ensure!(exit.success(), "ssh -O exit: {}", rig.ssh_stderr());
     wait_gone(dial, "the dial of a master that exited").await
 }
