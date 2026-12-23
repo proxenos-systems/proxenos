@@ -194,6 +194,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
+        kept_list: None,
         transport_key_path: dir.join("mesh/transport.key"),
         capability_key_path: dir.join("mesh/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

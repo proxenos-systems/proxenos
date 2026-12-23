@@ -120,13 +120,26 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
             hints: vec![],
         });
     }
+    let snapshot_path = file
+        .snapshot_path
+        .unwrap_or_else(|| mesh_dir.join("snapshot.bin"));
+    // proxd writes the kept list; `snapshot_path` is the operator's file and
+    // never written by it (ADR 0020 decision 1).
+    let kept = mesh_dir.join(crate::kept_list::KEPT_LIST_FILE);
+    if snapshot_path == kept {
+        anyhow::bail!(
+            "[mesh] snapshot_path names {}, which is proxd's own copy of the member list: give \
+             the signed member list a file of its own",
+            kept.display()
+        );
+    }
     Ok(MeshConfig {
         root_pub_path: file
             .root_pub_path
             .unwrap_or_else(|| mesh_dir.join("root-pub.sec1")),
-        snapshot_path: file
-            .snapshot_path
-            .unwrap_or_else(|| mesh_dir.join("snapshot.bin")),
+        snapshot_path,
+        // Wired by main beside the writer that fills it (`kept_list`).
+        kept_list: None,
         transport_key_path: mesh_dir.join("transport.key"),
         // byzantion/3.1: like transport.key, a fixed path under the mesh
         // state dir — not a config key. Optional at startup (the phase-3

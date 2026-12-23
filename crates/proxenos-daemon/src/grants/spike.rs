@@ -289,6 +289,7 @@ impl LiveLeg {
         let cfg = MeshConfig {
             root_pub_path,
             snapshot_path,
+            kept_list: None,
             transport_key_path: key_path.clone(),
             capability_key_path: key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -826,6 +827,7 @@ impl TwoSeatRig {
         let target_cfg = MeshConfig {
             root_pub_path: root_pub_path.clone(),
             snapshot_path: snapshot_path.clone(),
+            kept_list: None,
             transport_key_path: seat_key_path.clone(),
             capability_key_path: seat_key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -875,6 +877,7 @@ impl TwoSeatRig {
         let dialer_cfg = MeshConfig {
             root_pub_path,
             snapshot_path,
+            kept_list: None,
             transport_key_path: dialer_key_path.clone(),
             capability_key_path: dialer_key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,

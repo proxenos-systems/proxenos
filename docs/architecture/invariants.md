@@ -89,12 +89,13 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
   release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
   rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
-  per epoch); payload growth is append-only
+  per epoch; `kept` joined at release-readiness t13/215: the seat's own kept
+  list, offered at start, on installed and rejected rows); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -273,10 +274,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     judged by the file rule before SQLite or the config layer uses them.
     Under the file rule, the owner is the account, SYSTEM or Administrators,
     and allow entries name only the account and SYSTEM.
-  - `config.toml`, the mesh root, the snapshot, the grant set and
-    `ssh\host-pins` are judged on the handle they are read through. The four
-    mesh and ssh files' containing directory takes the file rule too, and
-    for an absent one so does its first existing ancestor; `config.toml`'s
+  - `config.toml`, the mesh root, the snapshot, the kept member list, the
+    grant set and `ssh\host-pins` are judged on the handle they are read
+    through. The five mesh and ssh files' containing directory takes the file
+    rule too (the kept list's is always the state directory's `mesh` folder),
+    and for an absent one so does its first existing ancestor; `config.toml`'s
     directory is the state directory, which `Store::open` then judges by the
     directory rule.
   - Only NotFound is absent. In the store's check, a file that the first
@@ -292,9 +294,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, and their Windows rigs.
-- **A mesh snapshot or grant set that exists but cannot be read refuses
-  startup on every OS** (the Astra round's pre-check). Only an absent file
-  means "none yet". On Windows a sharing violation at boot is retried,
+- **A mesh snapshot, kept member list or grant set that exists but cannot be
+  read refuses startup on every OS** (the Astra round's pre-check). Only an
+  absent file means "none yet". On Windows a sharing violation at boot is retried,
   boundedly (~1 s), first. At a later poll such a grant set is not
   installed: it WARNs and appends `grant.set_rejected` (reason
   `read_failed`) once per refused file, and again only when the failure or
@@ -303,6 +305,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   Windows sharing or lock violation counts only when the file is still held
   at the next poll. A row whose append fails is not counted: a later poll
   that still finds the file unread WARNs and appends it.
+- **A start never goes back behind the newest member list the root signed**
+  (release-readiness t13/215). The seat reads `snapshot_path` and its own kept
+  list. A file the installed root did not sign is ignored with a WARN. Of those
+  it signed, only the one with the higher number is offered to the install
+  gate; at an equal number, the kept one. If the gate refuses it, no older list
+  is used: the seat starts with no members. That number is a floor for the
+  whole run: a list below it is refused as a rollback, whatever source it comes
+  from.
 - **proxd's wait for its blocking jobs after the drain is bounded** by
   `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
   a normal return and on an unwind, and stays under launchd's 5 s grace. A
@@ -4898,7 +4908,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  (equal/lower refused, the set kept; a list below the floor set at start is
+  refused too, also while no set is installed). Its ONE same-epoch exception is the
   member-cert ceiling heal (release-readiness T8.3; inside the gate since T8
   D2(b)): the gate's same-bytes re-evaluate. While the installed set holds a
   cert dropped for the remaining-life ceiling and the clock would now admit
@@ -5081,7 +5092,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
   plural, file-only) beside the file source — every source feeds the ONE
   caller-owned install gate (highest valid epoch wins; the three snapshot
-  events carry the append-only `source ∈ {file, coordinator, publish}`
+  events carry the append-only
+  `source ∈ {file, coordinator, publish, reevaluate, kept}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated).
