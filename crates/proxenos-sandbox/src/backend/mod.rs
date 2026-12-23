@@ -243,7 +243,7 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
 /// memory-enabled first-level cgroup yet, e.g. a non-systemd root host before
 /// its first sandbox), the kernel's own signals decide and the answer is NOT
 /// cached, so the next call re-probes and the first sandbox's cgroup becomes
-/// the evidence. A failed create leaves that evidence: libcgroups 0.6.0
+/// the evidence. A failed create leaves that evidence: libcgroups 0.7.0
 /// removes only the leaf cgroup, never the memory-enabled `/proxenos` or
 /// `/proxenos-vm` above it, so a wrong presumption fails only the first
 /// create per boot (and any racing it), whose error says so

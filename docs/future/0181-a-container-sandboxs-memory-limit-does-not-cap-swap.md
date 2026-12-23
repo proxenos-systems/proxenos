@@ -44,6 +44,10 @@ systemd path sets no `MemorySwapMax` (`systemd/memory.rs:105-106`). So
 Writing `memory.swap.max=0` beside the container instead was measured and
 rejected: systemd reset it to `max` on `daemon-reload` (odin, 2026-10-13).
 
+Since the move to 0.7.0 (2026-12-23, `owed/release-readiness/t7/03`; read in its
+source): the systemd path now writes 0 for `swap == limit`, while the cgroupfs
+path still skips it. `limit + 1` serves both and stays.
+
 Also shipped (operator ruling, the same day): the Firecracker VMM's cgroup.
 This note's "the Firecracker tier already pins the VMM's slice at
 `memory.swap.max=0`" was true only of a test; production set no swap.

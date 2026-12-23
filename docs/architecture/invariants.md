@@ -502,7 +502,10 @@ See also `docs/architecture/capabilities.md`,
   review's F-35; the operator approved this invariant change 2026-09-23). A
   bind warns iff its host path is the runtime directory itself, an ANCESTOR
   of it, or EXACTLY one of the runtime-dir LISTENER sockets: the IPC socket
-  and the host agent door. Those are drawn from ONE shared list of
+  and the host agent door. The hook never refuses; on the Linux container
+  tier the create of such a single socket is then refused by that tier's own
+  rule on bind sources (§Sandboxing), after the WARN. Those are
+  drawn from ONE shared list of
   runtime-dir listeners that the daemon's bind sites also use, and a guard
   fails if the daemon binds a runtime-dir socket missing from it, so a new
   listener cannot silently escape the hook. A bind BELOW the runtime
@@ -1221,7 +1224,7 @@ See also `docs/architecture/sandboxing.md`,
   This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
   back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
   allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
-  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
+  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.7.0's
   operand order — so a fork or thread passes and a namespace request falls to the
   `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
   same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
@@ -1270,10 +1273,11 @@ See also `docs/architecture/sandboxing.md`,
   reading the file.
 - **The sandbox rootfs is a read-only mount in both modes, with Landlock
   beneath it.** A root daemon sets OCI `root.readonly`
-  (`oci_spec::build_root`). A rootless daemon cannot: youki 0.6.0's root
-  remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does not restate the source
-  mount's kernel-locked `nosuid`/`nodev`, so it EPERMs in a user namespace
-  wherever the base image sits on such a mount. A rootless spec therefore
+  (`oci_spec::build_root`). A rootless daemon does not: youki 0.6.0's root
+  remount did not restate the source mount's kernel-locked `nosuid`/`nodev`,
+  so in a user namespace it failed with `EPERM` wherever the base image sat
+  on such a mount. 0.7.0 restates them, but `root.readonly` has not been
+  measured rootless. A rootless spec therefore
   ends with `oci_spec::rootfs_ro_mount`, a recursive bind of the rootfs onto
   `/` with `ro`, LAST in the mount list; youki binds by `open_tree` +
   `mount_setattr`, which only adds the read-only flag. Every container
@@ -1383,6 +1387,25 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- **A container starts only when its init is in the sandbox's own cgroup.** Between
+  libcontainer's create and start, proxd reads the init's cgroup, in root and in
+  rootless mode (`check_init_cgroup`). If it is another one, or cannot be read,
+  proxd kills the init and refuses the create (`unavailable`): the memory, CPU and
+  task limits hold only for a process in that cgroup. libcgroups 0.7.0 goes on
+  where 0.6.0 failed, when the kernel refuses to move the init there and proxd is
+  uid 0 inside a user namespace. Pinned by
+  `a_container_starts_only_in_its_own_cgroup` and
+  `a_container_that_is_not_started_leaves_nothing`.
+- **A container sandbox's bind source is a directory or a regular file.** The
+  native-Linux backend refuses any other host path at create: a socket, a pipe or
+  a device node (`refuse_special_bind_sources`), `bad_request` through
+  `InvalidSpec`, before anything is allocated. It fails closed: a path whose
+  metadata proxd cannot read, a missing one included, is refused with the reason.
+  Symbolic links are followed, so a link to a socket is refused too. The check is
+  made at create and not at the mount: it does not bind a caller who swaps the path
+  in between. A directory that holds such files is still mounted whole.
+  libcontainer 0.6.0 could not mount a single one; 0.7.0 can, and the rule keeps it
+  out.
 - **A recipe launch refuses a host path inside or containing the managed harness
   collection, except the HARNESS role's own folder.** `recipe_launch` tests every supplied
   `(role, path)`, read-only included, before any capability is minted. A path inside
@@ -1434,9 +1457,10 @@ See also `docs/architecture/sandboxing.md`,
   `every_vm_shape_carries_a_non_ascii_literal`,
   `an_admitted_literal_is_one_token_to_both_readers` and the Firecracker live
   arm `live_fc_carries_a_non_ascii_env_literal`.
-- **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
-  reparents the init away from the daemon, which therefore never reaps it; after
-  the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
+- **The supervisor's PID-liveness check is zombie-aware.** The init is the
+  daemon's own child, and the daemon never waits for it (its parent and its zombie
+  measured on native Linux, 2026-12-23); after the init exits it lingers as a
+  zombie whose `/proc/<pid>` entry persists. Bare
   existence polling would never observe the exit, so the wall-clock killer reads
   `/proc/<pid>/stat` and treats state `Z` as dead (`pid_alive`). Relatedly, the
   entrypoint — PID 1 of its namespace, which ignores un-handled signals — installs
@@ -1444,9 +1468,10 @@ See also `docs/architecture/sandboxing.md`,
   (`install_termination_handlers`). One-shot sandboxes exec the user command as
   PID 1 directly and have no such handler; the supervisor's SIGKILL escalation
   covers them.
-- **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
-  libcontainer's `with_detach(true)`, the init pid is reparented away from the
-  daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
+- **`TerminationReason` inference is observation-based, NOT exit-code-based.** The
+  daemon does not wait for the init, so it holds no exit status of it. (It could: a
+  `waitid(P_PID)` on a killed init returned its signal, measured on native Linux,
+  2026-12-23.) The supervisor decides reason from
   {a wall-clock attempt signalled, gate.destroy_owns_cleanup, gate.destroy_signalled,
   cgroup oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
   observation — the supervisor after a kill `destroy()` issued but could not
@@ -1730,6 +1755,11 @@ See also `docs/architecture/sandboxing.md`,
   a v4 UUID, so component equality is an exact identity match. (Repo-correctness
   hardening R14 — the pre-fix code derived and wrote unconditionally, and this
   paragraph asserted the guarantee verbatim without the code implementing it.)
+  One kill outside this reconcile is by pid: that of a container refused between
+  libcontainer's create and start, because its init may be outside the sandbox's
+  cgroup, or of one whose start failed. The pid is the one libcontainer has just
+  returned for proxd's own child, and nothing has waited for that child, so the pid
+  cannot be a recycled one.
   Every row is marked `TerminationReason::Orphaned` regardless of
   reason (the three strings are `SandboxOrphanReconciledPayload.reason` audit
   values, not termination reasons). This deliberately deviates from the phase-4
@@ -1817,19 +1847,19 @@ See also `docs/architecture/sandboxing.md`,
   macOS; Linux survivors as of 4.7), `backend_unreachable` (4.7, Linux survivor
   whose libcontainer state is unreadable). `metadata_inconsistent` remains RESERVED
   (the keep-healthy classifier that would emit it was not adopted under the 4.7
-  orphan-all policy). `audit.exit_code = -1` is the documented sentinel (cannot
-  reap grandchild — see the `TerminationReason` rule above).
+  orphan-all policy). `audit.exit_code = -1` is the documented sentinel (the daemon
+  does not collect the init's status — see the `TerminationReason` rule above).
 - **Daemon runtime requires `libseccomp.so.2`.** The daemon binary statically links
   the `libseccomp` crate (4.4b enabled the `libseccomp` feature on `libcontainer`);
   without `libseccomp.so.2` reachable, the dynamic linker fails before `main()`
   runs. CI installs `libseccomp-dev` (provides the shared object on Ubuntu);
   production hosts need the runtime package (typically `libseccomp` on Fedora,
   `libseccomp2` on Debian).
-- **`libcontainer` and `libcgroups` are pinned to exactly `=0.6.0`.** Per PRD line
+- **`libcontainer` and `libcgroups` are pinned to exactly `=0.7.0`.** Per PRD line
   854. Both crates ship from `youki` and their pre-1.0 API may break across minor
-  versions. Workspace `Cargo.toml` uses `version = "=0.6.0"` (note the leading
+  versions. Workspace `Cargo.toml` uses `version = "=0.7.0"` (note the leading
   `=`). Bumping the pin requires a deliberate review of: the `libseccomp` feature
-  spelling, the `with_systemd` behavior, the `with_detach` reparenting semantics,
+  spelling, the `with_systemd` behavior, whose child the init is,
   the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
   Treat each youki minor bump as a security-sensitive review.
 - **macOS daemon↔sandbox vsock ports split control-plane from data-plane: 52000

@@ -2,8 +2,8 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** nothing; a T9 release-engineering item (release.yml tranche
-> first, ci.yml after R1's lane lands)
+> **Blocking:** nothing; a T9 release-engineering item (ci.yml; release.yml's
+> tranche is built, 2026-12-23)
 
 Filed by release-readiness T9b (2026-10-12), on an operator ruling. T9b moved
 `cargo install cargo-sbom` out of every job that holds `id-token: write` (the
@@ -11,6 +11,11 @@ Filed by release-readiness T9b (2026-10-12), on an operator ruling. T9b moved
 an `id-token` job). This item covers what that ruling does not.
 
 ## The residual
+
+**`release.yml` is done (2026-12-23, with owed release-readiness t9/161):**
+`appimage-linux` builds with no `id-token`, and `attest-proxd` attests the bundle
+and runs nothing else. No tag has run it yet. What follows holds for `ci.yml`;
+where it names `appimage-linux` it describes the time before.
 
 Every job that runs `actions/attest-build-provenance` also builds what it
 attests, so code runs there while an OIDC token can be minted:

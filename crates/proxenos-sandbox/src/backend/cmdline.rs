@@ -42,6 +42,29 @@ const HCS_PLAN9_PORT: u32 = 564;
 #[cfg(windows)]
 const _: () = assert!(HCS_PLAN9_PORT == proxenos_hcs::PLAN9_PORT);
 
+/// The two tokens of the line whose values are not for a log: the one-time
+/// control nonce, and the user's literal env (each `proxenos.env.<i>=`). The
+/// line is written with these, and [`loggable`] looks for them.
+const NONCE_TOKEN: &str = "proxenos.nonce=";
+const ENV_TOKEN: &str = "proxenos.env.";
+
+/// What proxd logs in place of a line [`loggable`] leaves out.
+const LEFT_OUT: &str = "(a line that names this sandbox's start values was left out)";
+
+/// A line of a guest's console or of its VMM, as proxd may log it: the line, or
+/// [`LEFT_OUT`] if it holds one of the two tokens. The guest kernel prints its
+/// command line, and Firecracker logs the request that carries it. The whole line
+/// goes, never only its values: a cut or an escaped one would be missed
+/// (owed/release-readiness/t9/172). Every place where a backend logs such a line
+/// calls this.
+pub(crate) fn loggable(line: &str) -> &str {
+    if line.contains(NONCE_TOKEN) || line.contains(ENV_TOKEN) {
+        LEFT_OUT
+    } else {
+        line
+    }
+}
+
 /// Which backend's line to build. The shapes differ in their identity/boot
 /// tokens, their mount-token grammar, and whether the in-guest landlock
 /// paths ride along (Firecracker only).
@@ -545,7 +568,7 @@ pub(crate) fn assemble_guest_cmdline(
         // stack — there is no OCI runtime inside the VM to do it (ADR 0023
         // decision 5); only this shape emits it.
         GuestCmdlineShape::Firecracker => format!(
-            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+            "proxenos.sandbox_id={sandbox_id} {NONCE_TOKEN}{nonce_hex} \
              proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
              reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
         ),
@@ -555,7 +578,7 @@ pub(crate) fn assemble_guest_cmdline(
         // which Debian's cloud-arm64 kernel ships as modules but does not
         // auto-load.
         GuestCmdlineShape::MacOsVm => format!(
-            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+            "proxenos.sandbox_id={sandbox_id} {NONCE_TOKEN}{nonce_hex} \
              proxenos.transport=vsock console=hvc0 root=/dev/vda ro \
              init=/sbin/proxenos-init",
         ),
@@ -566,7 +589,7 @@ pub(crate) fn assemble_guest_cmdline(
         // proxenos-init directly (byzantion/9.9); `rootwait` covers the
         // storvsc async probe.
         GuestCmdlineShape::WindowsVm => format!(
-            "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+            "console=ttyS0 proxenos.sandbox_id={sandbox_id} {NONCE_TOKEN}{nonce_hex} \
              proxenos.transport=hvsock root=/dev/sda ro rootwait init=/sbin/proxenos-init",
         ),
     };
@@ -584,7 +607,7 @@ pub(crate) fn assemble_guest_cmdline(
     }
     for (i, lit) in literal_env.iter().enumerate() {
         cmdline.push(' ');
-        cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
+        cmdline.push_str(&format!("{ENV_TOKEN}{i}={lit}"));
     }
     for tok in mount_tokens {
         cmdline.push(' ');
@@ -647,6 +670,65 @@ pub fn guest_kernel_cmdline(
         &literal_env,
         &mount_tokens,
     )
+}
+
+/// What the console tests of the three backends share: the lines they feed, and
+/// this thread's log.
+#[cfg(test)]
+pub(crate) mod console_rig {
+    use std::sync::{Arc, Mutex};
+
+    /// A guest kernel's print of a start line, with made-up values.
+    pub(crate) const START_LINE: &str = "[    0.000000] Command line: \
+        proxenos.sandbox_id=00000000-0000-0000-0000-000000000000 \
+        proxenos.nonce=0000example0000 proxenos.transport=vsock \
+        proxenos.env.0=EXAMPLE_NAME=example-value root=/dev/vda ro";
+    pub(crate) const PLAIN_LINE: &str = "[    0.100000] Run /sbin/proxenos-init as init process";
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Log {
+        /// This thread's log at INFO, until the guard drops.
+        pub(crate) fn of_this_thread() -> (Self, tracing::subscriber::DefaultGuard) {
+            let log = Self::default();
+            let writer = log.clone();
+            let guard = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::INFO)
+                    .with_ansi(false)
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            );
+            (log, guard)
+        }
+
+        pub(crate) fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+
+        /// The log holds `left_out` notices and `plain` plain lines, and no
+        /// value of a start line.
+        #[track_caller]
+        pub(crate) fn assert_holds(&self, left_out: usize, plain: usize) {
+            let text = self.text();
+            for value in ["0000example0000", "example-value"] {
+                assert!(!text.contains(value), "{value:?} is in the log:\n{text}");
+            }
+            assert_eq!(text.matches(super::LEFT_OUT).count(), left_out, "{text}");
+            assert_eq!(text.matches(PLAIN_LINE).count(), plain, "{text}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -773,6 +855,53 @@ mod tests {
         inference: true,
         agent: false,
     };
+
+    /// owed/release-readiness/t9/172: the line each backend boots with is not
+    /// loggable, in any form a console or a VMM shows it: whole, cut inside a value,
+    /// quoted in a request. A line with neither token is logged as it is.
+    #[test]
+    fn a_line_with_the_nonce_or_an_env_value_is_left_out_of_the_log() {
+        let mut spec = brokered_claude_code_spec();
+        spec.env.insert(
+            0,
+            EnvEntry {
+                name: "EXAMPLE_NAME".into(),
+                value: EnvValue::Literal("example-value".into()),
+            },
+        );
+        for shape in [
+            GuestCmdlineShape::Firecracker,
+            GuestCmdlineShape::MacOsVm,
+            GuestCmdlineShape::WindowsVm,
+        ] {
+            let line = guest_kernel_cmdline(shape, &spec, EGRESS_AND_INFERENCE).unwrap();
+            let value = line
+                .find("example-value")
+                .expect("the value rides the line");
+            let nonce = line.find(&"ff".repeat(32)).expect("so does the nonce");
+            let env = line.find(ENV_TOKEN).unwrap();
+            for (form, shown) in [
+                ("whole", format!("[    0.000000] Command line: {line}")),
+                ("cut in the value", line[..value + 7].to_string()),
+                ("cut in the nonce", line[..nonce + 7].to_string()),
+                ("the env part alone", line[env..].to_string()),
+                (
+                    "in a request",
+                    format!("body {:?}", format!("{{\"boot_args\":{line:?}}}")),
+                ),
+            ] {
+                assert_eq!(loggable(&shown), LEFT_OUT, "{shape:?}, {form}: {shown}");
+            }
+        }
+        for plain in [
+            console_rig::PLAIN_LINE,
+            "",
+            "proxenos-agent-entrypoint: env setup failed",
+            "proxenos.transport=vsock proxenos.pids_max=4096",
+        ] {
+            assert_eq!(loggable(plain), plain);
+        }
+    }
 
     /// future/0195: the spec's `pids_max` rides as ONE `proxenos.pids_max`
     /// token in the identity prefix, ahead of every `proxenos.env.<i>`, on

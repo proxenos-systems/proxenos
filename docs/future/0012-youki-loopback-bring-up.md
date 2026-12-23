@@ -17,7 +17,9 @@ A `DnsAllowList` egress sandbox needs its network-namespace loopback
 `libcontainer` 0.6.0 — unlike runc — does **not** bring `lo` up when it
 creates the netns (its `network` module is gated on the OCI `netDevices`
 feature, which the Proxenos spec does not set; there is no `lo` handling
-anywhere in the crate). See [`0010`](0010-youki-socket-bind-mount-egress.md).
+anywhere in the crate). The same holds for 0.7.0, which
+`owed/release-readiness/t7/03` pins (read in its source, not run). See
+[`0010`](0010-youki-socket-bind-mount-egress.md).
 
 The v1.0/3.4 fix (shipped) brings `lo` up from our own entrypoint:
 the daemon grants the `DnsAllowList` init `CAP_NET_ADMIN`
