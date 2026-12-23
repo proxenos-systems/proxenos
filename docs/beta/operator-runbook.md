@@ -104,9 +104,13 @@ below, and `.dockerignore` allows only these.
 
 The last two lines must print the same hash: the host then has the image you
 built. `linux/amd64` is the hosts' kind of processor (`uname -m` there prints
-`x86_64`). **Undo:** on the host, `docker image rm proxenos-entitlementd:beta
-proxenos-entitlementd:beta-<sha>`. Production runs a different tag, so its image
-is not affected.
+`x86_64`). **Undo:** on your Mac, delete `~/entitlementd-<sha>`. On the host,
+`docker image rm proxenos-entitlementd:beta proxenos-entitlementd:beta-<sha>`.
+If the beta service already ran there from an earlier image, don't remove
+`beta`: A6 and A6b's weekly recreate start from that tag. Point it back with
+`docker tag proxenos-entitlementd:beta-<earlier sha> proxenos-entitlementd:beta`,
+and run A6's `up -d` again if the new image had started. Production runs a
+different tag, so its image is not affected.
 
 ### A3. The beta issuer key
 

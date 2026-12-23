@@ -29,10 +29,10 @@ COPY ee/Cargo.toml ee/Cargo.lock ee/
 COPY ee/crates ee/crates
 
 # `--locked` because `ee/Cargo.lock` is committed and the deploy must build the
-# resolved graph the gate tested, never a fresher one. The binary is copied out
-# INSIDE the RUN: cache mounts do not survive into the layer.
+# resolved graph the gate tested, never a fresher one. Only the registry is a
+# cache mount, never `ee/target`: Cargo goes by file times, so a target folder
+# kept from a newer commit's build can pass that program off as an older one's.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/ee/target \
     cargo build --manifest-path ee/Cargo.toml --release --locked \
  && cp ee/target/release/proxenos-entitlementd /usr/local/bin/proxenos-entitlementd
 
