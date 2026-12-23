@@ -49,6 +49,7 @@
     type AllowedDestinationView,
     type CredentialView,
     type EgressGroupPresenceView,
+    type EgressGroupToggleView,
     type EgressGroupView,
     type LaunchMountArg,
     type LaunchPlanView,
@@ -123,9 +124,12 @@
   /** Per row, its catalog membership from the SAME core read as
    * `editNotes` (D6): tags and the summary only ever describe one draft. */
   let editMembership: RowMembershipView[] = $state([]);
-  /** Per row, whether the Private address box is offered (not on `.mesh`).
-   * Kept between reads, so an edit elsewhere never makes a box blink. */
-  let editPrivateApplies: boolean[] = $state([]);
+  /** Per host text, whether the Private address box is offered (not on
+   * `.mesh`). Keyed by the text it was read for, not by row: an edit
+   * elsewhere never makes a box blink, and a host with no read yet (just
+   * opened, just typed, or a failed read) is not offered one, so a `.mesh`
+   * row never is. */
+  let editPrivateApplies: Map<string, boolean> = $state(new Map());
   let notesKey = $state("");
   /** The row whose wildcard warning is expanded, if any. */
   let openNote: number | null = $state(null);
@@ -382,7 +386,7 @@
     presenceKey = "";
     editNotes = [];
     editMembership = [];
-    editPrivateApplies = [];
+    editPrivateApplies = new Map();
     notesKey = "";
     openNote = null;
     presenceFailed = false;
@@ -731,7 +735,7 @@
             editPresence = p.presence;
             editNotes = p.wildcard_notes;
             editMembership = p.row_membership;
-            editPrivateApplies = p.private_opt_in_applies;
+            editPrivateApplies = privateAppliesByHost(p);
             notesKey = key;
             presenceKey = key;
             presenceFailed = false;
@@ -858,7 +862,7 @@
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
       editMembership = next.row_membership;
-      editPrivateApplies = next.private_opt_in_applies;
+      editPrivateApplies = privateAppliesByHost(next);
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
@@ -960,11 +964,16 @@
     return bytes / 1024 ** 3;
   }
 
-  /** Drop a destination row with what was read for it. */
   function removeDestination(i: number) {
     openNote = null;
     editing?.allowed_destinations.splice(i, 1);
-    editPrivateApplies.splice(i, 1);
+  }
+
+  /** A core read's `private_opt_in_applies`, by the host text of its row. */
+  function privateAppliesByHost(read: EgressGroupToggleView): Map<string, boolean> {
+    return new Map(
+      read.destinations.map((d, i) => [d.pattern, read.private_opt_in_applies[i]]),
+    );
   }
 
   /** Off removes the field rather than writing `false`, so a row turned on
@@ -1378,10 +1387,10 @@
 <!-- The private-address opt-in (t13/27): the box and, only while it is on,
      its warning. Both ALWAYS mounted in fixed slots (no-CLS). A `.mesh` row
      has no box, unless it already carries the opt-in: then it can be seen
-     and turned off. -->
-{#snippet privateBox(i: number, d: AllowedDestinationView)}
+     and turned off. A host the core has not read yet has none either. -->
+{#snippet privateBox(d: AllowedDestinationView)}
   {@const on = d.allow_private_addresses === true}
-  {@const offered = on || (editPrivateApplies[i] ?? true)}
+  {@const offered = on || (editPrivateApplies.get(d.pattern) ?? false)}
   <label class="check" class:invisible={!offered}>
     <input
       type="checkbox"
@@ -1653,7 +1662,7 @@
         />
         {@render rowTag(i)}
         <span class="muted small-note proto">{describeDestination(d)}</span>
-        {@render privateBox(i, d)}
+        {@render privateBox(d)}
         {@render wildcardBadge(i, note)}
         <button class="btn small" onclick={() => removeDestination(i)}>
           Remove
@@ -1698,7 +1707,7 @@
             aria-label="SSH port"
             onchange={(e) => setPorts(d, e.currentTarget)}
           />
-          {@render privateBox(i, d)}
+          {@render privateBox(d)}
           {@render wildcardBadge(i, notesFresh ? (editNotes[i] ?? null) : null)}
           <button class="btn small" onclick={() => removeDestination(i)}>
             Remove

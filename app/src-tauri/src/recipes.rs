@@ -1465,12 +1465,13 @@ fn row_membership_of(destinations: &[AllowedDestinationView]) -> Vec<RowMembersh
 }
 
 /// Per row, whether a private-address opt-in can mean anything there (owed
-/// t13/27): not on a `.mesh` row, whose name is never resolved. A row still
-/// being typed reads `true`.
+/// t13/27): not on a `.mesh` row, whose name is never resolved. Read from the
+/// host alone, so a `.mesh` row whose port is not valid yet reads `false` too;
+/// a host still being typed reads `true`.
 fn private_opt_in_applies_to(destinations: &[AllowedDestinationView]) -> Vec<bool> {
     destinations
         .iter()
-        .map(|d| !destination_from_view(d).is_ok_and(|dest| dest.host_pattern.is_mesh()))
+        .map(|d| !DnsHostPattern::parse(&d.pattern).is_ok_and(|host| host.is_mesh()))
         .collect()
 }
 
@@ -1662,7 +1663,8 @@ mod tests {
     }
 
     /// owed t13/27: the editor offers the opt-in on every row but a `.mesh`
-    /// one, in either spelling, and on a row that does not parse yet.
+    /// one, in either spelling and whatever its port, and on a row whose host
+    /// does not parse yet.
     #[test]
     fn the_private_opt_in_applies_to_every_row_but_a_mesh_one() {
         let ssh = |host: &str| AllowedDestinationView {
@@ -1677,10 +1679,14 @@ mod tests {
             https_443_row(""),
             ssh("some-seat.mesh"),
             ssh("*.mesh"),
+            AllowedDestinationView {
+                ports: vec![70_000],
+                ..ssh("some-seat.mesh")
+            },
             ssh("git.lan.example"),
         ];
         let read = egress_group_presence(rows, false).private_opt_in_applies;
-        assert_eq!(read, [true, true, true, true, false, false, true]);
+        assert_eq!(read, [true, true, true, true, false, false, false, true]);
     }
 
     /// A row's private-address opt-in changes nothing the host groups read
