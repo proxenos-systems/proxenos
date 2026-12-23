@@ -80,7 +80,7 @@ Most rows need a store, kernel, host or environment fault. `future/0087`
 and `owed/release-readiness/t11/02` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
 `owed/release-readiness/t13/10` follows a shutdown that cut a long request short,
-`owed/release-readiness/t13/16` follows a host sleep,
+`owed/release-readiness/t13/207` follows a host sleep,
 `owed/release-readiness/t11/06` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, and `owed/release-readiness/t13/13` also covers a tunnel cut on
 revocation. `future/0175` follows a daemon crash. `future/0019`, `future/0106` and `future/0214`
@@ -112,7 +112,7 @@ follows a daemon stop.
 | `owed/release-readiness/t13/154` | A credential's plaintext can stay unzeroized in the daemon's own memory on three exits, among them a guest that closes its channel during a send | Only the daemon itself can reach that memory, the same class as the documented non-zeroizing send window. | rr-src2-list2-picks-1 |
 | `future/0312` | A member list file that is there but cannot be read is skipped with no warning and no audit row. The seat keeps its old list, so a removal in the new one takes no effect, and the first sign is the next restart refusing to start | It needs a local fault: file permissions, an I/O error or a lock that never lifts. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/06` | A crash or a failed audit append just after a recipe edit is saved loses that edit's audit row, a widened allowed-kinds list included | It needs a crash or a store fault in that window, which the architecture docs state. On a failed append the caller is told that the change was saved and its audit write failed. | rr-src2-delta-picks-1 |
-| `owed/release-readiness/t13/16` | A closed tunnel's recorded duration leaves out host sleep on Linux and macOS and counts it on Windows, and no document says which | Only the duration field is short: the timestamps of the opening and closing rows give the true span. Changed or documented before the first release. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/207` | The recorded duration of a closed ssh stream or agent connection leaves out host sleep on Linux and macOS and counts it on Windows, and no document says which | Only the duration field is short: the closing row's own timestamp is right, but there is no opening row with the same id to work the true length out from. Changed or documented before the first release. | rr-posture-rows-3 |
 | `owed/release-readiness/t13/40` | If the macOS virtualization framework's queue hangs, the daemon's own stop of a VM can be recorded as the guest's | It needs a hung queue, which no live run has shown. The stop is still recorded; only its cause is wrong. | rr-src2-delta-picks-1 |
 | `future/0019` | A command in a sandbox that exits with an error, or whose terminal is closed, is recorded as a failure to start | Only the reason is wrong: the row is written, and its detail carries the exit code or the signal. | rr-src2-delta-picks-1 |
 | `future/0106` | An SSH server whose RSA host key is smaller than 2048 or larger than 4096 bits has its proof of identity refused, and the audit row says the signature is invalid when it could not be checked | It fails closed; only the reason is wrong. | rr-src2-delta-picks-1 |

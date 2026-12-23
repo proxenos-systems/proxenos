@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/16 — a tunnel's close duration omits host suspend
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
@@ -10,6 +10,7 @@
 > it is cheaper to settle before `1.0.0` fixes the field's meaning than after
 > (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-26 — the owed/release-readiness/t13/04 suspend-measurement builder (rr-t13-04-suspend), on the arbiter's ruling of the same day: found by the measurement, filed rather than fixed in a measurement-only PR
+> **Fixed:** PR #1023 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/proxy.rs::wall_span_ms; deviation the start is the connection attempt, as the proto's definition says, and not the admission this item names, and a step of the wall clock moves the value on every platform; pin crates/proxenos-sandbox::a_close_counts_wall_time_the_process_did_not_see; run 20261223-005303Z-65461-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -48,3 +49,24 @@ across a ~242 s suspend, recorded `duration_ms = 14824`, its awake time.
   comment and `docs/architecture/network-policy.md`.
 - Which one is the operator's call at this item's fate: the audit kind is
   append-only, and the field's meaning is part of it.
+
+## Shipped (2026-12-22, PR #1023)
+
+The operator chose the first candidate. `duration_ms` is wall-clock time from
+the attempt to the close, on every platform, and never below 0. The proto's
+comment and `docs/architecture/network-policy.md` say so.
+
+- *Corrected:* the first candidate calls `started_wall` "read at admission". It
+  is read just before the attempt row. The old `Instant` was read after the
+  policy decision, the name lookup and the `allowed` row, so the field now
+  includes those too.
+- The end of the `network_connections` row is the same reading, so the field is
+  that row's end minus its start.
+- Three more pins, each red without its part of the fix: a clock set back
+  records 0 (`20261223-005314Z-70413-000000`), the duration starts at the attempt
+  (`20261223-005323Z-75740-000000`), and one reading serves both records
+  (`20261223-005333Z-82503-000000`). Control: `20261223-005246Z-58443-000000`, 4 passed.
+- Not measured: a real host sleep with the fix in. The pin moves the start back
+  an hour in its place.
+- The same gap in `ssh.stream_closed` and `agent.connection_closed` is
+  `owed/release-readiness/t13/207`.
