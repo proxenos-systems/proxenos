@@ -15,12 +15,12 @@ read or write anything under it. A sweep of every product path under
 
 - `crates/proxenos-daemon/src/mesh.rs`, `config_from_file` (:71): the
   transport key's path, the default root and snapshot paths, and the relay
-  voucher, read through `entitlement::read_cached_voucher` (called at
-  :146).
+  voucher, read through `entitlement::read_cached_voucher_at_start` (called
+  at :146; on Windows it judges the file, not the folder).
 - `crates/proxenos-daemon/src/grants.rs`: the default `grant-set.bin` path
   (:126), and `local_endpoint_id` (:150), which reads `mesh/transport.key`.
 - `crates/proxenos-daemon/src/entitlement.rs`, `write_cached_voucher`
-  (:114) and `clear_cached_voucher` (:125), which write and remove under
+  (:173) and `clear_cached_voucher` (:202), which write and remove under
   the mesh folder (no production caller outside entitlement.rs was found;
   a test calls the writer).
 

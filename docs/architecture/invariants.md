@@ -291,7 +291,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     refuses the file WARNs and appends it.
   - The relay voucher's cache is checked too, but never refused: a loose file
     is replaced and a WARN says so, because the voucher opens nothing in the
-    seat.
+    seat. If it cannot be replaced, it is deleted, and the WARN says that
+    instead; proxd goes on using the voucher it has read.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, and their Windows rigs.

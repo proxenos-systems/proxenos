@@ -11,7 +11,8 @@
   (`future/0306`). When `proxd` finds that at its start, does it refuse to start, delete the file and fetch a new voucher, only warn, or go on
   using the voucher and replace the file? And may the warning and the invariants say so, in the words shown?
 - **Decision:** It goes on using the voucher, replaces the file by one that only its own account and SYSTEM can open, and warns. Yes to both texts,
-  word for word.
+  word for word. Asked next, by name: a file that cannot be replaced is deleted, the warning says that instead, and `proxd` goes on using the
+  voucher it has read; yes to that sentence for the invariants too.
 - **Why:** The reasons shown: the voucher opens no mesh, no machine and no content, and it runs out within 7 days, so refusing to start would stop
   a whole seat over it; deleting it would take the paid relays away until a fetch works; a warning alone would leave the file readable; and none
   of the four takes a voucher back from somebody who has copied it.
