@@ -9,21 +9,24 @@
 
 ## The gap
 
-`proxenos-hcs-helper.exe` needs `VCRUNTIME140.dll`, Microsoft's C runtime (`dumpbin /dependents` on a debug and on a release build, 2026-12-22). Without it Windows does not start the program.
+The four Windows programs that ship need `VCRUNTIME140.dll`, a file of Microsoft's Visual C++ package: `proxd`, `proxenos-hcs-helper`, `proxenos-ssh` and `proxenos-test-client`. Without it Windows does not start them. Their imports were read on 2026-12-23 from the Windows bundle that CI built at `350021ac0e38206ffe304024f15847cc0d052532`.
 
-Nothing in this repository ships that file or installs it, and only the changelog line of `t9/156`'s fix says that the helper needs it: a search of the tree for its name and for Microsoft's redistributable package found nothing else about our own Windows binaries. The machines we test on have it.
+Windows does not seem to bring the file where our programs look for it. Winbindex (winbindex.m417z.com), a public index of Microsoft's install images, lists it directly in the system folder of none of them, from Windows 10 1703 to Windows 11 25H2. That was read there on 2026-12-23, not measured.
+
+We ship no file of Microsoft's. README's "Getting started" tells Windows users to install the package. That is enough while no Windows build is published. Later it is not: whoever only downloads a build may never read it.
 
 ## Bounds
 
-- Not measured: whether a clean Windows 11 has the file. Microsoft ships it in a package of its own, the Visual C++ Redistributable, and other programs often install it.
-- Not read: the other Windows binaries (`proxd.exe`, `proxenos-ssh.exe`, `proxenos-test-client.exe`). They are built the same way, so I expect the same.
+- Not measured: whether a clean Windows 11 has the file, and what a user sees there without it. Many machines have it, because other programs often install the package.
 - For the helper a copy beside the exe does not do: since `t9/156`'s fix it takes DLLs from the Windows system folder only.
 - A seat that builds from source has the file, since Microsoft's build tools bring it.
+- `proxenos-doctor` is not shipped and was not looked at.
 
 ## Candidate fix
 
-None of these is tried.
+Both are needed, and neither is done.
 
-1. Link the C runtime into the Windows binaries (`+crt-static` for the release build). Nothing to install, and one DLL less to look for.
-2. Have the installer or the release page bring Microsoft's redistributable package.
-3. First, either way: start each released exe on a clean Windows 11 and see.
+1. The first Windows build that we publish says README's words on its release page and in its bundle. The bundle holds no notes for its user today, and there is no Windows release page yet.
+2. One check on a clean Windows 11: the programs do not start, the package is installed, then they do.
+
+Building the runtime into our programs is not taken (rr-windows-crt-1).

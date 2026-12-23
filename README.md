@@ -283,7 +283,13 @@ so a clone and a source build is the way in. Roughly:
    `uninstall-service`, delete that `Proxenos` folder by hand, then run `install-service`
    from the new build: it refuses while the folder is there.
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
-   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
+   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`). On Windows the
+   programs need Microsoft's free Visual C++ package, which Windows itself does not bring.
+   Microsoft's build tools do, so the machine you build on has it. On any other machine
+   install the latest one first, with administrator rights:
+   [`vc_redist.x64.exe`](https://aka.ms/vc14/vc_redist.x64.exe) from Microsoft, or
+   `winget install --id Microsoft.VCRedist.2015+.x64 -e`. Without it Windows does not start
+   them; at the desktop it shows an error that names `VCRUNTIME140.dll`.
 4. **Add a backend:** register a local engine with `proxenos-test-client backend
    register`. A hosted provider also needs its key enrolled and the hosted opt-in
    ([`docs/architecture/backends.md`](docs/architecture/backends.md),
