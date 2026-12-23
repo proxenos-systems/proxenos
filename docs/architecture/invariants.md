@@ -211,21 +211,31 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
-- **The owner is created by the first connection, never at startup, and the
-  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
-  the peer's identity up without a lock (every later connection by the owner's
-  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
-  repeats the lookup and the empty-table check under it, so two first
-  connections cannot both become owner, and the same identity twice gets one
-  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
-  table its first connection is refused like a second identity's
-  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
-  (gortyn/phase-8 review W4). A refusal logs the stored and presented
-  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
-  tests, which hold the write lock so both first connections reach the
-  decision together. The LocalSystem refusal is pinned by
-  `local_system_first_on_an_empty_store_never_becomes_owner` and
-  `local_system_racing_the_operator_never_becomes_owner`.
+- **The owner is created by the first connection from the daemon's own
+  account, never at startup, and the create-or-refuse decision is
+  serialized.** The dispatch door compares the peer's OS identity with the
+  daemon's own (the uid on Unix, the process token's user SID on Windows).
+  Only an equal peer may create the owner, through
+  `get_or_create_local_user`. Any other peer is only looked up
+  (`local_user`, which never writes), so on an empty table it is refused
+  like a second identity's (`AutoCreateRefused`, WARN), LocalSystem
+  included, though the host pipe's DACL admits it. A peer that carries a
+  vsock, HvSocket or mesh identity never creates the owner, nor does any
+  peer when the daemon's own identity cannot be read. A daemon that itself
+  runs as LocalSystem (`S-1-5-18`) creates no owner: who owns such a seat is
+  not decided (`docs/future/0028`). An owner already stored is served
+  whatever account the daemon runs as.
+  `get_or_create_local_user` looks the peer's identity up without a lock
+  (every later connection by the owner's identity ends there); only a miss
+  takes the write lock (`BEGIN IMMEDIATE`) and repeats the lookup and the
+  empty-table check under it, so two first connections cannot both become
+  owner, and the same identity twice gets one user. A refusal logs the
+  stored and presented identities (WARN). Pinned by `proxenos-identity`'s
+  `two_first_connections_*` tests, which hold the write lock so both first
+  connections reach the decision together, and by `proxenos-kernel`'s
+  `only_the_daemons_own_account_may_create_the_owner_table`,
+  `a_foreign_peer_on_an_empty_store_creates_nothing` and
+  `a_foreign_peer_racing_the_daemons_account_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate

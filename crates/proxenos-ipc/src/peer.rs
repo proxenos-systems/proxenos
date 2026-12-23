@@ -190,6 +190,20 @@ pub(crate) fn current_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
+/// This process's OS identity in the form a peer's is stored in: the decimal
+/// uid on Unix, read as the listener's own peer check reads it, and the
+/// process token's user SID on Windows.
+pub fn current_process_identity() -> io::Result<String> {
+    #[cfg(unix)]
+    {
+        Ok(current_uid().to_string())
+    }
+    #[cfg(windows)]
+    {
+        crate::pipe_security::current_process_user_sid()
+    }
+}
+
 /// Read the connected client's PID and SID from a named-pipe server handle
 /// (Windows).
 ///

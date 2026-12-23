@@ -17,12 +17,6 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
-/// `NT AUTHORITY\SYSTEM`'s SID, as the Windows pipe peer presents it
-/// (`proxenos_ipc::LOCAL_SYSTEM_SID`'s literal; this crate does not depend on
-/// `proxenos-ipc` for one string). It never becomes a store's owner
-/// (gortyn/phase-8 code security review, W4).
-const LOCAL_SYSTEM_SID: &str = "S-1-5-18";
-
 /// Default session lifetime. PRD: "default expiry of 24 hours".
 const SESSION_DEFAULT_TTL: time::Duration = time::Duration::hours(24);
 
@@ -55,6 +49,40 @@ where
                 .map_err(|_| IdentityError::UserNotFound)
         })
         .transpose()
+}
+
+/// Every `local_os` identity the store holds, for a refusal's log line.
+async fn local_os_identities<'e, E>(executor: E) -> Result<Vec<String>, IdentityError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    Ok(sqlx::query_scalar(
+        "SELECT parameters FROM auth_methods WHERE kind = 'local_os' ORDER BY created_at",
+    )
+    .fetch_all(executor)
+    .await?)
+}
+
+/// Log a refused OS identity and return the refusal. It names both sides:
+/// without that it reads like a daemon bug (future/0132). The identities stay in
+/// the local log; the wire answer names neither.
+fn refused(os_user: &OsUserInfo, stored: &[String]) -> IdentityError {
+    if stored.is_empty() {
+        tracing::warn!(
+            presented = %os_user.uid_or_sid,
+            "refused a connection: this store has no owner yet, and only the first connection \
+             from the daemon's own account creates it (never LocalSystem)"
+        );
+    } else {
+        tracing::warn!(
+            presented = %os_user.uid_or_sid,
+            stored = ?stored,
+            "refused a connection: its OS identity matches no local_os identity of \
+             this store, which already has an owner (a stored \"0\" is a Windows \
+             store created before R39, future/0132)"
+        );
+    }
+    IdentityError::AutoCreateRefused
 }
 
 /// SQLite-backed [`IdentityStore`]. Constructed with a pool from
@@ -112,40 +140,9 @@ impl IdentityStore for SqliteIdentityStore {
             .fetch_one(&mut *tx)
             .await?;
         if user_count > 0 {
-            // Name both sides: without this the refusal reads like a daemon bug
-            // (future/0132). The identities stay in the local log; the wire
-            // answer names neither.
-            let stored: Vec<String> = sqlx::query_scalar(
-                "SELECT parameters FROM auth_methods WHERE kind = 'local_os' ORDER BY created_at",
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            tracing::warn!(
-                presented = %os_user.uid_or_sid,
-                stored = ?stored,
-                "refused a connection: its OS identity matches no local_os identity of \
-                 this store, which already has an owner (a stored \"0\" is a Windows \
-                 store created before R39, future/0132)"
-            );
-            return Err(IdentityError::AutoCreateRefused);
+            let stored = local_os_identities(&mut *tx).await?;
+            return Err(refused(&os_user, &stored));
         }
-        // An empty store, and LocalSystem first: refused, never the owner
-        // (gortyn/phase-8 review W4; operator ruling 2026-10-16). The Windows
-        // host pipe's DACL admits SYSTEM (an installer, a future supervisor
-        // must reach the daemon), so without this a SYSTEM client that
-        // connected before the operator's first would own the store, latch the
-        // grant plane's subject, and lock the operator out for the store's
-        // life. It answers as a populated store's refusal does; the operator's
-        // own account remains the first connection that creates the owner.
-        if os_user.uid_or_sid == LOCAL_SYSTEM_SID {
-            tracing::warn!(
-                presented = %os_user.uid_or_sid,
-                "refused a connection: LocalSystem (NT AUTHORITY\\SYSTEM) never becomes this \
-                 store's owner; the first connection from the daemon's own account creates it"
-            );
-            return Err(IdentityError::AutoCreateRefused);
-        }
-
         // 3. First-ever user: create user + auth method + owner role
         //    binding atomically, then emit user.created.
         let user_id = Uuid::new_v4();
@@ -210,6 +207,17 @@ impl IdentityStore for SqliteIdentityStore {
             status: UserStatus::Active,
             created_at: now,
         })
+    }
+
+    async fn local_user(&self, os_user: &OsUserInfo) -> Result<User, IdentityError> {
+        let params = canonical_local_os_params(&os_user.uid_or_sid);
+        match local_os_user(&params, &self.pool).await? {
+            Some(user_id) => self
+                .load_user(user_id)
+                .await?
+                .ok_or(IdentityError::UserNotFound),
+            None => Err(refused(os_user, &local_os_identities(&self.pool).await?)),
+        }
     }
 
     async fn open_session(
@@ -629,8 +637,7 @@ mod tests {
 
     /// Two different identities' first connections on an empty store, in
     /// both orders: exactly one becomes the owner and the other is refused.
-    /// On Windows the pipe admits the daemon's account and LocalSystem, so
-    /// both can arrive at once.
+    /// Who may ask for creation at all is the dispatch door's rule.
     #[tokio::test]
     async fn two_first_connections_by_different_identities_make_one_owner() {
         for (first, second) in [("1000", "1001"), ("1001", "1000")] {
@@ -657,21 +664,25 @@ mod tests {
         }
     }
 
-    /// W4 (gortyn/phase-8 review): LocalSystem first on an EMPTY store is
-    /// refused like a second identity, creates nothing and audits nothing, and
-    /// the operator's account is still the first connection that becomes
-    /// owner. Platform-neutral: the SID is only a string here.
+    /// `local_user` finds the owner and never creates one: a stranger is refused
+    /// on an empty store, where nothing is written or audited, and on an owned
+    /// one.
     #[tokio::test]
-    async fn local_system_first_on_an_empty_store_never_becomes_owner() {
+    async fn local_user_finds_the_owner_and_never_creates() {
         let (identity, audit, store, _tmp) = fresh_env().await;
-        match identity
-            .get_or_create_local_user(sample_os_user(LOCAL_SYSTEM_SID, "SYSTEM"))
-            .await
-        {
-            Err(IdentityError::AutoCreateRefused) => {}
-            other => panic!("expected AutoCreateRefused for LocalSystem, got {other:?}"),
+        let owner = sample_os_user("1000", "alice");
+        let stranger = sample_os_user("1001", "bob");
+        for os_user in [&owner, &stranger] {
+            assert!(
+                matches!(
+                    identity.local_user(os_user).await,
+                    Err(IdentityError::AutoCreateRefused)
+                ),
+                "{}: refused on an empty store",
+                os_user.username
+            );
         }
-        assert_eq!(owner_count(&store).await, (0, 0), "SYSTEM created nothing");
+        assert_eq!(owner_count(&store).await, (0, 0), "a lookup wrote");
         let created = audit
             .query(AuditQuery {
                 event_kind: Some("user.created".to_string()),
@@ -679,51 +690,19 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(created.is_empty(), "no user.created for SYSTEM");
+        assert!(created.is_empty(), "a lookup audited");
 
-        let operator = "S-1-5-21-720390108-2935705586-3133287330-1000";
-        identity
-            .get_or_create_local_user(sample_os_user(operator, "operator"))
+        let user = identity
+            .get_or_create_local_user(owner.clone())
             .await
-            .expect("the operator's first connection creates the owner");
-        assert_eq!(owner_count(&store).await, (1, 1));
-        // And SYSTEM after the owner is the ordinary populated-store refusal.
+            .unwrap();
+        assert_eq!(identity.local_user(&owner).await.unwrap().id, user.id);
         assert!(matches!(
-            identity
-                .get_or_create_local_user(sample_os_user(LOCAL_SYSTEM_SID, "SYSTEM"))
-                .await,
+            identity.local_user(&stranger).await,
             Err(IdentityError::AutoCreateRefused)
         ));
+        assert_eq!(owner_count(&store).await, (1, 1));
         store.close().await;
-    }
-
-    /// W4, raced: LocalSystem and the operator's first connections at once,
-    /// in both orders — the operator is the owner either way.
-    #[tokio::test]
-    async fn local_system_racing_the_operator_never_becomes_owner() {
-        let operator = "S-1-5-21-720390108-2935705586-3133287330-1000";
-        for (first, second) in [(LOCAL_SYSTEM_SID, operator), (operator, LOCAL_SYSTEM_SID)] {
-            let (identity, _audit, store, _tmp) = fresh_env().await;
-            let (a, b) = race_first_connections(
-                Arc::new(identity),
-                &store,
-                sample_os_user(first, "first"),
-                sample_os_user(second, "second"),
-            )
-            .await;
-            let operator_result = if first == operator { &a } else { &b };
-            let system_result = if first == operator { &b } else { &a };
-            assert!(
-                operator_result.is_ok(),
-                "{first} then {second}: {operator_result:?}"
-            );
-            assert!(
-                matches!(system_result, Err(IdentityError::AutoCreateRefused)),
-                "{first} then {second}: {system_result:?}"
-            );
-            assert_eq!(owner_count(&store).await, (1, 1), "{first} then {second}");
-            store.close().await;
-        }
     }
 
     /// The same identity's first connection twice at once: both get the one

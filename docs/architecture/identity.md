@@ -142,10 +142,13 @@ typed decoding).
 
 ## Initial-user creation
 
-The owner is created by the first CONNECTION, never at startup: the
-dispatch door calls `get_or_create_local_user` with the connecting
-peer's OS identity (its uid on Unix, its SID on Windows). Resolving the
-daemon's own identity through this path at startup is a trap: on a
+The owner is created by the first CONNECTION from the daemon's own
+account, never at startup. The dispatch door compares the connecting
+peer's OS identity (its uid on Unix, its SID on Windows) with the
+daemon's own and calls `get_or_create_local_user` only when they are
+equal; any other peer goes to `local_user`, which never creates. A
+daemon that runs as LocalSystem creates no owner. Resolving the
+daemon's own identity through the creating path at startup is a trap: on a
 root-run daemon it would claim the single-user slot for root (see
 `IdentityStore::seat_user`). Against an empty `users` table the store:
 
@@ -159,8 +162,8 @@ root-run daemon it would claim the single-user slot for root (see
 Later connections by the owner's identity find those rows without
 taking a lock. Only a miss takes the write lock and repeats the lookup
 and the empty-table check under it, so two first connections cannot both
-become owner. A different identity, with the table non-empty, gets
-`AutoCreateRefused` (on every attempt): the store logs the stored and
+become owner. A different identity gets `AutoCreateRefused` (on every
+attempt, on an empty table too): the store logs the stored and
 presented identities (WARN), and the door answers `unauthenticated`
 naming neither. The transport's admission (the peer-uid check on Unix,
 the pipe's DACL on Windows) keeps most such peers out, but not all: a
