@@ -7,6 +7,7 @@
 #
 # Run:  cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked \
 #         --config ios/mesh-cert-ffi/deny.toml check advisories
+# (cargo-deny 0.20.2, as in the lane; 0.19.8 takes --config after `check`.)
 
 [graph]
 # The targets build-ios.sh builds. The root file lists none for iOS.

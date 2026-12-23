@@ -35,4 +35,8 @@ One PR: the two lock updates; the `glib` entry in the root `deny.toml` with its 
 asked with that PR; then `unsound = "all"` in both files and `yanked = "deny"` in `ee/deny.toml`.
 The setting goes in last or together with the rest: alone it turns the lane red.
 
+The same PR brings the root and `ee/` steps of `advisories.yml` level with the two newer ones (both found in the review of
+#1050): `ee/` tests that its `deny.toml` exists and names it with `--config`, because without the file the check falls back
+to the root's and passes; and the summaries of both say to read the log first when a step reported no finding.
+
 Show that it works: with the `glib` entry taken out, the root check is red and names RUSTSEC-2024-0429.

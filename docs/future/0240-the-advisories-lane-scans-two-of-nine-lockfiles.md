@@ -3,13 +3,14 @@
 > **Status:** Resolved
 > **Kind:** limitation
 > **Blocking:** **Track release-engineering (T9)** of the release-readiness
-> PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant
-> adds no lane or check.
-> **Resolved:** release-readiness/T9 (2026-12-23) — the daily lane also checks the two shipped locks that it did not read,
+> PRD (docs/prds/release-readiness/README.md). T9's own warrant added no lane or
+> check; it was built later, outside T9's record, on the ruling advlane-3.
+> **Resolved:** PR #1050 (2026-12-23) — the daily lane also checks the two shipped locks that it did not read,
 > `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`, each with a `deny.toml` of its own: the targets that are built,
 > yanked releases refused, unsound crates reported at any depth. The seven other locks stay unscanned, each with its reason
 > in `.github/dependabot.yml`. Deviation: `spikes/iroh-mesh` is not shipped but its ceremony tools are in use, so it is
-> tracked as `owed/release-readiness/t9/176`. Pins: none, no test covers a workflow step; see "Closed" at the end.
+> tracked as `owed/release-readiness/t9/176`. `pin none no test covers a workflow step; run none`: the evidence is in
+> "Closed" at the end.
 > **Trigger:** an advisory against a crate in `ios/mesh-cert-ffi`'s lock; a
 > new tracked `Cargo.lock`; the advisories lane's next change.
 > **Related:** `.github/workflows/advisories.yml` (the lane);
@@ -70,6 +71,8 @@ config (`[advisories] yanked = "deny"`, no ignore list, all targets):
 Command per lock: `cargo deny --manifest-path <dir>/Cargo.toml check
 --config <minimal.toml> advisories`. The `--config` flag belongs to the
 `check` subcommand; placed before it, cargo-deny refuses the argument.
+(Note, 2026-12-23: that is so in 0.19.8. In 0.20.2, which the lane installs, it
+is the other way round: `--config` goes before `check`, and is refused after it.)
 
 ## Update (2026-10-30): twelve lockfiles
 
@@ -126,8 +129,23 @@ code is x86_64 only and needs a nightly rustc.
 What the two new checks report today, with cargo-deny 0.20.2: the iOS lock has RUSTSEC-2026-0620, accepted with the root's
 reason, and the macOS lock has nothing.
 
-Each check was shown to go red in a scratch copy: for a made-up advisory, for a made-up unsound advisory against a crate that
-comes in through another one, for a lock set to a yanked release, and for a missing `deny.toml`. With the accepted entry
-taken out, the iOS check names RUSTSEC-2026-0620, and the lane's remediation step names only that lock.
+The lane ran once on the branch, at 3bdb3e22 (run 51459518789): both new steps passed with `advisories ok`.
+
+No lock is red today, so the red cases were made by hand, on a Mac. The step scripts were taken from `advisories.yml` at
+3bdb3e22 and run in copies of that tree with cargo-deny 0.20.2. The made-up advisories came from a local advisory database.
+What each step printed:
+
+| Case | `ios/mesh-cert-ffi` | `macos/proxenos-factor-ffi` |
+|---|---|---|
+| unchanged | exit 0, `advisories ok` | exit 0, `advisories ok` |
+| the accepted entry taken out | exit 1, `error[vulnerability]`, RUSTSEC-2026-0620 | exit 0 (it has no entry) |
+| a made-up advisory | exit 1, `error[vulnerability]: fixture prost` | exit 1, `error[vulnerability]: fixture pcsc-sys` |
+| a made-up unsound advisory, crate behind another one | exit 1, `error[unsound]: fixture typenum` | exit 1, the same, and `der_derive` |
+| the same without `unsound = "all"` | not reported | not reported |
+| `subtle` set to the yanked 2.6.0 | exit 1, `error[yanked]` | exit 1, `error[yanked]` |
+| the same without `yanked = "deny"` | exit 0, `warning[yanked]` | exit 0, `warning[yanked]` |
+| `deny.toml` missing | exit 1, "is missing, so this lock was not checked" | exit 1, the same |
+
+With only the iOS check red, the remediation step names only that lock. With both red it answers for each on its own.
 
 The root and `ee/` configurations do not report every unsound crate yet: `owed/release-readiness/t9/175`.
