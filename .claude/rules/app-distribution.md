@@ -2,6 +2,7 @@
 paths:
   - "app/**"
   - "scripts/build-app-*.sh"
+  - "scripts/sign-app-dmg-macos.sh"
   - "scripts/codesign-proxd-macos.sh"
   - "scripts/package-proxd-bundle.sh"
   - "scripts/ci-app-*"

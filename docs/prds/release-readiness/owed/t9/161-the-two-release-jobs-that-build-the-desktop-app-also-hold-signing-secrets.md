@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
-> **Blocking:** The first version tag, for the smaller step under "Candidate fix". The split: after 1.0 (operator ruling rr-signing-split-1, 2026-12-22)
+> **Blocking:** The first version tag, for the whole item, the split included (operator ruling rr-signing-split-2, 2026-12-22)
 > **Filed:** 2026-12-22 — release-licences, from the arbiter's read of release.yml's job order for t13/72
 
 ## The gap
@@ -30,6 +30,11 @@ So every build script and build tool in those two steps runs beside those secret
   the apps (`app/src-tauri/tauri.conf.json`), so a stolen key cannot be called back from an app that is
   already installed.
 - The holder of the certificate and the Apple credentials can sign and notarize software in our name.
+- Two limits stay after the smaller step, because the build still runs on the machine that signs later. Code in it
+  can change what the signing step runs. Code that becomes root there can also read the runner's memory: GitHub
+  gives a job's secrets to the runner when the job starts, so its process holds them during the build. The attack
+  on `tj-actions/changed-files` in March 2025 took secrets that way (public reports, not tried here). Only the
+  split closes both.
 
 ## Candidate fix
 
@@ -37,11 +42,10 @@ So every build script and build tool in those two steps runs beside those secret
 files, signs them and uploads them. Only the second holds the secrets. On macOS the inner programs are signed
 before the app that holds them, so the second job signs and assembles there, and does not compile.
 
-**A smaller step first.** Take the signing and the notarizing out of the two build scripts into steps of
-their own, and open the keychain only after the build. The build then runs without the secrets in its
-environment.
-Its limit: code that ran earlier in the same job can still change what the signing step runs. Only the split
-closes that.
+**A smaller step first, built 2026-12-22** (a155439848c4fd9d74b04cb2ef6ae7fb5100a3d0 for macOS,
+c7d93e7fb0a6977c36eff7244187fdb6c1bc702f for Linux): the signing and the notarizing are steps of their own after the
+build, and the keychain opens only then. No step that compiles has a signing secret in its environment; "The gap"
+describes the time before. Only a tag runs these jobs, so the new order has not run on GitHub.
 
 Open: with the split, unsigned finished files would be public artifacts of the run before they are signed, so
 their sources must be up before them.
