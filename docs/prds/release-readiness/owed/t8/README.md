@@ -43,7 +43,7 @@
 
 **[20](./20-a-hosted-mesh-whose-members-have-all-lapsed-needs-a-relay-restart-to-come-back.md)** A hosted mesh whose members have all lapsed needs a relay restart to come back — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t8/21: unfiled -->
+**[21](./21-a-mesh-endpoint-bound-to-loopback-still-asks-the-local-router-for-a-port.md)** A mesh endpoint bound to loopback still asks the local router for a port — Owed · defect · minor · second-opinion.
 
 <!-- owed/release-readiness/t8/22: unfiled -->
 

@@ -35,11 +35,15 @@ use tokio_util::sync::CancellationToken;
 mod door;
 mod door_measure;
 mod door_run;
+mod door_slots_measure;
 mod local_twin;
 mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
 mod relay_pages;
+mod seat_slots;
+mod starvation_measure;
+mod stranger_memory_measure;
 
 /// Everything the production log subscriber writes, for the journal tests
 /// (`future/0188`).
