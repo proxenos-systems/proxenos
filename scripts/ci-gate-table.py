@@ -1119,7 +1119,7 @@ def job_permissions(block):
 RELEASE_WORKFLOW = Path(".github/workflows/release.yml")
 TAURI_CONF = Path("app/src-tauri/tauri.conf.json")
 # release.yml's nine signing secrets: environment secrets of `desktop-release`
-# (v* tags, operator review; rr-w1-2), never repo secrets.
+# (tags from v0.32 on, operator review; rr-w1-2, rr-1039-tagrule-2), never repo secrets.
 SIGNING_SECRETS = ("APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
                    "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
                    "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")

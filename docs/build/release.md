@@ -72,6 +72,9 @@ that names another version is not expected: read it.
 - Either kind must be exactly `v<the tagged tree's Cargo.toml version>`, or `tag-policy` fails
   it. So a pre-release tag needs that pre-release version (for example `0.32.0-rc.1`) committed
   on the tree first.
+- Only a tag from v0.32 on can sign, pre-release tags such as `v0.32.0-rc.1` included: the
+  `desktop-release` environment refuses older ones. That rule reads the tag's name and not its
+  commit, so §1's check before the approval stays.
 
 A later testing/production split adds a second environment and its own update feed (for example
 `desktop-beta`, admitting pre-release tags, with its own `latest.json` endpoint); neither check
@@ -121,7 +124,8 @@ signing secrets and stop before any upload.
 
 The long commit id in the line after it is the commit that finished separating signing from building.
 A tag without it builds the app in the same jobs that get the signing secrets once you approve, and
-nothing in the run stops that, because a tag runs the workflow of its own commit. Reject it.
+nothing in the run stops that: a tag runs the workflow of its own commit, and the environment's rule
+reads only the tag's name. Reject it.
 
 Approve only if the last three lines print, and:
 - for a production tag, `on main` prints (CI has already checked this; it's re-checked here);

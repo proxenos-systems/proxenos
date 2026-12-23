@@ -33,7 +33,9 @@
 # branch's workflow; an environment secret only by a job that names the
 # environment and passes its rules. The operator creates the environment in
 # the repo settings (Settings → Environments → desktop-release) with two rules:
-#   - deployment branches and tags: tags matching `v*` only;
+#   - deployment branches and tags: four tag rules, `v0.3[2-9].*`,
+#     `v0.[4-9][0-9].*`, `v0.[1-9][0-9][0-9].*` and `v[1-9]*`, so that no tag
+#     older than v0.32 can sign (rr-1039-tagrule-2);
 #   - required reviewer: the operator.
 # Only `release` and `sign-appimage` name it (scripts/ci-gate-table.py pins
 # that). They sign and build nothing: what they sign comes from `build-app-macos`
@@ -532,8 +534,8 @@ jobs:
     # reviewer together, and nothing is signed when either build failed.
     needs: [tag-policy, build-app-macos, appimage-linux]
     runs-on: macos-15
-    # The signing secrets live only in this environment (v* tags, operator
-    # review): see the header.
+    # The signing secrets live only in this environment (tags from v0.32 on,
+    # operator review): see the header.
     environment: desktop-release
     outputs:
       dmg-artifact-id: ${{ steps.dmg.outputs.artifact-id }}
@@ -1048,8 +1050,8 @@ jobs:
     # Both building jobs, as in `release`: one review covers both signing jobs.
     needs: [tag-policy, build-app-macos, appimage-linux]
     runs-on: ubuntu-latest
-    # The signing secrets live only in this environment (v* tags, operator
-    # review): see the header.
+    # The signing secrets live only in this environment (tags from v0.32 on,
+    # operator review): see the header.
     environment: desktop-release
     permissions:
       contents: read
