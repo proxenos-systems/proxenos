@@ -72,13 +72,13 @@ jobs:
         id: ios_ffi
         if: ${{ !cancelled() }}
         run: |
-          test -f ios/mesh-cert-ffi/deny.toml
+          test -f ios/mesh-cert-ffi/deny.toml || { echo "::error::ios/mesh-cert-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
           cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked --config ios/mesh-cert-ffi/deny.toml check advisories
       - name: cargo-deny advisories (macos/proxenos-factor-ffi)
         id: macos_ffi
         if: ${{ !cancelled() }}
         run: |
-          test -f macos/proxenos-factor-ffi/deny.toml
+          test -f macos/proxenos-factor-ffi/deny.toml || { echo "::error::macos/proxenos-factor-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
           cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked --config macos/proxenos-factor-ffi/deny.toml check advisories
       - name: Remediation probe (is the fix a plain `cargo update`?)
         # Zero-authority triage aid: many advisories are fixed by a released
@@ -111,20 +111,22 @@ jobs:
           if [ "${{ steps.ios_ffi.outcome }}" = "failure" ]; then
             if test -f ios/mesh-cert-ffi/deny.toml && cargo update --manifest-path ios/mesh-cert-ffi/Cargo.toml && cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --config ios/mesh-cert-ffi/deny.toml check advisories; then
               summary "### ios/mesh-cert-ffi: mechanical fix AVAILABLE"
-              summary "A conservative \`cargo update --manifest-path ios/mesh-cert-ffi/Cargo.toml\` clears the advisory failure. Then run \`scripts/check-lockfiles.sh\`: this lock must keep the root lock's url/IDNA stack, so if it refuses, move the root lock first."
+              summary "The check passes after a conservative \`cargo update --manifest-path ios/mesh-cert-ffi/Cargo.toml\`. Then run \`scripts/check-lockfiles.sh\`: this lock must keep the root lock's url/IDNA stack, so if it refuses, align this lock as it prints; move the root lock first only if the fix is in that stack."
             else
               summary "### ios/mesh-cert-ffi: no mechanical fix"
               summary "Needs a version-req bump or a reasoned \`ios/mesh-cert-ffi/deny.toml\` ignore."
             fi
+            summary "If the step reported no finding, the check did not run: read its log first, the lock may need no change."
           fi
           if [ "${{ steps.macos_ffi.outcome }}" = "failure" ]; then
             if test -f macos/proxenos-factor-ffi/deny.toml && cargo update --manifest-path macos/proxenos-factor-ffi/Cargo.toml && cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --config macos/proxenos-factor-ffi/deny.toml check advisories; then
               summary "### macos/proxenos-factor-ffi: mechanical fix AVAILABLE"
-              summary "A conservative \`cargo update --manifest-path macos/proxenos-factor-ffi/Cargo.toml\` clears the advisory failure."
+              summary "The check passes after a conservative \`cargo update --manifest-path macos/proxenos-factor-ffi/Cargo.toml\`."
             else
               summary "### macos/proxenos-factor-ffi: no mechanical fix"
               summary "Needs a version-req bump or a reasoned \`macos/proxenos-factor-ffi/deny.toml\` ignore."
             fi
+            summary "If the step reported no finding, the check did not run: read its log first, the lock may need no change."
           fi
 
   frontend:
