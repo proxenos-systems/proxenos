@@ -234,6 +234,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   reach its listeners (the dir, an ancestor, or a listener socket; read-only
   included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
+- A container starts only when its init is in the sandbox's own cgroup, read
+  between create and start; another or an unreadable one: killed, and the create
+  refused (`unavailable`).
 - A container sandbox's bind source is a directory or a regular file (links
   followed); a socket, pipe or device node, or a path proxd cannot check, is
   refused at create. That is the tier's own rule: N12 still only warns, so a

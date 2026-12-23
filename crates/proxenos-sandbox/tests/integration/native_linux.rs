@@ -2141,8 +2141,9 @@ async fn an_ordinary_exit_leaves_no_container_state() {
     );
 }
 
-/// SIGKILLs `pid` on drop if it is still alive — test hygiene for a red run,
-/// never daemon behaviour (the daemon's kills are cgroup-scoped).
+/// SIGKILLs `pid` on drop if it is still alive — test hygiene for a red run.
+/// The daemon's own kills are cgroup-scoped, but for one: that of an init refused
+/// at or before its start (`discard_container`).
 struct KillOnDrop(i32);
 
 impl Drop for KillOnDrop {

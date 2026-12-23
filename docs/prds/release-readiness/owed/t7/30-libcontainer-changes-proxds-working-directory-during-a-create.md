@@ -17,8 +17,6 @@ libcontainer reaches a container's `notify.sock` by a short name. To do that it 
    - One create takes the other's folder for the directory to go back to. When that folder is removed, proxd stands in a directory that no longer exists, and every later create fails when libcontainer asks for the working directory, until proxd restarts.
 2. **One failed step is enough for the last case.** The directory is changed back only on success. When the connect or the bind fails, for example because proxd is out of file descriptors, proxd stays in the state folder, which the failed create then removes.
 
-A second, smaller point from the same check: when proxd has no free file descriptor for more than 5 s, a refused container's process is killed, but the one attempt to remove its state fails. Its folders stay, and in root mode its cgroup, and no row names them, so no start of proxd removes them. A `build()` that fails in that state can leave a process as well: libcontainer's own cleanup stops it only by removing its cgroup, and with either cgroup driver that needs a file descriptor. Read, not run.
-
 ## Bounds
 
 - Only the Linux container tier, which is off unless the owner turns it on. The micro-VM tiers do not use libcontainer's create.
@@ -27,7 +25,7 @@ A second, smaller point from the same check: when proxd has no free file descrip
 
 ## Candidate fix
 
-One process-wide lock from `build()` to the end of `start()`, and the working directory put back on every way out, a failure included. For the second point: try the removal again within a bound, or look at start for state folders that no row names.
+One process-wide lock from `build()` to the end of `start()`, and the working directory put back on every way out, a failure included.
 
 What a test must show:
 

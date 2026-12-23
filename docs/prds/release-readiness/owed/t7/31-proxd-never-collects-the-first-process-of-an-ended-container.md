@@ -13,7 +13,7 @@ The first process of a container on the Linux container tier is proxd's own chil
 
 **Measured** on native Linux, 2026-12-23, at 1294ec3021524fa6f308de5674f0008c95fbdb4c, with the test process in the place of proxd: the killed first process stayed a zombie, with the same start time and with the test process as its parent, until the test process ended. A `waitid(P_PID)` that looks and does not collect returned "killed, signal 9".
 
-**Not measured:** a container that ran. The process measured was refused before its start. A started one is the same process, so the same is expected of it. `waitid(P_PIDFD)`, the form that the supervisor's text names, was not run either.
+**Not measured:** a container that ran. The process measured was refused before its start. A started one is the same process, so the same is expected of it. `waitid(P_PIDFD)`, the form that the supervisor's text named until PR #1041, was not run either.
 
 ## Bounds
 

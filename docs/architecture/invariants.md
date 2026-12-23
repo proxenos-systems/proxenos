@@ -1377,6 +1377,15 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- **A container starts only when its init is in the sandbox's own cgroup.** Between
+  libcontainer's create and start, proxd reads the init's cgroup, in root and in
+  rootless mode (`check_init_cgroup`). If it is another one, or cannot be read,
+  proxd kills the init and refuses the create (`unavailable`): the memory, CPU and
+  task limits hold only for a process in that cgroup. libcgroups 0.7.0 goes on
+  where 0.6.0 failed, when the kernel refuses to move the init there and proxd is
+  uid 0 inside a user namespace. Pinned by
+  `a_container_starts_only_in_its_own_cgroup` and
+  `a_container_that_is_not_started_leaves_nothing`.
 - **A container sandbox's bind source is a directory or a regular file.** The
   native-Linux backend refuses any other host path at create: a socket, a pipe or
   a device node (`refuse_special_bind_sources`), `bad_request` through

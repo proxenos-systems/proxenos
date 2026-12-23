@@ -65,7 +65,7 @@
 
 **[31](./31-proxd-never-collects-the-first-process-of-an-ended-container.md)** proxd never collects the first process of an ended container — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/32: unfiled -->
+**[32](./32-a-failed-create-can-leave-a-container-or-its-folders-that-no-row-names.md)** A failed create can leave a container, or its folders, that no row names — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t7/33: unfiled -->
 
