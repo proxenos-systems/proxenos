@@ -15,7 +15,7 @@
 # Inputs (env, optional):
 #   OUT_DIR        -- where to drop the artifact       (default: $SCRIPT_DIR/out)
 #   WORKSPACE_DIR  -- workspace root holding Cargo.toml (default: $SCRIPT_DIR/../..)
-#   KERNEL_VERSION -- linux-X.Y.Z (passed to build-kernel.sh; default 6.6.87)
+#   KERNEL_VERSION -- linux-X.Y.Z (default: build-kernel.sh's own)
 #
 # Output:
 #   $OUT_DIR/proxenos-firecracker-guest.tar.zst -- vmlinux + rootdisk.ext4 at
@@ -55,6 +55,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 WORKSPACE_DIR="${WORKSPACE_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 mkdir -p "$OUT_DIR"
+KERNEL_VERSION="$(bash "$SCRIPT_DIR/build-kernel.sh" --print-version)"
 
 SOURCE_DATE_EPOCH=1
 export SOURCE_DATE_EPOCH
@@ -132,7 +133,7 @@ trap cleanup EXIT
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
 # Its packages and licence texts, beside the archive.
-PLATFORM=linux/amd64 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
+PLATFORM=linux/amd64 KERNEL_VERSION="$KERNEL_VERSION" bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" \
     "$ENGINE" "$BUILD_CONTEXT/Containerfile" "$ROOTFS_TAG" \
     "$OUT_DIR/proxenos-firecracker-guest" bun linux musl node
 
@@ -190,7 +191,7 @@ if [[ -f "$OUT_DIR/vmlinux" ]]; then
     log "[5/6] vmlinux present, skipping kernel build (rm it to force a rebuild)"
 else
     log "[5/6] building kernel via build-kernel.sh"
-    OUT_DIR="$OUT_DIR" KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" \
+    OUT_DIR="$OUT_DIR" KERNEL_VERSION="$KERNEL_VERSION" \
         bash "$SCRIPT_DIR/build-kernel.sh"
 fi
 

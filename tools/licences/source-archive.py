@@ -26,12 +26,18 @@ import time
 
 from debian.deb822 import Dsc, PkgRelation, Sources
 
-# Who made the packages of each archive. source-runtimes holds none.
-DISTRIBUTION = {"source-linux-guests": "debian", "source-macos-guest": "debian", "source-appimage": "ubuntu"}
+# Every archive, and who made its packages. source-runtimes holds none.
+DISTRIBUTION = {
+    "source-linux-guests": "debian",
+    "source-macos-guest": "debian",
+    "source-windows-guest": "debian",
+    "source-appimage": "ubuntu",
+    "source-runtimes": None,
+}
 LAUNCHPAD = "https://api.launchpad.net/1.0/ubuntu/+archive/primary"
 # GitHub refuses a release file of 2 GiB. Well below it, so that we hear of it early.
 LARGEST = 2_000_000_000
-README = """Sources of third-party software in Proxenos's release files.
+README = """Sources of third-party software in Proxenos's builds.
 
 packages/   each Debian or Ubuntu source package, as its distribution published it
 upstream/   what no package manager carries, from its own project
@@ -99,7 +105,17 @@ def parts(archive, folder):
     """The components.json entries whose sources go into this archive."""
     with open(os.path.join(folder, "components.json"), encoding="utf-8") as f:
         components = json.load(f)
-    return {name: c for name, c in components.items() if c.get("archive") == archive}
+    ours = {}
+    for name, component in components.items():
+        # One archive by name, or a list of them.
+        named = component.get("archive", [])
+        named = [named] if isinstance(named, str) else named
+        for one in named:
+            if one not in DISTRIBUTION:
+                raise Failed(f"components.json, {name}: {one} is no archive")
+        if archive in named:
+            ours[name] = component
+    return ours
 
 
 def package_dir(tree, name, version):
@@ -230,7 +246,7 @@ def sums(tree):
 def pack(archive, folder, out):
     tree = tempfile.mkdtemp()
     packages, crates = wanted(folder)
-    if packages and archive not in DISTRIBUTION:
+    if packages and not DISTRIBUTION[archive]:
         raise Failed(f"{archive} takes no packages")
     with open(os.path.join(tree, "README.txt"), "w", encoding="utf-8") as f:
         f.write(README)
@@ -268,8 +284,11 @@ def image_packages(image):
     admin = os.path.join(work, "var/lib/dpkg")
     disks = glob.glob(os.path.join(work, "rootdisk.*"))
     if disks:
-        admin = os.path.join(work, "dpkg")
-        run("debugfs", "-R", f"rdump /var/lib/dpkg {work}", disks[0])
+        admin, disk = os.path.join(work, "dpkg"), disks[0]
+        if disk.endswith(".vhdx"):
+            disk = os.path.join(work, "disk.raw")
+            run("qemu-img", "convert", "-f", "vhdx", "-O", "raw", disks[0], disk)
+        run("debugfs", "-R", f"rdump /var/lib/dpkg {work}", disk)
     rows = run("dpkg-query", f"--admindir={admin}", "-W", "-f", '["${Package}","${Version}","${db:Status-Status}"]\n')
     shutil.rmtree(work)
     return {(p, v) for p, v, status in map(json.loads, rows.splitlines()) if status == "installed"}
@@ -315,7 +334,7 @@ def check(archive, folder, tar_path):
 
 def main():
     action, archive, folder, last = sys.argv[1:]
-    if not parts(archive, folder) and archive not in DISTRIBUTION:
+    if archive not in DISTRIBUTION:
         raise Failed(f"{archive}: no such archive")
     {"pack": pack, "check": check}[action](archive, folder, last)
 

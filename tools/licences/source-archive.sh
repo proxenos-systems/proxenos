@@ -7,8 +7,8 @@
 #
 #   source-archive.sh ARCHIVE OUT_DIR [--manifest FILE | --image FILE | --build FILE]...
 #
-# ARCHIVE is source-linux-guests, source-macos-guest, source-runtimes or
-# source-appimage: components.json names it for the parts that no package
+# ARCHIVE is source-linux-guests, source-macos-guest, source-windows-guest,
+# source-runtimes or source-appimage: components.json names it for the parts that no package
 # manager carries. --manifest is a package list that guest-licences.sh or
 # appimage-licences.py wrote, or the crates that licences.mjs generate --crates
 # lists. --image is a guest archive whose own package database must agree with
@@ -60,7 +60,7 @@ export DEBIAN_FRONTEND=noninteractive HOME=/root
 sed -i 's/^Types: deb$/& deb-src/' /etc/apt/sources.list.d/debian.sources
 apt-get update -qq -o APT::Update::Error-Mode=any
 apt-get install -y -qq --no-install-recommends ca-certificates curl debian-keyring devscripts \
-    e2fsprogs git python3-debian ubuntu-dev-tools zstd >/dev/null
+    e2fsprogs git python3-debian qemu-utils ubuntu-dev-tools zstd >/dev/null
 python3 -I /work/in/source-archive.py pack "$1" /work/in /tmp
 python3 -I /work/in/source-archive.py check "$1" /work/in "/tmp/$1.tar"
 mv "/tmp/$1.tar" /work/out/

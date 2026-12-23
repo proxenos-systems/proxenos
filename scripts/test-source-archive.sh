@@ -120,7 +120,7 @@ package() {
 fresh() {
     rm -rf "$in" "$out" "$tmp/image"
     mkdir -p "$in/manifests" "$in/build" "$in/images" "$out" "$tmp/image/var/lib/dpkg" || instrument "no input"
-    printf '{"linux":{"version":"6.6","archive":"source-linux-guests","sources":[{"file":"linux-6.6.tar","url":"https://k.test/linux-6.6.tar","sha256":"%s"}]}}\n' "$UP" >"$in/components.json"
+    printf '{"linux":{"version":"6.6","archive":["source-linux-guests","source-windows-guest"],"sources":[{"file":"linux-6.6.tar","url":"https://k.test/linux-6.6.tar","sha256":"%s"}]}}\n' "$UP" >"$in/components.json"
     { package libc6 glibc 1:2.41-1; package sqv sqv 1.3 'rustc (= 1.85)' 'rust-nettle (= 7.3)'; } >"$in/manifests/guest-packages.jsonl"
     echo '{"crate":"mplcrate","version":"1.0.0"}' >"$in/manifests/proxd-crates.jsonl"
     echo 'our script' >"$in/build/build-kernel.sh"
@@ -204,6 +204,14 @@ row an-unknown-crate 1 'mplcrate 2.0.0: crates.io lists it 0 times' archive pack
 fresh; sed -i.bak "s/$UP/$(printf '%064d' 0)/" "$in/components.json"
 row an-upstream-sum-off 1 'https://k.test/linux-6.6.tar: sha256' archive pack "$out"
 fresh; A=source-other row an-unknown-archive 1 'source-other: no such archive' archive pack "$out"
+fresh; A=source-linux row part-of-an-archive-name 1 'source-linux: no such archive' archive pack "$out"
+fresh; sed -i.bak 's/source-windows-guest/source-windows-guests/' "$in/components.json"
+row a-part-for-an-unknown-archive 1 'components.json, linux: source-windows-guests is no archive' archive pack "$out"
+# The kernel goes into both archives.
+fresh; A=source-windows-guest archive pack "$out" >"$tmp/log" 2>&1 || instrument "could not pack"
+row the-kernel-in-the-second-archive 0 'source-windows-guest/upstream/linux-6.6/linux-6.6.tar' tar -tf "$out/source-windows-guest.tar"
+fresh; sed -i.bak 's/\["source-linux-guests","source-windows-guest"\]/"source-linux-guests"/' "$in/components.json"
+row one-archive-by-name 0 'linux 6.6: linux-6.6.tar' archive pack "$out"
 
 # Ubuntu: every file against Launchpad's sum.
 fresh; rm -r "$in/images" "$in/manifests/proxd-crates.jsonl"; package libjbig0 jbigkit 2.1 >"$in/manifests/guest-packages.jsonl"

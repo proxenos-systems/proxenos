@@ -15,12 +15,16 @@
 # the embedded `proxenos-windows-guest.tar.zst`.
 #
 # Inputs (env, optional):
-#   OUT_DIR         -- where to drop bzImage          (default: $SCRIPT_DIR/out)
+#   OUT_DIR         -- where to drop bzImage and      (default: $SCRIPT_DIR/out)
+#                      bzImage.config
 #   KERNEL_VERSION  -- linux-X.Y.Z to build           (default: 6.6.87, the LTS
 #                      series ADR 0013 Stage B validated; WSL2 ref was 6.6.87)
 #   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
 #                      the default version; REQUIRED when KERNEL_VERSION is
 #                      overridden (the build refuses an unverified tarball).
+#
+# `--print-version` prints KERNEL_VERSION and builds nothing: build.sh asks it, so
+# the default stands in this file alone.
 #
 # Downloaded inputs, pinned as in assets/firecracker-guest/build-kernel.sh:
 #   - the build container: debian:trixie-slim by DIGEST, the same digest as
@@ -41,6 +45,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
+if [[ "${1:-}" == "--print-version" ]]; then
+    echo "$KERNEL_VERSION"
+    exit 0
+fi
 mkdir -p "$OUT_DIR"
 
 log() { echo "build-windows-kernel: $*" >&2; }
@@ -155,6 +163,8 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         log "compiling bzImage (-j$(nproc))"
         make -j"$(nproc)" bzImage >/dev/null
         cp arch/x86/boot/bzImage /out/bzImage
+        # For the archive of its sources: the configuration it was built with.
+        cp .config /out/bzImage.config
         log "done"
     ' >&2
 

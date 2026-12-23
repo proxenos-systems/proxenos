@@ -36,6 +36,9 @@
 #                      the default version; REQUIRED when KERNEL_VERSION is
 #                      overridden (the build refuses an unverified tarball).
 #
+# `--print-version` prints KERNEL_VERSION and builds nothing: build.sh asks it, so
+# the default stands in this file alone.
+#
 # Downloaded inputs, each pinned:
 #   - the build container: debian:trixie-slim by DIGEST, the same digest as
 #     this directory's Containerfile (bump the two in lockstep).
@@ -59,6 +62,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
+if [[ "${1:-}" == "--print-version" ]]; then
+    echo "$KERNEL_VERSION"
+    exit 0
+fi
 mkdir -p "$OUT_DIR"
 
 log() { echo "build-firecracker-kernel: $*" >&2; }

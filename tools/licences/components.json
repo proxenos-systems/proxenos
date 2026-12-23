@@ -40,7 +40,10 @@
       "linux-GPL-2.0",
       "linux-syscall-note"
     ],
-    "archive": "source-linux-guests",
+    "archive": [
+      "source-linux-guests",
+      "source-windows-guest"
+    ],
     "sources": [
       {
         "file": "linux-6.6.87.tar.xz",
