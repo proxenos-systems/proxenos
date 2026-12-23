@@ -81,7 +81,7 @@ and `owed/release-readiness/t11/02` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
 `owed/release-readiness/t13/10` follows a shutdown that cut a long request short,
 `owed/release-readiness/t13/207` follows a host sleep,
-`owed/release-readiness/t11/06` and `owed/release-readiness/t13/154` also follow a guest that
+`owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, and `owed/release-readiness/t13/13` also covers a tunnel cut on
 revocation. `future/0175` follows a daemon crash. `future/0019`, `future/0106` and `future/0214`
 need no fault: each records an ordinary event with a wrong or missing reason.
@@ -94,7 +94,7 @@ follows a daemon stop.
 | `future/0104` | An audit event can be lost with no detectable sequence gap (the loss path `future/0318` names, seen from the audit-evidence design) | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `future/0238` | A destroy whose row write fails leaves an ACTIVE row and no destroyed event | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `future/0318` | A failed best-effort audit append is lost for good | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
-| `owed/release-readiness/t11/06` | A late-confirmed destroy is recorded as an unexpected termination, losing its capability and reason | No attacker: it needs a stop that lands after its bound, or a guest that stops as its destroy runs; the log keeps the owner, and only the destroy's capability id and reason are lost. A gate on the public release. | rr-sweep-picks-1 |
+| `owed/release-readiness/t11/15` | A sandbox that ends by itself just as a destroy arrives can be recorded as killed by that destroy (macOS VMs and native Linux) | No attacker: the sandbox has to end in the short time before the destroy sees it. It is gone either way, and somebody did ask for the destroy; only the recorded cause is wrong. | rr-posture-rows-5 |
 | `owed/release-readiness/t13/10` | A shutdown abort leaves a session recorded open and its grants recorded unrevoked, and a user-bound grant it interrupts can stay live for its owner with no record of its issue | No attacker: it needs a request still running when a shutdown's 30 s drain ends. The grant gives its owner nothing they could not ask for again. | rr-t13-10-gate-1 |
 | `owed/release-readiness/t13/13` | A cut, shut-down or errored egress tunnel records zero bytes moved | Only the byte counts are missing: the cut, the shutdown and the error are each still audited with the close's time and an unclean-close flag, a cut also has its denial row, and the architecture docs state the gap for the cut. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/18` | An async calibrate keeps using a hosted credential after its session closed, attributed to the closed session | The job gains no authority beyond the pool-management capability it was checked against. | rr-sweep-picks-1 |
