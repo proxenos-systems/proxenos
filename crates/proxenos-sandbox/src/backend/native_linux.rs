@@ -336,6 +336,30 @@ impl std::fmt::Debug for NativeLinuxBackend {
     }
 }
 
+/// Refuse a `Bind` whose host path is neither a directory nor a regular file:
+/// a socket, a pipe or a device node. libcontainer 0.6.0 could not mount one,
+/// so such a create always failed; 0.7.0 can, and this keeps it refused.
+///
+/// Symbolic links are followed, as libcontainer does. A path whose metadata
+/// cannot be read is left to libcontainer, which fails that create. The check
+/// is made at create, so it does not bind a caller who swaps the path before
+/// the mount.
+fn refuse_special_bind_sources(mounts: &[Mount]) -> Result<(), SandboxError> {
+    for mount in mounts {
+        if let Mount::Bind { host, .. } = mount
+            && let Ok(meta) = std::fs::metadata(host)
+            && !meta.is_dir()
+            && !meta.is_file()
+        {
+            return Err(SandboxError::InvalidSpec(format!(
+                "bind source {host:?} is neither a folder nor a regular file: a container \
+                 sandbox mounts only those"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl NativeLinuxBackend {
     /// ADR 0008 decision 3: say which mode this daemon runs the tier in and
     /// what it guarantees, once per start — or, with the tier off, that it is
@@ -501,6 +525,7 @@ impl NativeLinuxBackend {
         // Before anything is allocated: a guest path is joined on `:` into
         // the Landlock env below, the rootless tier's only RO barrier.
         super::validate_guest_mount_paths(&spec.mounts)?;
+        refuse_special_bind_sources(&spec.mounts)?;
         // gortyn/4.3: the gate's ORDER is unchanged and so is every local
         // refusal; the mount's forward target goes to the sink so it answers
         // for the right plane — this backend decides nothing about either.
@@ -539,8 +564,8 @@ impl NativeLinuxBackend {
         // into the sandbox at /run/proxenos, so the socket appears at
         // /run/proxenos/daemon.sock. We bind the directory, not the socket
         // file: one bind then carries every socket in it, the ones linked or
-        // bound there below included. (youki 0.6.0 also could not bind-mount
-        // a socket file; 0.7.0 can. docs/future/0010.)
+        // bound there below included. (A caller's own bind of a single socket
+        // is refused: `refuse_special_bind_sources`.)
         let control_socket_dir = self.sandbox_socket_dir.join(sandbox_id.to_string());
         let control_socket_path = control_socket_dir.join("daemon.sock");
         std::fs::create_dir_all(&bundle_path)
@@ -2176,6 +2201,56 @@ mod tests {
             config.cgroup_path,
             std::path::PathBuf::from(format!("user.slice:proxenos:{id}"))
         );
+    }
+
+    #[test]
+    fn a_bind_source_is_a_folder_or_a_regular_file() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("folder")).expect("folder");
+        std::fs::write(at("file"), b"x").expect("file");
+        let _listener = std::os::unix::net::UnixListener::bind(at("socket")).expect("socket");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            at("pipe"),
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .expect("pipe");
+        for target in ["folder", "file", "socket"] {
+            symlink(at(target), at(&format!("link-to-{target}"))).expect("link");
+        }
+
+        for (host, refused) in [
+            (at("folder"), false),
+            (at("file"), false),
+            (at("link-to-folder"), false),
+            (at("link-to-file"), false),
+            // Left to libcontainer, which fails the create.
+            (at("missing"), false),
+            (at("socket"), true),
+            (at("link-to-socket"), true),
+            (at("pipe"), true),
+            (PathBuf::from("/dev/null"), true),
+        ] {
+            for readonly in [true, false] {
+                let verdict = refuse_special_bind_sources(&[Mount::Bind {
+                    host: host.clone(),
+                    guest: PathBuf::from("/mnt"),
+                    readonly,
+                }]);
+                match verdict {
+                    Ok(()) => assert!(!refused, "{host:?} must be refused"),
+                    Err(SandboxError::InvalidSpec(why)) => {
+                        assert!(refused, "{host:?}: {why}");
+                        assert!(why.contains("neither a folder nor a regular file"), "{why}");
+                    }
+                    Err(other) => panic!("{host:?}: {other}"),
+                }
+            }
+        }
     }
 
     /// A rootless host where every create prerequisite holds (row R2).

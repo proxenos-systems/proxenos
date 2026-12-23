@@ -2799,13 +2799,13 @@ async fn a_containers_limits_reach_its_cgroup() {
     );
 }
 
-/// One socket FILE can be a mount source (`docs/future/0010`): the guest sees a
-/// socket at the mount point. libcontainer 0.6.0 made a directory there and the
-/// kernel refused the bind, so this create failed.
+/// One socket as a bind source is refused at create, reached directly or
+/// through a symbolic link. libcontainer 0.6.0 failed such a create; 0.7.0
+/// would mount it, so without the refusal this create succeeds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_single_socket_file_mounts_into_a_container() {
+async fn a_single_socket_file_is_refused_as_a_bind_source() {
     let _serial = serial_guard().await;
-    const TEST: &str = "a_single_socket_file_mounts_into_a_container";
+    const TEST: &str = "a_single_socket_file_is_refused_as_a_bind_source";
     if let Some(reason) = should_skip() {
         defer_live_sandbox(TEST, reason);
         return;
@@ -2815,42 +2815,49 @@ async fn a_single_socket_file_mounts_into_a_container() {
         return;
     };
     let dir = TempDir::new().expect("tempdir");
-    let host = dir.path().join("one.sock");
-    let _listener = std::os::unix::net::UnixListener::bind(&host).expect("bind the host socket");
-    let mut spec = fixture_spec();
-    // Under the guest's own `/tmp` tmpfs, so no mount point is left in the
-    // shared base image (`owed/release-readiness/t7/01`).
-    spec.mounts.push(proxenos_sandbox::spec::Mount::Bind {
-        host,
-        guest: PathBuf::from("/tmp/one.sock"),
-        readonly: true,
-    });
-    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
-    let sandbox = harness
-        .backend
-        .create(
-            pass,
-            spec,
-            user_id,
-            None,
-            session_id,
-            proxenos_sandbox::EgressCapabilities::default(),
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{TEST}: create: {e}"));
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let (code, _) = sh_in(&harness, sandbox.id, "test -S /tmp/one.sock").await;
-    let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
-    harness
-        .backend
-        .destroy(pass, sandbox.id, "test done".into())
-        .await
-        .expect("destroy");
-    assert_eq!(
-        code,
-        Some(0),
-        "the guest must see a socket at the mount point"
-    );
+    let socket = dir.path().join("one.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the host socket");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&socket, &link).expect("link to the socket");
+    for host in [socket, link] {
+        let mut spec = fixture_spec();
+        // Under the guest's own `/tmp` tmpfs, so a create that succeeds leaves
+        // no mount point in the shared base image
+        // (`owed/release-readiness/t7/01`).
+        spec.mounts.push(proxenos_sandbox::spec::Mount::Bind {
+            host: host.clone(),
+            guest: PathBuf::from("/tmp/one.sock"),
+            readonly: true,
+        });
+        let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        let created = harness
+            .backend
+            .create(
+                pass,
+                spec,
+                user_id,
+                None,
+                session_id,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        match created {
+            Err(proxenos_sandbox::SandboxError::InvalidSpec(why)) => assert!(
+                why.contains("is neither a folder nor a regular file"),
+                "{host:?}: {why}"
+            ),
+            Err(other) => panic!("{TEST}: {host:?}: refused for another reason: {other}"),
+            Ok(sandbox) => {
+                let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+                harness
+                    .backend
+                    .destroy(pass, sandbox.id, "test done".into())
+                    .await
+                    .expect("destroy");
+                panic!("{TEST}: {host:?} was mounted; it must be refused");
+            }
+        }
+    }
 }
 
 /// future/0277's pin. Every container sandbox shares ONE base-image
