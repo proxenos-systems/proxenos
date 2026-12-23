@@ -924,10 +924,12 @@ recorded run below):
 - **Registering it.** The CLI builds the OpenAI-flavor brokered shape
   (`recipe register --name claude-code-subscription --harness pi --tier
   virtualized`); the app then edits the entrypoint, setup, `extra_env` and
-  hosts. Do it in that order: a CLI re-register discards the app's edits, and
-  every app save mints a new recipe id (`future/0142`). After any CLI change,
-  press **Refresh** in the app's Sandboxes pane before editing — the pane does
-  not reload on its own, and a save from a stale form fails `not_found`.
+  hosts. Do it in that order: a CLI re-register discards the app's edits
+  (`future/0142`), while an app save keeps the recipe's id. After any CLI
+  change, press **Refresh** in the app's Sandboxes pane before editing — the pane
+  does not reload on its own, and a save from a stale form is refused:
+  `not_found` if the recipe was removed and registered again (it has a new id),
+  `bad_request` if it was changed in place.
 - **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
   on the CLI, or the recipe editor's brokering checkbox in the app) works —
   the run pushed nothing but authenticated to GitHub through a seat grant —
@@ -1605,9 +1607,9 @@ proxenos-test-client recipe register --name hermes-fn --harness hermes \
 ```
 
 The CLI sets the model and nothing else this setup needs, so the rest is app
-edits, and each save mints a new recipe id
-([`future/0142`](../future/0142-recipe-authoring-is-split-and-each-save-discards-the-others-fields.md));
-never re-register from the CLI after them.
+edits, and each save keeps the recipe's id. Never re-register from the CLI after
+them: that discards them
+([`future/0142`](../future/0142-recipe-authoring-is-split-and-each-save-discards-the-others-fields.md)).
 - **Limits:** 16 vCPU and 32 GiB (the 2 vCPU / 4 GiB default is too small to
   build). `wall_time` per use: 4 h for a working day, 12 h for an
   unattended run, which the force-stop counts from create
@@ -1733,8 +1735,6 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
   ([`future/0197`](../future/0197-the-app-does-not-reconnect-after-a-proxd-restart.md));
 - the guest clock falls behind across a host sleep
   ([`future/0198`](../future/0198-the-guest-clock-is-not-resynced-after-a-host-sleep.md));
-- the app asks for both folders on every launch
-  ([`future/0141`](../future/0141-a-recipe-launch-asks-for-two-folders.md));
 - a killed mutants run leaves its tree copy in `$TMPDIR`; clear
   `/harness/mutants-tmp` after a stop.
 

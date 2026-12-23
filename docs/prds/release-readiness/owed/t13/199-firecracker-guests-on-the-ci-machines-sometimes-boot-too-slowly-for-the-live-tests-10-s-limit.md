@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Blocking:** None (operator, 2026-12-22)
+> **Blocking:** Before 1.0, for the cause (operator, 2026-12-23). The gate of its fix is set when the cause is known.
 > **Filed:** 2026-12-22 — orchestrator, from a retry in #1014's `linux` job; counted from the job logs, not reproduced
 
 ## The gap
@@ -42,18 +42,18 @@ one test missed on both tries: the first red job.
 
 ## Candidate fix
 
-Find the cause first: for a slow boot, set the guest's kernel clock beside the host's load and steal time in the same
-seconds, and look for t13/129's page-fault stall in them. Until then the limit and the retry count stay as they are.
+Find the cause first; until then the limit and the retry count stay as they are. The first missed boot with figures (job
+158874471968, hlin-1, 2026-12-23) was slow all along. In the 10 s wait the guest's first CPU ran all the time, 6.5 s of
+it as system time of the CI machine's kernel, with 10 ms of steal time on the whole machine. That fits a cost of nested
+virtualisation (t13/129) and does not show it.
 
-Two shapes so far, from the three boots whose lines a log holds. One is slow all along (above). Two, jobs 157622461305
-and 158347152524, stop at the same line, "x86/fpu: Enabled xstate features", at 0.29 s of the guest's clock: one goes on
-after 8.6 s, the other had not when the test gave up. No log holds a boot that was in time. Next: the live tests print
-the guest's boot lines and the machine's load, pressure and steal time when a handshake is missed, and one normal boot
-per job.
+Two shapes so far. That boot and the one in "The gap" are slow all along. Two, jobs 157622461305 and 158347152524, stop
+at "x86/fpu: Enabled xstate features", at 0.29 s of the guest's clock: one goes on after 8.6 s, the other had not when
+the test gave up. Since #1037 each job prints a normal boot: three of them reach init at 1.3 to 1.9 s.
 
 A test in the daemon's own suite, `notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured`, failed its
 first try in three jobs of 2026-12-22 and 23 (157550681060, 157961236288, 158475232987) with "sandbox not found" after
 about 17 s, where it waits 15 s for the guest. By reading this is the same slow start; those logs hold no boot line.
 
-2026-12-23, the second red job, 158863220130 (eir-1, the merge queue's run for #1037): it missed on both tries, with the
-same message. That log holds no boot line either, so the daemon's suite has to print the guest's boot on a failure too.
+2026-12-23, two more red jobs: 158863220130 (eir-1, the queue's run for #1037), that test on both tries, so the daemon's
+suite has to print the boot too; 158887481843 (gna-1, #1042), t13/201's test, whose second try missed the handshake.

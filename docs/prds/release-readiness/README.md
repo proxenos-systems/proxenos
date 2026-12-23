@@ -417,18 +417,18 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
-| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (Fixed: mjolnir's seat runner survives the task stop, so the re-root stop ends it before proxd, filed 2026-10-29, measured 2026-10-29 PDT / 2026-10-30 UTC) |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12); its owed items file under T14, `owed/release-readiness/t14/` |
-| T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
-| T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
+| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197 (since 2026-12-23: 0067 Resolved, 0041 without a gate, 0130 after 1.0, 0157 watched; rr-recheck-gates-2); ASC key rotation; `release.yml`'s first real run; `owed/release-readiness/t1/01` (W3's validation does not exercise record (a) under the new uuids, filed 2026-10-26); `owed/release-readiness/t1/02` (Fixed: mjolnir's seat runner survives the task stop, so the re-root stop ends it before proxd, filed 2026-10-29, measured 2026-10-29 PDT / 2026-10-30 UTC) |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12); 0062, 0173 and the rest of 0131 are after 1.0 since 2026-12-23 (rr-recheck-gates-2); its owed items file under T14, `owed/release-readiness/t14/` |
+| T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view) (since 2026-12-23: 0141 Resolved, the rest of 0142 and 0213 after 1.0; rr-recheck-gates-2); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
+| T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3 (built; the rest of 0063 has no gate, rr-recheck-gates-2); ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor; `owed/release-readiness/t6/01` (a least-privilege HCS helper account, no gate, filed 2026-10-20) |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and `owed/release-readiness/t7/05`; 0118's macOS and Windows arms done 2026-10-21); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
-| T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
+| T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172 (after 1.0 since 2026-12-23, rr-recheck-gates-2), 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling; after 1.0 since 2026-12-23, rr-recheck-gates-2); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
 | T14 | the phone app (LLM Root) and its ceremonies | this PRD, §T14 | per item | — | `owed/release-readiness/t14/`: every phone owed item filed from 2026-11-17 on, UX or not; items filed earlier keep their numbers |
 
 ### Rulings taken 2026-10-05
@@ -1128,7 +1128,8 @@ T3 lands before gortyn/phase-7's phone-copy commit and does not touch the
 
 **Pass 2, after the beta (in [the UX PRD](ux.md) §T3 pass 2):** 0062's
 built-in baseline safety copy (a provider decision), 0173's dead-key
-recovery path. 0068's ceremony-half symbolon moved to a later branding pass
+recovery path; both are after 1.0 since 2026-12-23 (rr-recheck-gates-2).
+0068's ceremony-half symbolon moved to a later branding pass
 (the operator's W-C ruling, 2026-10-12): neither pass 2 nor T4 cuts its
 label or vectors.
 
@@ -7498,8 +7499,10 @@ d98236eb's, and only `ios/` and documents changed between the two. CI at 72d953e
 **Gate BETA:** 0057 (rings — this PRD) · 0061 (a lapsed subscription costs
 one Face ID prompt per queued renewal — R2) · 0071 (auto-refresh defaults to
 Off — F2) · 0093 (the seeded egress allow-list — F3) · 0130 (member-cert
-validity — R4) · 0157 (a seat stays off the mesh after its network returns —
-F1) · 0197 (the app keeps a dead daemon session — F2).
+validity — R4; no longer a gate since 2026-12-23: after 1.0) · 0157 (a seat
+stays off the mesh after its network returns — F1; no longer a gate since
+2026-12-23: watched) · 0197 (the app keeps a dead daemon session — F2). The
+changes of 2026-12-23 here and below are rr-recheck-gates-2.
 
 **Gate RELEASE:** 0056 (the composer's silent-mint default; a skipped
 boot-file refresh — items 1 and 5 Resolved 2026-11-04, T13l: `compose-request
@@ -7511,7 +7514,8 @@ reconnects — measured 3.42 ms for that member's fetch and publish, a window
 derived at ≤ ~105 s per online such member and unbounded with none; items 2–4
 and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
-from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
+from any owner session, T13; no longer a gate since 2026-12-23: after 1.0) ·
+0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
@@ -7539,11 +7543,12 @@ virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's
 fetch` with the operator's voucher, its RESULT line recorded — filed by T13l,
 2026-11-04).
 
-**Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
-0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
-0142, 0213 · T5: 0063 (role 3) · T6: 0082, 0154, and 0090 in the successor · T7:
+**Tracks (not gates):** T1+T2: 0041 (§1; no gate), 0067 (Resolved),
+0215 (R4b) · T3: 0062, 0131, 0173 (all three after 1.0; 0068 → a later branding
+pass, ruled 2026-10-12) · T4: 0065, 0141 (Resolved), 0142 and 0213 (both after
+1.0) · T5: 0063 (role 3, built; no gate) · T6: 0082, 0154, and 0090 in the successor · T7:
 0086, 0087,
-0181, 0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184. 0041 §1 stays
+0181, 0182, 0185, 0187, 0192, 0195 · T9: 0172 (after 1.0), 0183, 0184. 0041 §1 stays
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
 

@@ -3,7 +3,11 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** **Gate BETA** of the release-readiness PRD
+> **Blocking:** Does not block a beta or the release (operator ruling rr-recheck-gates-2,
+> 2026-12-23, in the terms of rr-t13-02-gate-1 for its near twin,
+> `owed/release-readiness/t13/02`): it stays open and is watched. A new sighting is fixed when it is
+> seen and does not make it a blocker again. A decision on it is due by the full public app store
+> release. It was **Gate BETA** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Not blocking the
 > 0.27.2 rollout (operator ruling 2026-09-28: the rollout continues). Seen once,
 > on mac-dev, in 2 Wi-Fi drops on 0.27.2 (the 1 drop on 0.27.1 recovered). The
