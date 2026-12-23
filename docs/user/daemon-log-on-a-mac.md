@@ -10,7 +10,7 @@ To open it, choose Go > Go to Folder in the Finder and paste that line.
 | --- | --- |
 | `proxd.log` | The newest lines |
 | `proxd.log.1` | The lines before those |
-| `proxd.last-error.log` | The last error that stopped the daemon. Look here first if the daemon doesn't start. The file stays after the daemon runs again, so check the time in it |
+| `proxd.last-error.log` | The last error that stopped the daemon, or kept it from opening its log. Look here first if the daemon doesn't start, or if `proxd.log` is missing or gets no new lines. The file stays after the daemon runs again, so check the time in it |
 
 The first two together take at most about 50 MB. Older lines are deleted.
 

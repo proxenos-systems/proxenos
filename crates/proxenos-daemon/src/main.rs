@@ -323,7 +323,11 @@ async fn daemon_main() -> anyhow::Result<()> {
         Some(Ok(file)) => log.with_ansi(false).with_writer(Arc::new(file)).init(),
         Some(Err(error)) => {
             log.init();
-            tracing::warn!(%error, "the log file can't be opened: the log goes to stdout");
+            let error = anyhow::Error::from(error)
+                .context("the log file can't be opened: the log goes to stdout");
+            tracing::warn!("{error:#}");
+            // Under launchd nobody sees stdout either.
+            log_file::keep_last_error(&error);
         }
     }
 

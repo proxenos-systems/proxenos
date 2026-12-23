@@ -326,7 +326,7 @@ fn the_last_error_is_one_error_of_bounded_size() {
     assert!(long.len() <= super::LAST_ERROR_LIMIT);
     super::write_last_error(&path, "short");
     let short = fs::read_to_string(&path).unwrap();
-    assert!(short.ends_with(" stopped:\nshort\n"), "{short}");
+    assert!(short.ends_with(":\nshort\n"), "{short}");
     assert!(!short.contains('é'), "the last one is still there");
 }
 

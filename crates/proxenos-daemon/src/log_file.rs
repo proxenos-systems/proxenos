@@ -8,9 +8,11 @@
 //! LaunchAgent names the file here instead. At most two files: the log, and
 //! the older half beside it (`proxd.log.1`). A third, `proxd.last-error.log`,
 //! holds the one error that last ended the daemon, because a start can fail
-//! before the log is up.
+//! before the log is up, or that kept the log from opening.
 //!
-//! The log never stops the daemon: what cannot be written is dropped.
+//! The log never stops the daemon: what cannot be written is dropped. On a
+//! full disk that can be the rest of a line, and the next line then follows
+//! the piece.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -26,7 +28,7 @@ pub const LIMIT: usize = 25 * 1024 * 1024;
 /// The most of one error that is kept.
 const LAST_ERROR_LIMIT: usize = 64 * 1024;
 
-/// Where the error that ends the daemon goes; set by [`keep_errors`].
+/// Where [`keep_last_error`] writes; set by [`keep_errors`].
 static LAST_ERROR: OnceLock<PathBuf> = OnceLock::new();
 
 thread_local! {
@@ -196,7 +198,8 @@ pub fn keep_errors(path: &Path) {
     let _ = LAST_ERROR.set(last_error);
 }
 
-/// Keep the error the daemon ends with, if [`keep_errors`] ran.
+/// Keep the error the daemon ends with, or the one that kept its log from
+/// opening, if [`keep_errors`] ran.
 pub fn keep_last_error(error: &anyhow::Error) {
     if let Some(path) = LAST_ERROR.get() {
         write_last_error(path, &format!("{error:?}"));
@@ -228,8 +231,8 @@ fn write_last_error(path: &Path, error: &str) {
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default();
     let version = env!("CARGO_PKG_VERSION");
-    let text = format!("{now} proxd {version} stopped:\n{error}\n");
-    // Best effort: the error is on stderr too.
+    let text = format!("{now} proxd {version}:\n{error}\n");
+    // Best effort: the error is on stderr or stdout too.
     let _ = prepare(path)
         .and_then(|()| private().write(true).create(true).truncate(true).open(path))
         .and_then(|mut file| file.write_all(cut(text.as_bytes(), LAST_ERROR_LIMIT)));

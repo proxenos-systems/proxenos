@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use proxenos_store::EarlyLock;
 
-use crate::isolated::{ReapOnDrop, isolated_proxd, state_tempdir};
+use crate::isolated::{ReapOnDrop, isolated_proxd, new_state_dir, state_tempdir};
 
 /// The limit of one file, as the user page and the changelog state it.
 const LIMIT: u64 = 25 * 1024 * 1024;
@@ -101,7 +101,8 @@ async fn a_full_log_is_moved_aside_and_the_daemon_goes_on_in_a_new_one() -> Resu
 }
 
 /// Without the setting nothing changes: the log is on stdout. So it is, with
-/// a warning, when the file cannot be opened.
+/// a warning, when the file cannot be opened; the reason is then kept beside
+/// it too, because under launchd nobody sees stdout.
 #[tokio::test]
 async fn without_a_log_file_the_log_is_on_stdout() -> Result<()> {
     let (_parent, state_dir) = state_tempdir()?;
@@ -116,6 +117,16 @@ async fn without_a_log_file_the_log_is_on_stdout() -> Result<()> {
     let log = blocker.join("proxd.log");
     let stdout = run_until_ready(state_dir.path(), scratch.path(), Some(&log), None).await?;
     assert!(stdout.contains(warning), "{stdout}");
+
+    // A folder where the file should be.
+    let folder = scratch.path().join("logs");
+    let log = folder.join("proxd.log");
+    fs::create_dir_all(&log)?;
+    let stdout = run_until_ready(state_dir.path(), scratch.path(), Some(&log), None).await?;
+    assert!(stdout.contains(warning), "{stdout}");
+    let kept = text(&folder.join("proxd.last-error.log"));
+    assert!(kept.contains(warning), "{kept}");
+    assert!(kept.contains("it is not a plain file"), "{kept}");
     Ok(())
 }
 
@@ -123,12 +134,13 @@ async fn without_a_log_file_the_log_is_on_stdout() -> Result<()> {
 /// kept, one at a time however often launchd tries again.
 #[test]
 fn an_error_that_ends_the_start_is_kept_over_the_last_one() -> Result<()> {
-    let (_parent, state_dir) = state_tempdir()?;
+    let parent = tempfile::TempDir::new()?;
+    let state_dir = new_state_dir(parent.path());
     let scratch = tempfile::TempDir::new()?;
     let folder = scratch.path().join("logs");
     let start = |config: &str| -> Result<String> {
-        fs::write(state_dir.path().join("config.toml"), config)?;
-        let out = isolated_proxd(state_dir.path(), scratch.path())
+        fs::write(state_dir.join("config.toml"), config)?;
+        let out = isolated_proxd(&state_dir, scratch.path())
             .args(["--backend", "memory", "--log-file"])
             .arg(folder.join("proxd.log"))
             .output()
