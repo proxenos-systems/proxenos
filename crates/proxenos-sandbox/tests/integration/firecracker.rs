@@ -504,6 +504,16 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
         );
         return None;
     }
+    // A live test that fails then shows its guest's boot: the backend logs each
+    // console line, with the time it read it, and nextest prints what a failed
+    // test logged (owed/release-readiness/t13/199).
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
     let binary = live_artifact("PROXENOS_FIRECRACKER_BINARY")?;
     let guest_kernel = live_artifact("PROXENOS_FIRECRACKER_GUEST_KERNEL")?;
     let guest_rootdisk = live_artifact("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?;
@@ -2643,16 +2653,147 @@ async fn wait_for_handshake(fx: &Fixture, id: SandboxId) {
 /// [`wait_for_handshake`] that reports a timeout instead of panicking, for a
 /// test that must destroy its VM before it asserts.
 async fn try_wait_for_handshake(fx: &Fixture, id: SandboxId) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    wait_for_handshake_within(fx, id, Duration::from_secs(10))
+        .await
+        .map_err(|missed| {
+            eprintln!("{}", missed.machine);
+            missed.error
+        })
+}
+
+/// A handshake that did not come: the error, and the machine's own figures from
+/// the start and the end of the wait.
+#[derive(Debug)]
+struct MissedHandshake {
+    error: String,
+    machine: String,
+}
+
+async fn wait_for_handshake_within(
+    fx: &Fixture,
+    id: SandboxId,
+    limit: Duration,
+) -> Result<(), MissedHandshake> {
+    let vmm_pid = fx
+        .store
+        .get_sandbox(id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|record| FcHandle::parse(record.backend_handle.as_deref()?))
+        .map(|handle| handle.pid);
+    let before = machine_state(vmm_pid);
+    let deadline = std::time::Instant::now() + limit;
     while std::time::Instant::now() < deadline {
         if fx.backend.has_live_control_channel(id).await {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    Err(format!(
-        "guest did not complete the vsock handshake within 10s (sandbox_id={id})"
-    ))
+    let after = machine_state(vmm_pid);
+    Err(MissedHandshake {
+        error: format!(
+            "guest did not complete the vsock handshake within {limit:?} (sandbox_id={id})"
+        ),
+        machine: format!(
+            "missed handshake of {id}\n== at the start of the wait\n{before}== at its end\n{after}"
+        ),
+    })
+}
+
+/// What this machine says about itself, whole and unread, for a person to compare
+/// (owed/release-readiness/t13/199): load, pressure, the CPU line of `/proc/stat`
+/// (its eighth number is steal: only what the host underneath reports), and
+/// `stat` and `schedstat` of each thread of the VMM. `stat` holds a thread's
+/// state and its user, system and guest time, `schedstat` its nanoseconds run and
+/// its nanoseconds waiting for a CPU. A file that cannot be read says why.
+fn machine_state(vmm_pid: Option<i32>) -> String {
+    let read =
+        |path: &str| std::fs::read_to_string(path).unwrap_or_else(|e| format!("unreadable: {e}\n"));
+    let mut out = format!("{}\n", OffsetDateTime::now_utc());
+    for path in [
+        "/proc/loadavg",
+        "/proc/pressure/cpu",
+        "/proc/pressure/io",
+        "/proc/pressure/memory",
+    ] {
+        out.push_str(&format!("{path}: {}", read(path)));
+    }
+    let stat = read("/proc/stat");
+    out.push_str(&format!(
+        "/proc/stat: {}\n",
+        stat.lines().next().unwrap_or_default()
+    ));
+    let Some(pid) = vmm_pid else {
+        out.push_str("the sandbox's record names no VMM\n");
+        return out;
+    };
+    let tasks = format!("/proc/{pid}/task");
+    match std::fs::read_dir(&tasks) {
+        Ok(entries) => {
+            for task in entries.flatten().map(|entry| entry.path()) {
+                for file in ["stat", "schedstat"] {
+                    let path = task.join(file).display().to_string();
+                    out.push_str(&format!("{path}: {}", read(&path)));
+                }
+            }
+        }
+        Err(e) => out.push_str(&format!("{tasks}: unreadable: {e}\n")),
+    }
+    out
+}
+
+/// A missed handshake keeps its words and names the machine's figures and the
+/// VMM's threads, before and after. The fake VMM never answers the handshake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missed_handshake_shows_the_machine_and_the_vmm_threads() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let vmm = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    let missed = wait_for_handshake_within(&fx, sandbox.id, Duration::from_millis(100)).await;
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+
+    let missed = missed.expect_err("the fake VMM never answers");
+    assert_eq!(
+        missed.error,
+        format!(
+            "guest did not complete the vsock handshake within 100ms (sandbox_id={})",
+            sandbox.id
+        )
+    );
+    // Each once before the wait and once after it.
+    let main_thread = format!("/proc/{0}/task/{0}", vmm.pid);
+    for want in [
+        "/proc/loadavg: ".to_string(),
+        "/proc/pressure/cpu: ".to_string(),
+        "/proc/pressure/io: ".to_string(),
+        "/proc/pressure/memory: ".to_string(),
+        "/proc/stat: cpu ".to_string(),
+        format!("{main_thread}/stat: {} (fc-fake-vmm) ", vmm.pid),
+        format!("{main_thread}/schedstat: "),
+    ] {
+        assert_eq!(
+            missed.machine.matches(&want).count(),
+            2,
+            "want {want:?} twice in:\n{}",
+            missed.machine
+        );
+    }
 }
 
 /// Run `argv` in the live guest with an explicit wall budget,
