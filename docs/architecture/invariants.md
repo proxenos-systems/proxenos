@@ -4941,8 +4941,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   boundary against the OS TCB; same `InsecurePermissions` refusal as unix's
   mode check, the error naming the offending principal), and refuse a file
   owned by anyone but the daemon's account, SYSTEM or Administrators (owed
-  t9/111: not yet run on a Windows seat). Creation is custody-at-birth on
-  both:
+  t9/111). Creation is custody-at-birth on both:
   0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
   handle whose protected owner-only DACL — owner + SYSTEM — is set before
   anyone else can open the file). The Win32 ACL helper lives in
