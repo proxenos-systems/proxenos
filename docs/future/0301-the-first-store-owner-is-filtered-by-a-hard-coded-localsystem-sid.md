@@ -1,10 +1,13 @@
 # future/0301 — The first store owner is filtered by a hard-coded LocalSystem SID
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** design-input
+> **Resolved:** release-readiness owed wave (2026-12-23) — only the account that
+> proxd runs as can become the owner of an empty store, checked at the dispatch
+> door (rr-first-owner-1). See "What closed it".
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. On an empty store, the first connecting
+> `docs/security-posture.md` until its fix. On an empty store, the first connecting
 > principal becomes its owner (the rule `future/0262` §Bounds states), and
 > the gortyn/phase-8 security review's W4 fix refuses that only for
 > `LocalSystem`, by naming its SID in the platform-neutral identity store.
@@ -18,6 +21,27 @@
 > empty store, which W6 sharpened); `future/0028` (a standalone, server-shaped
 > proxd); the gortyn/phase-8 code security review record's W4 row and
 > §The #667 review round.
+
+## What closed it
+
+The alternative below. `crates/proxenos-kernel/src/dispatch/owner.rs` compares the
+peer's OS identity with proxd's own. A match may create the owner; every other
+peer goes to the new `IdentityStore::local_user`, which looks up and never
+creates. The store names no platform SID any more. The questions of the last
+section are answered so:
+
+- **Who:** proxd's own account only. A proxd that runs as `LocalSystem` creates
+  no owner; who owns such a seat is left to `future/0028`.
+- **Where:** the dispatch door.
+- **A store whose owner is already SYSTEM:** none is known, and the rule changes
+  nothing for an owner that is stored: it is still looked up and served.
+
+If proxd cannot read its own identity, nobody can create the owner until it
+reads, and proxd logs a warning. Pinned by the tests in `owner.rs`, one of them
+over a real pipe on Windows. Not pinned: that the door hands over proxd's
+identity and not the peer's, which only a second account can show.
+
+The rest of this note is as it was filed.
 
 ## What is there today
 

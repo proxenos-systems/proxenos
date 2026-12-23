@@ -159,6 +159,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
   handle) are judged (owner + DACL) before use; only NotFound is absent.
+- Only the account proxd runs as creates an empty store's owner; a proxd that
+  runs as LocalSystem creates none, and any other peer is only looked up
+  (`future/0301`).
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every

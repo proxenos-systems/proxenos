@@ -1,11 +1,14 @@
 # future/0262 — A Windows pipe listener can lose its name to another account
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
+> **Resolved:** release-readiness owed wave (2026-12-23) — the listener keeps
+> its last instance open until the next one stands, and an empty slot claims
+> the name as a first instance (rr-pipe-name-1). See "What closed it".
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. When `proxenos_ipc`'s named-pipe listener
+> `docs/security-posture.md` until its fix. When `proxenos_ipc`'s named-pipe listener
 > cannot stand up a pipe instance (resource exhaustion), it drops the
 > instance in hand. With no other connection open, that frees the pipe's
 > name until the listener's refill, and the refill creates without
@@ -17,7 +20,37 @@
 > that another local account shares.
 > **Related:** the gortyn/phase-8 PRD's Q-2 (the door's exists-only check,
 > whose compensators this narrows); `docs/user/ssh-agent-forwarding.md`'s
-> Windows section, which states the gap.
+> Windows section, which stated the gap.
+
+## What closed it
+
+`next_pipe_client` in `crates/proxenos-ipc/src/listener.rs`, for the host IPC
+pipe, the host agent door and the HCS helper's pipe:
+
+- **The instance in hand stays open** while creating the next one fails, its
+  client connected or its connect failed. The client waits and is then served;
+  before, it was dropped. A cancelled accept puts the instance back, and an
+  instance that has had its connect never takes another client.
+- **An empty slot claims, never joins** (option 2 below, without its owner
+  check): it creates with `FILE_FLAG_FIRST_PIPE_INSTANCE` and waits while the
+  name is held.
+- **The empty store** (§Bounds) is closed apart from this: only proxd's own
+  account can become the owner (`future/0301`).
+
+Pinned by `next_pipe_client_tests` on every platform and by `pipe_refill_tests`
+over real pipes on Windows.
+
+What stays:
+
+- proxd gives both names up when its shutdown begins, not when its process ends.
+- While creates fail, a client waits instead of being dropped. proxd's client of
+  the HCS helper has no timeout (`future/0090`), so a call to the helper waits
+  until creates work again.
+- Not measured: another account trying to take the name (the tests claim it from
+  proxd's own account, which has more rights on the pipe), and a real connect
+  that fails.
+
+The rest of this note is as it was filed.
 
 ## Where it came from
 
@@ -92,7 +125,7 @@ This note holds the case that is left.
   instance of an existing pipe (`FILE_CREATE_PIPE_INSTANCE`); it is not
   measured here.
 
-## Options (3 done; the listener-side fix not chosen)
+## Options (as filed: 3 done; the listener-side fix not chosen)
 
 1. **Keep the instance in hand.** On a failed create, keep that instance
    open (disconnect its client with `DisconnectNamedPipe` and reuse it)
