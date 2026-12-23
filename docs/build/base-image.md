@@ -172,16 +172,17 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 
 **In CI** the `guest-image-firecracker` job (`ci.yml`, copied in
 `branch-bundles.yml` and `release.yml`) builds it from the same commit on a
-hosted runner and uploads it as the `firecracker-guest-image` artifact, except
-on a push to `main`, where nothing reads it. Two consumers:
+hosted runner. The Linux bundle producers (`proxd-artifact-linux`, and
+`appimage-linux` in `release.yml`) point the hatch at it, so every Linux proxd
+bundle — and the release AppImage's proxd — embeds the real guest. Only the runs
+that build a bundle upload it, as the `firecracker-guest-image` artifact: a
+dispatch, or a release tag. On a pull request, a queue entry or a push the job
+shows that the guest builds.
 
-- the Linux bundle producers (`proxd-artifact-linux`, and `appimage-linux` in
-  `release.yml`) point the hatch at it, so every Linux proxd bundle — and the
-  release AppImage's proxd — embeds the real guest;
-- the self-hosted `linux` lane (the KVM guests, never hosted) points the
-  hatch at it for the whole job, so the daemon's Firecracker-tier tests run
-  against this commit's guest, and its Firecracker live step unpacks it once
-  into `RUNNER_TEMP` and boots its two files.
+The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
+from the same commit and points the hatch at it for the whole job. The daemon's
+Firecracker-tier tests then run against this commit's guest, and the lane's
+Firecracker live step unpacks it once into `RUNNER_TEMP` and boots its two files.
 
 In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` under a key made
 of the doc-baseline sha below plus the hashes of `build-kernel.sh` and
@@ -829,7 +830,7 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml,
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (two copies),
 #     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on

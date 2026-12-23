@@ -931,8 +931,10 @@ rule does not change.
    door's default is a share of 4 (`DOOR_CAP_WHEN_ABSENT` in
    `crates/proxenos-agora/src/config.rs`): a quarter of the door's box-wide bound of 16
    live connections, computed, not measured. The coordinator's default is off
-   (`COORDINATOR_CAP_WHEN_ABSENT`, the same file) until the starvation run of
-   owed/release-readiness/t9/43 is done. After the handshake: the request's
+   (`COORDINATOR_CAP_WHEN_ABSENT`, the same file) because a hosted box admits no inbound
+   UDP to it (`crates/proxenos-agora/README.md`, "Keep the coordinator's port closed"); the
+   starvation run of owed/release-readiness/t9/43 is done, and it did not support a share.
+   After the handshake: the request's
    size is capped before any parse; one request per connection, under a read deadline,
    and the answer under a deadline; one bound on concurrent door connections for the
    box. The root's signature alone, and then the epoch, are checked before any

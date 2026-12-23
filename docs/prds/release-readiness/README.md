@@ -6367,6 +6367,11 @@ starvation it addresses is not shown closed: a run on odin is recorded INCONCLUS
 frozen before it (`results/transcripts/T9d/starvation-odin.md`), and a run with a changed
 instrument is owed.
 
+*Dated note (2026-12-22):* that run is done and supports no share
+(`results/transcripts/T9d/starvation-2026-12-22.md`). The coordinator's cap stays off, and owed
+t9/43 is closed as Accepted by the operator's ruling rr-t9-43-coordinator-cap-1: a hosted box keeps
+the coordinator's port closed.
+
 *Close texts (2026-11-24, release-readiness/T13t — the referenced form, as T13s's block above:
 the item below is indexed by `results/T13t.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
@@ -6935,6 +6940,8 @@ The commits after eba288d0 up to this record's rev change docs only.)*
     before eba288d0 and in the pre-push hook of the first two pushes (8e493219, 5ae001c0). CI
     at eba288d0: run 48453052828 green, the Firecracker live tier 14 of 14 on a self-hosted
     runner.
+  - *Dated note (2026-12-22, #1019):* the live-tier step lost its no-guest arm, so splices G1,
+    G2, G4 and G6 to G10 apply to trees before it. The row holds the step's new text.
 
 *Close texts (2026-12-09, release-readiness/T13zc — the referenced form, as T13za's block above:
 the item below is indexed by `results/T13zc.jsonl`, registered in

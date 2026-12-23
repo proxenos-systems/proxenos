@@ -413,7 +413,7 @@
 
 **[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/206: unfiled -->
+**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
 
 <!-- owed/release-readiness/t13/207: unfiled -->
 
