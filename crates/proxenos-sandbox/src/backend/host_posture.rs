@@ -58,7 +58,7 @@ pub struct HostFacts {
     /// whether the profile Proxenos ships (future/0278) is the one the kernel
     /// attached at exec. The doctor reads its own, which is never that one.
     pub apparmor_label: AppArmorLabel,
-    /// The user session bus resolves the way libcgroups 0.6.0 resolves it
+    /// The user session bus resolves the way libcgroups 0.7.0 resolves it
     /// ([`session_bus_reachable`]).
     pub session_bus: bool,
     /// `busctl` is on PATH: libcgroups' session connection runs
@@ -69,8 +69,8 @@ pub struct HostFacts {
     /// container this backend builds has one (`oci_spec::build_linux`).
     pub max_user_namespaces_zero: bool,
     /// systemd is the init: `/run/systemd/system` is a directory, the test
-    /// libcgroups' `systemd::booted()` makes. Without it libcgroups' systemd
-    /// manager PANICS on a rootless create.
+    /// libcgroups' `systemd::booted()` makes. Without it a rootless create
+    /// fails in libcgroups' systemd manager (0.6.0 panicked there).
     pub systemd_booted: bool,
     /// uid 0 inside a user namespace that does not map the whole uid range
     /// (a toolbox or rootless-podman shell). proxd picks root mode from uid
@@ -552,7 +552,7 @@ pub fn classify(f: &HostFacts) -> Posture {
     }
 }
 
-/// Whether libcgroups 0.6.0 would find a session bus, mirroring its
+/// Whether libcgroups 0.7.0 would find a session bus, mirroring its
 /// `get_session_bus_address` exactly (`systemd/dbus_native/dbus.rs`): a SET
 /// `DBUS_SESSION_BUS_ADDRESS` decides alone (any `;`-separated
 /// `unix:path=` entry that exists, or any `unix:abstract=` entry; there is

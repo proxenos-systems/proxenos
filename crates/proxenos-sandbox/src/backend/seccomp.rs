@@ -38,7 +38,7 @@
 //! - `mount`, `umount`, `umount2`, `pivot_root` — mount-namespace
 //!   manipulation. libcontainer applies the seccomp filter
 //!   POST-mount-setup
-//!   (`libcontainer-0.6.0/src/process/init/process.rs:387`), so
+//!   (`libcontainer-0.7.0/src/process/init/process.rs:404`), so
 //!   denying these here doesn't break container init.
 //! - `io_uring_setup`, `io_uring_enter`, `io_uring_register` — the
 //!   io_uring surface area is too large to vet for 4.4b. May be
@@ -46,7 +46,7 @@
 //!
 //! libcontainer's seccomp init runs after pivot_root, after the
 //! capability drop, and immediately before `execve`
-//! (`libcontainer-0.6.0/src/process/init/process.rs:387-399` for
+//! (`libcontainer-0.7.0/src/process/init/process.rs:402-413` for
 //! the `no_new_privileges = true` path Proxenos uses). The filter
 //! therefore restricts the sandboxed process and any of its
 //! descendants — the container init has already finished its
@@ -107,7 +107,7 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
 
     // `clone` is allowed only when its flags word (argument 0 on x86_64 and
     // aarch64) has no `CLONE_NEW*` bit; anything else falls to the `EPERM`
-    // default, as `unshare` does. Three things about libcontainer 0.6.0's
+    // default, as `unshare` does. Three things about libcontainer 0.7.0's
     // loader make this exact shape load-bearing:
     // - its `MaskedEq` takes the MASK from `valueTwo` and the datum from
     //   `value` (`seccomp/mod.rs` `translate_op`, libseccomp's
@@ -124,8 +124,9 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
     // - it silently DROPS a rule whose action equals the default action, so
     //   a deny-shaped `ERRNO(EPERM)` rule here would load as nothing; this
     //   rule is an `ALLOW`;
-    // - it turns each `args` entry into its own rule (ORed, not ANDed as the
-    //   OCI spec says), so the rule has exactly one.
+    // - it ANDs `args` entries on different arguments, but turns several on
+    //   ONE argument into a rule each (ORed; 0.6.0 ORed them all), so the rule
+    //   has exactly one.
     let clone_without_namespaces: LinuxSyscall = LinuxSyscallBuilder::default()
         .names(vec!["clone".to_string()])
         .action(LinuxSeccompAction::ScmpActAllow)
@@ -610,9 +611,9 @@ mod tests {
         );
     }
 
-    /// `clone` has exactly one rule, in the one shape libcontainer 0.6.0
+    /// `clone` has exactly one rule, in the one shape libcontainer 0.7.0
     /// loads as written: an `ALLOW` (a rule whose action equals the default
-    /// is dropped at load), one arg (several would be ORed), `MaskedEq` with
+    /// is dropped at load), one arg (several on one argument would be ORed), `MaskedEq` with
     /// the mask in `valueTwo` and the datum 0 in `value` (libcontainer's
     /// operand order, the reverse of moby's JSON). Pin (i'),
     /// `profile_as_loaded_refuses_clone_namespace_flags`, proves the same
@@ -645,7 +646,11 @@ mod tests {
             "a rule with the default action is dropped by libcontainer at load"
         );
         let args = rule.args().as_ref().expect("clone's rule is conditional");
-        assert_eq!(args.len(), 1, "one arg: libcontainer ORs several");
+        assert_eq!(
+            args.len(),
+            1,
+            "one arg: libcontainer ORs several on one argument"
+        );
         let arg = args[0];
         assert_eq!(
             arg.index(),

@@ -538,11 +538,9 @@ impl NativeLinuxBackend {
         // lives in a PER-SANDBOX directory whose contents are bind-mounted
         // into the sandbox at /run/proxenos, so the socket appears at
         // /run/proxenos/daemon.sock. We bind the directory, not the socket
-        // file, because youki 0.6.0 cannot bind-mount a socket: its
-        // `is_file()` check routes a socket source down the
-        // directory-creation path and then bind-mounts the socket onto a
-        // dir, which the kernel rejects with EINVAL. A directory bind has
-        // no such problem.
+        // file: one bind then carries every socket in it, the ones linked or
+        // bound there below included. (youki 0.6.0 also could not bind-mount
+        // a socket file; 0.7.0 can. docs/future/0010.)
         let control_socket_dir = self.sandbox_socket_dir.join(sandbox_id.to_string());
         let control_socket_path = control_socket_dir.join("daemon.sock");
         std::fs::create_dir_all(&bundle_path)
@@ -621,11 +619,11 @@ impl NativeLinuxBackend {
             }
         };
 
-        // v1.0/3.4: youki 0.6.0 cannot bind-mount a socket FILE (the same
-        // EINVAL wall daemon.sock hit), so the shared egress proxy socket
-        // can't ride in on its own bind. Instead, hard-link it into this
-        // sandbox's control directory — which the `DaemonSocket` mount
-        // already directory-bind-mounts onto `/run/proxenos` — so the
+        // v1.0/3.4: the shared egress proxy socket gets no bind of its own
+        // (youki 0.6.0 could not bind-mount a socket FILE). Instead,
+        // hard-link it into this sandbox's control directory — which the
+        // `DaemonSocket` mount already directory-bind-mounts onto
+        // `/run/proxenos` — so the
         // link surfaces at `/run/proxenos/egress.sock` for the in-guest
         // relay to dial (a hard link is another dir entry for the same
         // socket inode, so connecting through it reaches the daemon's

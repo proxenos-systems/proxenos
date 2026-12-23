@@ -72,8 +72,7 @@ pub struct BuildContext<'a> {
     /// networking (v1.0/3.4). When `Some`, [`build_spec`] injects the
     /// `PROXENOS_EGRESS_PROXY` / `http(s)_proxy` env that points the
     /// harness at the in-sandbox relay. The egress socket itself does
-    /// NOT ride in via this spec: youki 0.6.0 cannot bind-mount a
-    /// socket file, so `native_linux` hard-links the shared
+    /// NOT ride in via this spec: `native_linux` hard-links the shared
     /// `egress.sock` into the per-sandbox control directory, which the
     /// `DaemonSocket` arm already directory-bind-mounts onto
     /// `/run/proxenos` (see `docs/future/0010`). `None` (tests,
@@ -205,15 +204,15 @@ pub fn build_spec(
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
     // The rootfs is a read-only mount in both modes; landlock sits beneath
-    // it. A root daemon uses OCI `root.readonly`. A rootless daemon cannot:
-    // youki 0.6.0's root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) does
-    // not restate the source mount's `nosuid`/`nodev`, which the kernel
-    // locks into a user namespace, so it EPERMs wherever the base image
-    // sits on such a mount (a `/tmp` tmpfs). It gets [`rootfs_ro_mount`]
-    // instead: youki binds by `open_tree` + `mount_setattr`, which only
-    // ADDS the read-only flag. Landlock alone cannot stop chmod, chown,
-    // utime or xattr writes to the base image every sandbox shares
-    // (docs/future/0277).
+    // it. A root daemon uses OCI `root.readonly`. A rootless daemon does
+    // not: youki 0.6.0's root remount did not restate the source mount's
+    // `nosuid`/`nodev`, which the kernel locks into a user namespace, so it
+    // EPERMed wherever the base image sat on such a mount (a `/tmp` tmpfs).
+    // 0.7.0 restates them, unmeasured rootless. A rootless daemon gets
+    // [`rootfs_ro_mount`] instead: youki binds by `open_tree` +
+    // `mount_setattr`, which only ADDS the read-only flag. Landlock alone
+    // cannot stop chmod, chown, utime or xattr writes to the base image every
+    // sandbox shares (docs/future/0277).
     let rootless = ctx.host_uid != 0;
     let root = build_root(ctx.rootfs_path, !rootless)?;
     let mut mounts = build_mounts(spec, ctx.daemon_socket_path)?;
@@ -260,7 +259,7 @@ fn build_process(
 }
 
 /// Capability set for the container init. Empty for every sandbox EXCEPT
-/// one that needs the netns `lo` brought up: youki 0.6.0 (unlike runc)
+/// one that needs the netns `lo` brought up: youki 0.7.0 (unlike runc)
 /// leaves it administratively DOWN, and the entrypoint needs
 /// `CAP_NET_ADMIN` to raise it before its loopback relays can bind —
 /// the egress relay (`127.0.0.2:3128`, for a wired `DnsAllowList`
@@ -473,15 +472,15 @@ fn build_mounts(
         // mount (translate_mount below) bind-mounts the per-sandbox
         // control DIRECTORY onto `/run/proxenos`, which both creates the
         // mountpoint and exposes `daemon.sock` inside it. A directory
-        // bind is used rather than a per-file socket bind because youki
-        // 0.6.0 cannot bind-mount a socket (EINVAL). One-shot sandboxes
+        // bind is used rather than a per-file socket bind because one bind
+        // then carries every socket in the directory. One-shot sandboxes
         // without a `DaemonSocket` mount simply have no `/run/proxenos`.
         //
         // For `DnsAllowList` egress (v1.0/3.4), the shared `egress.sock`
         // surfaces at `/run/proxenos/egress.sock` the same way: it is
         // hard-linked into the per-sandbox control directory in
         // `native_linux` before this directory bind, so no separate
-        // socket-file bind (which youki would reject) is emitted here.
+        // socket-file bind (youki 0.6.0 could not make one) is emitted here.
         // See `docs/future/0010`.
     ];
 
@@ -553,12 +552,9 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
             // 4.4c-1: expose the daemon's per-sandbox control socket at
             // the canonical `/run/proxenos/daemon.sock`. We bind-mount the
             // socket's PARENT DIRECTORY (not the socket file) onto
-            // `/run/proxenos`: youki 0.6.0 routes a socket bind source to
-            // directory-creation and then bind-mounts the socket onto a
-            // dir, which the kernel rejects (EINVAL). A directory bind has
-            // no such problem and the `daemon.sock` inside surfaces at the
-            // canonical path. The bind both creates the `/run/proxenos`
-            // mountpoint and carries the socket in.
+            // `/run/proxenos`: one bind then carries every socket in it, and
+            // the `daemon.sock` inside surfaces at the canonical path. The
+            // bind also creates the `/run/proxenos` mountpoint.
             let dir = daemon_socket_path.parent().ok_or_else(|| {
                 SandboxError::Backend("daemon socket path has no parent directory".into())
             })?;
@@ -660,7 +656,7 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
         // OCI `rootfsPropagation` is one of the BASE values
         // {shared, slave, private, unbindable}; the recursive `r*`
         // forms belong to per-mount options, not this field. youki
-        // 0.6.0 applies `MS_REC` to the root unconditionally and
+        // 0.7.0 applies `MS_REC` to the root unconditionally and
         // rejects an `r`-prefixed value here
         // (`UnknownRootfsPropagation`), so `private` is the conformant
         // spelling and still yields `MS_REC | MS_PRIVATE` (recursive
@@ -703,9 +699,9 @@ fn build_resources(
     // (defense in depth: the untrusted sandbox writes nothing outside itself;
     // the trade-off is tracked in future/0177). OCI `swap` is memory plus
     // swap, so the plain spelling of "none" is `swap == limit`, but
-    // libcgroups 0.6.0 turns that into a no-op on both drivers (cgroupfs
-    // computes a 0 delta and skips the write; systemd sets no
-    // MemorySwapMax), leaving `memory.swap.max` at `max`. One byte over the
+    // libcgroups 0.7.0 turns that into a no-op on the cgroupfs driver (it
+    // computes a 0 delta and skips the write; 0.6.0 did the same on
+    // systemd), leaving `memory.swap.max` at `max`. One byte over the
     // limit is written as `1` (cgroupfs) or `MemorySwapMax=1` (systemd), and
     // the kernel keeps swap.max in whole pages, so it reads 0 — and, unlike
     // a value written beside systemd, it survives a `daemon-reload`
@@ -1263,7 +1259,7 @@ mod tests {
     /// A spec env entry naming a Landlock variable cannot empty the ruleset:
     /// the daemon's entries come AFTER the spec's, and youki collapses the
     /// process env into a map where the LAST duplicate wins (libcontainer
-    /// 0.6.0 `process/init/context.rs`, `parse_env(..).collect()`). This pins
+    /// 0.7.0 `process/init/context.rs`, `parse_env(..).collect()`). This pins
     /// the ordering half; the entrypoint skips Landlock only when BOTH lists
     /// are empty.
     #[test]
@@ -1330,7 +1326,7 @@ mod tests {
     // -- v1.0/3.4: egress proxy-env injection --
     //
     // The egress socket no longer rides in as its own spec mount (youki
-    // 0.6.0 can't bind a socket file); it is hard-linked into the
+    // 0.6.0 could not bind a socket file); it is hard-linked into the
     // per-sandbox control dir in `native_linux` and surfaces via the
     // `/run/proxenos` directory bind. So at the `oci_spec` layer the
     // only `DnsAllowList`-specific output is the proxy env.

@@ -352,8 +352,8 @@ pub(super) fn place_vmm_with_add_task(
 ) -> Result<VmmCgroup, PlacementError> {
     let rootless = !rustix::process::geteuid().is_root();
     if rootless && !libcgroups::systemd::booted() {
-        // `create_cgroup_manager` PANICS (not Errs) on the systemd
-        // path of an un-booted host — pre-check and degrade instead.
+        // `create_cgroup_manager` refuses the systemd path of an un-booted
+        // host (0.6.0 panicked) — say why, and degrade, before calling it.
         return Err(PlacementError::Unavailable(
             "systemd is not booted; no user manager for the VMM scope".into(),
         ));
