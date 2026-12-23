@@ -355,7 +355,9 @@ fn prepare_service(
 /// So a user who can change any of these before or during the install can still
 /// decide what LocalSystem runs (owed release-readiness/t9/156). An `sc.exe` or
 /// a DLL put beside this exe is not used: Windows' own programs are started by
-/// their full path, and DLLs come from the system folder (`build.rs`, `main`).
+/// their full path, and DLLs come from the system folder (`build.rs`, `main`),
+/// unless an administrator has turned DLL redirection back on for the whole
+/// machine.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -426,23 +428,23 @@ fn install_service_in(
 /// call. Setting `vmcompute` to auto-start makes the tier survive reboots without a
 /// manual `Start-Service`. Best-effort and elevated (`install_service` already
 /// holds SCM rights, and the doctor shells `sc` likewise): the helper install still
-/// succeeds if this can't be applied — the operator can run
-/// `sc config vmcompute start= auto`, and `proxenos-doctor virtualization` reports a
-/// stopped HCS.
+/// succeeds if this can't be applied — the operator can run the command that the
+/// warning prints, and `proxenos-doctor virtualization` reports a stopped HCS.
 fn ensure_vmcompute_autostart() {
-    match vmcompute_autostart_command().and_then(|mut sc| Ok(sc.output()?)) {
-        Ok(out) if out.status.success() => {
+    match vmcompute_autostart_command().and_then(|mut sc| Ok((sc.output()?, sc))) {
+        Ok((out, _)) if out.status.success() => {
             tracing::info!("set vmcompute (Host Compute Service) to auto-start");
         }
-        Ok(out) => {
+        Ok((out, sc)) => {
             tracing::warn!(
                 code = out.status.code(),
                 detail = %String::from_utf8_lossy(&out.stdout).trim_end(),
                 // The full path here too: `cmd` looks for a bare `sc` in the
                 // current folder first, and in Windows PowerShell it is an alias.
                 "could not set vmcompute to auto-start; run \
-                 `C:\\Windows\\System32\\sc.exe config vmcompute start= auto` \
-                 manually so the HCS tier survives a reboot"
+                 `{} config vmcompute start= auto` \
+                 manually so the HCS tier survives a reboot",
+                sc.get_program().display()
             );
         }
         Err(e) => {
