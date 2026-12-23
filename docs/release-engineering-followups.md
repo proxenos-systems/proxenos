@@ -236,13 +236,20 @@ links here rather than carrying the detail inline.
   base GitHub computes for the PR), never the PR's live diff. The skill
   posts inline only when IT judges the target a PR, and a pinned range is
   not one to it (8 of 22 runs posted with the system prompt naming the PR,
-  2026-10-08/09), so the session prints its findings and the Report step
+  2026-10-08/09), so the session posts nothing. The skill's review agent ends
+  in its findings as a JSON array; the CLI at this pin rewrites the array as a
+  numbered list in the final message, and `--forward-subagent-text` keeps the
+  agent's own messages in the session's record. The Report step
   (`tools/review/report.py`, fetched from the default branch, never run from
-  the PR's checkout — the step holds the job token) posts every finding
+  the PR's checkout — the step holds the job token) takes the findings from
+  that agent's last message only, never from the numbered list, and posts
+  every finding
   anchored inside the pinned diff as ONE review pinned to the reviewed sha,
   sanitized as the action's inline tool would, each ending in a hidden
   `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
-  anchor are listed in the status comment, whose header counts both. No
+  anchor are listed in the status comment, whose header counts both (it gives
+  no inline count when none of the findings has a thread, or when more than 32
+  were reported). No
   session- or PR-derived text in a comment BODY it posts (a finding's
   `file`, the model id, an unread changed file's NAME) can contain `<!--`
   (comments stripped to a fixed point, a surviving opener escaped), so
@@ -254,7 +261,10 @@ links here rather than carrying the detail inline.
   `tools/review/threads.sh`, `yield.sh`) takes markers only from comment
   bodies, and a path that anchors is a key of the pinned diff, where git
   C-quotes any control character. A
-  review is green only when its coverage is CERTIFIED from the session's own
+  review is green only when that list could be read (an explicit `[]` is "no
+  findings"; no list, a damaged entry, another code fence beside the list or
+  more than one review agent is red)
+  and its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and credits
   each one through one of two channels. The first: a step before the
   session writes the pinned diff to `./.review-diffs/` in the checkout, one
@@ -282,7 +292,7 @@ links here rather than carrying the detail inline.
   whose name is not valid UTF-8 never certifies (the run says which): two
   such names can decode to the same text, and one file's diff would credit
   both. Anything less
-  is red and names the files never read. The default model is `claude-opus-5-5`, pinned
+  is red and names the files never read. The default model is `claude-opus-5-6`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable
   `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
@@ -373,7 +383,8 @@ links here rather than carrying the detail inline.
   PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
   from the pinned diff, which comes from commits, not the working tree. The
   pin step is the control. Behind it, a backstop: the Report step withholds
-  a review whose final message holds the OAuth token (passed to report.py
+  a review whose final message, or whose review agent's last message, holds
+  the OAuth token (passed to report.py
   only, for the comparison) or the job token as any 24 of its letters and
   digits in a row, or a `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape
   with a body after the prefix — no findings posted, a "withheld" status,
@@ -461,8 +472,11 @@ links here rather than carrying the detail inline.
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
   **Diagnosing a failed review**: the status comment says "incomplete" (the
-  session concluded but never read some files' diffs — it names them),
-  "did not complete", or "withheld" (the final message held the OAuth or
+  session concluded but never read some files' diffs — it names them — or its
+  findings list could not be read: the comment says why, and
+  [what to do then](build/review-process.md#when-to-run-what) is in the review page),
+  "did not complete", or "withheld" (the final message, or the review
+  agent's last one, held the OAuth or
   job token or a credential shape, so nothing of it was posted: read the
   PR's instruction files at every depth and the run by hand before another
   `/review`, since this is what an injection that worked looks like, and a
@@ -1560,7 +1574,12 @@ links here rather than carrying the detail inline.
        automated path. It ignores `anthropics/claude-code-action`. A bump to
        `anthropics/claude-code-action` in `claude-code-review.yml` must
        first pass `tools/review/probe-permissions.py` (the Claude Code PR
-       review item above).
+       review item above). The probe does not show where the findings are, so
+       the first `/review` after the bump is read before others are asked for:
+       it must say "Coverage certified" and hold a findings list the Report step
+       could read, an empty one included. #944's bump moved the findings out of
+       the final message, and the reviews stayed green without them
+       (`owed/release-readiness/t9/159`).
      - **One action has three pins.** `taiki-e/install-action` is at
        `b1bff72f` (v2.90.19) in the four steps that install protoc on a hosted
        Windows runner, moved there on 2026-12-16 because that image no longer

@@ -8,10 +8,13 @@
 #
 # Outputs:
 #   $OUT_DIR/proxenos-base-image.tar.zst
+#   $OUT_DIR/proxenos-base-image-packages.jsonl  -- its Debian packages
+#   $OUT_DIR/proxenos-base-image-LICENSES.txt    -- its licence texts
 #
 # Pipeline:
 #   1. Build proxenos-agent-entrypoint statically against musl.
-#   2. Build the OCI image via podman (or docker).
+#   2. Build the OCI image via podman (or docker), and record its packages and
+#      licence texts (tools/licences/guest-licences.sh).
 #   3. Export the rootfs as an uncompressed tar.
 #   4. Re-tar deterministically (sorted, fixed mtime/owner, no atime).
 #   5. zstd for stable, small output. Level defaults to 12 (fast; what dev and
@@ -155,9 +158,15 @@ TAG="proxenos-base-image-build-$$"
 trap '"$ENGINE" rmi -f "$TAG" >/dev/null 2>&1 || true; "$ENGINE" rm -f "${TAG}-tmp" >/dev/null 2>&1 || true' EXIT
 
 "$ENGINE" build \
+    --target rootfs \
     --tag "$TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
+
+# Its packages and licence texts, beside the artifact.
+bash "$WORKSPACE_DIR/tools/licences/guest-licences.sh" "$ENGINE" \
+    "$BUILD_CONTEXT/Containerfile" "$TAG" "$OUT_DIR/proxenos-base-image" \
+    bun musl node
 
 # 3. Export the rootfs.
 echo "build-base-image: exporting rootfs" >&2

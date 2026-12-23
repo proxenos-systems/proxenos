@@ -21,7 +21,7 @@ it, and what to check when something queues.
 | `windows` | hosted since 2026-12-21, when the lever was unset; saga when it is set (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` (with `bundle-sbom`) | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware); ON DEMAND since 2026-10-14: only a `workflow_dispatch` of `ci.yml` on `main` runs them, never a push; that run skips the test lanes, a dispatch off `main` fails in `preflight`, and dispatches never cancel each other | — | — |
-| `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs on every pull request, queue entry and push to `main` (the push run saves main's kernel cache and uploads no image, about 4 hosted minutes per merge) and on a `ci.yml` dispatch on `main`; skips a dispatch off `main` | — | — |
+| `guest-image-firecracker` | HOSTED permanently (its image ends up in the attested Linux bundle); runs on every pull request, queue entry and push to `main` (the push run saves main's kernel cache, about 4 hosted minutes per merge) and on a `ci.yml` dispatch on `main`, the only run that uploads the image; the self-hosted `linux` lane builds its own copy for its tests; skips a dispatch off `main` | — | — |
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above, which is dispatched from `main` only) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
@@ -221,7 +221,11 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   (the producers rode every push until 2026-10-14), whose
   `proxd-artifact-<os>` job succeeded — per-platform, exact job-name match.
   Commits whose runs built no bundle cost the walk no budget. Producers are
-  hosted-only by trust design.
+  hosted-only by trust design. The sources of the third-party software in the
+  bundles are artifacts of the same run, `source-*`, kept as long as the bundles
+  (3 days). After a failed dispatch, here or of branch-bundles.yml, use "Re-run
+  all jobs": the guest image jobs and the bundle jobs refuse sources of an earlier
+  attempt. Delete the run's artifacts first, as in `docs/build/release.md` §3.
   `--from run:<id>` / `branch:<name>` install a pre-merge branch bundle
   instead — UNATTESTED by design, so every invocation requires the explicit
   `--accept-unattested` ack; checksums, os/arch, and the manifest commit

@@ -22,14 +22,31 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
 
     cargo install --locked cargo-about --version 0.9.3 --features cli
 
-A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it.
+A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it. They also refuse
+without the licence texts of the guest images in `proxd`. Each guest's `build.sh` writes those beside
+its archive, so build the guest first (`OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/<guest>/build.sh`)
+and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
+`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An
+AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
+with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of three things in release.yml: its licence wiring
+The first `vX.Y.Z-rc.N` tag is the first run of four things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
-build (the `app-frontend` job, whose files both signing jobs ship), and its downloads by artifact id. Before publishing
+build (the `app-frontend` job, whose files both signing jobs ship), its downloads by artifact id, and its
+source archives (below). Before publishing
 that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
-AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
+AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
+that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
+`appimage-packages.jsonl` are there too.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
+
+Every release carries the source of its guest images and bundled libraries, and of the crates under the
+MPL-2.0, in four archives. Each is uploaded before anything built from it: the guest image jobs and
+`appimage-linux` pack their own, and the job `source-runtimes`, which runs before both guest image jobs,
+packs what several files share. A source that cannot be fetched or proved stops
+its job, and no draft is made unless all four archives are there. The fetching reads
+snapshot.debian.org, Launchpad and the upstream sites, so a failure there may pass: read the job's log,
+then follow §3. `tools/licences/README.md`, "The sources", says what is in each archive and what proves it.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
@@ -111,10 +128,11 @@ In a new, empty directory:
 
 The first line must print exactly one release, with `isDraft` true.
 
-1. **The assets.** There are exactly these nine: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
+1. **The assets.** There are exactly these thirteen: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
    `Proxenos.app.tar.gz.sig`, `Proxenos_<X.Y.Z>_amd64.AppImage`,
    `Proxenos_<X.Y.Z>_amd64.AppImage.tar.gz` and its `.sig`, the proxd bundle `.tar.zst` and its
-   `.sha256`, and `latest.json`.
+   `.sha256`, `latest.json`, and the four source archives `source-linux-guests-<X.Y.Z>.tar`,
+   `source-macos-guest-<X.Y.Z>.tar`, `source-runtimes-<X.Y.Z>.tar` and `source-appimage-<X.Y.Z>.tar`.
 2. **`latest.json`.** Check three things:
    - its `version` is `<X.Y.Z>`;
    - each platform's `signature` equals the matching `.sig` file, byte for byte;
@@ -146,7 +164,9 @@ If a check fails, leave the draft unpublished, find out why, and follow §3.
 
 ## 3. If the tag's run failed partway, or a check fails
 
-Nobody has seen a draft, so it can be deleted and the tag's run re-run. Delete every draft for
+The last job makes the draft first and then uploads its files, more than 2 GB with the source archives.
+If an upload fails, a draft with only some of the files stays behind. Nobody has seen a draft,
+so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
 prints nothing, then Re-run jobs. The re-run waits for the `desktop-release` approval again:
 repeat §1's checks before approving it. `release.yml` has no manual dispatch.
@@ -160,6 +180,8 @@ worked out from the download action's source and not tried yet:
   and delete each with `! gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>`.
 - Before **Re-run failed jobs**, delete none: the jobs that passed do not run again, and their files are
   still needed.
+- After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
+  works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
 
 The files the build jobs hand to the signing jobs are kept for one day (`retention-days: 1`). If you
 approve the deployment, or re-run the failed jobs, later than that, the signing jobs stop at a

@@ -506,7 +506,7 @@ fn macos_only() {
     );
 }
 
-fn sample_pid(pid: u32) -> (u64, f64) {
+pub(crate) fn sample_pid(pid: u32) -> (u64, f64) {
     if std::env::consts::OS == "linux" {
         return linux::sample_pid(pid);
     }

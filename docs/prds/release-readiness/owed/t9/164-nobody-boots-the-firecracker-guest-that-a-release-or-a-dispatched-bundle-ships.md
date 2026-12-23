@@ -1,0 +1,42 @@
+# owed/release-readiness/t9/164 — Nobody boots the Firecracker guest that a release or a dispatched bundle ships
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Severity:** low
+> **Owed-because:** cost
+> **Blocking:** **Gate RELEASE**: before the first release that ships a Linux bundle (operator, 2026-12-22).
+> **Filed:** 2026-12-22 — release-licences, from #1019's first review
+
+## The gap
+
+A Linux bundle and the AppImage carry a Firecracker guest image that a hosted job builds in the same run:
+on a dispatch in `ci.yml` and `branch-bundles.yml`, and at a release tag in `release.yml`. No job boots that
+image. The hosted jobs do not try: our texts say that a hosted runner has no `/dev/kvm`, and nobody has measured
+that lately.
+
+The self-hosted `linux` lane boots a guest on every pull request and queue run. Until #1019 that was the hosted
+build of the same run; since then it is the lane's own build of the same commit. In run 51184347895 the two were
+the same bytes (sha256 `e1f1ae3a…`). They can differ when Debian publishes a package between two builds, and
+owed t9/03 names two more causes between hosts.
+
+So a defect that only the shipped build has would reach a user before anyone sees it.
+
+## Bounds
+
+- The same source is booted and tested on each pull request and in the merge queue.
+- The build checks its own image: the kernel's options, the trust store, the tools it runs.
+- The macOS app's guest is not this item.
+
+## Candidate fix
+
+A step of the release procedure (the operator's pick): before a release is published, the Firecracker live tests
+run on a Linux machine with KVM, with the draft's own archive.
+
+That leaves the dispatched bundle. Three more ways, none needed for the gate:
+
+- If a hosted runner does offer `/dev/kvm`: `release.yml` boots the guest it has just built before it makes the
+  draft. No person and no machine of ours is needed. To be measured first; the choice is the operator's.
+- On a dispatch, a job on a KVM runner that reads the uploaded image and boots it. It would be the first job there
+  that runs what a dispatch on main made.
+- On pull requests, the two archives' sums compared, with a warning when they differ. An early sign only: it says
+  nothing about a dispatched or released image.

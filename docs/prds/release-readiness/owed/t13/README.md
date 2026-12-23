@@ -163,7 +163,7 @@
 
 **[80](./80-a-deletion-request-misses-a-moved-subscribers-older-row.md)** a deletion request misses a moved subscriber's older row — Fixed · defect · medium · later-phase. Fixed: PR #1003 (2026-12-21) — shipped ee/crates/proxenos-entitlementd/src/store.rs::request_rows; deviation one level of matching in place of repeating until nothing joins, because each row holds exactly one Apple id, and another root's row needs its own second flag for as long as it is marked active (rr-entitlement-delete-1, rr-entitlement-delete-2); pin ee/crates/proxenos-entitlementd/tests/retention.rs::a_deletion_request_takes_every_row_of_a_moved_purchase; run 20261222-045236Z-64988-000000 MET 0/1; applies when always, on a host whose build holds the change
 
-**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Owed · defect · low · cost.
+**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Fixed · defect · low · cost. Fixed: PR #843 (2026-11-10), PR #1022 (2026-12-22) — shipped crates/proxenos-ssh/src/dial.rs::stdout_reader_gone; deviation the Linux proof is a test that CI's `linux` job runs, two daemons on one machine over loopback iroh, and not the run on the live mesh that rr-dial-leak-fix-2 asked for, by the operator's decision (rr-dial-leak-fix-7), so two machines, a relay path and a release build are not covered on Linux; pin crates/proxenos-daemon/tests/integration/ssh_e2e/killed_ssh.rs::a_killed_ssh_ends_its_dial_and_frees_the_target; run 20261223-003558Z-12331-000000 MET 0/1; applies when an ssh on macOS or Linux dies without signalling its ProxyCommand
 
 **[82](./82-a-windows-dial-can-end-a-session-with-a-stdout-error-line.md)** on Windows a dial can end a session with a `stdout:` error line and exit 255 — Owed · defect · low · cost.
 
@@ -413,7 +413,7 @@
 
 **[205](./205-no-test-covers-a-silent-ssh-agent-connection-whose-stream-ends-while-it-is-open.md)** no test covers a silent SSH-agent connection whose stream ends while it is open — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/206: unfiled -->
+**[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Owed · defect · moderate · fix-optimization.
 
 <!-- owed/release-readiness/t13/207: unfiled -->
 

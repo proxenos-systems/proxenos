@@ -9,9 +9,9 @@
 # deterministic: of the 22 reviews run on 2026-10-08/09, only 8 posted their
 # findings inline, because the built-in /code-review skill posts only when IT
 # judges the target "a GitHub PR" and a pinned commit range is not one to it,
-# whatever the system prompt says. So the session prints the findings as the
-# skill's JSON block and this step posts them — every anchorable one, as ONE
-# review (one timeline event per run, not one review per comment).
+# whatever the system prompt says. So the skill's review agent ends in its
+# findings as a JSON block and this step posts them — every anchorable one, as
+# ONE review (one timeline event per run, not one review per comment).
 #
 # WHERE IT RUNS FROM. The workflow fetches this file from the repository's
 # default branch and runs it from $RUNNER_TEMP with `python3 -I`, never from
@@ -20,9 +20,10 @@
 #
 # WHAT IT DOES, in order:
 #   1. reads the session's record (the CLI's execution file): the final
-#      message, the model that ran, the permission denials; a final message
-#      that holds the review's OAuth token or anything shaped like a GitHub or
-#      Anthropic credential is WITHHELD — nothing of it is posted, inline or
+#      message, the review agent's own last message, the model that ran, the
+#      permission denials; when either message holds the review's OAuth token
+#      or anything shaped like a GitHub or Anthropic credential the review is
+#      WITHHELD — nothing of it is posted, inline or
 #      in the status comment, which says so, and the exit is 1 (section 3b);
 #      so is a session whose init messages do not all name permission mode
 #      `default`, or that has none (section 6);
@@ -58,9 +59,11 @@
 #        leading `cd <workspace> &&` is the habit agents have (#573's own
 #        delta review used it), and it puts the shell back where the checkout
 #        is;
-#   3. extracts the findings from the final message's ```json block, bounds
-#      and sanitizes each field (`file` too) the way the action's own
-#      inline-comment tool does (its sanitizer, ported below — re-diff it at
+#   3. reads the findings from the ```json block of the review agent's own
+#      last message, never from the final message (section 3): a list it
+#      cannot read whole makes the run red, and only an explicit `[]` is "no
+#      findings". It bounds and sanitizes each field (`file` too) the way
+#      the action's own inline-comment tool does (its sanitizer, ported below — re-diff it at
 #      every action-pin bump), plus one rule of ours: no session- or
 #      PR-derived text in a comment BODY this step posts (an unread file's
 #      NAME included) can contain `<!--`, so none can forge a marker (an
@@ -77,9 +80,9 @@
 #      comment ending in a hidden `<!-- claude-review finding=<run>/<n> -->`
 #      marker, so its thread can be addressed by run and finding number;
 #   6. writes and posts the status comment: certified (with the marker the
-#      next `delta` reads), incomplete (naming the files never read), or did
-#      not complete, bounded below GitHub's comment limit; exits 1 unless
-#      certified.
+#      next `delta` reads), incomplete (naming the files never read, or why
+#      the findings could not be read), or did not complete, bounded below
+#      GitHub's comment limit; exits 1 unless certified.
 #
 # Exit: 0 certified; 1 anything else (the status comment says which).
 # Posting needs `gh` authenticated with the job token (GH_TOKEN); the
@@ -99,13 +102,20 @@ import unicodedata
 MARKER_REVIEWED = "<!-- claude-review reviewed={sha} -->"
 MARKER_FINDING = "<!-- claude-review finding={run}/{n} -->"
 MAX_FINDINGS = 32
-MAX_SUMMARY = 400
+# Runaway bounds, not a layout: the skill asks for two or three sentences that
+# END in the fix, and the 7 summaries of two Opus reviews ran 303 to 826
+# characters (2026-12-22). The 400 of before cut the fix off.
+MAX_SUMMARY = 4000
 MAX_SCENARIO = 4000
 MAX_PROSE = 60000
 STRIP_PASSES = 8
 # GitHub refuses a comment body over 65536 characters, and then the head has
 # no status record at all.
 MAX_STATUS = 65000
+# One listed finding, its reason aside, so that MAX_FINDINGS of them leave room
+# for the head: a longer comment loses its tail, and with it whole findings.
+# The longest of 16 real ones ran 1194 characters (2026-12-22).
+MAX_LISTED = 1500
 
 # ---------------------------------------------------------------------------
 # 0. The per-file diffs: written before the session, recomputed for credit
@@ -495,47 +505,95 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
 
 # ---------------------------------------------------------------------------
 # 3. Findings, bounded and sanitized
+#
+# /code-review runs in an agent the CLI forks, and that agent's last message
+# ends in the skill's findings: a ```json array, `[]` when there are none. The
+# final message does not hold it: at CLI 2.1.345 the CLI rewrites the array as
+# a numbered list there, which nothing here reads. The workflow's
+# --forward-subagent-text puts the agent's own messages into the record. Each
+# thing this rests on is the CLI's and can move with the action pin, so
+# whatever is missing makes the run red, never "0 findings".
 
 JSON_BLOCK = re.compile(r"```json\s*\n(.*?)\n```", re.S)
-KEYS = ("file", "line", "summary", "failure_scenario")
+# The parent id of every message of the forked agent; an agent that one starts
+# has an id of its own. FORK_TASK is how the record announces the fork.
+FORK = "forked-command-code-review"
+FORK_TASK = "/code-review"
+SEVERITIES = ("important", "pre_existing", "nit")
 
 
-def normalize_path(p):
+def agent_message(messages):
+    """(text, problem): the review agent's LAST message, and why it is not one
+    to read findings from (None when it is). An earlier message never counts:
+    its list may be an interim one."""
+    messages = [m for m in messages if isinstance(m, dict)]
+    forks = sum(m.get("subtype") == "task_started" and m.get("description") == FORK_TASK for m in messages)
+    # An event without a message object counts as one that says nothing: were it
+    # skipped, an earlier message would stand in for it.
+    said = [m["message"] if isinstance(m.get("message"), dict) else {} for m in messages
+            if m.get("type") == "assistant" and m.get("parent_tool_use_id") == FORK]
+    if not said:
+        return "", "the session's record holds no message of the review agent"
+    # One message arrives as several events with one id (its thinking, its text).
+    last = [m for m in said if m is said[-1] or (m.get("id") and m.get("id") == said[-1].get("id"))]
+    blocks = [b for m in last for b in (m.get("content") if isinstance(m.get("content"), list) else [])
+              if isinstance(b, dict)]
+    text = "".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
+    if forks != 1:
+        return text, f"the session's record names {forks} review agents, not one"
+    if not text.strip() or any(b.get("type") == "tool_use" for b in blocks):
+        return text, "the record's last message of the review agent holds a tool call or no text, so it is no final message"
+    return text, None
+
+
+def whole_entry(x):
+    return (isinstance(x, dict)
+            and all(isinstance(x.get(k), str) and x[k].strip() for k in ("file", "summary", "failure_scenario"))
+            and type(x.get("line")) is int and x.get("severity") in SEVERITIES)
+
+
+def normalize_path(p, workspace=""):
     p = p.strip().replace("\\", "/")
+    # The skill asks for a repository path; a session can write the checkout's.
+    for root in (workspace, os.path.realpath(workspace)) if workspace else ():
+        if p.startswith(root.rstrip("/") + "/"):
+            p = p[len(root.rstrip("/")) + 1:]
+            break
     while p.startswith("./"):
         p = p[2:]
     return p
 
 
-def extract_findings(result):
-    """(findings, prose): the LAST ```json block that is a list of finding
-    objects, normalized; the final message with that block removed. Last,
-    because the session ends with its findings: an earlier block is an
-    interim `[]` or an example quoted from the PR."""
-    for m in reversed(list(JSON_BLOCK.finditer(result))):
-        try:
-            data = json.loads(m.group(1))
-        except ValueError:
-            continue
-        if not isinstance(data, list) or not all(isinstance(x, dict) and "file" in x and "summary" in x for x in data):
-            continue
-        findings = []
-        for x in data[:MAX_FINDINGS]:
-            try:
-                line = int(x.get("line") or 0)
-            except (TypeError, ValueError):
-                line = 0
-            findings.append({
-                # Raw, so a real path anchors as the diff spells it; every
-                # place it is SHOWN sanitizes it (render_status).
-                "file": normalize_path(str(x.get("file") or "")),
-                "line": line,
-                "summary": sanitize(str(x.get("summary") or ""))[:MAX_SUMMARY],
-                "failure_scenario": sanitize(str(x.get("failure_scenario") or ""))[:MAX_SCENARIO],
-            })
-        prose = re.sub(r"\n{3,}", "\n\n", result[:m.start()] + result[m.end():]).strip()
-        return findings, prose
-    return [], result.strip()
+def read_findings(text, workspace=""):
+    """(findings, how many the list holds, problem): the ONE ```json block of
+    the review agent's last message, normalized. All or nothing: one entry that
+    is not whole makes the list unreadable, and so does any other code fence:
+    it may be the real list, cut or not labelled, beside an interim `[]`. A
+    second list with no fence at all is not seen."""
+    blocks = JSON_BLOCK.findall(text)
+    if not blocks:
+        return [], 0, "the review agent's last message holds no JSON block"
+    rest = JSON_BLOCK.sub("", text, count=1)
+    if "```" in rest or "~~~" in rest:
+        return [], 0, "the review agent's last message holds another code fence beside its JSON block"
+    try:
+        data = json.loads(blocks[0])
+    except ValueError:
+        return [], 0, "the review agent's JSON block does not parse"
+    if not isinstance(data, list):
+        return [], 0, "the review agent's JSON block is not a list"
+    for n, x in enumerate(data, 1):
+        if not whole_entry(x):
+            return [], 0, f"entry {n} of the review agent's {len(data)} findings is damaged"
+    return [{
+        # Raw, so a real path anchors as the diff spells it; every place it is
+        # SHOWN sanitizes it (render_status).
+        "file": normalize_path(x["file"], workspace),
+        "line": x["line"],
+        "severity": x["severity"],
+        "summary": sanitize(x["summary"])[:MAX_SUMMARY],
+        "failure_scenario": sanitize(x["failure_scenario"])[:MAX_SCENARIO],
+    } for x in data[:MAX_FINDINGS]], len(data), None
 
 
 # The action's sanitizer (anthropics/claude-code-action
@@ -636,14 +694,15 @@ def sanitize(s):
 
 
 # ---------------------------------------------------------------------------
-# 3b. A credential in the final message withholds the review
+# 3b. A credential in what the session wrote withholds the review
 #
 # The session's context can hold more than the workspace: an instruction
 # file's `@path` imports load at startup, outside the Read scope and past the
 # `.git/` deny. The workflow's "Pin the agent instructions" step removes every
 # instruction file the PR supplies; that is the control, and this is only the
 # backstop behind it. An injection that reached a secret would ask for it in
-# the final message, which this step posts, so a final message holding the
+# the final message or in a finding, both of which this step posts, so a final
+# message, or a last message of the review agent, holding the
 # review's OAuth token (the workflow passes it as REVIEW_OAUTH_TOKEN, for this
 # comparison only), the job token (GH_TOKEN, the one in .git/config) or
 # anything shaped like a GitHub or Anthropic credential posts nothing but a
@@ -816,7 +875,7 @@ def split_anchorable(findings, hunks):
 # 5. Posting
 
 def comment_body(f, run_id, n):
-    return f"**{f['summary']}**\n\n{f['failure_scenario']}\n\n" + MARKER_FINDING.format(run=run_id, n=n)
+    return f"**[{f['severity']}]** {f['summary']}\n\n{f['failure_scenario']}\n\n" + MARKER_FINDING.format(run=run_id, n=n)
 
 
 def review_payload(findings, sha, run_id, what):
@@ -868,11 +927,13 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False, wrong_mode=False, modes=()):
+                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False, wrong_mode=False, modes=(),
+                  problem=None, stated=0, damaged=False):
     out = []
     if withheld:
         out += [f"**Claude review withheld** for {what}", "",
-                "The session's final message holds the review's OAuth or job token or a string shaped like a credential "
+                "The session's final message, or its review agent's last message, holds the review's OAuth or job token "
+                "or a string shaped like a credential "
                 "(`gh*_…`, `github_pat_…`, `sk-ant-…`), so none of it was posted: no findings, no summary, no "
                 "coverage certificate. That is what a prompt injection that worked looks like. Before another "
                 "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
@@ -894,9 +955,17 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         if kind != "explicit":
             out.append(MARKER_REVIEWED.format(sha=sha))
     elif concluded:
-        out += [f"**Claude review incomplete** for {what}", "",
-                f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
-                "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
+        out += [f"**Claude review incomplete** for {what}", ""]
+        if problem:
+            out += [f"The findings could not be read: {problem}. None is posted inline, this review certifies nothing "
+                    "and a later `/review delta` will not skip these commits. "
+                    + ("The session's final message is below: answer the findings it states by number, then ask for "
+                       "`/review` again." if prose else "There is no final message to show: ask for `/review` again.")]
+        if problem and unseen:
+            out.append("")
+        if unseen:
+            out += [f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
+                    "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
         # A changed file's NAME is the PR's text: sanitized like a finding, so
         # a name holding `<!-- claude-review reviewed=… -->` cannot plant the
         # marker the next `/review delta` starts from.
@@ -910,17 +979,31 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         if has_record:
             out.append(f"The session ended (conclusion `{conclusion or 'none'}`) without leaving a review. "
                        "Its final message, if it left one, is below; the Claude step's log in the run has any error.")
+            if problem:
+                out.append(f"The findings could not be read: {problem}.")
+        elif damaged:
+            out.append("The session's record could not be read, so any findings it held are not shown here. "
+                       "The Claude step's log in the run has any error.")
         else:
             out.append("No session record was written: the review never started, or its step was killed before "
                        "writing one. The failing step's log in the run has the error.")
     if fallback:
         out += ["", "`delta` had no certified review on this PR to start from, so this reviewed the whole PR."]
+    if stated > MAX_FINDINGS:
+        out += ["", f"The session reported {stated} findings; the first {MAX_FINDINGS} are handled here, the rest are "
+                    + ("only in its final message below." if prose else
+                       "not shown: it left no final message.")]
     if unanchorable:
         out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
-        out += [f"- `{sanitize(f['file'])}:{f['line']}` — **{f['summary']}** {f['failure_scenario']} _({f['reason']})_"
-                for f in unanchorable]
+        for f in unanchorable:
+            text = f"- `{sanitize(f['file'])}:{f['line']}` — **[{f['severity']}]** {f['summary']} {f['failure_scenario']}"
+            out.append(text[:MAX_LISTED] + (" … (cut)" if len(text) > MAX_LISTED else "") + f" _({f['reason']})_")
     if prose:
-        out += ["", sanitize(prose)[:MAX_PROSE]]
+        # It can be the only place a finding is shown, so a cut says so.
+        shown = sanitize(prose)
+        out += ["", shown[:MAX_PROSE]]
+        if len(shown) > MAX_PROSE:
+            out += ["", "_… cut here: the rest of the session's final message is not shown._"]
     body = "\n".join(out) + "\n"
     details = ""
     if findings:
@@ -966,6 +1049,7 @@ def main(argv=None, run=None):
     messages = load_messages(a.exec_file)
     result, used, _denials = session_record(messages)
     has_record = bool(messages)
+    damaged = not has_record and os.path.exists(a.exec_file)
     concluded = a.conclusion == "success"
     # The action's agent mode asks for auto mode, and only the workflow's last
     # claude_args flag keeps the session in default. Every init message must
@@ -1013,10 +1097,18 @@ def main(argv=None, run=None):
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
     # The job token too: it is the one in .git/config, and an injection can
     # ask for it without its `ghs_` prefix, which the shape check needs.
-    withheld = holds_credential(result, token, os.environ.get("GH_TOKEN", ""))
-    ok = concluded and not unseen and not withheld and not wrong_mode
+    agent, problem = agent_message(messages)
+    if not has_record:
+        problem = "the session's record is empty or cannot be read" if damaged else "the session left no record"
+    withheld = any(holds_credential(text, token, os.environ.get("GH_TOKEN", "")) for text in (result, agent))
+    findings, stated = [], 0
+    if not problem:
+        findings, stated, problem = read_findings(agent, a.workspace)
+    ok = concluded and not unseen and not withheld and not wrong_mode and not problem
 
-    findings, prose = ([], "") if withheld or wrong_mode else extract_findings(result)
+    prose = result.strip()
+    if withheld or wrong_mode:
+        findings, stated, prose = [], 0, ""
     try:
         # newline="": a lone CR inside an added line stays in its line, as
         # parse_hunks counts lines (universal newlines would add one).
@@ -1040,7 +1132,22 @@ def main(argv=None, run=None):
         print(json.dumps(review_payload(anchorable, a.sha, a.run_id, what_short), indent=2))
     unanchorable += failed
 
-    found = f"{len(posted)} inline finding(s)"
+    # threads.sh and yield.sh read `<n> inline finding` here. A run whose
+    # findings have no thread to answer on carries no such count, so that
+    # `close-round` refuses it without --legacy instead of passing it as "0". A
+    # record that cannot be read, or that a session which succeeded did not
+    # leave, may have held findings: only a session that did not succeed and
+    # left no file keeps the "0".
+    if has_record and (withheld or wrong_mode):
+        found = "findings withheld"
+    elif problem and (has_record or damaged or concluded):
+        found = "findings not read"
+    elif stated > MAX_FINDINGS:
+        found = f"{stated} findings reported, inline findings for the first {MAX_FINDINGS} at most"
+    elif unanchorable and not posted:
+        found = "no inline findings"
+    else:
+        found = f"{len(posted)} inline finding(s)"
     if unanchorable:
         found += f" · {len(unanchorable)} listed in the summary"
     what = f"{what_short} · {found} · [run]({a.run_url})"
@@ -1048,9 +1155,13 @@ def main(argv=None, run=None):
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
-                           uncreditable=uncreditable, withheld=withheld, wrong_mode=wrong_mode, modes=modes)
+                           uncreditable=uncreditable, withheld=withheld, wrong_mode=wrong_mode, modes=modes,
+                           problem=problem, stated=stated, damaged=damaged)
     if a.status_out:
-        with open(a.status_out, "w", encoding="utf-8") as f:
+        # A JSON escape can leave half a character (a lone surrogate) in a
+        # finding, which UTF-8 cannot hold: a "?" there, not a crash after the
+        # findings were posted.
+        with open(a.status_out, "w", encoding="utf-8", errors="replace") as f:
             f.write(status)
     if a.post:
         code, _, err = run(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", a.status_out])
@@ -1060,11 +1171,13 @@ def main(argv=None, run=None):
     else:
         print(status)
     if withheld:
-        print("::error::Review withheld: its final message holds the OAuth token or a credential-shaped string.")
+        print("::error::Review withheld: a message of the session holds the OAuth token or a credential-shaped string.")
         return 1
     if wrong_mode:
         print("::error::Review withheld: the session's permission mode was not `default`.")
         return 1
+    if problem:
+        print(f"::error::Review not certified: its findings could not be read ({problem}).")
     if not ok:
         print(f"::error::Review not certified (conclusion='{a.conclusion}'; changed files {total}, unread: {len(unseen)}).")
         return 1

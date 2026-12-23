@@ -68,7 +68,8 @@ with a verify vote. A fixer applies whatever survives, so a padded recipe
 writes padding into the commit. `high` is for a read-only pass a person
 triages: the PR-open review of a T1 PR (its default, which the operator
 can still change), or an extra local pass the author
-asks for. `low` is never used.
+asks for. `low` is never used, and `/review` refuses it: at CLI 2.1.345 it ends
+in plain lines, not in the list that the Report step reads.
 
 **The severity floor**, in every pre-check and (with S2) every `delta`:
 report only behaviour, security or documented-contract defects; wording, line
@@ -109,6 +110,16 @@ on a PR with no certified review at all, `delta` reviews the whole PR and its
 status comment says so (S1, #573). Either way, first read the incomplete run's commands: a compound
 `git show … && git diff …` or a path-limited diff is a false incomplete, and
 its findings stand.
+
+**A red review without a readable list.** When the Report step could not read
+the findings list, the run is red, writes no `reviewed=` marker and shows the
+session's final message, if there is one. It does not count as the PR's
+review. Answer the findings its final message states, by number, in one reply,
+then ask for `/review` once more at the same range; that repeat is not an
+earned `delta`. A second red of this kind is a stop: ask the coordinating
+session. `close-round` needs `--legacy` for such a run, for a withheld one,
+and for a run none of whose findings got a thread, because no thread holds
+their answers.
 
 ## A lane's order
 
@@ -203,19 +214,27 @@ asked to work on, and never as a backfill of PRs from before this process.
 **Limits.** `close-round` checks only threads that carry the finding marker,
 which only the Report step's `report.py` writes (S1, #573). A run from before
 it that posted inline findings needs `--legacy`, which checks nothing and only
-collapses; a run that posted nothing inline needs no flag. Status-comment-only
-findings are answered in the index comment; nothing checks them.
+collapses, and so does a run with a status comment (a re-run on GitHub posts
+another) that gives no inline count: its findings were not read, were withheld,
+none of them got a thread, more than 32 were reported, or its Report step
+crashed. Of more than 32, the Report step handles the first 32; the rest are
+only in the final message and are answered by number. A run that
+says `0 inline finding(s)` had none, or did not complete and left no session
+record, and needs no flag; a run from the gap under "Metrics" says 0 whatever
+it found, so its findings are answered by number from its status comment.
+Status-comment-only findings are answered in the index comment; nothing checks
+them (`owed/release-readiness/t9/160`).
 
 ## The tools
 
 | tool | what it does | tested by |
 |---|---|---|
-| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
+| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: takes the findings from the review agent's own last message in the session's record (red when it cannot read them), posts the anchorable ones as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
 | `.claude/skills/review-round/` | the local round; `fixer-brief.md` is the fixer's brief and `precheck-prompt.md` the pre-check's prompt | used before each push (except the kinds under "A lane's order") |
 | `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI, judging every call that matches a probe (a deny fails on any call not refused, an allow on any call that leaks); prints a redacted record line for each failed call once its session is over (a Read error result without the planted secret adds its text, redacted, escaped and cut at 400 characters of the escaped form, a cut that may fall inside an escape; no other result's text is printed), a later call's line naming the call and the session, before the probe verdict lines, so a retry that dies (exit 2) leaves the first run's records without their verdict lines | the `review-probe` lane |
-| `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a Read error result's text (redacted, escaped and capped; none for a non-error result, none when it holds the planted secret, and none for Bash or any other unlisted tool; under a redaction that raises only on the error text, the not-printed line, while the same Read call with a non-error result, judged as a deny probe, still prints its normal line), a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path (one that is neither a string nor null matches no probe; a Skill call is matched on its skill alone), whether the probe judged a call refused, a deny or a leak on a repeated call (an allow outside the retry leaking in it included), a file left in either session, named once (in the retry, only a file new since run 1; a file that appears just after run 1's transcript is judged is named in run 1; a file left in run 1 keeps its record when the retry dies), each line flushed | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
+| `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a Read error result's text (redacted, escaped and capped; none for a non-error result, none when it holds the planted secret, and none for Bash or any other unlisted tool; under a redaction that raises only on the error text, the not-printed line, while the same Read call with a non-error result, judged as a deny probe, still prints its normal line), a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path (one that is neither a string nor null matches no probe; a Skill call is matched on its skill alone), whether the probe judged a call refused, a deny or a leak on a repeated call (an allow outside the retry leaking in it included), a file left in either session, named once (in the retry, only a file new since run 1; a file that appears just after run 1's transcript is judged is named in run 1; a file left in run 1 keeps its record when the retry dies), each line flushed; and what the workflow's own parse script does, with a fake `gh`, for `low`, every other effort, `help` and an unknown word | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
 
 The shell tables run through panoptest, not in CI: run them before every push
 that touches `tools/review/`.
@@ -229,6 +248,12 @@ effort and range; per finding, its class, `path:line`, one-line summary and
 outcome (fixed in `<sha>` / ruled / deferred). Before
 `report.py`, `listed` counts every finding in the summary's JSON (the run's
 total); after it, only the findings that could not be anchored inline.
+
+**A gap in the counts.** From 2026-12-16 (#948's first review) until the fix for
+`owed/release-readiness/t9/159` merged, the status comments and `yield.sh` show
+0 findings whatever a review found: the Report step did not see the list. What a
+review did find stands, numbered, in its status comment's text. Those runs are not
+rewritten, so leave them out of any count.
 
 **Baseline, 2026-10-09** (before this process):
 
