@@ -1311,8 +1311,8 @@ See also `docs/architecture/sandboxing.md`,
   device node outside the list above, landlock refuses every ioctl but the few
   generic ones it never gates. It cannot tell one ioctl from another on a node it
   grants, so the in-guest seccomp filter still refuses `TIOCSTI`, `TIOCCONS` and
-  `TIOCLINUX` with `EPERM` (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps
-  every capability (`docs/future/0182`). The AVF guest has devpts from its VM boot
+  `TIOCLINUX` with `EPERM` (`DENIED_TTY_IOCTLS`); a Firecracker exec holds no
+  capability either (`docs/future/0182`). The AVF guest has devpts from its VM boot
   and applies no landlock.
 - **Every guest mount path is validated at create: absolute, in normal form, not
   `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
@@ -3971,12 +3971,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
   `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
   without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
-  rule; anything else `EPERM`, as on the container tier, which matters most here
-  because an exec keeps every capability), pinned by
+  rule; anything else `EPERM`, as on the container tier), pinned by
   `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
-  the request compared as a 32-bit word, because a Firecracker exec keeps every
-  capability (`docs/future/0182`); the override narrows `ioctl` and adds no
+  the request compared as a 32-bit word; a Firecracker exec holds no
+  capability either (`docs/future/0182`); the override narrows `ioctl` and adds no
   syscall, pinned by `denied_tty_ioctls_return_eperm_and_other_ioctls_pass`;
   landlock with tier-local RW paths = the tmpfs mounts plus (byzantion/9.3) the
   writable-`Bind` 9p-share mountpoints, each granted every right but

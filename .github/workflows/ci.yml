@@ -2950,7 +2950,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: scripts/ci-registry-mirror.sh
       - name: Restore the kernel cache (bzImage)
-        # ~17 of this job's ~20 minutes rebuild linux-6.18.70 from source,
+        # ~17 of this job's ~20 minutes rebuilt linux-6.6.87, when measured,
         # and build-kernel.sh is the kernel's ONLY in-repo input (the
         # KERNEL_VERSION pin + the inline CONFIG deltas both live there), so
         # the key is exactly that file's hash. build.sh phase [5/6] skips

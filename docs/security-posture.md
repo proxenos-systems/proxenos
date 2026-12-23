@@ -119,12 +119,11 @@ follows a daemon stop.
 | `future/0175` | After a daemon crash, the capabilities bound to the sessions then open stay recorded as unrevoked, and a later session of the same user can derive from one a capability that outlives every session | The old capabilities cannot be used again themselves, except through a credential handle that has not expired (`owed/release-readiness/t13/183`). Deriving from one needs the owner's right to issue capabilities, which can mint the same capability directly, so no authority is gained today. | rr-src2-delta-picks-1 |
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 
-### Supply chain and release (7)
+### Supply chain and release (6)
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | `future/0172` | An advisory against the vendored share-plane crate would go unseen | Only the vendored crates themselves are outside the advisory scan; their dependencies stay in view. | rr-sweep-picks-1 |
-| `future/0184` | Unpinned inputs to the Windows guest kernel build could ship a tampered kernel in an attested bundle | The risk lands at any Windows bundle build, the attested bundles CI builds from `main` included; the item is due at the next Windows guest kernel change, or before the first tagged release that ships a Windows bundle. | rr-sweep-picks-1 |
 | `future/0226` | Build code runs where the attesting token can be minted | The risk lands in every attesting build job, in CI on `main` and at a release alike; the item blocks no gate and is release-engineering work. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/05` | Windows binaries are unsigned | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
@@ -154,7 +153,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0162` | A destination can learn public keys bound to other destinations | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0166` | A target cannot tell a sandbox's ssh stream from the operator's | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0149` | Install hosts stay reachable while the agent runs | A stated limit of the design. | rr-sweep-picks-1 |
-| `future/0007` | Newer kernel confinement controls are not used | Defense in depth: the current ruleset is correct, and the item adds newer controls with the next guest-kernel bump. | rr-sweep-picks-1 |
+| `future/0007` | Some newer kernel confinement controls are not used: landlock's rules for TCP ports, signals and abstract sockets | Defense in depth: the current ruleset is correct, and the item stays open for the rest. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/01` | The HCS helper runs as LocalSystem, so a helper bug is a machine compromise | A stated limit of the design. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/49` | On AVF and Firecracker, a sandbox's workload can forge the refusal notices the agent reads; text only | Text only: every request is still judged, and the stated guarantee was reworded to say so; the fix is phase-sized. | rr-sweep-picks-1 |
 | `future/0041` | The byzantion/1.5 ceremony did not independently authenticate the channel that carried the root public key | Recorded at the byzantion/1.5 close among the decisions that close deliberately did not make; the advice recorded there is an output-only display of the root key, built before any scanned input. | rr-sweep-picks-1 |
