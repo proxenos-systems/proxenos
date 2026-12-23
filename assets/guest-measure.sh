@@ -76,12 +76,10 @@ case "$image" in
         guest_release_compile x86_64-unknown-linux-musl agent-x86_64
         ;;
     kernels)
-        ENGINE="$engine"
-        DEBIAN_SNAPSHOT="$(cat assets/guest-snapshot)"
-        KERNEL_VERSION=6.18.70
-        # From kernel.org's sha256sums.asc, its signature checked.
-        KERNEL_TARBALL_SHA256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
-        export ENGINE DEBIAN_SNAPSHOT KERNEL_VERSION KERNEL_TARBALL_SHA256
+        # The two scripts are the bump branch's own, byte for byte: they choose the
+        # engine, and take Debian's packages of the day.
+        shasum -a 256 assets/*/build-kernel.sh > "$out/scripts.txt"
+        command -v podman docker > "$out/engines.txt" || true
         OUT_DIR="$work/firecracker" bash assets/firecracker-guest/build-kernel.sh
         OUT_DIR="$work/windows" bash assets/windows-guest/build-kernel.sh
         ;;

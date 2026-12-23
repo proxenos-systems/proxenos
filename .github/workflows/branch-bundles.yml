@@ -14,39 +14,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  arm:
-    name: arm (${{ matrix.image }}, ${{ matrix.engine }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {image: macos, engine: docker}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      GUEST_MEASURE_ENGINE: ${{ matrix.engine }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Does this runner offer KVM? (boots nothing)
-        run: assets/guest-measure.sh --runner
-      - run: assets/guest-measure.sh ${{ matrix.image }} arm-${{ matrix.engine }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: text-arm-${{ matrix.image }}-${{ matrix.engine }}
-          path: gate-out/**/*.txt
-          retention-days: 3
-          if-no-files-found: error
-
   x86:
     name: x86 (${{ matrix.image }}, ${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {image: firecracker, engine: docker, label: x86-docker}
-          - {image: container, engine: docker, label: x86-docker}
-          - {image: windows, engine: docker, label: x86-docker}
-          - {image: kernels, engine: docker, label: x86-docker}
+          - {image: kernels, engine: docker, label: x86-bump}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
