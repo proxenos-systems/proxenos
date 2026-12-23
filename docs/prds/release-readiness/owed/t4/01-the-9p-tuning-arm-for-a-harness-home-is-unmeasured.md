@@ -35,4 +35,4 @@ home nothing else edits); per-share concurrency. The result decides between
 writable axis) and a supplied harness path is refused (`crates/proxenos-recipes/src/launch.rs:100-108`),
 so no harness home is bound on a share and the "tune, then bind" or "keep tmpfs" decision no longer
 arises. What stays owed is the tuning arm for the workspace share, which keeps its live 9p share
-(`docs/future/0141-a-recipe-launch-asks-for-two-folders.md:322`).
+(`docs/future/0141-a-recipe-launch-asks-for-two-folders.md`, "Direction after this measurement").

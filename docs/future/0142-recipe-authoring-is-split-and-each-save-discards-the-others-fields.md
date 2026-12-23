@@ -3,8 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Building any
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2), in the track ux-desktop (T4) of
+> the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). What is left is option 2 on the command line: `recipe register` cannot set
+> setup, entrypoint, `extra_env`, limits or HTTPS hosts. Since `future/0268`'s build
+> (2026-10-19) a save keeps the recipe's id, and a save that is stale or dropped a field it does
+> not know is refused. Removing a recipe and registering it again on the command line still starts
+> from the command line's fields only. As filed: building any
 > non-seeded recipe takes both surfaces — the CLI for Ssh destinations,
 > signing approval and tier controls; the app for setup, entrypoint,
 > `extra_env`, limits and HTTPS hosts — and each surface saves by re-registering
@@ -18,8 +23,9 @@
 > while its version differs from the daemon's (exact equality, compared in
 > the app core from Ping's `daemon_version`; absent or empty = refuse), since a
 > mismatch in either direction silently drops fields. No IPC body. Options 1
-> and 4 stay this note's remaining fix, not a release gate; ids still change
-> per save. C guards the save moment only: a stored row that predates a
+> and 4 stayed this note's remaining fix, not a release gate, until
+> `future/0268`'s build of 2026-10-19: it shipped 4, and it refuses the save that
+> option 1 was meant to preserve. C guards the save moment only: a stored row that predates a
 > daemon field is still read with the field's default (no migration — a
 > repair path is permanent mechanism). Option 5 below is recorded, not
 > chosen.
