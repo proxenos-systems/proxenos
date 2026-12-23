@@ -550,10 +550,10 @@ jobs:
           # tauri.conf.json makes the app refuse a tarball signed for another
           # version (owed t13/60). Same source as latest.json's version.
           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
-          ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
-              --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
-          rm -f "$RUNNER_TEMP/updater.key"
+          # The key and its password come from this step's environment. No -f beside
+          # them: tauri-cli refuses a key file while TAURI_SIGNING_PRIVATE_KEY is set.
+          ( cd app && bun tauri signer sign --app-version "$VERSION" \
+              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
       - name: Upload the macOS updater artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: updater

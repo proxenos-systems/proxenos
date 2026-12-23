@@ -383,11 +383,9 @@ if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
     # tarball signed for another version (requireSignedVersion, owed t13/60).
     # Same source as release.yml's latest.json version.
     VERSION="$(grep -m1 '^version = ' "${REPO_ROOT}/Cargo.toml" | cut -d'"' -f2)"
-    KEYFILE="$(mktemp)"
-    printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "${KEYFILE}"
-    ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" \
-        --app-version "${VERSION}" "${TARBALL}" )
-    rm -f "${KEYFILE}"
+    # The key comes from the environment. No -f beside it: tauri-cli refuses a key
+    # file while TAURI_SIGNING_PRIVATE_KEY is set.
+    ( cd "${REPO_ROOT}/app" && bun tauri signer sign --app-version "${VERSION}" "${TARBALL}" )
 fi
 
 # 6. Staging (optional; nothing in CI sets APPIMAGE_OUT now). It gives the

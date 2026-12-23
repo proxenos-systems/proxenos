@@ -68,6 +68,7 @@ identity):
 APP="target/release/bundle/macos/Proxenos.app"
 COPYFILE_DISABLE=1 tar -czf Proxenos.app.tar.gz -C "$(dirname "$APP")" "Proxenos.app"
 # Sign it with the updater key (-f = key FILE; -k is for a key STRING).
+# Leave TAURI_SIGNING_PRIVATE_KEY unset here: the CLI refuses it beside -f.
 # Prompts for the key password (or set TAURI_SIGNING_PRIVATE_KEY_PASSWORD).
 # --app-version binds the signature to the version latest.json announces:
 # the app sets requireSignedVersion, so a signature without it is refused.
