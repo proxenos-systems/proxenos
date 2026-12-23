@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/118 — The relay ceiling is not applied to a relay that LAN discovery returns
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -8,6 +8,7 @@
 > can connect to a relay that its signed ceiling leaves out, and can then close a good connection to
 > its coordinator for that reason, again and again.
 > **Filed:** 2026-11-29 — the mesh-revocation lane (K1), from PR #891's first review, as "a coordinator connection's path at connect is unmeasured"; measured and widened 2026-12-22 by mesh-client
+> **Fixed:** PR #1016 (2026-12-22) — shipped crates/proxenos-ipc/src/transport.rs::DirectAddrsOnly; deviation every relay URL that LAN discovery names is dropped, a permitted one too, because the mDNS record is not signed, and a seat also stops announcing its own relay on the LAN, and a peer that answers on no direct address is reached only through a relay that the directory or the config names (nothing warns about an entry without one, owed t13/204), and a relay that iroh remembers for a peer can still be used after it leaves the ceiling (owed t13/203), and the tests inject the lookup's answer, so real mDNS was not run; pin crates/proxenos-ipc/src/transport.rs::a_lan_answer_gives_a_dial_its_direct_address_and_no_relay; run 20261222-201506Z-36548-000000 MET 0/2; applies when a seat uses LAN discovery
 
 ## The gap
 

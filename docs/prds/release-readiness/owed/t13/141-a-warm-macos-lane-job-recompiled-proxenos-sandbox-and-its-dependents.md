@@ -3,6 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-09 — the runner-cache-tidy lane (ci/nightly-runner-cache-wipe); number assigned by the orchestrator
 
 ## The gap

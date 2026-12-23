@@ -322,6 +322,10 @@ firmware virtualization, **not** Windows edition.
 > - **E** (`894af86`) — `proxenos-doctor virtualization`: gates the tier on
 >   `vmcompute`/HCS-component presence + firmware virtualization, **capability not
 >   edition**; no `unsafe` (shells `sc query`/`whoami`/`systeminfo`).
+>   Corrected 2026-12-22 (#1027): the probe gates on `vmcompute` running and on the HCS
+>   components being there. It has only printed the firmware signal, as advisory, since
+>   its first commit (`894af86`), so a host whose firmware reports virtualization as
+>   disabled can still pass.
 > - **F** (`97623b6`) — the daemon e2e re-proven under the split.
 >
 > **Recorded on Mjolnir (Windows 11 build 26200):** the daemon e2e

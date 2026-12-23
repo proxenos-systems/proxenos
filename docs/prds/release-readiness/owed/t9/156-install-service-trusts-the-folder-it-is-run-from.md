@@ -9,32 +9,33 @@
 
 ## The gap
 
-`proxenos-hcs-helper install-service` runs as administrator from wherever the administrator started it, such as a download or a shared folder. Nothing checks who else can change that folder. A user who can may decide what runs with administrator or LocalSystem rights, in three ways:
+`proxenos-hcs-helper install-service` runs as administrator from wherever the administrator started it, such as a download or a shared folder. Nothing checks who else can change that folder. A user who can may decide what runs with administrator or LocalSystem rights, or, in the last of these ways, with the rights of the person who ran the command. There were four ways, and three are open:
 
 - **Swap the helper before the install.** The administrator then starts the user's program.
 - **Swap the helper during the install.** The copy is read from the exe's path, not from the running program, so another file can be copied into Program Files and registered as the service.
-- **Plant a file beside it.** `install-service` starts `sc.exe` by its bare name, and Rust's standard library looks in the program's own folder first. Windows also looks there first for most DLLs a program loads. Which DLLs the helper loads that way has not been measured.
+- **Plant a file beside it: closed in the code on 2026-12-22,** with the proof below. `sc.exe` and `schtasks.exe` are started by their full path. Windows takes the DLLs the exe is linked to from its system folder, a `<exe>.local` or `<exe>.manifest` beside the exe redirects none of them, and `main` first limits DLLs loaded later by name to the same folder.
+- **Change the `proxd.exe` that the logon task starts.** `install-daemon-task` registers it where it lies and copies nothing: the one beside the helper, or the one that `--proxd` names by its full path. A user who can change it, its folder or a folder above it, before or after the command, has their program run at every logon as the person who ran the command, without administrator rights.
+
+**The proof for the planted files** is PR #1027's cited batch of 2026-12-22, on a Windows 11 box without admin rights, suite `discriminate-package`, with the code of `cc901fc3dbdf7d99090cab5e14e7c922aa420e54` and predictions frozen before the run. The control of each test passed. Each splice is MET, 1 run, 1 failed, on its predicted line: `sc.exe` by its bare name `20261223-053148Z-20212-000000` and `schtasks.exe` `20261223-053152Z-13860-000000`, both `windows_programs_are_started_from_the_system_folder`; no linker flag `20261223-053155Z-12308-000000`, `a_dll_planted_beside_the_helper_is_not_loaded`; no embedded manifest `20261223-053206Z-6140-000000`, `a_local_file_beside_the_helper_redirects_no_dll`, `20261223-053210Z-10028-000000`, `a_local_folder_beside_the_helper_redirects_no_dll`, and `20261223-053214Z-31136-000000`, `a_manifest_beside_the_helper_redirects_no_dll`; the limit for later loads does nothing `20261223-053200Z-20544-000000`, `a_planted_dll_is_not_found_after_the_call`; `main` does not set it `20261223-053217Z-776-000000`, `a_dll_loaded_by_name_comes_from_the_system_folder`. In the same batch, `t9/20`'s failed-copy test, stricter since that PR: `20261223-053202Z-5880-000000`, `a_failed_copy_describes_no_service`.
 
 Why medium: as for `t9/20`, on a seat with a standard user this is a step from that user to SYSTEM.
 
 ## Bounds
 
-- The user must be able to change that folder, the exe or a folder above it, and an administrator must run the install from there.
-- `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed.
-- `uninstall-service` needs the same rights and loads DLLs the same way, and the README's update steps run it, so a swapped or planted file reaches it too.
+- The user must be able to change that folder, the exe or a folder above it, and an administrator must run the install from there. For the logon task, the user must be able to change the `proxd.exe` that it starts, its folder or a folder above it, and someone must run `install-daemon-task` with that file, beside the helper or named with `--proxd`; whether Windows asks for administrator rights for that is not measured.
+- `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed. This holds for the service only: the logon task runs `proxd.exe` from where it lies, with or without `--proxd`, so one that is changed there after `install-daemon-task` runs at the next logon.
+- A `--proxd` that is not a full path is registered as it was typed. Microsoft's page for `schtasks /create` says that a program without a path is taken to be in the `System32` folder, so with a bare file name the task would not start the file that was meant. A relative path that names a folder depends on the folder that the task starts in. Neither was tried.
+- A release build of the same code, run once by hand in its console form with admin rights, created, started and stopped one VM. About 5 seconds after the VM's start it had 23 DLLs loaded, all from the Windows system folder: one look, not a record of the whole run. Not measured: the installed service as LocalSystem with the DLL settings, and what `install-service` loads.
+- `uninstall-service` needs the same rights, and the README's update steps run it, so a swapped helper reaches it too.
+- An administrator can turn redirection back on for the whole machine: by `<exe>.local` (`DevOverrideEnable`) or by `<exe>.manifest` (`PreferExternalManifest`). A DLL that is loaded by its full path, or with search flags of its own, is not limited.
+- The linker settings are for Microsoft's linker (`build.rs`). A helper built for a `windows-gnu` target, the local cross-check's, has none of them: Windows still looks beside it first for the DLLs it is linked to.
 - Today the README and the doc of `install_service` tell the administrator to make sure that nobody else can change the folder. Nothing enforces it.
-- A helper that was swapped before it starts cannot check itself: the program that runs is the user's. The other cases can be narrowed from inside the helper.
+- A helper that was swapped before it starts cannot check itself: the program that runs is the user's. The swap during the install can be narrowed from inside the helper.
 
 ## Candidate fix
 
-None of these is verified. The item closes when each of the three ways is closed or accepted by name, with a test for each part that code closes.
+None of these is verified. The item closes when each of these is closed or accepted by name, with a test for each part that code closes.
 
-1. **`sc.exe`:** start it by its full path in the system folder, or make the change through the service manager interface the helper already uses, with no second program.
-2. **DLLs:** build the exe so that Windows loads its DLLs from the system folder only (a linker setting), and set the same rule for DLLs loaded later. Whether that covers all of them has to be measured.
-3. **The swap during the install:** refuse when the exe, its folder or a folder above it lets a non-administrator write, delete or take ownership. This reads permissions, which `t9/20`'s fix avoided on purpose, and it is a new refusal.
-4. **The swap before the start:** something outside the helper must vouch for it. One candidate is a signed installer: Windows shows the publisher when it asks for administrator rights. That helps only if the administrator reads it, and it does not cover a DLL planted beside the exe.
-
-Two small fixes to make with it, both from the last review of #1010, `t9/20`'s fix, in `crates/proxenos-hcs-helper/src/`:
-
-- `service.rs`, `a_failed_copy_describes_no_service`: its comment says that the read fails, but the test would also pass if the new file could not be created. Fix: after the failure, assert that the copy exists and is empty.
-- `main.rs`, the help text of `install-daemon-task --proxd`: it does not say that the installed copy has no `proxd.exe` beside it. Fix: one sentence in the help text saying that the copy in Program Files needs `--proxd`.
+1. **The swap during the install:** refuse when the exe, its folder or a folder above it lets a non-administrator write, delete or take ownership. This reads permissions, which `t9/20`'s fix avoided on purpose, and it is a new refusal.
+2. **The swap before the start:** something outside the helper must vouch for it. One candidate is a signed installer: Windows shows the publisher when it asks for administrator rights. That helps only if the administrator reads it.
+3. **The `proxd.exe` of the logon task:** register a copy in a folder that standard users cannot change, as the service does, or refuse one that they can change. Either needs the full path first. Requiring `--proxd` closes only the case of a planted file beside the helper.

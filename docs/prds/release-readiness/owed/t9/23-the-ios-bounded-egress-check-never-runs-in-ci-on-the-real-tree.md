@@ -1,8 +1,9 @@
 # owed/release-readiness/t9/23 — the iOS bounded-egress check never runs in CI on the real tree
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Filed:** 2026-10-29 — the release-readiness coordinator's slot B15, by the operator's ruling of 2026-10-26 (cf-egress-check3-1: the W1–W3 phone builds run the check with an explicit beta-2 base, plus this owed item to run it in CI); written up by the t9/23 builder
+> **Fixed:** PR #775 (2026-10-29) — CI's `agent-hooks` job runs `ios/tools/assert-bounded-egress.sh` on the real tree, against the event's own base, as its last step (`.github/workflows/ci.yml`); the deviations and the pins stand under "Close text" below
 
 ## The gap
 
@@ -56,7 +57,7 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
   script, an exemption for that one PR, or an operator-applied label. The operator ruled the
   allow-list (rr-t9-23-2, 2026-10-29), and with it the invariants.md wording (rr-t9-23-3).
 
-## Close text (for the close triage; Status stays Owed until the operator sets the fate)
+## Close text
 
 > 1c1eb84c, 49d11d24, 0993c52e, 828062a4, a937961b, 288ea4d4, #775 (2026-10-29/30) — CI's
 > `agent-hooks` job now runs `ios/tools/assert-bounded-egress.sh` on the real tree, as its last
@@ -91,3 +92,6 @@ Checks 1, 2, 4 and 5 need no base at all; only check 3 does.
 >
 > The two-commit procedure for future ruled edits is ruled (rr-t9-23-4); its ruleset alternative is
 > owed as t9/24.
+
+*2026-12-22, closed by the operator. The step is still the job's last one on main. `APPROVED_CHANGES` has
+more entries now: "the one entry" above is as of 2026-10-30.*

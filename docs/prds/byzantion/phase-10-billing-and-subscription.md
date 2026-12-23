@@ -882,6 +882,23 @@ hard gate** — see the close text.
 > hermetic dev-chain proof must not be read as the Apple-signed one. The
 > device leg becomes **10.5b**, its own milestone and hard gate.
 >
+> *Later (2026-12-22, PR #1011, owed release-readiness/t13/196): "the bind
+> rules, and the fold are correct" no longer holds as written. A row kept one
+> signing time for words on all of its purchases, so a refunded subscription's
+> row could become active again. A row now holds the newest word on its latest
+> purchase: a word is compared first by the end of the purchase it names, then
+> by the time Apple signed it. So a late renewal of a later period switches a
+> row on, and an expiry or a refund of a later period counts although it was
+> signed before the row's last word. A copy of an earlier purchase changes
+> nothing; from another mesh it is refused with the existing 409
+> `rebind_stale_artifact`. The order was changed under rr-entitlement-refund-1
+> and rr-op-answers-1221-5, the refusal under rr-entitlement-earlier-copy-1.
+> Pins: `the_order_of_arrival_does_not_decide_who_is_entitled`,
+> `a_late_renewal_revives_a_row_only_for_a_later_period`,
+> `an_older_event_counts_only_for_a_later_period` and
+> `an_earlier_periods_copy_never_moves_a_row_to_another_mesh`; their runs are in
+> t13/196.*
+>
 > **Evidence.** `ee` gate green in BOTH build shapes — fmt, clippy
 > `-D warnings`, tests (83 default / 82 under `--features storekit-dev`,
 > the difference being the production-anchor test the dev build does not

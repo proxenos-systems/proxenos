@@ -59,7 +59,6 @@ use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::SandboxId;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -103,12 +102,12 @@ pub struct SupervisorContext {
     pub gate: Arc<ExitGate>,
     /// Store for `mark_sandbox_terminated`.
     pub store: Arc<SandboxStore>,
-    /// Audit log for `sandbox.unexpected_termination`.
+    /// Audit log for the terminal event (`super::supervisor_terminal_event`).
     pub audit: Arc<dyn AuditLog>,
     /// PID-attribution map; the PID is unregistered on exit.
     pub attribution: Arc<Attribution>,
     /// Actor (typically the sandbox's owning user) recorded on
-    /// the `sandbox.unexpected_termination` audit entry.
+    /// the terminal audit entry.
     pub actor_user: proxenos_types::UserId,
     /// Handles to the backend's host-side per-sandbox state — the
     /// `active` entry (listener + inference accept tasks, control
@@ -515,9 +514,9 @@ pub(super) async fn wall_clock_stop(
     }
 }
 
-/// Persist the termination reason, unregister the PID, emit the
-/// `sandbox.unexpected_termination` audit entry, and remove the
-/// bundle directory.
+/// Persist the termination reason, unregister the PID, emit the terminal
+/// audit entry (`super::supervisor_terminal_event`), and remove the bundle
+/// directory.
 async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
     // R20: release the host-side state FIRST, so a sandbox stops being
     // reachable the moment it is known dead. This is the same
@@ -535,14 +534,16 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
         .await;
     ctx.attribution.unregister_pid(ctx.init_pid).await;
 
-    let payload = SandboxUnexpectedTerminationPayload {
-        sandbox_id: ctx.sandbox_id.to_string(),
-        termination_reason: crate::codec::termination_reason_str(&reason).to_string(),
+    let event = super::supervisor_terminal_event(
+        &ctx.gate,
+        ctx.sandbox_id,
+        &reason,
         // -1 documented sentinel: daemon cannot reap a grandchild
         // (4.4b Decision 3). 4.4c may recover via control channel.
-        exit_code: -1,
-    };
-    let event = proxenos_audit::build_event(payload, Some(ctx.actor_user), None, None, None);
+        -1,
+        ctx.actor_user,
+        None,
+    );
     ctx.audit.append_or_log(event).await;
 
     // Best-effort bundle cleanup. On failure, 4.4d's reconcile

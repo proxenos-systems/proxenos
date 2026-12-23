@@ -49,7 +49,8 @@
 //! observe the VMM dead within its bound returns `Err` without claiming;
 //! this task is then the observer, and `gate.destroy_signalled` makes a
 //! SIGKILL exit classify `Killed { signal: 9 }` rather than a
-//! `BackendError`. OOM evidence still wins.
+//! `BackendError`, audited as the destroy whose kill was delivered first
+//! (`super::supervisor_terminal_event`). OOM evidence still wins.
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
@@ -62,7 +63,6 @@ use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -365,16 +365,12 @@ async fn run(mut ctx: Context) {
         .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
         .await;
 
-    let payload = SandboxUnexpectedTerminationPayload {
-        sandbox_id: ctx.sandbox_id.to_string(),
-        termination_reason: crate::codec::termination_reason_str(&reason).to_string(),
+    let event = super::supervisor_terminal_event(
+        &ctx.gate,
+        ctx.sandbox_id,
+        &reason,
         exit_code,
-    };
-    let event = proxenos_audit::build_event(
-        payload,
-        Some(ctx.actor_user),
-        None,
-        None,
+        ctx.actor_user,
         Some(ctx.sandbox_id),
     );
     ctx.audit.append_or_log(event).await;

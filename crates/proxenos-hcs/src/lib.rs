@@ -27,8 +27,10 @@
 //!   **scoped** (never World) HvSocket service security descriptors.
 //! - [`service_guid_for_port`] — the Hyper-V VSOCK service-GUID template
 //!   (`52000 -> 0000cb20-facb-11e6-bd58-64006a7986d3`).
-//! - `program_files_dir` (Windows only) — the Program Files folder, where the
-//!   helper service is installed.
+//! - `program_files_dir` and `system_dir` (Windows only) — the Program Files
+//!   folder, where the helper service is installed, and the Windows system folder.
+//! - `load_dlls_from_system_dir_only` (Windows only) — this process stops loading
+//!   DLLs from folders other users may be able to write.
 //! - [`HcsError`] — the crate error type (HRESULT + result document).
 //! - The recipe's harness image (release-readiness harness image): the pure
 //!   [`vm_account_sid`], [`image_sddl`], [`image_sweep_candidates`] and
@@ -62,6 +64,8 @@ pub use service::service_guid_for_port;
 #[cfg(target_os = "windows")]
 mod compute_system;
 #[cfg(target_os = "windows")]
+mod dll_search;
+#[cfg(target_os = "windows")]
 mod hvsocket;
 #[cfg(target_os = "windows")]
 mod identity;
@@ -73,10 +77,12 @@ mod virtual_disk;
 #[cfg(target_os = "windows")]
 pub use compute_system::ComputeSystem;
 #[cfg(target_os = "windows")]
+pub use dll_search::load_dlls_from_system_dir_only;
+#[cfg(target_os = "windows")]
 pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept_error};
 #[cfg(target_os = "windows")]
 pub use identity::current_user_sid;
 #[cfg(target_os = "windows")]
-pub use program_files::program_files_dir;
+pub use program_files::{program_files_dir, system_dir};
 #[cfg(target_os = "windows")]
 pub use virtual_disk::{ImageLock, create_virtual_disk, file_owner_sid};

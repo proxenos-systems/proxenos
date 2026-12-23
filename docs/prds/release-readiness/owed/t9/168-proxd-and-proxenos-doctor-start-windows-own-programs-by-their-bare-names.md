@@ -1,0 +1,34 @@
+# owed/release-readiness/t9/168 — `proxd` and `proxenos-doctor` start Windows' own programs by their bare names
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Severity:** low
+> **Owed-because:** later-phase
+> **Blocking:** **The first signed Windows binary** (operator, 2026-12-22): fixed before it ships.
+> **Filed:** 2026-12-22 — windows-helper, the local review round of `t9/156`'s fix
+
+## The gap
+
+On Windows two of our programs start a program of Windows by its name alone. Rust looks for such a name in the folder of the program that starts it first, so a file of that name beside it runs instead, as the person who runs it.
+
+- `proxd` starts `icacls` when it unpacks a new guest image at startup (`crates/proxenos-sandbox/src/windows_guest_image.rs`, `grant_vm_worker_read`).
+- `proxenos-doctor virtualization` starts `sc`, `systeminfo` and `whoami` (`crates/proxenos-doctor/src/main.rs`, `virtualization_windows`).
+
+The helper did the same with `sc.exe` and `schtasks.exe` until `t9/156`'s fix. These four calls are all that a search for `Command::new` found outside tests.
+
+The DLLs are open in the same way. Only the helper's `build.rs` sets the linker flag and the manifest, and only the helper's `main` limits later loads. `proxd`, `proxenos-ssh`, `proxenos-test-client` and `proxenos-doctor` have none of the three, so Windows looks beside them first for most DLLs they are linked to.
+
+Why low: whoever can change the folder can also swap the program itself. What this adds is a file that only lies beside it, as in a download folder. Neither program needs administrator rights.
+
+## Bounds
+
+- Read from the code, not tried.
+- The Windows bundle holds `proxd.exe`, `proxenos-ssh.exe`, `proxenos-test-client.exe` and the helper. It does not hold `proxenos-doctor`, which a seat has only from a build of its own.
+- An administrator who runs one of them elevated from such a folder gives the planted file those rights.
+
+## Candidate fix
+
+None of these is verified.
+
+1. Start the four by their full path. `proxenos_hcs::system_dir` asks Windows for the folder, as the helper does. The doctor already builds a `System32` path a few lines below its first call, but from the `SystemRoot` variable, which an account can set for itself.
+2. Give the other Windows programs the helper's linker settings and its call in `main`. First see that each still starts: with them a DLL beside the exe is no longer found.

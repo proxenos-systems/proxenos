@@ -1019,15 +1019,18 @@ links here rather than carrying the detail inline.
      (2026-10-18; dev builds stay unpinned). The
      emulated-against-native comparison ran on 2026-12-22: the content of
      one file differs, the entrypoint, which is compiled outside the container
-     (`owed/release-readiness/t9/02`, its Bounds). The control shows an arm64 runner
-     would not remove the variance by itself.
+     (`owed/release-readiness/t9/02`, its Bounds). Two causes are measured there:
+     the `rust-src` component, and the platform that the compiler runs on. An
+     arm64 runner would not remove the difference by itself: with no `rust-src`
+     on either side, a Mac and an arm64 Linux container give different bytes.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
   unproven. (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
   the macOS build outright — which is what the first dry-run showed
   (`release: skipped`). With guest-image green, a branch dispatch now RUNS
   the DMG job, real signing and notarization included — dispatch
-  deliberately.) The AppImage half, by contrast, is
+  deliberately.) *(2026-12-22: no longer so. Since 2026-11-06 `release.yml`
+  runs only for a pushed `v*` tag.)* The AppImage half, by contrast, is
   now proven: `appimage-linux` built a complete, executable AppImage with the
   REAL embedded base image (so the `x86_64-unknown-linux-musl` cross-compile
   ran for real, not behind ci.yml's empty-file hatch) and failed only

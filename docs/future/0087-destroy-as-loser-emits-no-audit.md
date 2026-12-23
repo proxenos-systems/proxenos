@@ -26,6 +26,12 @@ But the two arms are not symmetric in what they record:
 - `destroy()` wins ⇒ `sandbox.destroyed`, carrying the authorizing capability
   id and the operator's reason text.
 
+(2026-12-22, ruling rr-late-destroy-plan-1: there is one exception, on
+Firecracker, AVF and native Linux. When the first delivered kill was an EARLIER
+destroy's and its hint decides the row's reason, the supervisor appends that
+destroy's `sandbox.destroyed`. The destroy that loses the race still leaves no
+trace, so this item stands.)
+
 When an operator issues `destroy` and the sandbox happens to exit on its own
 microseconds earlier, `destroy` takes the gate second, sees the entry gone (or
 `destroy_owns_cleanup` unset and the row already terminated) and returns
