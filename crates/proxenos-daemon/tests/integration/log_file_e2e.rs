@@ -130,6 +130,40 @@ async fn without_a_log_file_the_log_is_on_stdout() -> Result<()> {
     Ok(())
 }
 
+/// The file cannot be opened, and stdout and stderr cannot be written either:
+/// each line is dropped, and the daemon goes on. Its store is opened several
+/// lines after the first.
+#[tokio::test]
+async fn a_log_that_nothing_can_take_does_not_stop_the_daemon() -> Result<()> {
+    let (_parent, state_dir) = state_tempdir()?;
+    let scratch = tempfile::TempDir::new()?;
+    let folder = scratch.path().join("logs");
+    let log = folder.join("proxd.log");
+    fs::create_dir_all(&log)?;
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let mut cmd = isolated_proxd(state_dir.path(), scratch.path());
+    cmd.args(["--backend", "memory"])
+        .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
+        .env(LOG_FILE, &log)
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
+    let mut daemon = ReapOnDrop(tokio::process::Command::from(cmd).spawn()?);
+    let store = state_dir.path().join("state.db");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !store.exists() {
+        if let Some(status) = daemon.try_wait()? {
+            bail!("the daemon ended ({status}): {:?}", names(&folder));
+        }
+        ensure!(Instant::now() < deadline, "no store in 120 s");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let kept = text(&folder.join("proxd.last-error.log"));
+    assert!(kept.contains("the log file can't be opened"), "{kept}");
+    Ok(())
+}
+
 /// What a tester meets first: a daemon that does not start. The error is
 /// kept, one at a time however often launchd tries again.
 #[test]

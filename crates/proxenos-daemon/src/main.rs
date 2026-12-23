@@ -322,7 +322,10 @@ async fn daemon_main() -> anyhow::Result<()> {
         None => log.init(),
         Some(Ok(file)) => log.with_ansi(false).with_writer(Arc::new(file)).init(),
         Some(Err(error)) => {
-            log.init();
+            // A line that stdout can't take is dropped, as in the file. The
+            // default prints that to stderr, and panics if stderr fails too:
+            // `keep_errors`'s hook would log that panic, and panic again.
+            log.log_internal_errors(false).init();
             let error = anyhow::Error::from(error)
                 .context("the log file can't be opened: the log goes to stdout");
             tracing::warn!("{error:#}");
