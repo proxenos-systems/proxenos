@@ -124,9 +124,9 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
     // - it silently DROPS a rule whose action equals the default action, so
     //   a deny-shaped `ERRNO(EPERM)` rule here would load as nothing; this
     //   rule is an `ALLOW`;
-    // - it ANDs `args` entries on different arguments, but turns several on
-    //   ONE argument into a rule each (ORed; 0.6.0 ORed them all), so the rule
-    //   has exactly one.
+    // - it ANDs `args` entries only when each names a different argument; if
+    //   any two name the SAME one, every entry becomes its own rule (ORed;
+    //   0.6.0 always did this), so the rule has exactly one.
     let clone_without_namespaces: LinuxSyscall = LinuxSyscallBuilder::default()
         .names(vec!["clone".to_string()])
         .action(LinuxSeccompAction::ScmpActAllow)

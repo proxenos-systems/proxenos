@@ -2860,7 +2860,7 @@ async fn a_single_socket_file_mounts_into_a_container() {
 /// sandbox A's chmod, chown, utime, truncate and create on the rootfs all fail
 /// `EROFS`, and sandbox B and the host see the file unchanged. The harness
 /// state dir is a tempdir, so on a `/tmp` tmpfs (`nosuid,nodev`) this also
-/// covers the locked-flag source youki's own remount EPERMs on.
+/// covers the locked-flag source youki 0.6.0's own remount EPERMed on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sandbox_cannot_change_the_shared_rootfs() {
     use std::os::unix::fs::MetadataExt as _;

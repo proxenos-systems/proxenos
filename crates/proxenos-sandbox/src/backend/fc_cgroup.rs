@@ -395,8 +395,9 @@ pub(super) fn place_vmm_with_add_task(
         // is swapped rather than killed, so the slice's `oom_kill` evidence
         // never fires (the live OOM arm turns swap off for exactly this). One
         // byte over the ceiling, as on the container tier
-        // (`oci_spec::build_resources`, future/0181): libcgroups ignores
-        // `swap == limit`, and the kernel rounds the one byte to zero pages.
+        // (`oci_spec::build_resources`, future/0181): libcgroups 0.7.0's
+        // cgroupfs driver ignores `swap == limit` (0.6.0's systemd driver did
+        // too), and the kernel rounds the one byte to zero pages.
         // Only where the host accounts swap per cgroup (see
         // `host_has_cgroup_swap_accounting`): elsewhere the write would fail
         // placement and roll the VMM back, and the ceiling caps RAM only.

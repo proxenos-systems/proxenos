@@ -196,7 +196,7 @@ pub enum Refusal {
     NoBusctl,
     /// Either mode: `user.max_user_namespaces=0`.
     UsernsMaxZero,
-    /// Rootless: systemd is not the init (libcgroups would panic).
+    /// Rootless: systemd is not the init (libcgroups would refuse).
     NoSystemd,
     /// Either mode: no non-blocking pidfd (owed/release-readiness/t11/03).
     NoPidfd,

@@ -896,8 +896,9 @@ mod tests {
         let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &nonce), &[]).unwrap();
         // Root path matches.
         assert_eq!(oci.root().as_ref().unwrap().path(), rootfs);
-        // Rootless fixture (host_uid 1000): youki's `root.readonly` remount
-        // would EPERM on a locked-flag source, so it stays off and the
+        // Rootless fixture (host_uid 1000): youki 0.6.0's `root.readonly`
+        // remount EPERMed on a locked-flag source (0.7.0's is unmeasured
+        // rootless), so it stays off and the
         // rootfs is read-only by a recursive `ro` bind onto `/`, which must
         // be the LAST mount (future/0277). A root daemon uses
         // `root.readonly` and gets no such bind — checked below.
