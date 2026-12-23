@@ -280,7 +280,10 @@ const GENERIC_WRITE: u32 = 0x4000_0000;
 /// What a step of a program's path is, for [`others_who_can_change`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramStep {
-    /// A directory above the one that holds the program.
+    /// The drive's root, above the directory that holds the program. A root that
+    /// holds the program itself is a [`Self::Directory`].
+    Root,
+    /// A directory above the one that holds the program, but not the root.
     DirectoryAbove,
     /// The directory that holds the program.
     Directory,
@@ -290,16 +293,19 @@ pub enum ProgramStep {
 
 impl ProgramStep {
     /// The rights that let their holder decide what runs. On every step: to
-    /// rename or delete it, or to give oneself more rights. A directory above
-    /// may let others create something new in it, as a drive's root can: that
-    /// replaces nothing on the path. In the program's own directory it counts,
-    /// because Windows looks there for the program's DLLs.
+    /// give oneself more rights. On every step but the root: to rename or delete
+    /// it. Windows renames no root and deletes no directory that holds something,
+    /// as this one holds the next step. A directory above may let others create
+    /// something new in it, as a root can: that replaces nothing on the path. In
+    /// the program's own directory it counts, because Windows looks there for the
+    /// program's DLLs.
     fn changing_rights(self) -> u32 {
-        const ANY: u32 = DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
+        const ANY: u32 = WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
         ANY | match self {
-            Self::DirectoryAbove => FILE_DELETE_CHILD,
-            Self::Directory => FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
-            Self::Program => FILE_WRITE_DATA | FILE_APPEND_DATA,
+            Self::Root => FILE_DELETE_CHILD,
+            Self::DirectoryAbove => DELETE | FILE_DELETE_CHILD,
+            Self::Directory => DELETE | FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+            Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA,
         }
     }
 }

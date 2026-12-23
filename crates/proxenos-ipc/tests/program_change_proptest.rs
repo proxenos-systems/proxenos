@@ -46,6 +46,7 @@ fn mask() -> impl Strategy<Value = u32> {
 fn step() -> impl Strategy<Value = (ProgramStep, u32)> {
     // Beside each step the rights that count there, written out.
     prop_oneof![
+        Just((ProgramStep::Root, 0x500c_0040)),
         Just((ProgramStep::DirectoryAbove, 0x500d_0040)),
         Just((ProgramStep::Directory, 0x500d_0046)),
         Just((ProgramStep::Program, 0x500d_0006)),

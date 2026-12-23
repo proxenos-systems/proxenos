@@ -8,7 +8,7 @@
 //!
 //! The Win32 read that feeds the rule is Windows-only and not observed here.
 
-use proxenos_ipc::ProgramStep::{self, Directory, DirectoryAbove, Program};
+use proxenos_ipc::ProgramStep::{self, Directory, DirectoryAbove, Program, Root};
 use proxenos_ipc::{
     BUILTIN_ADMINISTRATORS_SID, CustodyViolation, DaclEntry, LOCAL_SYSTEM_SID, ObjectSecurity,
     others_who_can_change,
@@ -45,30 +45,52 @@ fn owned_by(owner: &str, dacl: Option<Vec<DaclEntry>>) -> ObjectSecurity {
 /// account alone, so a right that is dropped from the rule shows by name.
 #[test]
 fn each_right_counts_at_the_steps_where_it_changes_what_runs_table() {
-    // (right, mask, directory above, directory, program)
-    let cases: &[(&str, u32, bool, bool, bool)] = &[
-        ("write data / add file", 0x0002, false, true, true),
-        ("append data / add subdirectory", 0x0004, false, true, true),
-        ("delete child", 0x0040, true, true, false),
-        ("delete", 0x0001_0000, true, true, true),
-        ("write DAC", 0x0004_0000, true, true, true),
-        ("write owner", 0x0008_0000, true, true, true),
-        ("generic all", 0x1000_0000, true, true, true),
-        ("generic write", 0x4000_0000, true, true, true),
-        ("read data / list", 0x0001, false, false, false),
-        ("read extended attributes", 0x0008, false, false, false),
-        ("write extended attributes", 0x0010, false, false, false),
-        ("execute / traverse", 0x0020, false, false, false),
-        ("read attributes", 0x0080, false, false, false),
-        ("write attributes", 0x0100, false, false, false),
-        ("read control", 0x0002_0000, false, false, false),
-        ("synchronize", 0x0010_0000, false, false, false),
-        ("generic execute", 0x2000_0000, false, false, false),
-        ("generic read", 0x8000_0000, false, false, false),
-        ("no right at all", 0, false, false, false),
+    // (right, mask, root, directory above, directory, program)
+    let cases: &[(&str, u32, bool, bool, bool, bool)] = &[
+        ("write data / add file", 0x0002, false, false, true, true),
+        (
+            "append data / add subdirectory",
+            0x0004,
+            false,
+            false,
+            true,
+            true,
+        ),
+        ("delete child", 0x0040, true, true, true, false),
+        ("delete", 0x0001_0000, false, true, true, true),
+        ("write DAC", 0x0004_0000, true, true, true, true),
+        ("write owner", 0x0008_0000, true, true, true, true),
+        ("generic all", 0x1000_0000, true, true, true, true),
+        ("generic write", 0x4000_0000, true, true, true, true),
+        ("read data / list", 0x0001, false, false, false, false),
+        (
+            "read extended attributes",
+            0x0008,
+            false,
+            false,
+            false,
+            false,
+        ),
+        (
+            "write extended attributes",
+            0x0010,
+            false,
+            false,
+            false,
+            false,
+        ),
+        ("execute / traverse", 0x0020, false, false, false, false),
+        ("read attributes", 0x0080, false, false, false, false),
+        ("write attributes", 0x0100, false, false, false, false),
+        ("read control", 0x0002_0000, false, false, false, false),
+        ("synchronize", 0x0010_0000, false, false, false, false),
+        ("generic execute", 0x2000_0000, false, false, false, false),
+        ("generic read", 0x8000_0000, false, false, false, false),
+        ("no right at all", 0, false, false, false, false),
     ];
-    for (right, mask, above, directory, program) in cases {
+    for (right, mask, root, above, directory, program) in cases {
         for (step, counts) in [
+            (Root, root),
             (DirectoryAbove, above),
             (Directory, directory),
             (Program, program),
@@ -105,7 +127,7 @@ fn the_account_and_windows_own_may_change_a_step_and_nobody_else_table() {
         ("the account's SID with a suffix", &format!("{OWN}0"), false),
     ];
     for (case, sid, admitted) in cases {
-        for step in [DirectoryAbove, Directory, Program] {
+        for step in [Root, DirectoryAbove, Directory, Program] {
             let granted = owned_by(OWN, Some(vec![allow(sid, 0, FULL)]));
             let owned = owned_by(sid, Some(vec![]));
             let (grant, owner): (Vec<_>, Vec<_>) = if *admitted {
@@ -152,8 +174,17 @@ fn others_who_can_change_reads_the_whole_list_table() {
     let cases: Vec<Row> = vec![
         (
             "a drive's root above the program's directory",
-            DirectoryAbove,
+            Root,
             owned_by(TRUSTED_INSTALLER, Some(root.clone())),
+            vec![],
+        ),
+        (
+            "a root that others may also delete, which Windows does not do",
+            Root,
+            owned_by(
+                TRUSTED_INSTALLER,
+                Some(vec![allow(AUTHENTICATED_USERS, 0, MODIFY)]),
+            ),
             vec![],
         ),
         (

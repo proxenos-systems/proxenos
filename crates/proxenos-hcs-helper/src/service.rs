@@ -663,6 +663,8 @@ fn judge_program(
         matches!(part, Component::Normal(name)
             if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
     });
+    // First, so that the advice below names a path that has just passed.
+    judge(resolved)?;
     let as_given = if trimmed {
         Err(anyhow::anyhow!("a name on it ends in a dot or a space"))
     } else {
@@ -678,7 +680,6 @@ fn judge_program(
             resolved.display()
         ))
     })?;
-    judge(resolved)?;
     // Nobody else can change either path now. But a link may have been on the
     // first when it was resolved, and be gone since.
     let now = resolve_program(&given)?;
@@ -706,17 +707,8 @@ fn judge_program(
 /// one. And it is a look at the disk that is there now: on one that can be taken
 /// out, whoever puts another in its place decides what lies at this path.
 fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<()> {
-    let mut steps: Vec<&Path> = program.ancestors().collect();
-    // The drive's root first: once nobody else can replace a folder, what is
-    // read below it stays where it was read.
-    steps.reverse();
     let mut found = Vec::new();
-    for (index, path) in steps.iter().enumerate() {
-        let step = match steps.len() - index {
-            1 => ProgramStep::Program,
-            2 => ProgramStep::Directory,
-            _ => ProgramStep::DirectoryAbove,
-        };
+    for (path, step) in program_steps(program) {
         let read = proxenos_ipc::read_object_security_no_link(path)
             .with_context(|| format!("read who can change {}", path.display()))?;
         for other in proxenos_ipc::others_who_can_change(read.security(), step, account) {
@@ -733,6 +725,30 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
         program.display(),
         found.join("\n")
     )
+}
+
+/// Every step of `program`, a full path, and what it is. The drive's root comes
+/// first: once nobody else can replace a folder, what is read below it stays where
+/// it was read.
+///
+/// The root of a drive letter that `subst` made is a folder that can be renamed.
+/// [`judge_program`] looks at the resolved path too, and there it is a folder.
+fn program_steps(program: &Path) -> Vec<(&Path, ProgramStep)> {
+    let mut steps: Vec<_> = program
+        .ancestors()
+        .enumerate()
+        .map(|(up, path)| {
+            let step = match up {
+                0 => ProgramStep::Program,
+                1 => ProgramStep::Directory,
+                _ if path.parent().is_none() => ProgramStep::Root,
+                _ => ProgramStep::DirectoryAbove,
+            };
+            (path, step)
+        })
+        .collect();
+    steps.reverse();
+    steps
 }
 
 /// Register the per-user daemon (`proxd`) as a **logon scheduled task** at the
@@ -1127,7 +1143,7 @@ mod tests {
     /// the SIDs do not say that Users may only read. The service is never
     /// started, and vmcompute's start type is not touched.
     #[test]
-    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/20)"]
+    #[ignore = "needs an elevated token on a Windows host, and a build folder that no other account can change (owed release-readiness/t9/20)"]
     fn an_installed_service_runs_a_copy_in_program_files() {
         const NAME: &str = "proxenos-hcs-helper-test-t9-20";
         let folder = Folder(
@@ -1278,15 +1294,60 @@ mod tests {
         );
     }
 
+    /// The advice to name a program by its own path is not given when that path is
+    /// refused as well. Here it differs from the one given only in the letters' case.
+    #[test]
+    fn a_program_that_is_refused_by_its_own_path_gets_no_advice_to_use_it() {
+        let root = Folder::new("proxenos-t9-156-advice");
+        let proxd = resolve_program(&a_program(&root)).unwrap();
+        open_to_everyone(&proxd);
+        let given = proxd.to_str().unwrap().to_uppercase();
+        assert_ne!(Path::new(&given), proxd, "INSTRUMENT: another spelling");
+        let refusal = format!(
+            "{:#}",
+            daemon_task(Some(&given), &account()).expect_err("refused")
+        );
+        let own = format!(
+            "another account can change what runs from {}:",
+            proxd.display()
+        );
+        assert!(refusal.starts_with(&own), "{refusal}");
+    }
+
+    /// The root is a step of its own, unless the program lies in it.
+    #[test]
+    fn a_drives_root_above_the_programs_folder_is_told_apart() {
+        use ProgramStep::{Directory, DirectoryAbove, Program, Root};
+        let steps = |program: &'static str| program_steps(Path::new(program));
+        assert_eq!(
+            steps(r"D:\above\own\proxd.exe"),
+            [
+                (Path::new(r"D:\"), Root),
+                (Path::new(r"D:\above"), DirectoryAbove),
+                (Path::new(r"D:\above\own"), Directory),
+                (Path::new(r"D:\above\own\proxd.exe"), Program),
+            ]
+        );
+        assert_eq!(
+            steps(r"D:\proxd.exe"),
+            [
+                (Path::new(r"D:\"), Directory),
+                (Path::new(r"D:\proxd.exe"), Program),
+            ]
+        );
+    }
+
     /// A program that a link leads to gets no service and no logon task, whoever
     /// can change the link. The refusal names the link and the program's own path.
+    /// The program is one of Windows' own, which passes by its own path: the temp
+    /// folder's access list is the machine's.
     #[test]
     fn a_program_that_a_link_leads_to_is_refused() {
         let root = Folder::new("proxenos-t9-156-followed");
-        let program = a_program(&root);
+        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
         let link = root.0.join("link");
         mklink_junction(&link, program.parent().unwrap());
-        let given = link.join("proxd.exe");
+        let given = link.join("schtasks.exe");
         let expected = format!(
             "{} leads to {}. If that is the program you mean, start it or name it by that path: \
              read who can change {}: it is a link",
@@ -1344,7 +1405,8 @@ mod tests {
         let resolved = Path::new(r"C:\own\proxd.exe");
         for given in [r"C:\link \proxd.exe", r"\\?\C:\link.\proxd.exe"] {
             let refusal = judge_program(Path::new(given), resolved, |path| {
-                panic!("{} was looked at", path.display())
+                assert_eq!(path, resolved, "the given path was looked at");
+                Ok(())
             })
             .expect_err(given);
             assert_eq!(
