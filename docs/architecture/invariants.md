@@ -3754,7 +3754,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   it; what it then copies is that open file. `install-daemon-task` registers a
   `proxd.exe` by its resolved path, and only when no account but the caller's,
   SYSTEM, Administrators and TrustedInstaller can change it, its folder or a folder
-  above it.
+  above it. Both refuse a program whose path as given holds a symbolic link, a
+  junction or a mounted volume.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel

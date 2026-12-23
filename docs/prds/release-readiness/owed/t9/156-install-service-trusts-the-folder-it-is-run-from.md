@@ -9,7 +9,7 @@
 
 ## The gap
 
-`proxenos-hcs-helper install-service` runs as administrator from wherever the administrator started it, such as a download or a shared folder. Nothing checks who else can change that folder. A user who can may decide what runs with administrator or LocalSystem rights, or, in the last of these ways, with the rights of the person who ran the command. There were four ways, and three are open:
+`proxenos-hcs-helper install-service` runs as administrator from wherever the administrator started it, such as a download or a shared folder. Until 2026-12-23 nothing checked who else can change that folder. A user who can may decide what runs with administrator or LocalSystem rights, or, in the last of these ways, with the rights of the person who ran the command. There were four ways, and three are open. Code for the second and the last was written on 2026-12-23; they count as open here until the runs that prove it are cited:
 
 - **Swap the helper before the install.** The administrator then starts the user's program.
 - **Swap the helper during the install.** The copy is read from the exe's path, not from the running program, so another file can be copied into Program Files and registered as the service.
@@ -24,12 +24,15 @@ Why medium: as for `t9/20`, on a seat with a standard user this is a step from t
 
 - The user must be able to change that folder, the exe or a folder above it, and an administrator must run the install from there. For the logon task, the user must be able to change the `proxd.exe` that it starts, its folder or a folder above it, and someone must run `install-daemon-task` with that file, beside the helper or named with `--proxd`; whether Windows asks for administrator rights for that is not measured.
 - `t9/20`'s fix closes the lasting half: the service runs a copy in `C:\Program Files\Proxenos`, so changing the first folder after the install changes nothing. Before it, every later start of the service was exposed. This holds for the service only: the logon task runs `proxd.exe` from where it lies, with or without `--proxd`, so one that is changed there after `install-daemon-task` runs at the next logon.
-- A `--proxd` that is not a full path is registered as it was typed. Microsoft's page for `schtasks /create` says that a program without a path is taken to be in the `System32` folder, so with a bare file name the task would not start the file that was meant. A relative path that names a folder depends on the folder that the task starts in. Neither was tried.
+- Until 2026-12-23 a `--proxd` that is not a full path was registered as it was typed. Microsoft's page for `schtasks /create` says that a program without a path is taken to be in the `System32` folder, so with a bare file name the task would not have started the file that was meant. A relative path that names a folder depended on the folder that the task starts in. Neither was tried.
+- The refusals that both commands got on 2026-12-23 are one look, when the command runs. Not seen: a file or folder that somebody opened before they lost the right to change it; a helper that is swapped between its start and the moment it opens itself, if whoever did it has given up every right to the file and the folders by then; other files that already lie beside `proxd.exe`; and a task that is registered already, until the command runs again.
+- A disk that can be taken out: whoever puts another in its place, under the same drive letter, decides what the logon task starts. A `proxd.exe` on such a disk is not refused, because Windows may report an external disk as a fixed one (not measured).
+- Refused although nobody else can change the program (read, not measured): one on a drive whose root lets everyone delete, even when its own folder is locked. Also one whose access list names `OWNER RIGHTS`, although its owner is admitted.
 - A release build of the same code, run once by hand in its console form with admin rights, created, started and stopped one VM. About 5 seconds after the VM's start it had 23 DLLs loaded, all from the Windows system folder: one look, not a record of the whole run. Not measured: the installed service as LocalSystem with the DLL settings, and what `install-service` loads.
 - `uninstall-service` needs the same rights, and the README's update steps run it, so a swapped helper reaches it too.
 - An administrator can turn redirection back on for the whole machine: by `<exe>.local` (`DevOverrideEnable`) or by `<exe>.manifest` (`PreferExternalManifest`). A DLL that is loaded by its full path, or with search flags of its own, is not limited.
 - The linker settings are for Microsoft's linker (`build.rs`). A helper built for a `windows-gnu` target, the local cross-check's, has none of them: Windows still looks beside it first for the DLLs it is linked to.
-- Today the README and the doc of `install_service` tell the administrator to make sure that nobody else can change the folder. Nothing enforces it.
+- The README and the doc of `install_service` tell the administrator to make sure that nobody else can change the folder. Until 2026-12-23 nothing enforced it.
 - A helper that was swapped before it starts cannot check itself: the program that runs is the user's. The swap during the install can be narrowed from inside the helper.
 
 ## Candidate fix
@@ -37,5 +40,5 @@ Why medium: as for `t9/20`, on a seat with a standard user this is a step from t
 None of these is verified. The item closes when each of these is closed or accepted by name, with a test for each part that code closes.
 
 1. **The swap during the install:** refuse when the exe, its folder or a folder above it lets a non-administrator write, delete or take ownership. This reads permissions, which `t9/20`'s fix avoided on purpose, and it is a new refusal.
-2. **The swap before the start:** something outside the helper must vouch for it. One candidate is a signed installer: Windows shows the publisher when it asks for administrator rights. That helps only if the administrator reads it.
+2. **The swap before the start:** accepted by the operator on the README's instruction alone, and on condition that the released helper itself is signed (2026-12-23), since only something outside the helper could vouch for it. The helper asks for no rights itself, so an elevated prompt shows no publisher when the helper is started there. Once the helper is signed, the README can say how to look at its signature first.
 3. **The `proxd.exe` of the logon task:** register a copy in a folder that standard users cannot change, as the service does, or refuse one that they can change. Either needs the full path first. Requiring `--proxd` closes only the case of a planted file beside the helper.
