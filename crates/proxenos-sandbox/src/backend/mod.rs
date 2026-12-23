@@ -123,10 +123,16 @@ pub use native_windows_vm::NativeWindowsVmBackend;
 
 use crate::error::SandboxError;
 use crate::exec::Signal;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::sandbox::TerminationReason;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_proto::audit::{
     SandboxDestroyedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
 };
 use proxenos_types::SandboxId;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use proxenos_types::UserId;
 
 /// What a backend still holds for a sandbox — the OBSERVATION every
 /// teardown path must leave empty.
@@ -966,9 +972,137 @@ fn destroyed_payload(
     }
 }
 
+/// The one terminal event a supervisor appends for the exit it recorded as
+/// `reason`. `Killed { signal: 9 }` reaches a supervisor only through the
+/// destroy hint, so with a record on the gate the exit is that destroy's,
+/// landed after it gave up, and is audited as `destroy()` itself would have
+/// (`owed/release-readiness/t11/06`). Every other exit, a create rollback's
+/// late kill included, is `sandbox.unexpected_termination`: a reason that
+/// outranks the hint is carried by that event alone.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn supervisor_terminal_event(
+    gate: &gate::ExitGate,
+    sandbox_id: SandboxId,
+    reason: &TerminationReason,
+    exit_code: i32,
+    owner: UserId,
+    actor_sandbox: Option<SandboxId>,
+) -> proxenos_audit::AuditEvent {
+    if *reason == (TerminationReason::Killed { signal: 9 })
+        && let Some(record) = gate.destroy_record()
+    {
+        let payload = destroyed_payload(sandbox_id, &record.reason, &record.authorizing_capability);
+        return proxenos_audit::build_event(payload, Some(owner), None, None, None);
+    }
+    let payload = SandboxUnexpectedTerminationPayload {
+        sandbox_id: sandbox_id.to_string(),
+        termination_reason: crate::codec::termination_reason_str(reason).to_string(),
+        exit_code,
+    };
+    proxenos_audit::build_event(payload, Some(owner), None, None, actor_sandbox)
+}
+
+/// Every `sandbox.destroyed` in `audit`, as the record it carries.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+async fn destroyed_records(
+    audit: &std::sync::Arc<dyn proxenos_audit::AuditLog>,
+) -> Vec<gate::DestroyRecord> {
+    use prost::Message as _;
+    audit
+        .query(proxenos_audit::AuditQuery {
+            event_kind: Some("sandbox.destroyed".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let payload = SandboxDestroyedPayload::decode(e.payload.as_slice()).unwrap();
+            gate::DestroyRecord {
+                authorizing_capability: payload.authorizing_capability,
+                reason: payload.reason,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// owed/release-readiness/t11/06: the supervisor's event is the destroy's
+    /// own only when the reason is the hint's AND a destroy left its record.
+    ///
+    /// Discrimination: without the reason test the outranking rows read
+    /// `sandbox.destroyed`; without the record arm the first row reads
+    /// `sandbox.unexpected_termination`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn supervisor_terminal_event_table() {
+        use prost::Message as _;
+        let killed = || TerminationReason::Killed { signal: 9 };
+        let record = gate::DestroyRecord {
+            authorizing_capability: "cap-1".into(),
+            reason: "operator".into(),
+        };
+        let id = SandboxId(uuid::Uuid::new_v4());
+        let owner = UserId(uuid::Uuid::new_v4());
+        for (what, reason, record, destroyed) in [
+            ("a destroy's late kill", killed(), Some(&record), true),
+            ("a create rollback's late kill", killed(), None, false),
+            (
+                "the guest's own exit",
+                TerminationReason::Graceful,
+                None,
+                false,
+            ),
+            (
+                "OOM evidence outranks the hint",
+                TerminationReason::MemoryLimitExceeded,
+                Some(&record),
+                false,
+            ),
+            (
+                "the wall clock outranks the hint",
+                TerminationReason::WallClockExceeded,
+                Some(&record),
+                false,
+            ),
+            (
+                "a backend error outranks the hint",
+                TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
+                Some(&record),
+                false,
+            ),
+        ] {
+            let gate = gate::ExitGate::default();
+            gate.mark_destroy_signalled(record.cloned());
+            let event = supervisor_terminal_event(&gate, id, &reason, -1, owner, Some(id));
+            assert_eq!(event.actor_user, Some(owner), "{what}");
+            if destroyed {
+                assert_eq!(event.kind, "sandbox.destroyed", "{what}");
+                assert_eq!(
+                    SandboxDestroyedPayload::decode(event.payload.as_slice()).unwrap(),
+                    destroyed_payload(id, "operator", "cap-1"),
+                    "{what}"
+                );
+                assert_eq!(event.actor_sandbox, None, "{what}: as destroy() builds it");
+            } else {
+                assert_eq!(event.kind, "sandbox.unexpected_termination", "{what}");
+                assert_eq!(
+                    SandboxUnexpectedTerminationPayload::decode(event.payload.as_slice()).unwrap(),
+                    SandboxUnexpectedTerminationPayload {
+                        sandbox_id: id.to_string(),
+                        termination_reason: crate::codec::termination_reason_str(&reason)
+                            .to_string(),
+                        exit_code: -1,
+                    },
+                    "{what}"
+                );
+                assert_eq!(event.actor_sandbox, Some(id), "{what}");
+            }
+        }
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]

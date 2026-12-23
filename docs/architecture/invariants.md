@@ -1608,7 +1608,19 @@ See also `docs/architecture/sandboxing.md`,
   after a kill call returned Ok, read under the mutex, (on AVF, the stop
   dispatched — `AvfError::sent` — whether or not its handler answered; a
   late-returning dispatch stores from its own task, under the same mutex) and it
-  changes only the REASON the supervisor records, never who records it. The loser rechecks and
+  changes only WHAT the supervisor records, never who records it: the reason
+  and, when that reason is the `Killed { signal: 9 }` the hint decides, the
+  terminal event. That event is then `sandbox.destroyed`, with the capability id
+  and reason string of the destroy whose kill was delivered first, stored beside
+  the hint (`ExitGate::mark_destroy_signalled`). Three kinds of exit stay
+  `sandbox.unexpected_termination`: one whose first delivered kill was a create
+  rollback's, which has no record and keeps a later destroy's from being stored;
+  one where proxd's wait for every stop known to have been sent ended in AVF's own
+  error, which leaves only the hint (a stop whose answer was lost, or whose wait
+  ran out of time, counts as delivered); and one whose reason is not the hint's:
+  something outranked it (OOM evidence, the wall clock, AVF's `Error` and
+  `Paused`), the Firecracker VMM's status was not signal 9 or could not be read,
+  or no hint was there when the supervisor closed the row. The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
@@ -1643,17 +1655,21 @@ See also `docs/architecture/sandboxing.md`,
     reaped and the supervisor is heading for the gate with the real
     `ExitStatus`, so destroy returns `Ok` WITHOUT claiming (the `future/0087`
     loser shape — the supervisor writes the row from `classify_exit` and emits
-    `sandbox.unexpected_termination`). Before signalling, a non-reaping
+    `sandbox.unexpected_termination`, or an earlier destroy's
+    `sandbox.destroyed` where the `ExitGate` rule above names that destroy).
+    Before signalling, a non-reaping
     `waitid(P_PIDFD)` peek hands a VMM that already exited on its own (reaped
     or still a zombie) to the supervisor the same way, so its real status and
     OOM evidence classify it; an exit between the peek and the signal is still
-    recorded as the kill. A retry after an unconfirmed destroy whose SIGKILL
-    later kills the VMM finds it exited (or reaped) and returns without
-    claiming. The supervisor records `Killed { 9 }` from the hint but audits
-    `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the
-    destroy's capability and reason are not recorded
-    (`owed/release-readiness/t11/06`). Before #762 the reaped case was the
-    same. Death is the pidfd turning readable within
+    recorded as the kill. A retry that comes after an unconfirmed destroy's
+    SIGKILL has killed the VMM finds it exited (or reaped) and returns without
+    claiming. Unless the `ExitGate` rule above says otherwise, the supervisor
+    records `Killed { 9 }` from the hint and audits `sandbox.destroyed` with the
+    record stored beside it, so the destroy that killed the VMM keeps its
+    capability and reason
+    (`owed/release-readiness/t11/06`). A retry that still finds the VMM running
+    and then sees it die claims the row and audits its own record. Death is the
+    pidfd turning readable within
     `DESTROY_KILL_BOUND`; a timeout or a watch error is unconfirmed (`Err`, the
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is

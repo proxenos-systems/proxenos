@@ -4578,6 +4578,12 @@ proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
   - **Deviation.** The builder's native-Linux proposal for finding 2 was corrected by the
     arbiter and ruled by the operator. The consequence is on `owed/release-readiness/t11/06`:
     that destroy, or one whose stop lands late, leaves no `sandbox.destroyed`.
+    (2026-12-22, appended, ruling rr-late-destroy-plan-1: a destroy whose stop lands late
+    is now audited as that destroy, by the supervisor, when its stop was the first one
+    delivered (a create rollback's counts) and the hint decides the reason. One that finds
+    the VM stopped still leaves no `sandbox.destroyed` of its own, and neither does a stop
+    that AVF answered with an error, unless the VM then reads `Stopped`
+    (`owed/release-readiness/t11/15`).)
   - **Pinned by.** At tree `b7dde919` (`3f6277f2` in the records, `80699efa` after its
     trailers), control row 49 `20261102-034952Z-85686-000000`: `classify_stop_error_table`,
     row 51 `20261102-035028Z-87256-000000`; `record_destroy_stop_table`, rows 55
