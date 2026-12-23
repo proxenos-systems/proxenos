@@ -62,6 +62,8 @@ apt-get update -qq -o APT::Update::Error-Mode=any
 apt-get install -y -qq --no-install-recommends ca-certificates curl debian-keyring devscripts \
     e2fsprogs git python3-debian qemu-utils ubuntu-dev-tools zstd >/dev/null
 python3 -I /work/in/source-archive.py pack "$1" /work/in /tmp
+# For the log: about as full as it gets, with every checkout still there.
+df -h /tmp
 python3 -I /work/in/source-archive.py check "$1" /work/in "/tmp/$1.tar"
 mv "/tmp/$1.tar" /work/out/
 EOF

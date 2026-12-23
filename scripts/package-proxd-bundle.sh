@@ -157,6 +157,11 @@ if [[ ${#GUESTS[@]} -gt 0 || "${PROXENOS_ALLOW_NO_LICENCES:-}" != "1" || "${PROX
             || die "a ${OS} bundle must carry the licence texts of ${guest}: name its archive with --guest (PROXENOS_ALLOW_NO_LICENCES=1 for a bundle bound for the house's own seats only)"
     done
 fi
+# And of no other: they would name software that this bundle does not hold.
+for guest in $guests_given; do
+    [[ " ${guests_needed[*]-} " == *" ${guest} "* ]] \
+        || die "a ${OS} bundle does not carry ${guest}: leave out its --guest"
+done
 
 FROM="${FROM:-${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/release}"
 OUT="${OUT:-${REPO_ROOT}/dist}"

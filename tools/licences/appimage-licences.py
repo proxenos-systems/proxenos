@@ -64,7 +64,8 @@ for name, c in parts.items():
     if "sha256" in c and c["sha256"] not in tooling:
         failures.append(f"{name}: components.json is for a file that appimage-tooling.sha256 does not name")
 
-installed = {p.shortname: p for p in apt.Cache() if p.is_installed}
+# Native packages only: another architecture's is "zlib1g:i386", with the same shortname.
+installed = {p.name: p for p in apt.Cache() if p.is_installed and p.name == p.shortname}
 holders = collections.defaultdict(set)  # a real file -> the packages that hold it
 targets = collections.defaultdict(set)  # a file or link name -> the real files it stands for
 docs = {}

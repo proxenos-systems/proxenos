@@ -221,12 +221,15 @@ def fetch_crate(folder, name, version):
 
 
 def write_tar(tree, top, path):
-    """The same bytes for the same files: sorted, no owner, one date."""
+    """The same bytes for the same files: sorted, no owner, one date, plain modes."""
 
     def plain(info):
         info.uid = info.gid = 0
         info.uname = info.gname = ""
         info.mtime = 1
+        # Readable by all: tempfile's folders are not, and the umask varies.
+        if info.isdir() or info.isreg():
+            info.mode = 0o755 if info.isdir() or info.mode & 0o100 else 0o644
         return info
 
     with tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as tar:

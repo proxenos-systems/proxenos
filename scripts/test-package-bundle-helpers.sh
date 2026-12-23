@@ -56,6 +56,9 @@ row linux-without-base-image 'licence texts of proxenos-base-image' \
   --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]:2:2}"
 row macos-with-another-guest 'licence texts of proxenos-macos-guest' \
   --os macos --arch aarch64 --binary proxd --binary proxenos-approval "${linux_guests[@]}"
+row linux-with-a-guest-it-does-not-carry 'does not carry proxenos-macos-guest' \
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]}" \
+  --guest g/proxenos-macos-guest.tar.zst
 row windows-without-guest 'licence texts of proxenos-windows-guest' \
   --os windows --arch x86_64 --binary proxd.exe
 PROXENOS_ALLOW_NO_LICENCES=1 row windows-opted-out-reaches-from '--from is not a directory' \

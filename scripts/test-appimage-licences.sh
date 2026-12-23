@@ -26,6 +26,7 @@ cp -R "$here/../tools/licences/appimage-licences.py" "$here/../tools/licences/co
 cp "$here/appimage-tooling.sha256" "$repo/scripts/" || instrument "no tooling sums"
 
 # The fake: every folder under $FAKE_HOST is a package, its files the package's.
+# "libb1:i386" is one of another architecture, named as python3-apt names it.
 cat >"$tmp/fake/apt.py" <<'EOF'
 import os
 from types import SimpleNamespace as N
@@ -34,9 +35,10 @@ def Cache():
     for name in sorted(os.listdir(os.environ["FAKE_HOST"])):
         root = os.path.join(os.environ["FAKE_HOST"], name)
         paths = [os.path.join(d, n) for d, dirs, files in os.walk(root) for n in dirs + files]
-        version = N(version="1-1", architecture="amd64", source_name=name + "-src", source_version="1-1",
+        short, _, foreign = name.partition(":")
+        version = N(version="1-1", architecture=foreign or "amd64", source_name=name + "-src", source_version="1-1",
                     record={"Built-Using": "gcc (= 1)"} if name == "liba1" else {})
-        yield N(shortname=name, is_installed=True, installed_files=paths, installed=version)
+        yield N(name=name, shortname=short, is_installed=True, installed_files=paths, installed=version)
 EOF
 
 # put <file> <text>
@@ -92,6 +94,11 @@ fresh; put "$a/usr/bin/helper" x
 row unknown-program 1 'usr/bin/helper: comes from no installed package'
 fresh; put "$h/libother/usr/lib/y/libb.so.1" x
 row two-owners 1 'usr/lib/libb.so.1: comes from libb1, libother'
+fresh; put "$h/libb1:i386/usr/lib/i386/libb.so.1" x
+row foreign-copy-beside-ours 0 '"package": "libb1", "version": "1-1", "architecture": "amd64"'
+# We bundle native files only, so a foreign package never accounts for one.
+fresh; put "$h/libc9:i386/usr/lib/i386/libc9.so.1" x; put "$a/usr/lib/libc9.so.1" x
+row only-a-foreign-holder 1 'usr/lib/libc9.so.1: comes from no installed package'
 fresh; rm "$h/liba1/usr/share/doc/liba1/copyright"
 row no-copyright 1 'liba1: no copyright file'
 fresh; : >"$h/liba1/usr/share/doc/liba1/copyright"

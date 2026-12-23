@@ -162,6 +162,12 @@ row epoch-in-the-name 0 'packages/glibc_1%3a2.41-1/' tar -tf "$TAR"
 row our-script-is-in 0 'build/build-kernel.sh' tar -tf "$TAR"
 cp "$TAR" "$tmp/first.tar"; packed; row same-bytes-again 0 same bash -c 'cmp "$0" "$1" && echo same' "$tmp/first.tar" "$TAR"
 
+# Everyone can read what we publish, whatever the umask it was packed under.
+fresh; chmod 0700 "$in/build/build-kernel.sh"
+(umask 077; archive pack "$out") >"$tmp/log" 2>&1 || instrument "could not pack"
+row plain-modes 0 'modes: -rw-r--r-- -rwxr-xr-x drwxr-xr-x.' \
+    bash -c 'echo "modes:" $(tar -tvf "$0" | cut -c1-10 | LC_ALL=C sort -u | xargs).' "$TAR"
+
 packed; damage 'rm packages/rustc_1.85/rustc.tar; resum'
 row a-source-file-missing 1 'rustc 1.85: rustc.tar is missing or is another file' archive check "$TAR"
 packed; damage 'rm -r packages/sqv_1.3; resum'
