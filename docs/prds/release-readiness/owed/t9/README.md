@@ -314,7 +314,7 @@
 
 **[155](./155-jobs-that-feed-ci-yml-s-attested-bundles-restore-caches.md)** Jobs that feed ci.yml's attested bundles restore caches — Owed · hardening · low · cost.
 
-**[156](./156-install-service-trusts-the-folder-it-is-run-from.md)** `install-service` trusts the folder it is run from — Owed · hardening · medium · later-phase.
+**[156](./156-install-service-trusts-the-folder-it-is-run-from.md)** `install-service` trusts the folder it is run from — Fixed · hardening · medium · later-phase. Fixed: PR #1045 (2026-12-23) — shipped crates/proxenos-hcs-helper/src/service.rs::refuse_if_others_can_change; deviation both commands refuse and no copy of proxd.exe is made, the swap before the start is accepted by the operator on condition that the released helper is signed (owed t9/05), a program that a link leads to and one that is not on a drive of this machine are refused too, it is one look when the command runs, a refusal by the program's own path does not name the path that was typed, and no test covers the call that compares the open helper with the file at its path; pin proxenos-hcs-helper::a_helper_that_another_account_can_change_is_not_installed; run 20261223-230417Z-19496-000000 MET 0/1; applies when install-service or install-daemon-task runs on Windows
 
 <!-- owed/release-readiness/t9/157: unfiled -->
 

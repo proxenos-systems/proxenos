@@ -32,7 +32,7 @@
 - **Why:** The operator gave no reason. The reasons shown: the page named this only for the helper; and with an unsigned helper the README's
   instruction would be the only protection, and nobody could see who made the helper.
 - **Supersedes:** rr-t9-156-round-1 (in part: the words of t9/156's row on the posture page); rr-t9-156-plan-2 (in part: the words of that
-  row)
+  row); rr-owed-gates-1117-1 (in part: t9/05's Gate RELEASE, for the helper)
 
 ### rr-t9-156-round-1 — links on the path, and the reason for the accepted limit
 
