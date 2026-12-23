@@ -52,7 +52,8 @@ The four points, as they stand with the ruling:
    in the agora README. Nothing is saved, and it is never used on a free relay.
 2. **The route.** Unchanged. The journal prints a door line's event and reason and never the
    machine's or the mesh's id, whatever the level (`crates/proxenos-agora/src/logging.rs`). The
-   opt-in event file names both, and no address.
+   opt-in event file names the machine, and the mesh once the door has found its slot, and no
+   address.
 3. **The switch.** No new one. The door's lines show in the journal at `debug`, which takes a
    restart; the event file is on where `events_jsonl` is set.
 4. **The retention.** No new limit. A door line in the journal is kept as long as the box keeps its

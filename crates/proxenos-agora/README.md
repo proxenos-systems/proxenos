@@ -288,9 +288,9 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
 
   It prints a line for each packet that arrives, with its time in UTC, as in
   agora's log, and the address it came from; also for a machine that is turned
-  away before the door decides. Whether the attempt was installed or refused is
-  in the next `door counts` line, at most `sweep_secs` after the decision (2
-  when absent).
+  away before the door decides. Whether the attempt was installed, already
+  current or refused is in the next `door counts` line, at most `sweep_secs`
+  after the decision (2 when absent).
   It does not tell apart two machines behind one address, or two attempts
   before the same `door counts` line, and it also shows everyone else who uses
   the door meanwhile. **Keep it on the screen:** no `-w` and no redirect, so
