@@ -102,12 +102,12 @@ pub struct SupervisorContext {
     pub gate: Arc<ExitGate>,
     /// Store for `mark_sandbox_terminated`.
     pub store: Arc<SandboxStore>,
-    /// Audit log for `sandbox.unexpected_termination`.
+    /// Audit log for the terminal event (`super::supervisor_terminal_event`).
     pub audit: Arc<dyn AuditLog>,
     /// PID-attribution map; the PID is unregistered on exit.
     pub attribution: Arc<Attribution>,
     /// Actor (typically the sandbox's owning user) recorded on
-    /// the `sandbox.unexpected_termination` audit entry.
+    /// the terminal audit entry.
     pub actor_user: proxenos_types::UserId,
     /// Handles to the backend's host-side per-sandbox state — the
     /// `active` entry (listener + inference accept tasks, control

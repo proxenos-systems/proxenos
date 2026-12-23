@@ -32,7 +32,7 @@
 
 **[14](./14-proxenos-doctor-sandbox-does-not-check-that-the-state-directory-is-short-enough-for-a-container-s-sockets.md)** proxenos-doctor sandbox does not check that the state directory's path is short enough for a container's sockets — Owed · limitation · second-opinion.
 
-<!-- owed/release-readiness/t11/15: unfiled -->
+**[15](./15-a-destroy-that-finds-its-sandbox-already-dead-can-still-be-audited-as-the-kill.md)** A destroy that finds its sandbox already dead can still be audited as the kill (AVF, native Linux) — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t11/16: unfiled -->
 

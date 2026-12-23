@@ -126,8 +126,8 @@ pub(super) struct Context {
     /// Persistence layer; the task calls
     /// `mark_sandbox_terminated` on terminal-state observation.
     pub store: Arc<SandboxStore>,
-    /// Hash-chained audit log; the task appends
-    /// `sandbox.unexpected_termination` for any termination it
+    /// Hash-chained audit log; the task appends the terminal event
+    /// (`super::supervisor_terminal_event`) for any termination it
     /// owns (i.e., destroy() hasn't claimed the row).
     pub audit: Arc<dyn AuditLog>,
     /// Attribution map. The supervisor unregisters the sandbox's
@@ -135,7 +135,7 @@ pub(super) struct Context {
     /// stale data.
     pub attribution: Arc<Attribution>,
     /// User that owns the sandbox. Stamped as the actor on the
-    /// `sandbox.unexpected_termination` audit.
+    /// terminal event.
     pub actor_user: UserId,
     /// Allocated guest CID. Used for `attribution.unregister_vsock`.
     pub cid: u32,

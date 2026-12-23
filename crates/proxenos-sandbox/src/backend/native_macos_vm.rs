@@ -1937,7 +1937,9 @@ fn classify_stop_error(
 ///
 /// Limit: after a handler timeout, and after a dispatch that returned late,
 /// the stop handle is dropped and nobody hears the handler. An error it then
-/// answers is not seen: that stop still counts as delivered and is named.
+/// answers is not seen: that stop still counts as delivered and is named. An
+/// error that was heard is lost the same way when `StopHandle::settled`'s read
+/// of the state after it runs past the budget (`HandlerTimedOut`).
 fn record_destroy_stop(
     gate: &ExitGate,
     record: Option<DestroyRecord>,
@@ -1967,7 +1969,9 @@ fn record_destroy_stop(
 /// a close is already queued or holding lands AFTER that close's load, where
 /// before it could land during the close ahead of the load: the t13/40 label
 /// window is not closed and is biased toward the close (the fifth delta,
-/// finding 3; hung-queue-only, ruled acceptable under s1-7). Pinned by
+/// finding 3; hung-queue-only, ruled acceptable under s1-7). A destroy's record
+/// is stored with its hint, so a late one that lands after the close is lost
+/// too, and that destroy is not named. Pinned by
 /// `a_late_store_waits_for_the_cleanup_mutex`.
 pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
     let _guard = gate.cleanup_in_progress.lock().await;

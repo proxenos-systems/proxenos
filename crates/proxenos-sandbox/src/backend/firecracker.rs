@@ -1646,7 +1646,8 @@ impl FirecrackerBackend {
     ///   already reaped and the supervisor is heading for this gate
     ///   with the real `ExitStatus` ⇒ `Ok` WITHOUT claiming (the
     ///   future/0087 loser shape: the supervisor writes the row from
-    ///   `classify_exit` and emits `sandbox.unexpected_termination`).
+    ///   `classify_exit` and emits `super::supervisor_terminal_event`'s
+    ///   event, an earlier destroy's own if its kill was delivered).
     ///   Destroy returns while the supervisor may still be in its
     ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
     ///   ACTIVE row for a sub-100 ms window; it converges without

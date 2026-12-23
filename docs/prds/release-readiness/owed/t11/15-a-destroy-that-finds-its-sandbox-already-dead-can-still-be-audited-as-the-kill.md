@@ -1,0 +1,41 @@
+# owed/release-readiness/t11/15 — A destroy that finds its sandbox already dead can still be audited as the kill (AVF, native Linux)
+
+> **Status:** Owed
+> **Kind:** defect
+> **Severity:** low
+> **Owed-because:** second-opinion
+> **Filed:** 2026-12-22 — the second local review of `owed/release-readiness/t11/06`'s fix; number assigned by the orchestrator
+
+## The gap
+
+A sandbox ends by itself, and a destroy arrives at almost the same moment. On two tiers that destroy can still close
+the row as `Killed { 9 }` and audit `sandbox.destroyed` with its own capability and reason, though it stopped nothing.
+
+- **AVF.** The stop goes out, and AVF's handler answers it with an error. `VZVirtualMachine.h` says that this happens
+  when the guest stopped first. `proxenos-avf`'s `settled` (`crates/proxenos-avf/src/vm.rs`) then reads the VM's state,
+  and a VM that reads `Stopped` counts as a confirmed stop (rr-avf-port-s1-2, decision 2), so `destroy()` claims the
+  row. A completion that was lost takes the same path.
+- **Native Linux.** `destroy()` does not look at the init before it kills. If the init has just ended by itself and the
+  supervisor does not hold the `ExitGate` yet, `stop_container` sees it dead, `classify_destroy` reads `Dead`
+  (`crates/proxenos-sandbox/src/backend/native_linux.rs`), and the destroy claims the row. That a dead init counts as
+  killed, whatever the kill returned, is `future/0088`'s accepted ruling.
+
+Firecracker looks first: its `waitid` peek hands a VMM that already exited to the supervisor.
+
+## Bounds
+
+- Rare: the sandbox must end by itself in the short time before the destroy sees it.
+- The sandbox is gone, the row is closed, nothing leaks, and somebody did ask for the destroy. What is wrong is the
+  cause: the log says killed, and the sandbox's own exit is not recorded.
+- Both cases are older than `owed/release-readiness/t11/06`'s fix. That fix changes only what a supervisor records.
+- `future/0087` is the opposite case: the supervisor wins, and the destroy leaves no trace.
+
+## Candidate fix
+
+Unverified. Each changes a ruling in force, so each needs a new one first.
+
+- **AVF:** let `settled` say that the stop failed on a VM that reads `Stopped`, and read it as
+  `StopOutcome::ObservedStopped`, as the guard's own observation is. Then the supervisor records the exit. The wall
+  clock's stop would take the same path, so its reason in that case would no longer be `WallClockExceeded`.
+- **Native Linux:** look at the init under the gate before the kill, and leave an init that is already dead to the
+  supervisor, as Firecracker does. An exit between that look and the kill would still be recorded as the kill.
