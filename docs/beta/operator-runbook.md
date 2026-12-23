@@ -342,7 +342,8 @@ the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
 A small Debian 13 box (W2: Hetzner `cpx11` in US West), named (and so with hostname)
 `proxenos-relay-beta-1`: B5 checks that name before it deletes anything.
 Its firewall admits tcp/22, tcp/443, the `http_bind` port and udp/7842 (QUIC
-address discovery, with a per-source limit on new flows), and no other UDP
+address discovery, with a per-source limit on new flows, whose numbers are not
+in this repository), and no other UDP
 port: the coordinator's stays closed (`crates/proxenos-agora/README.md`, the
 paragraph on UDP port 7842 and "Keep the coordinator's port closed").
 Create user `proxenos`, with no login shell:

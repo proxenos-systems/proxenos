@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** Before builds go to outside testers (operator, 2026-12-22), for the app half only: the app keeps
+> **Blocking:** Before builds go to outside testers (operator, 2026-12-22; PRD DIST-19), for the app half only: the app keeps
 > proxd's log. The rest is after 1.0.
 > **Filed:** 2026-12-22 — mesh-client, found while listing what a tester should save when a seat stays off the mesh; number assigned by the orchestrator
 

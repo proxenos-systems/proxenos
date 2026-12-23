@@ -17,7 +17,7 @@ not show up as text in the binary.
 
 ## Bounds
 
-Until the recipes are read, the rule stands on 2.1.293's reading. The re-read also re-judges
+The rule stands on 2.1.293's reading until its basis is re-worded. The re-read also re-judges
 `high` as the review's default effort and the T1 pull-request-open review's, now that 2.1.345's
 high recipe is recall-first with no verify vote.
 
@@ -30,5 +30,5 @@ from the word was not measured. What is left is to judge the rule's basis in rev
 ## Candidate fix
 
 The recipes are read (Bounds). What is left: re-word the basis of the `medium` rule in
-review-process.md, which still rests on 2.1.293's verify vote, and judge `high` again as the default
-for a T1 PR's first review. Whether either rule changes is the operator's.
+review-process.md, which still rests on 2.1.293's verify vote, and judge `high` again, as the default
+of a bare `/review` and for a T1 PR's first review. Whether any of this changes is the operator's.

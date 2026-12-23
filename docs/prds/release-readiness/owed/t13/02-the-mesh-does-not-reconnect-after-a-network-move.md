@@ -89,9 +89,13 @@ In the last two cases, keep everything and look in proxd's log (5) for what its 
 
 - `failed to read system DNS configuration, using fallback` is a warning, so the default log level shows it.
   proxd has no fallback, whatever the line says. Read in the source of the resolver, not seen in a log.
+  T13p's close text names only debug lines because its case is the other one: the read worked and found no server.
 - `no nameservers configured to query` is a debug line, seen in a test of proxd at debug level
   (`docs/prds/release-readiness/results/transcripts/T13p/capture.txt`). The default level, `info`, does not
   show it, so a log without it does not show that proxd had a DNS server.
+
+On a Mac with the app there is no such log (5). There the captures are the only evidence, so take the second minute
+before the restart.
 
 **All of it is private.** It shows every name the machine looked up in that minute, addresses, network, relay
 and host names, and device ids. It is sent to us privately and never posted. In public, say only whether it was
