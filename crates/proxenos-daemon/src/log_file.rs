@@ -85,6 +85,8 @@ impl LogFile {
 /// a thread that was not cloned may hold the lock for ever, and the path may
 /// lead into the sandbox. Some of those lines are the only word of why a
 /// container ended, a failed `execvp` for one. macOS and Windows clone nothing.
+/// A limit: where proxd itself is PID 1 in a container, the clone can have the
+/// same number and is not told apart.
 impl io::Write for &LogFile {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
         if std::process::id() == self.process {
@@ -111,14 +113,16 @@ impl Files {
         } else {
             Cow::Borrowed(line)
         };
-        let mut len = self.len_at_path();
-        if len.is_none() {
-            // A failure leaves nothing open: this line is dropped, and the
-            // next one tries again.
-            let _ = self.reopen();
-            len = self.len_at_path();
-        }
-        if len.is_some_and(|len| len + line.len() as u64 > self.limit as u64) {
+        let len = self.len_at_path().or_else(|| {
+            self.reopen().ok()?;
+            // Not the path again: on a file system without lasting file
+            // numbers it would never match, and no length would be checked.
+            let (file, _) = self.open.as_ref()?;
+            Some(file.metadata().ok()?.len())
+        });
+        // After a failure this line is dropped, and the next one tries again.
+        let Some(len) = len else { return };
+        if len + line.len() as u64 > self.limit as u64 {
             self.rotate();
         }
         if let Some((file, _)) = &mut self.open {
@@ -139,7 +143,7 @@ impl Files {
 
     fn reopen(&mut self) -> io::Result<()> {
         self.open = None;
-        make_folder_of(&self.path)?;
+        prepare(&self.path)?;
         let file = private().append(true).create(true).open(&self.path)?;
         let id = file_id(&file.metadata()?);
         self.open = Some((file, id));
@@ -151,7 +155,10 @@ impl Files {
     /// file that was over the limit before proxd opened it is moved whole.
     fn rotate(&mut self) {
         self.open = None;
-        if std::fs::rename(&self.path, &self.older).is_err()
+        // Where both names are links to one file, POSIX has the rename do
+        // nothing and report success: the file is still at the path.
+        let moved = std::fs::rename(&self.path, &self.older).is_ok() && !self.path.exists();
+        if !moved
             && OpenOptions::new()
                 .write(true)
                 .truncate(true)
@@ -223,7 +230,7 @@ fn write_last_error(path: &Path, error: &str) {
     let version = env!("CARGO_PKG_VERSION");
     let text = format!("{now} proxd {version} stopped:\n{error}\n");
     // Best effort: the error is on stderr too.
-    let _ = make_folder_of(path)
+    let _ = prepare(path)
         .and_then(|()| private().write(true).create(true).truncate(true).open(path))
         .and_then(|mut file| file.write_all(cut(text.as_bytes(), LAST_ERROR_LIMIT)));
 }
@@ -251,7 +258,12 @@ fn private() -> OpenOptions {
     options
 }
 
-fn make_folder_of(path: &Path) -> io::Result<()> {
+/// Make the folder of `path`, and refuse anything there but a plain file: to
+/// open a pipe that nobody reads waits for ever.
+fn prepare(path: &Path) -> io::Result<()> {
+    if std::fs::metadata(path).is_ok_and(|there| !there.is_file()) {
+        return Err(io::Error::other("it is not a plain file"));
+    }
     let Some(folder) = path.parent() else {
         return Ok(());
     };

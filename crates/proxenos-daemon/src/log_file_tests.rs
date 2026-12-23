@@ -240,6 +240,37 @@ fn a_failed_rename_loses_old_lines_and_keeps_the_limit() {
     }
 }
 
+/// Both names lead to one file: POSIX then renames nothing and reports
+/// success, and the file must not grow on that word.
+#[test]
+fn a_rename_that_does_nothing_keeps_the_limit() {
+    let rig = rig();
+    fs::hard_link(&rig.path, rig.older()).unwrap();
+    let line = format!("{}\n", "x".repeat(39));
+    for _ in 0..5 {
+        rig.line(&line);
+        assert_eq!(rig.newest(), line);
+    }
+}
+
+/// A pipe nobody reads, at the log's path or the last error's: neither open
+/// may wait for a reader.
+#[cfg(unix)]
+#[test]
+fn a_pipe_at_the_path_is_refused_without_waiting() {
+    let dir = TempDir::new().unwrap();
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success(), "INSTRUMENT: mkfifo");
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        super::write_last_error(&pipe, "an error");
+        done.send(LogFile::open(&pipe, SMALL).is_err()).unwrap();
+    });
+    let refused = finished.recv_timeout(Duration::from_secs(10));
+    assert_eq!(refused, Ok(true));
+}
+
 /// Neither moved nor emptied: lines are dropped, nothing grows, and the log
 /// goes on once it can.
 #[cfg(unix)]
