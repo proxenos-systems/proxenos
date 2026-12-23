@@ -83,6 +83,19 @@ Candidate fix (unverified): run the insert and its audit row in a task that owns
 permit, so that dropping the caller cannot stop between them, and have shutdown wait for that task
 before it closes the store.
 
+## A destroy that proxd's stop cuts short (found 2026-12-22, `owed/release-readiness/t11/06`'s fix)
+
+Two ways, both by reading:
+
+- The abort drops a destroy that is still waiting after the drain's 30 s. One destroy alone is bounded below that
+  on Linux and macOS (5 s and 12 s for the stop, 2 s for a harness image's flush), so it has to wait behind others
+  for the same sandbox. On Windows a helper call has no time limit (`future/0090`).
+- A destroy that gave up leaves its capability and reason in memory, for the supervisor that sees the exit later.
+  proxd's stop does not wait for the supervisors, so a stop that comes first loses them.
+
+Either way no `sandbox.destroyed` names who asked and why. The next start's reconcile closes a row that is still
+active, as its own finding and not as that destroy.
+
 ## Bounds
 
 - Almost no authority is reachable through the left-over SESSION-BOUND grants after the restart:
