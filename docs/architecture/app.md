@@ -125,8 +125,8 @@ The app ships as a signed **DMG** with `proxd` bundled inside as a Tauri
 [`scripts/build-app-dmg-macos.sh`](../../scripts/build-app-dmg-macos.sh):
 it builds `proxd` (release, embedding the real AVF guest image) and bundles
 the `.app`. At its end
-[`scripts/sign-app-dmg-macos.sh`](../../scripts/sign-app-dmg-macos.sh), a
-later step of its own in `release.yml`, makes the DMG and signs
+[`scripts/sign-app-dmg-macos.sh`](../../scripts/sign-app-dmg-macos.sh),
+which `release.yml` runs in a job of its own, makes the DMG and signs
 **inside-out** — the milestone's known papercut, because
 `codesign --deep` does **not** propagate a nested binary's
 entitlements, so `proxd` is signed first with its
@@ -169,8 +169,9 @@ without the (gitignored, build-only) sidecar.
   [`docs/build/updater.md`](../build/updater.md).
 - **CI + acceptance.** [`release.yml`](../../.github/workflows/release.yml)
   is the tag-driven pipeline (Linux builds the guest image → artifact →
-  macOS signs+notarizes with the real image; ci.yml's empty-image hatch is
-  never used here). The clean-machine acceptance (#7) runs on a Tart VM —
+  macOS builds the app with the real image → artifact → a second macOS job
+  signs+notarizes it; ci.yml's empty-image hatch is never used here). The
+  clean-machine acceptance (#7) runs on a Tart VM —
   [`docs/build/clean-machine-acceptance.md`](../build/clean-machine-acceptance.md).
 - **Homebrew Cask** is the secondary channel, pending-public
   ([`packaging/homebrew/`](../../packaging/homebrew/)). **No Mac App

@@ -1607,15 +1607,14 @@ links here rather than carrying the detail inline.
      holds now, and only this: no cargo tool outside Cargo.lock is installed
      or run in any job holding `id-token: write`, in all three workflows, and
      `ci-gate-table.py` refuses `cargo install`/`cargo sbom`/binstall there.
-     The attesting jobs still run other third-party code with the token,
-     unchanged by this item: `cargo build` of the Cargo.lock graph (its build
-     scripts; the attested artifact), unpinned system packages (apt on Linux,
-     brew on macOS, choco on Windows when zstd is absent), `rustup`, the
-     Linux jobs' Firecracker fetch, and on release.yml's `appimage-linux` also
-     `bun install` and `bun tauri build` (the npm tree, the prebuilt tauri
-     CLI, and the sha256-checked linuxdeploy tools). Splitting build from
-     attest in all four jobs is
+     ci.yml's three attesting jobs still run other third-party code with the
+     token, unchanged by this item: `cargo build` of the Cargo.lock graph (its
+     build scripts; the attested artifact), unpinned system packages (apt on
+     Linux, brew on macOS, choco on Windows when zstd is absent), `rustup`, and
+     the Linux job's Firecracker fetch. Splitting build from attest there is
      [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
+     In release.yml they are split (2026-12-23): `appimage-linux` builds without
+     the token, and `attest-proxd` attests and builds nothing.
      cargo-sbom reads unfiltered `cargo metadata`, so one document per commit
      covers all three platforms. `scripts/check-bundle-sbom.sh` then
      reads the archive: the manifest must say `spdx-2.3` and
