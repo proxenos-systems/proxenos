@@ -73,6 +73,8 @@ impl Rig {
 
         let pids = dir.path().join("dial-pids");
         std::fs::write(&pids, "")?;
+        // HOME as in `run_client`: `dial` reads the ssh include under it for
+        // one warning line, and this machine's own include must not add one.
         let script = dir.path().join("dial.sh");
         std::fs::write(
             &script,
@@ -126,7 +128,8 @@ impl Rig {
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            // A file, not a pipe: the dial and a persisted master inherit it.
+            // A file, not a pipe: the dial inherits it (under `ControlPersist`
+            // ssh gives it /dev/null), and nobody reads while a session runs.
             .stderr(std::fs::File::create(self.dir.path().join("ssh.err"))?)
             .kill_on_drop(true);
         Ok(command)
