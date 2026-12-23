@@ -1246,8 +1246,8 @@ mod tests {
 
     /// Astra review A8-01, on every lane (the glue is Windows-only, its
     /// source is not): the trusted-file walk skips a file only when the look
-    /// at it, or the read of its security after that, says it is absent; any
-    /// other failure refuses the open. This test holds the look.
+    /// at it says it is absent, or when `unless_gone` finds that it went away
+    /// after that; any other failure refuses the open. This test holds the look.
     /// `only_a_file_that_may_go_and_is_gone_is_skipped_table` holds the function
     /// the read goes through, not that the walk calls it. The scrape reads code
     /// only, so a commented-out arm cannot satisfy it.
@@ -1287,9 +1287,9 @@ mod tests {
     /// the read says code 2 ("file not found") and the second look says code 2
     /// too. Otherwise the read's own error stands: for another file, for path
     /// not found (3), access denied (5), a drive (15) or a share (53, 67) not
-    /// found, for a "not found" without a code, and when the second look finds
-    /// the name or fails in another way. The second look runs only when it can
-    /// decide.
+    /// found, a path of 260 characters or more (123, measured), for a "not
+    /// found" without a code, and when the second look finds the name or fails
+    /// in another way. The second look runs only when it can decide.
     #[test]
     fn only_a_file_that_may_go_and_is_gone_is_skipped_table() {
         use std::io::{Error, ErrorKind, Result};
@@ -1302,7 +1302,7 @@ mod tests {
 
         let kept = unless_gone::<u8, ()>(Err(code(2)), false, unused);
         assert_eq!(kept.unwrap_err().raw_os_error(), Some(2));
-        for other in [3, 5, 15, 53, 67] {
+        for other in [3, 5, 15, 53, 67, 123] {
             let kept = unless_gone::<u8, ()>(Err(code(other)), true, unused);
             assert_eq!(kept.unwrap_err().raw_os_error(), Some(other));
         }
