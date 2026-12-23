@@ -142,7 +142,8 @@ without the (gitignored, build-only) sidecar.
   allow-list, and a Developer-ID signature to register; `launchctl` is
   plain-safe and works under the ad-hoc DMG). The plist runs a **bare**
   `proxd`; its launch settings come from the daemon's
-  `<state_dir>/config.toml`.
+  `<state_dir>/config.toml`, except the log file, which the plist names in
+  `PROXENOS_LOG_FILE`.
 - **`config.toml`.** The daemon reads launch defaults (`http_listen`,
   `pool_probe_interval_secs`, `route_policy`, `log_level`, `backend`)
   from `<state_dir>/config.toml` with precedence **flag ▸ env ▸ file ▸

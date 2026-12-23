@@ -3401,7 +3401,9 @@ Capabilities above; this section covers the app + the distribution build.)
   and runs as a per-user LaunchAgent registered via `launchctl` from the Settings
   toggle (the SMAppService migration is a pre-release revisit —
   `docs/release-engineering-followups.md`). The plist runs a BARE `proxd` that
-  reads its `config.toml`. No Mac App Store (the launchd helper rules it out).
+  reads its `config.toml`, and sets one variable, `PROXENOS_LOG_FILE`, because proxd
+  must know where its log goes before it reads `config.toml`. No Mac App Store (the
+  launchd helper rules it out).
 - **macOS signing is inside-out; the release embeds the REAL guest image.**
   `codesign --deep` does NOT propagate a nested binary's entitlements, so `proxd`
   (which needs `com.apple.security.virtualization`) is signed FIRST with

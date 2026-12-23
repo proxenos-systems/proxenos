@@ -4556,6 +4556,11 @@ label (threat model). Absorbing the spent-count read (decision 11).
 | Relay-visible metadata | The pair, the time, the label `proxenos/agent/1`, sizes and timing while relayed (threat model) | The dialer's QUIC Initial and relayed datagrams | Not stored by this system (the relay is RAM-only, ZDR) | None |
 | G5/G6/budget evidence | Latency samples, revocation timings, path kinds, row extracts, the demo's terminal recording | Committed JSONL + transcripts | `docs/prds/gortyn/results/` | Committed capstone evidence |
 
+> **As built, 2026-12-22 (release-readiness/t13/208):** the daemon that the Mac app
+> starts at login keeps its log itself, in `~/Library/Logs/Proxenos`: two files of
+> 25 MiB at most, and the last error in a third. No age limit ends them. Elsewhere
+> the row "Daemon logs" holds, unless `--log-file` is set.
+
 ## Custody table
 
 | Step | Where it lives | Form | Who can reach it |
