@@ -10,7 +10,8 @@
 > PR #948 (rr-windows-owner-1): the keyfile loaders refuse a keyfile owned by
 > anyone but the daemon's account, SYSTEM or Administrators, before the DACL
 > check, and the DACL tolerance stays. Its two tests have run on a Windows
-> seat, each shown to fail without the rule. Option 3 was not built.
+> seat, each shown to fail with its part of the rule taken out. Option 3 was
+> not built.
 > **Trigger:** keyfile custody work, a Windows seat whose proxd runs
 > elevated, or a keyfile found owned by another account.
 > **Related:** the gortyn/phase-8 code security review record (§The Astra

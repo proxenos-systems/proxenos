@@ -6,9 +6,9 @@
 > **Owed-because:** second-opinion
 > **Blocking:** The first public production release; its first step is the run that confirms it (the operator's pick, rr-867-secreview-d1-1);
 > and **the first signed Windows binary** (rr-src2-list2-picks-1): fixed before it ships; accepted at the
-> source gate (PRD SRC-2) and named in `docs/security-posture.md`.
+> source gate (PRD SRC-2) and named in `docs/security-posture.md` until its fix.
 > **Filed:** 2026-11-30 — join-r2b, from #867's second security review (rr-867-secreview-d1-1); number assigned by the orchestrator
-> **Fixed:** PR #1036 (2026-12-23) — shipped crates/proxenos-ipc/src/dir_custody.rs::file_owner_admitted; deviation the check itself shipped in PR #948 and this PR brings the suite and the proof, the owners of the key files on both installed Windows seats were read on 2026-12-16 and are the daemon's account, and a proxd that itself runs elevated or as SYSTEM was not run, the tests call the key loaders; pin crates/proxenos-mesh/src/keyfile.rs::a_key_file_owned_outside_the_trusted_set_is_refused; run 20261223-092957Z-2276-000000 MET 0/1; applies when proxd runs on Windows
+> **Fixed:** PR #1036 (2026-12-23) — shipped crates/proxenos-ipc/src/dir_custody.rs::file_owner_admitted; deviation the check itself shipped in PR #948 and this PR brings the suite and the proof, the owners of the key files on both installed Windows seats were read on 2026-12-16 and are the daemon's account, and no proxd was run, neither unelevated nor elevated nor as SYSTEM, the tests call the key loaders; pin crates/proxenos-mesh/src/keyfile.rs::a_key_file_owned_outside_the_trusted_set_is_refused; run 20261223-092957Z-2276-000000 MET 0/1; applies when proxd runs on Windows
 
 ## Shipped (2026-12-15, proved 2026-12-23)
 
@@ -30,12 +30,13 @@ Steps 1 and 3, on a Windows seat under an elevated token, at 15f96b23 (PR #1036'
 - `a_key_file_owned_by_administrators_loads`: control `20261223-092955Z-11488-000000` VIOLATED, 1
   run / 1 passed. With Administrators taken out of the set: `20261223-093010Z-18936-000000` MET, 1
   run / 1 failed, on the foreign owner.
-- Both tests are ignored without an elevated token, so CI does not run them.
+- Both tests are `#[ignore]`d, because they need an elevated token, so CI does not run them.
 
-The key files of both installed Windows seats were read on 2026-12-16: the daemon's account owns
-all of them, so none is refused by a build with this check.
+The owners of the key files on both installed Windows seats were read on 2026-12-16: each is the
+account that runs proxd, an owner this check admits.
 
-Not run: a proxd that itself runs elevated or as SYSTEM. The tests call the key loaders.
+Not run: proxd itself, neither unelevated nor elevated nor as SYSTEM. The tests call the key
+loaders.
 
 ## The gap
 
