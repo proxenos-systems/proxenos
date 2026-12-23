@@ -158,7 +158,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   removes only proven join-owned files.
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
-  handle) are judged (owner + DACL) before use; only NotFound is absent.
+  handle) are judged (owner + DACL) before use; only NotFound is absent; a
+  loose relay voucher cache is replaced or deleted, never refused.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every

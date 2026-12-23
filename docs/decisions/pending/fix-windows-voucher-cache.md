@@ -15,6 +15,7 @@
   voucher it has read; yes to that sentence for the invariants too. Asked again after the pull request's review, by
   name, with new words for the warnings: yes, word for word. They say that the file was not closed to other accounts, and each says how long a
   copy works. And at its start `proxd` removes a temporary copy that an earlier write left behind, and warns if it cannot.
+  Yes also to half a sentence on this file in `CLAUDE.md`, word for word.
 - **Why:** The reasons shown: the voucher opens no mesh, no machine and no content, and it runs out within 7 days, so refusing to start would stop
   a whole seat over it; deleting it would take the paid relays away until a fetch works; a warning alone would leave the file readable; and none
   of the four takes a voucher back from somebody who has copied it.
