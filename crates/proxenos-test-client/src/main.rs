@@ -2696,6 +2696,9 @@ fn execution_report_to_json(r: &sbx::ExecutionReportProto) -> Value {
         "stderr_base64": if r.has_stderr { Value::String(B64.encode(&r.stderr)) } else { Value::Null },
         "wall_time_elapsed_ms": r.wall_time_elapsed_ms,
         "peak_memory_bytes": r.peak_memory_bytes,
+        // null: not captured, or a daemon too old to say.
+        "stdout_left_out_bytes": r.stdout_left_out_bytes,
+        "stderr_left_out_bytes": r.stderr_left_out_bytes,
     })
 }
 
@@ -5572,11 +5575,15 @@ mod exec_driver_tests {
             stderr: vec![],
             wall_time_elapsed_ms: 12,
             peak_memory_bytes: 4096,
+            stdout_left_out_bytes: Some(7),
+            stderr_left_out_bytes: None,
         };
         let v = exec_step_to_json(&argv, Ok(&report), 1_000, 2_000);
         assert_eq!(v["argv"], json!(["/bin/sh", "-c", "printf two; exit 3"]));
         assert_eq!(v["exit_code"], 3);
         assert_eq!(v["stdout_base64"], B64.encode(b"two"));
+        assert_eq!(v.get("stdout_left_out_bytes"), Some(&json!(7)));
+        assert_eq!(v.get("stderr_left_out_bytes"), Some(&Value::Null));
         assert_eq!(v["started_ns"], 1_000);
         assert_eq!(v["ended_ns"], 2_000);
         assert!(v["error"].is_null(), "{v}");

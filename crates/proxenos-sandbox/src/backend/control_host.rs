@@ -29,6 +29,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::backend::kept_output::{KeptOutput, OutputStream};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -558,8 +559,8 @@ impl ControlHost {
     /// sandbox's live control channel, then waits for the matching
     /// `ExitFrame`. Stdout/stderr arrive as `ExecOutput` chunks
     /// (routed by `LiveControlChannel`'s owner task into per-exec
-    /// mpsc channels) and are accumulated into the returned
-    /// [`ExecutionReport`].
+    /// mpsc channels) and are kept, up to [`EXEC_OUTPUT_LIMIT`], for the
+    /// returned [`ExecutionReport`], which says how much was left out.
     ///
     /// Capability check: the `pass` must authorize a
     /// [`proxenos_capabilities::CapabilityGrant::SandboxExec`]
@@ -757,30 +758,35 @@ impl ControlHost {
                     exit_code: None,
                     termination: Some(TerminationReason::WallClockExceeded),
                     stdout: want_stdout.then(Vec::new),
+                    stdout_left_out: want_stdout.then_some(0),
                     stderr: want_stderr.then(Vec::new),
+                    stderr_left_out: want_stderr.then_some(0),
                     wall_time_elapsed: started_at.elapsed(),
                     peak_memory_bytes: 0,
                 });
             }
         }
 
-        let stdout_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stdout_rx.recv().await {
-                if want_stdout {
-                    buf.extend_from_slice(&chunk);
+        // One task reads both streams to their end, also past the limit: a
+        // reader that stopped would block the command on a full pipe.
+        let output_collector = tokio::spawn(async move {
+            let mut kept = KeptOutput::new(EXEC_OUTPUT_LIMIT);
+            loop {
+                tokio::select! {
+                    Some(piece) = stdout_rx.recv() => {
+                        if want_stdout {
+                            kept.push(OutputStream::Stdout, &piece);
+                        }
+                    }
+                    Some(piece) = stderr_rx.recv() => {
+                        if want_stderr {
+                            kept.push(OutputStream::Stderr, &piece);
+                        }
+                    }
+                    else => break,
                 }
             }
-            buf
-        });
-        let stderr_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stderr_rx.recv().await {
-                if want_stderr {
-                    buf.extend_from_slice(&chunk);
-                }
-            }
-            buf
+            kept.finish()
         });
 
         enum Waited<E> {
@@ -801,7 +807,7 @@ impl ControlHost {
             stopped_by => {
                 let stopped = stop_timed_out_exec(&sender, exec_id, &mut exit_rx).await;
                 // The slot goes whether or not the exit was seen: that drops
-                // the output senders, so both collectors end. A late exit
+                // the output senders, so the collector ends. A late exit
                 // frame for this id then finds no slot and is dropped. Removed
                 // through the channel already held (as above).
                 ch.active_execs.lock().await.remove(&exec_id);
@@ -813,16 +819,14 @@ impl ControlHost {
                     Err(why) => format!("exit not observed: {why}"),
                 };
                 if let Waited::Stopped(cause) = stopped_by {
-                    let _ = stdout_collector.await;
-                    let _ = stderr_collector.await;
+                    let _ = output_collector.await;
                     self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &observed)
                         .await;
                     stop.mark_ended();
                     return Err(SandboxError::Backend(STOPPED_DETAIL.into()));
                 }
                 let elapsed = started_at.elapsed();
-                let stdout_bytes = stdout_collector.await.unwrap_or_default();
-                let stderr_bytes = stderr_collector.await.unwrap_or_default();
+                let output = output_collector.await.unwrap_or_default();
                 self.audit_exec_failed(
                     sandbox_id,
                     &argv_hash,
@@ -833,8 +837,10 @@ impl ControlHost {
                 return Ok(ExecutionReport {
                     exit_code: None,
                     termination: Some(TerminationReason::WallClockExceeded),
-                    stdout: want_stdout.then_some(stdout_bytes),
-                    stderr: want_stderr.then_some(stderr_bytes),
+                    stdout: want_stdout.then_some(output.stdout),
+                    stdout_left_out: want_stdout.then_some(output.stdout_left_out),
+                    stderr: want_stderr.then_some(output.stderr),
+                    stderr_left_out: want_stderr.then_some(output.stderr_left_out),
                     wall_time_elapsed: elapsed,
                     peak_memory_bytes: 0,
                 });
@@ -853,8 +859,7 @@ impl ControlHost {
         };
 
         let elapsed = started_at.elapsed();
-        let stdout_bytes = stdout_collector.await.unwrap_or_default();
-        let stderr_bytes = stderr_collector.await.unwrap_or_default();
+        let output = output_collector.await.unwrap_or_default();
 
         let (exit_code_opt, termination) = if exit_frame.signal != 0 {
             (
@@ -870,16 +875,10 @@ impl ControlHost {
         let report = ExecutionReport {
             exit_code: exit_code_opt,
             termination: termination.clone(),
-            stdout: if want_stdout {
-                Some(stdout_bytes)
-            } else {
-                None
-            },
-            stderr: if want_stderr {
-                Some(stderr_bytes)
-            } else {
-                None
-            },
+            stdout: want_stdout.then_some(output.stdout),
+            stdout_left_out: want_stdout.then_some(output.stdout_left_out),
+            stderr: want_stderr.then_some(output.stderr),
+            stderr_left_out: want_stderr.then_some(output.stderr_left_out),
             wall_time_elapsed: elapsed,
             // Peak-memory reporting is backend-specific and deferred
             // (Linux: cgroup peak, 4.4d; AVF/HCS expose no
@@ -1015,6 +1014,12 @@ const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The error a stopped exec returns; its caller is gone, so nobody reads it.
 const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
+
+/// What a captured exec keeps of stdout and stderr together: one IPC frame,
+/// less 64 KiB for the report's other fields and its envelopes, so the answer
+/// always fits its frame. Without it the command decides how much proxd holds,
+/// and an answer over the frame cap ends the caller's connection instead.
+const EXEC_OUTPUT_LIMIT: usize = proxenos_ipc::MAX_FRAME_BYTES - 64 * 1024;
 
 /// Stop an exec past its wall time, or whose caller is gone:
 /// `SignalRequest{exec_id}` with SIGTERM,
@@ -3666,6 +3671,124 @@ mod tests {
             "wall_time_ms=200; exec_request not delivered: the command never started (the \
              control channel is not draining)"
         );
+    }
+
+    // ============================================================
+    // The limit on what a captured exec keeps.
+    // ============================================================
+
+    /// The exec's two output senders, as the channel's owner task holds them.
+    async fn output_senders(
+        active_execs: &tokio::sync::Mutex<HashMap<i64, ActiveExec>>,
+        exec_id: i64,
+    ) -> (mpsc::Sender<Vec<u8>>, mpsc::Sender<Vec<u8>>) {
+        let execs = active_execs.lock().await;
+        let slot = execs.get(&exec_id).expect("the exec's slot is live");
+        (slot.stdout_tx.clone(), slot.stderr_tx.clone())
+    }
+
+    /// A command that prints an error, then floods stdout past the limit, then
+    /// exits: the caller still gets the exit code, the whole error, the end of
+    /// stdout and the count of what is missing. The guest side also shows that
+    /// proxd reads on past the limit: it sends more pieces after it than the
+    /// queue holds (16), so a reader that stopped would leave it waiting, as it
+    /// would the command on a full pipe.
+    #[tokio::test]
+    async fn a_flood_of_output_is_cut_at_its_start_and_the_report_says_so() {
+        const PIECE: usize = 1024 * 1024;
+        const PIECES: usize = 40;
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let exec = host.exec_in(
+            rig.pass,
+            rig.sandbox_id,
+            sleep_exec(std::time::Duration::ZERO),
+            ExecStop::new(),
+        );
+        let guest_rx = &mut rig.guest_rx;
+        let active_execs = &rig.active_execs;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            let (stdout, stderr) = output_senders(active_execs, exec_id).await;
+            stderr.send(b"the error".to_vec()).await.unwrap();
+            for index in 0..PIECES {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    stdout.send(vec![index as u8; PIECE]),
+                )
+                .await
+                .expect("proxd stopped reading the output")
+                .unwrap();
+            }
+            drop((stdout, stderr));
+            guest_exit(active_execs, exec_id, 3, 0).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!(report.exit_code, Some(3));
+        assert_eq!(report.stderr.as_deref(), Some(&b"the error"[..]));
+        assert_eq!(report.stderr_left_out, Some(0));
+        let stdout = report.stdout.unwrap();
+        assert_eq!(stdout.len(), EXEC_OUTPUT_LIMIT - b"the error".len());
+        assert_eq!(
+            report.stdout_left_out,
+            Some((PIECES * PIECE - stdout.len()) as u64)
+        );
+        let all: Vec<u8> = (0..PIECES).flat_map(|i| vec![i as u8; PIECE]).collect();
+        // Not assert_eq: a failure would print megabytes.
+        assert!(all.ends_with(&stdout), "the end of stdout is what stays");
+    }
+
+    /// Under the limit nothing changes, and the report says that it is whole;
+    /// a stream nobody asked for has no bytes and no count.
+    #[tokio::test]
+    async fn output_under_the_limit_is_whole_and_an_uncaptured_stream_has_no_count() {
+        let mut rig = exec_rig(64).await;
+        let host = &rig.th.host;
+        let mut command = sleep_exec(std::time::Duration::ZERO);
+        command.capture_stderr = false;
+        let exec = host.exec_in(rig.pass, rig.sandbox_id, command, ExecStop::new());
+        let guest_rx = &mut rig.guest_rx;
+        let active_execs = &rig.active_execs;
+        let guest = async {
+            let (exec_id, _) = recv_exec_request(guest_rx).await;
+            let (stdout, stderr) = output_senders(active_execs, exec_id).await;
+            stdout.send(b"one ".to_vec()).await.unwrap();
+            stderr.send(b"nobody asked".to_vec()).await.unwrap();
+            stdout.send(b"two".to_vec()).await.unwrap();
+            drop((stdout, stderr));
+            guest_exit(active_execs, exec_id, 0, 0).await;
+        };
+        let (report, ()) = tokio::join!(exec, guest);
+        let report = report.unwrap();
+        assert_eq!(report.stdout.as_deref(), Some(&b"one two"[..]));
+        assert_eq!(report.stdout_left_out, Some(0));
+        assert_eq!(report.stderr, None);
+        assert_eq!(report.stderr_left_out, None);
+    }
+
+    /// The limit leaves room for everything else in the answer: a report with
+    /// the output at the limit and every number at its largest fits one frame.
+    #[test]
+    fn the_largest_exec_answer_fits_one_frame() {
+        use prost::Message;
+        let report = ExecutionReport {
+            exit_code: Some(-1),
+            termination: Some(TerminationReason::WallClockExceeded),
+            stdout: Some(vec![b'o'; EXEC_OUTPUT_LIMIT / 2]),
+            stdout_left_out: Some(u64::MAX),
+            stderr: Some(vec![b'e'; EXEC_OUTPUT_LIMIT - EXEC_OUTPUT_LIMIT / 2]),
+            stderr_left_out: Some(u64::MAX),
+            wall_time_elapsed: std::time::Duration::MAX,
+            peak_memory_bytes: u64::MAX,
+        };
+        let frame = ServerFrame {
+            request_id: u64::MAX,
+            body: Some(server_frame::Body::SandboxExec(ipc::SandboxExecResponse {
+                report_payload: crate::codec::encode_execution_report(&report),
+            })),
+        };
+        assert!(frame.encoded_len() <= proxenos_ipc::MAX_FRAME_BYTES);
     }
 
     // ============================================================

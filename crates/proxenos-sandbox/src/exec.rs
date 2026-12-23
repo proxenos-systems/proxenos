@@ -133,10 +133,16 @@ pub struct ExecutionReport {
     /// the child exited under its own control with `exit_code`
     /// populated.
     pub termination: Option<crate::sandbox::TerminationReason>,
-    /// Captured stdout if `ExecCommand::capture_stdout` was set.
+    /// Captured stdout if `ExecCommand::capture_stdout` was set: its end, when
+    /// the output was over proxd's limit.
     pub stdout: Option<Vec<u8>>,
-    /// Captured stderr if `ExecCommand::capture_stderr` was set.
+    /// Bytes of stdout that proxd left out before `stdout`; `Some(0)` when it is
+    /// whole, `None` when it was not captured or the sender cannot say.
+    pub stdout_left_out: Option<u64>,
+    /// Captured stderr if `ExecCommand::capture_stderr` was set, as `stdout`.
     pub stderr: Option<Vec<u8>>,
+    /// Bytes of stderr that proxd left out before `stderr`, as `stdout_left_out`.
+    pub stderr_left_out: Option<u64>,
     /// Wall-clock time the exec actually ran for.
     pub wall_time_elapsed: Duration,
     /// Peak resident set size observed across the exec's lifetime,

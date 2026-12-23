@@ -322,7 +322,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
                     exit_code: Some(self.exec_exit_code),
                     termination: None,
                     stdout: Some(Vec::new()),
+                    stdout_left_out: Some(0),
                     stderr: Some(Vec::new()),
+                    stderr_left_out: Some(0),
                     wall_time_elapsed: Duration::from_millis(5),
                     peak_memory_bytes: 0,
                 });
@@ -344,7 +346,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
             exit_code: Some(self.exec_exit_code),
             termination: None,
             stdout: Some(b"setup-stdout".to_vec()),
+            stdout_left_out: Some(0),
             stderr: Some(b"setup-stderr".to_vec()),
+            stderr_left_out: Some(0),
             wall_time_elapsed: Duration::from_millis(5),
             peak_memory_bytes: 0,
         })
