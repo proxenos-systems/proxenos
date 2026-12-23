@@ -230,6 +230,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
+- A captured exec keeps at most one IPC frame of output (less 64 KiB), a setup
+  command's report 48 KiB: the end of each stream stays, the longer one gives
+  way first, and the report says how many bytes were left out.
 - Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
   reach its listeners (the dir, an ancestor, or a listener socket; read-only
   included) WARN at create (N12), never refuse; lexical, no symlink

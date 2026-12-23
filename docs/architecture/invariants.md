@@ -1194,6 +1194,16 @@ See also `docs/architecture/sandboxing.md`,
   reattach in v1.0 (`docs/future/0019`). Attach audits through the existing
   `sandbox.exec_*` kinds with the append-only `tty` payload field (the phase-7
   structural-attribution precedent); kinds stay at their registered total.
+- **What an exec captures is limited, and a cut is never silent.** `exec_in` keeps
+  at most `MAX_FRAME_BYTES` less 64 KiB of stdout and stderr together, so the
+  answer always fits its frame. Over the limit, the longer stream loses its oldest
+  bytes: the end of each stream stays, and one of up to half the limit is always
+  whole. proxd goes on reading, so the command never blocks on it. A setup
+  command's finished report is cut in the same way to 48 KiB, before it is answered
+  or kept, because `job_list` sends every job a session keeps (256 at most) with
+  its result in one frame. `stdout_left_out_bytes` and `stderr_left_out_bytes` in
+  the report say how much is missing; absent means not captured, or a proxd that is
+  too old to say.
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
