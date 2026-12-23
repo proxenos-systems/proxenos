@@ -69,7 +69,7 @@ could point a client at old, signed code, and the client would install it as the
 
 ## Since the close (2026-12-23, PR #1034)
 
-- The Linux site is now a step of its own in `release.yml`'s `appimage-linux` job;
+- The Linux site is now a job of its own in `release.yml`, `sign-appimage` (owed t9/161);
   `build-app-appimage-linux.sh` no longer signs. Both sites still pass `--app-version "$VERSION"`,
   and the same `ci-gate-table.py` rows check them.
 - As closed, neither site could have signed at a tag: both passed the key with `-f` while

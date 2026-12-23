@@ -190,8 +190,8 @@ jobs:
         with:
           name: source-runtimes
           path: ${{ runner.temp }}/sources/source-runtimes.tar
-          # The sources stay longer than what is built from them. A job that builds or
-          # signs starts within a day of what it fetches, or stops at the download. On
+          # The sources stay longer than what is built from them. A job that builds, and
+          # `release`, starts within a day of what it fetches, or stops at the download. On
           # macOS that is two such waits, and 11 days for what `release` uploads; on
           # Linux one, and 12.
           retention-days: 14
@@ -218,6 +218,9 @@ jobs:
         run: |
           [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
         # to aarch64-unknown-linux-musl; that target now comes from
@@ -336,6 +339,9 @@ jobs:
         run: |
           [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
@@ -554,7 +560,7 @@ jobs:
           mkdir "$RUNNER_TEMP/app"
           tar -xf "$RUNNER_TEMP/unsigned/Proxenos.app.tar" -C "$RUNNER_TEMP/app"
           found="$(ls -A "$RUNNER_TEMP/app")"
-          if [ "$found" != Proxenos.app ] || [ -L "$RUNNER_TEMP/app/Proxenos.app" ]; then
+          if [ "$found" != Proxenos.app ] || [ -L "$RUNNER_TEMP/app/Proxenos.app" ] || [ ! -d "$RUNNER_TEMP/app/Proxenos.app" ]; then
             echo "::error::the tar must hold one Proxenos.app and nothing beside it, got: $found"
             exit 1
           fi
@@ -1062,6 +1068,16 @@ jobs:
         with:
           artifact-ids: ${{ needs.appimage-linux.outputs.updater-artifact-id }}
           path: ${{ runner.temp }}/updater
+      - name: Refuse anything but one .AppImage.tar.gz
+        # Before the step that has the key. A .sig that came with it would go up
+        # below as if this job had made it.
+        run: |
+          set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/updater")"
+          if [[ "$found" != *.AppImage.tar.gz ]] || [ ! -f "$RUNNER_TEMP/updater/$found" ]; then
+            echo "::error::the artifact must hold one .AppImage.tar.gz and nothing beside it, got: $found"
+            exit 1
+          fi
       - name: Install bun (the .bun-version pin, checked against its sha256)
         run: |
           mkdir "${RUNNER_TEMP}/bun"
@@ -1112,6 +1128,16 @@ jobs:
         with:
           artifact-ids: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
           path: ${{ runner.temp }}/proxd
+      - name: Refuse anything but one bundle and its .sha256
+        # The next step attests every .tar.zst it finds.
+        run: |
+          set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/proxd")"
+          bundle="${found%%$'\n'*}"
+          if [[ "$bundle" != *.tar.zst || "$found" != "$bundle"$'\n'"$bundle.sha256" ]] || [ ! -f "$RUNNER_TEMP/proxd/$bundle" ]; then
+            echo "::error::the artifact must hold one .tar.zst and its .sha256, got: $found"
+            exit 1
+          fi
       - name: Attest the proxd bundle
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
