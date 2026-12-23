@@ -1927,9 +1927,11 @@ fn classify_stop_error(
 /// observation of a VM already stopped — `Ok(false)`, nothing claimed and the
 /// hint untouched, the supervisor records the exit (the Firecracker peek rule);
 /// a failure — the error, and one whose stop is known to have gone out (`sent`)
-/// leaves the hint and the destroy's `record` on the gate first, so the
-/// supervisor that observes the `Stopped` records `Killed { 9 }` and audits
-/// that destroy. A stop AVF answered with an error (`answered_error`) sets
+/// leaves the hint and the destroy's `record` on the gate first (an earlier
+/// delivered stop's stands), so the supervisor that observes the `Stopped`
+/// audits the exit by the gate's rule (`super::supervisor_terminal_event`): as
+/// the destroy whose stop was delivered first, when the hint decides the
+/// reason. A stop AVF answered with an error (`answered_error`) sets
 /// only the hint and stores no record: the call was made, but nothing says it
 /// stopped the VM, so a later `Stopped` names no destroy for it, and a later
 /// stop that is delivered still leaves its own record. Pure over the outcome,
@@ -1937,9 +1939,10 @@ fn classify_stop_error(
 ///
 /// Limit: after a handler timeout, and after a dispatch that returned late,
 /// the stop handle is dropped and nobody hears the handler. An error it then
-/// answers is not seen: that stop still counts as delivered and is named. An
-/// error that was heard is lost the same way when `StopHandle::settled`'s read
-/// of the state after it runs past the budget (`HandlerTimedOut`).
+/// answers is not seen: that stop still counts as delivered, so it can be the
+/// one named. An error that was heard is lost the same way when
+/// `StopHandle::settled`'s read of the state after it runs past the budget
+/// (`HandlerTimedOut`).
 fn record_destroy_stop(
     gate: &ExitGate,
     record: Option<DestroyRecord>,
