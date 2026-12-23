@@ -54,9 +54,9 @@
 #                                alone is refused
 #
 # Output: the .AppImage under <target>/release/bundle/appimage/. The updater's
-# tarball and its signature are release.yml's, in a later step: no build script
-# here runs with the updater key in its environment (owed release-readiness
-# t9/161).
+# tarball is release.yml's, and its signature is made in another job: no build
+# script here runs on a machine that holds the updater key (owed
+# release-readiness t9/161).
 
 set -euo pipefail
 
@@ -65,7 +65,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     exit 0
 fi
 
-# The updater key has no use here: release.yml signs in a later step. Refused, or
+# The updater key has no use here: release.yml signs in another job. Refused, or
 # every build script below would have it in its environment. The flag goes with it:
 # this script made the signed tarball until 2026-12-22.
 for v in CREATE_UPDATER_ARTIFACTS TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do

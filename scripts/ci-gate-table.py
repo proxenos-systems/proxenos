@@ -1063,9 +1063,8 @@ SBOM_CHECK = 'scripts/check-bundle-sbom.sh "$bundle"\n'
 # A cargo TOOL built from crates.io outside the workspace's own locked,
 # cargo-deny'd graph. None may be installed or run where an OIDC token can be
 # requested: a compromised crate could sign provenance as this repo. This row
-# sees cargo tools only. The attesting jobs still compile the workspace's
-# Cargo.lock graph (the attested artifact), and release.yml's appimage-linux
-# also runs bun/tauri tooling; both are future/0226.
+# sees cargo tools only. ci.yml's attesting jobs still compile the workspace's
+# Cargo.lock graph (the attested artifact): future/0226.
 ID_TOKEN = re.compile(r"^\s*id-token:\s*write\b", re.M)
 CRATES_IO_TOOL = re.compile(r"cargo install|cargo sbom|cargo binstall|cargo-binstall")
 
@@ -1124,7 +1123,7 @@ TAURI_CONF = Path("app/src-tauri/tauri.conf.json")
 SIGNING_SECRETS = ("APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
                    "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
                    "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
-SIGNING_JOBS = {"release", "appimage-linux"}
+SIGNING_JOBS = {"release", "sign-appimage"}
 
 
 def names_signing_secret(text):
@@ -1157,8 +1156,7 @@ def release_rows():
     check("release-one-writer-holds-no-secret", writers == {"updater-manifest"} and not writers & secret_jobs,
           f"contents:write in {sorted(writers)}")
     check("release-appimage-permissions",
-          job_permissions(release_jobs["appimage-linux"])
-          == "      contents: read\n      id-token: write\n      attestations: write\n",
+          job_permissions(release_jobs["appimage-linux"]) == "      contents: read\n",
           job_permissions(release_jobs["appimage-linux"]))
     check("release-macos-permissions-default", job_permissions(release_jobs["release"]) == "")
     uploads = [name for name, block in release_jobs.items()
