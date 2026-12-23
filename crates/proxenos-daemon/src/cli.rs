@@ -112,7 +112,9 @@ pub struct Args {
     /// most 25 MiB, and 25 MiB of older lines beside it in `<FILE>.1`; the
     /// error that last stopped the daemon, or kept this file from opening, is
     /// beside them in `<name>.last-error.log`. A longer file that is already
-    /// there is moved aside whole. The macOS app's LaunchAgent sets it. Not a
+    /// there is moved aside whole. On Windows, not inside a state directory
+    /// that does not exist yet or is still empty: proxd would then refuse that
+    /// directory and not start. The macOS app's LaunchAgent sets it. Not a
     /// config.toml key: the log must be known before that file is read.
     #[arg(long, env = "PROXENOS_LOG_FILE", value_name = "FILE")]
     pub log_file: Option<PathBuf>,

@@ -10,9 +10,10 @@
 //! holds the one error that last ended the daemon, because a start can fail
 //! before the log is up, or that kept the log from opening.
 //!
-//! The log never stops the daemon: what cannot be written is dropped. On a
-//! full disk that can be the rest of a line, and the next line then follows
-//! the piece.
+//! The log never stops the daemon, with one exception on Windows, which the
+//! help of `--log-file` names: what cannot be written is dropped. On a full
+//! disk that can be the rest of a line, and the next line then follows the
+//! piece.
 
 use std::borrow::Cow;
 use std::cell::Cell;
