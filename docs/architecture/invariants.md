@@ -1611,11 +1611,13 @@ See also `docs/architecture/sandboxing.md`,
   changes only WHAT the supervisor records, never who records it: the reason
   and, when that reason is the `Killed { signal: 9 }` the hint decides, the
   terminal event. That event is then `sandbox.destroyed`, with the capability id
-  and reason string of the first destroy whose kill was delivered, stored beside
-  the hint (`ExitGate::mark_destroy_signalled`). A create rollback stores no
-  record, and an exit whose reason outranks the hint (OOM evidence, the wall
-  clock, AVF's `Error` and `Paused`) is not recorded as the destroy's: both stay
-  `sandbox.unexpected_termination`. The loser rechecks and
+  and reason string of the destroy whose kill was delivered first, stored beside
+  the hint (`ExitGate::mark_destroy_signalled`). Three kinds of exit stay
+  `sandbox.unexpected_termination`: one whose first delivered kill was a create
+  rollback's, which has no record and keeps a later destroy's from being stored;
+  one where AVF answered with an error every stop known to have been sent, which
+  leaves only the hint; and one whose reason outranks the hint (OOM evidence, the
+  wall clock, AVF's `Error` and `Paused`). The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
@@ -1650,7 +1652,9 @@ See also `docs/architecture/sandboxing.md`,
     reaped and the supervisor is heading for the gate with the real
     `ExitStatus`, so destroy returns `Ok` WITHOUT claiming (the `future/0087`
     loser shape — the supervisor writes the row from `classify_exit` and emits
-    `sandbox.unexpected_termination`). Before signalling, a non-reaping
+    `sandbox.unexpected_termination`, or an earlier destroy's
+    `sandbox.destroyed` if that destroy's kill was delivered). Before
+    signalling, a non-reaping
     `waitid(P_PIDFD)` peek hands a VMM that already exited on its own (reaped
     or still a zombie) to the supervisor the same way, so its real status and
     OOM evidence classify it; an exit between the peek and the signal is still

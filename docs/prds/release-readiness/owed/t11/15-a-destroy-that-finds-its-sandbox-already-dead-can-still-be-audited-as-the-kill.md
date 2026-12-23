@@ -4,6 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-22 — the second local review of `owed/release-readiness/t11/06`'s fix; number assigned by the orchestrator
 
 ## The gap
