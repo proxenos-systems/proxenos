@@ -586,18 +586,14 @@ First the box's clock. Agora judges certificates by it, and at its start waits
 up to 5 minutes for a time service to have set it, serving nobody meanwhile:
 
 ```
-! ssh root@<beta relay IP> 'timedatectl show -p NTPSynchronized; systemctl is-active systemd-timesyncd chrony'
+! ssh root@<beta relay IP> 'timedatectl show -p NTPSynchronized; systemctl is-active systemd-timesyncd chrony; systemctl is-enabled systemd-time-wait-sync'
 ```
 
-Expect `NTPSynchronized=yes` and one `active`. With no time service, install
-one first: without it every start of the relay takes the 5 minutes. Then enable
-the wait unit that belongs to the active one, so that the unit's
-`After=time-sync.target` means "synced" at boot: `systemd-time-wait-sync` for
-systemd-timesyncd (below), or `chrony-wait` for chrony.
-
-```
-! ssh root@<beta relay IP> 'systemctl enable systemd-time-wait-sync'
-```
+Expect `NTPSynchronized=yes`, one `active`, and `disabled` (or `not-found`).
+With no time service, install one first: without it every start of the relay
+takes the 5 minutes. If the last line is `enabled`, run `systemctl disable
+systemd-time-wait-sync` on the box: that unit waits without a limit, so with a
+dead time service agora would never start.
 
 ```
 ! git -C ~/workspace/proxenos show <sha>:docs/beta/proxenos-agora-beta.service | ssh root@<beta relay IP> 'cat > /etc/systemd/system/proxenos-agora-beta.service'

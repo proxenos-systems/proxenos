@@ -116,10 +116,22 @@ the machines refuse one another too.
 
 The box contract that prevents a wrong clock:
 - agora's system unit orders `After=` and `Wants=time-sync.target`;
-- a wait unit is enabled, so that the target means "synced":
-  `systemd-time-wait-sync.service` for systemd-timesyncd, or
-  `chrony-wait.service` for chrony. Without one, `time-sync.target` is
-  reached before the clock syncs.
+- a time service sets the clock, such as systemd-timesyncd or chrony;
+- only where agora cannot check the clock itself (below), a wait unit is
+  enabled, so that the target means "synced": `systemd-time-wait-sync.service`
+  for systemd-timesyncd, or `chrony-wait.service` for chrony. Without one,
+  `time-sync.target` is reached before the clock syncs.
+
+**Give `systemd-time-wait-sync` a start limit wherever it is enabled.** systemd
+ships it with none: while no time service sets the clock, `time-sync.target` is
+not reached, and agora is never started. With this drop-in
+(`systemctl edit systemd-time-wait-sync`), the target is reached after 3
+minutes at most, and agora starts:
+
+```
+[Service]
+TimeoutStartSec=180
+```
 
 **On Linux, agora also checks the clock at its start.** Before it reads the boot
 snapshot or binds a port, it asks the kernel whether a time service has
@@ -131,7 +143,8 @@ synchronised the clock:
   SYNCHRONISED`: if the clock is far ahead then, every member is dropped, as
   above. There is no setting for this;
 - if the box cannot tell, it starts at once and logs that the clock was `NOT
-  CHECKED`.
+  CHECKED`. Once the box has answered "no", a later question that fails does not
+  end the wait.
 
 **Without a working time service, every start takes the full 5 minutes.** The
 kernel stops counting a clock as synchronised just under 9 hours after its time
@@ -145,8 +158,8 @@ short-lived child process, so a filter that kills the caller does not take the
 relay down, but the clock then goes unchecked. systemd's `@system-service` group
 leaves the call out: add `adjtimex` and `clock_adjtime` to `SystemCallFilter=`.
 A hand-written filter must also let agora start a child and wait for it.
-`ProtectClock=yes` refuses the call whatever the filter allows; the box contract
-above is then the only guard.
+`ProtectClock=yes` refuses the call whatever the filter allows; a wait unit
+(above) is then the only guard.
 
 The check covers the start only, not a clock that jumps later. On macOS and
 Windows there is no check.

@@ -135,6 +135,13 @@ mod run_loop {
         let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
         let state = Arc::new(AgoraState::new(root_pub, policy, shared.clone()));
 
+        // On Unix, SIGHUP before the snapshot is read: a reload sent from here on
+        // reaches its arm in the loop below, which reads the file again.
+        // Registered after the read, one sent in between would be lost: `main`
+        // holds a listener from the clock's wait on, and nothing polls it.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+
         // Boot intake (deploy channel): must verify AND install, or refuse
         // to start.
         let boot_bytes = std::fs::read(&config.boot_snapshot).map_err(|e| {
@@ -177,8 +184,8 @@ mod run_loop {
             None => None,
         };
 
-        // On Unix, the signals first, before anything binds, as in
-        // `run_hosted`: a SIGHUP, SIGINT or SIGTERM sent once the relay or the
+        // On Unix, the other signals before anything binds, as in
+        // `run_hosted`: a SIGINT or SIGTERM sent once the relay or the
         // coordinator says it is up reaches its arm in the loop below, not the
         // default disposition, which ends the process. A service manager stops
         // agora with SIGTERM; unheard, the stop after the loop never runs. The
@@ -187,8 +194,6 @@ mod run_loop {
         // as a SIGHUP re-read whose file read stalls, holds it until that arm
         // returns. A non-Unix build registers nothing before the bind and
         // makes tokio's ctrl_c() in the loop on each pass.
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
         #[cfg(unix)]
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -506,6 +511,13 @@ mod run_loop {
             events.clone(),
         ));
 
+        // On Unix, SIGHUP before the snapshot is read: a reload sent from here on
+        // reaches its arm in the loop below, which reads the file again.
+        // Registered after the read, one sent in between would be lost: `main`
+        // holds a listener from the clock's wait on, and nothing polls it.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+
         // Boot intake: the operator's boot-seeded slot — pre-created + pre-filled
         // (never warms). The SAME hard startup gate as single-mesh: verify AND
         // install, or refuse to start.
@@ -540,18 +552,16 @@ mod run_loop {
         let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
         let endpoint_id = key.endpoint_id();
 
-        // On Unix, the signals first, before anything binds: a SIGHUP,
-        // SIGUSR1, SIGINT or SIGTERM sent once the relay or the coordinator
-        // says it is up reaches its arm in the loop below, not the default
-        // disposition, which ends the process. SIGTERM is a service manager's
-        // stop: its arm runs the same stop as an interrupt. The interrupt's
-        // listener lives as long as the loop, so one sent while another arm
-        // runs is kept for the next poll; an arm that blocks, such as a SIGHUP
-        // or SIGUSR1 re-read whose file read stalls, holds it until that arm
-        // returns. A non-Unix build registers nothing before the bind and
-        // makes tokio's ctrl_c() in the loop on each pass.
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        // On Unix, the other signals before anything binds: a SIGUSR1, SIGINT
+        // or SIGTERM sent once the relay or the coordinator says it is up
+        // reaches its arm in the loop below, not the default disposition,
+        // which ends the process. SIGTERM is a service manager's stop: its arm
+        // runs the same stop as an interrupt. The interrupt's listener lives
+        // as long as the loop, so one sent while another arm runs is kept for
+        // the next poll; an arm that blocks, such as a SIGHUP or SIGUSR1
+        // re-read whose file read stalls, holds it until that arm returns. A
+        // non-Unix build registers nothing before the bind and makes tokio's
+        // ctrl_c() in the loop on each pass.
         #[cfg(unix)]
         let mut user1 =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
@@ -964,8 +974,9 @@ mod run_loop {
         }
 
         /// `run_hosted` gives each endpoint its own count. No test drives
-        /// `run_hosted` (tests/coord/local_twin.rs says why), so this reads its
-        /// text, as the SIGUSR1 pin does: weaker than a run, and said so.
+        /// `run_hosted` past its snapshot (tests/coord/local_twin.rs says why),
+        /// so this reads its text, as the SIGUSR1 pin does: weaker than a run,
+        /// and said so.
         #[test]
         fn run_hosted_gives_each_endpoint_its_own_count() {
             let code: String = include_str!("lib.rs")

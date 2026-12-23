@@ -13,6 +13,8 @@
 //! While it waits, agora serves nobody.
 //!
 //! A box where the question cannot be answered starts at once, with a warning.
+//! That is judged until the first "no": a box that has said so can tell, and a
+//! later probe that fails (a busy box, the short last one) does not end the wait.
 //! It is a check at the start only: a clock that steps later is not seen here.
 //!
 //! **A reload during the wait must not end agora.** A reload is a SIGHUP, whose
@@ -132,6 +134,7 @@ where
     let started = Instant::now();
     let deadline = started + WAIT;
     let mut warn_at = started;
+    let mut said_no = false;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -148,7 +151,7 @@ where
                 tracing::info!("the box clock is synchronised");
                 return Ended::Synced;
             }
-            ClockSync::Unknown => {
+            ClockSync::Unknown if !said_no => {
                 tracing::warn!(
                     "the box clock was NOT CHECKED: this box refused the question, or did not \
                      answer it (a service unit's system-call filter can do that). If the clock is \
@@ -157,7 +160,9 @@ where
                 );
                 return Ended::CannotTell;
             }
-            ClockSync::Unsynced => {}
+            ClockSync::Unsynced => said_no = true,
+            // The last answer was "no": a failed probe is no reason to start.
+            ClockSync::Unknown => {}
         }
         let now = Instant::now();
         if now >= warn_at {
@@ -295,6 +300,20 @@ mod tests {
         assert_eq!((ended, took, asked), (Ended::CannotTell, Duration::ZERO, 1));
         assert_eq!(warned.len(), 1, "{warned:?}");
         assert!(warned[0].contains("NOT CHECKED"), "{warned:?}");
+    }
+
+    /// A box that has said "no" can tell: a probe that fails after that neither
+    /// starts agora early nor changes what it says at the bound.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_probe_after_a_no_does_not_end_the_wait() {
+        use ClockSync::{Synced, Unknown, Unsynced};
+
+        let (ended, took, asked, _) = run(Duration::ZERO, &[Unsynced, Unknown, Synced]).await;
+        assert_eq!((ended, took, asked), (Ended::Synced, PROBE_EVERY * 2, 3));
+        let (ended, took, _, warned) = run(Duration::ZERO, &[Unsynced, Unknown]).await;
+        assert_eq!((ended, took), (Ended::GaveUp, WAIT));
+        let last = warned.last().expect("a warning");
+        assert!(last.contains("STILL NOT SYNCHRONISED"), "{last}");
     }
 
     #[cfg(unix)]
