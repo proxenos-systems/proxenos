@@ -220,7 +220,7 @@ def structure(text, all_jobs):
                   and "always()" not in guard, guard)
     guest = all_jobs["guest-image-firecracker"]
     check("guard-guest-image-all-but-dispatch-off-main", job_key(guest, "if") == GUEST_IMAGE_GUARD
-          and needs_of(guest) == [], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
+          and needs_of(guest) == ["licence-texts"], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
     licences = all_jobs["licence-texts"]
     check("guard-licence-texts-all-but-dispatch-off-main", job_key(licences, "if") == GUEST_IMAGE_GUARD
           and needs_of(licences) == [], f"needs {needs_of(licences)}, if: {job_key(licences, 'if')}")
@@ -470,9 +470,9 @@ def structure(text, all_jobs):
 
     # The Firecracker live tier (t13/139) is pinned whole, comments aside: its
     # `if:`, its env (the require switch among it), no other key (no
-    # continue-on-error), and its script, whose one exit 0 is the no-guest
-    # arm, whose /dev/kvm arm then fails the step, and whose nextest line
-    # swallows nothing. Any edit to the step fails this row until FC_LIVE_STEP
+    # continue-on-error), and its script, which has no exit 0, whose
+    # /dev/kvm arm fails the step, and whose nextest line swallows nothing.
+    # Any edit to the step fails this row until FC_LIVE_STEP
     # is updated on purpose in the same change. A comment line holding `${{`
     # fails it too: GitHub expands an expression in `run:` text before the
     # shell sees it, comment lines included, so it could add a command.
@@ -874,20 +874,15 @@ def directive_rows(all_jobs, root):
 
 
 EMBED = "      - name: Embed this commit's Firecracker guest (self-hosted only)\n"
-FETCH = "      - name: Fetch this commit's Firecracker guest image (self-hosted only)\n"
-GUEST_GUARD = "runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'"
+BUILD = "      - name: Build this commit's Firecracker guest image (self-hosted only)\n"
+GUEST_GUARD = "runner.environment == 'self-hosted'"
 FC_LIVE_STEP = """      - name: test (firecracker live tier, self-hosted only)
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
-          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
-          if [ "$FC_GUEST_RESULT" != success ]; then
-            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
-            exit 0
-          fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
             exit 1
@@ -934,19 +929,19 @@ def firecracker_embed_rows(text, all_jobs, root):
     linux = all_jobs["linux"]
     steps = steps_of(linux)
     index = {marker: next((i for i, st in enumerate(steps) if st.startswith(marker)), None)
-             for marker in (FETCH, EMBED)}
+             for marker in (BUILD, EMBED)}
     if None in index.values():
         check("linux-fc-embed-steps-exist", False, f"missing: {[m.strip() for m, i in index.items() if i is None]}")
         return
-    embed, fetch = steps[index[EMBED]], steps[index[FETCH]]
-    for label, found in (("fetch", fetch), ("embed", embed)):
+    embed, build = steps[index[EMBED]], steps[index[BUILD]]
+    for label, found in (("build", build), ("embed", embed)):
         guard = re.search(r"^        if: (.*)$", found, re.M)
-        check(f"linux-fc-{label}-self-hosted-with-guest", guard is not None and guard.group(1) == GUEST_GUARD,
+        check(f"linux-fc-{label}-self-hosted", guard is not None and guard.group(1) == GUEST_GUARD,
               guard.group(1) if guard else "no if:")
     first_cargo = next((i for i, st in enumerate(steps) if runs_cargo(st)), None)
     check("linux-fc-embed-before-first-cargo-step",
-          first_cargo is not None and index[FETCH] < index[EMBED] < first_cargo,
-          f"fetch {index[FETCH]}, embed {index[EMBED]}, first cargo step {first_cargo}: "
+          first_cargo is not None and index[BUILD] < index[EMBED] < first_cargo,
+          f"build {index[BUILD]}, embed {index[EMBED]}, first cargo step {first_cargo}: "
           f"{steps[first_cargo].splitlines()[0] if first_cargo is not None else None}")
     # PREBUILT is also set by the bundle producers, so its scope is the
     # workflow-level env plus the linux job; REQUIRE's is the whole file.

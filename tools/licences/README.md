@@ -46,3 +46,52 @@ crate. When an update changes the file, cargo-about skips the clarification and 
 finds unaided. The build does not fail: CI annotates a warning and lists the crate under "Lapsed
 licence clarifications" in the job summary, which the release procedure reads at every tag
 (`docs/build/release.md`). Re-pin the file or drop the entry.
+
+**The guest images.** `guest-licences.sh` records what a sandbox guest image carries: its Debian
+packages, and the licence texts of its Debian packages and of the parts in `components.json` (owed
+release-readiness t13/72). The npm packages that come with Node.js keep their own files inside the
+image. The guests' `build.sh` scripts call it (`docs/build/base-image.md`, "Packages and licence
+texts").
+`components.json` lists what no Debian package carries, with its version. The files in `texts/` are
+upstream's, unchanged: Bun's `LICENSE.md` at `bun-v1.4.4`; `COPYING`, `LICENSES/preferred/GPL-2.0`
+and `LICENSES/exceptions/Linux-syscall-note` of Linux 6.6.87; musl 1.2.5's `COPYRIGHT`, the version
+Rust 1.98.0 builds its musl targets with (`src/ci/docker/scripts/musl.sh` in rust-lang/rust). Node.js's
+`LICENSE` is read from the pinned donor image.
+
+**The AppImage's libraries.** `appimage-licences.py` records what tauri and linuxdeploy bundle from the
+Ubuntu build host: `appimage-packages.jsonl` names each package with its files, and every package's
+copyright file is under `usr/share/doc/` in the AppImage. `APPIMAGE-LICENSES.txt` holds the texts of the
+parts no package carries, and the common licences that Ubuntu's copyright files point to. The parts are
+the entries of `components.json` with an `appimage` list, the files each one accounts for; the AppImage
+runtime and what is linked into it have none. A file that nothing accounts for fails the build. So does
+a `sha256` that `scripts/appimage-tooling.sha256` does not name: when that tooling is bumped, read the
+new file's licences and update its entry.
+Upstream's texts, unchanged: type2-runtime's `LICENSE` at `20251108`; libfuse's `LICENSE` and
+`LGPL2.txt` at `fuse-3.15.0` and squashfuse's `LICENSE` at `0.5.2`, the versions that release builds
+with (`scripts/common/install-dependencies.sh`); zstd 1.5.6's, zlib 1.3.1's and mimalloc 2.1.7's
+`LICENSE` ("The sources", below, says how we know these versions; musl's entry is the guests').
+AppImageKit's `LICENSE` at `5735cc5b`; linuxdeploy's `LICENSE.txt` at `07333c6`; linuxdeploy-plugin-gtk's
+`LICENSE.txt` at `87d45fbe`, and tauri's `LICENSE-MIT` at `tauri-cli-v2.12.3`, which changed that script.
+
+**The sources.** `source-archive.sh` makes one archive of the third-party sources behind what we build,
+and checks it. A release has four: `source-linux-guests`, `source-macos-guest`, `source-runtimes` and
+`source-appimage`. A build made on demand has `source-windows-guest` for its Windows bundle, and no
+`source-appimage`. From a build's package lists it fetches every source package at the version used, and
+those that Debian's two Built-Using fields name, with `debsnap` from snapshot.debian.org or
+`pull-lp-source` from Launchpad. Either the uploader's signature or Debian's signed source index proves
+each Debian `.dsc`, which holds the sums of its files: the first says who sent it in, the second that
+Debian published it. A source with neither stops the fetch, and at a release tag the release, until a
+person decides. For Ubuntu each file is compared with the sum Launchpad gives, which shows that it is
+Launchpad's file, not who signed it. The
+`archive` and `sources` of an entry in `components.json` say where a part's source is, by sha256 or
+commit, and which archive it goes into, or which ones (the kernel's); a new version there needs new ones. A commit's git submodules are
+not fetched. linuxdeploy and AppImageKit have some, and none is part of what we ship from them: `AppRun`
+is a script that linuxdeploy's own code writes, and `AppRun.wrapped` is AppImageKit's `src/AppRun.c`.
+`licences.mjs generate --crates` lists the crates whose source goes along.
+The runtime's build used Alpine 3.21's packages, so its zstd, zlib, musl and mimalloc come with Alpine's
+recipe and patches. Each entry holds the newest recipe on Alpine's `3.21-stable` branch on the day the
+runtime was built; the runtime itself names zstd 1.5.6 and zlib 1.3.1, and its debug file musl 1.2.5.
+
+`stage-guest-licences.sh` puts the guests' texts and package lists into what we ship: `GUEST-LICENSES.txt`
+and `guest-packages/`, beside `THIRD-PARTY-LICENSES.txt`. `package-proxd-bundle.sh` and the DMG and
+AppImage scripts call it, and refuse without them under the same rules as for the crates' texts.

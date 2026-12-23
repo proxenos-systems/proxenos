@@ -20,20 +20,25 @@
 #      ratchet code is 0007's own item).
 #
 # Run out-of-band on a Linux box with a container engine — CI's
-# guest-image-firecracker job (a hosted runner), or by hand on Odin. Kernel
-# builds do not run at cargo time; the archive reaches `build.rs` via the
-# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch. `build.sh` invokes this if
-# `$OUT_DIR/vmlinux` is absent, then packs vmlinux + rootdisk.ext4 into
-# proxenos-firecracker-guest.tar.zst. CI caches the vmlinux keyed on this file
-# (and build.sh): everything that decides the kernel's bytes is pinned HERE.
+# guest-image-firecracker job (a hosted runner) and its self-hosted `linux`
+# lane, or by hand on Odin. Kernel builds do not run at cargo time; the archive
+# reaches `build.rs` via the PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch.
+# `build.sh` invokes this if `$OUT_DIR/vmlinux` is absent, then packs vmlinux +
+# rootdisk.ext4 into proxenos-firecracker-guest.tar.zst. CI caches the vmlinux
+# keyed on this file (and build.sh): everything that decides the kernel's bytes is
+# pinned HERE.
 #
 # Inputs (env, optional):
-#   OUT_DIR         -- where to drop vmlinux            (default: $SCRIPT_DIR/out)
+#   OUT_DIR         -- where to drop vmlinux and        (default: $SCRIPT_DIR/out)
+#                      vmlinux.config
 #   KERNEL_VERSION  -- linux-X.Y.Z to build             (default: 6.6.87, the LTS
 #                      series the ADR 0023 spike + the AVF/HCS guests validated)
 #   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
 #                      the default version; REQUIRED when KERNEL_VERSION is
 #                      overridden (the build refuses an unverified tarball).
+#
+# `--print-version` prints KERNEL_VERSION and builds nothing: build.sh asks it, so
+# the default stands in this file alone.
 #
 # Downloaded inputs, each pinned:
 #   - the build container: debian:trixie-slim by DIGEST, the same digest as
@@ -58,6 +63,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
+if [[ "${1:-}" == "--print-version" ]]; then
+    echo "$KERNEL_VERSION"
+    exit 0
+fi
 mkdir -p "$OUT_DIR"
 
 log() { echo "build-firecracker-kernel: $*" >&2; }
@@ -174,6 +183,8 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         log "compiling vmlinux (-j$(nproc))"
         make -j"$(nproc)" vmlinux >/dev/null
         cp vmlinux /out/vmlinux
+        # For the archive of its sources: the configuration it was built with.
+        cp .config /out/vmlinux.config
         log "done"
     ' >&2
 

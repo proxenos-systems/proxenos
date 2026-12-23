@@ -15,9 +15,24 @@
 # the embedded `proxenos-windows-guest.tar.zst`.
 #
 # Inputs (env, optional):
-#   OUT_DIR         -- where to drop bzImage          (default: $SCRIPT_DIR/out)
+#   OUT_DIR         -- where to drop bzImage and      (default: $SCRIPT_DIR/out)
+#                      bzImage.config
 #   KERNEL_VERSION  -- linux-X.Y.Z to build           (default: 6.6.87, the LTS
 #                      series ADR 0013 Stage B validated; WSL2 ref was 6.6.87)
+#   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
+#                      the default version; REQUIRED when KERNEL_VERSION is
+#                      overridden (the build refuses an unverified tarball).
+#
+# `--print-version` prints KERNEL_VERSION and builds nothing: build.sh asks it, so
+# the default stands in this file alone.
+#
+# Downloaded inputs, pinned as in assets/firecracker-guest/build-kernel.sh:
+#   - the build container: debian:trixie-slim by DIGEST, the same digest as
+#     this directory's Containerfile (bump the two in lockstep).
+#   - the kernel tarball: sha256-checked before extraction. That file's header
+#     says where the pin comes from and how to verify it on a bump.
+#   NOT pinned: the apt toolchain, from the live trixie mirror on build day. CI
+#   compares the bzImage with WINGUEST_BZIMAGE_SHA256 and warns when it moved.
 #
 # Output:
 #   $OUT_DIR/bzImage  -- the x86_64 kernel HCS loads via
@@ -30,9 +45,25 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/out}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
+if [[ "${1:-}" == "--print-version" ]]; then
+    echo "$KERNEL_VERSION"
+    exit 0
+fi
 mkdir -p "$OUT_DIR"
 
 log() { echo "build-windows-kernel: $*" >&2; }
+
+# The build container, by digest (lockstep with ./Containerfile's Debian pin).
+BUILD_IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+
+# linux-6.6.87.tar.xz per kernel.org's signed sha256sums.asc (see the header).
+if [[ "$KERNEL_VERSION" == "6.6.87" ]]; then
+    KERNEL_TARBALL_SHA256="${KERNEL_TARBALL_SHA256:-8957e5c2dacdbc47a16dbf1f6303ca7088409be6197a3881f752313275357ac6}"
+fi
+if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
+    log "no pinned sha256 for linux-$KERNEL_VERSION.tar.xz: set KERNEL_TARBALL_SHA256 (from kernel.org's signed sha256sums.asc)"
+    exit 1
+fi
 
 if command -v podman >/dev/null 2>&1; then
     ENGINE=podman
@@ -50,7 +81,8 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
 "$ENGINE" run --rm --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
-    debian:trixie-slim \
+    -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
+    "$BUILD_IMAGE" \
     bash -c '
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
@@ -68,6 +100,7 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         log "fetching linux-$V.tar.xz ($SERIES)"
         curl -fsSL -o linux.tar.xz \
             "https://cdn.kernel.org/pub/linux/kernel/${SERIES}/linux-${V}.tar.xz"
+        echo "${KERNEL_TARBALL_SHA256}  linux.tar.xz" | sha256sum -c - >&2
         tar -xf linux.tar.xz
         cd "linux-$V"
         # x86_64 defconfig already carries HYPERVISOR_GUEST / PARAVIRT / VSOCKETS
@@ -130,6 +163,8 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         log "compiling bzImage (-j$(nproc))"
         make -j"$(nproc)" bzImage >/dev/null
         cp arch/x86/boot/bzImage /out/bzImage
+        # For the archive of its sources: the configuration it was built with.
+        cp .config /out/bzImage.config
         log "done"
     ' >&2
 

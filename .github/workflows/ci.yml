@@ -298,17 +298,13 @@ jobs:
           decide true "Merge integrated interim changes — running."
 
   linux:
-    # guest-image-firecracker feeds the self-hosted lane this commit's guest:
+    # The self-hosted lane builds this commit's Firecracker guest for itself:
     # proxd embeds it there (the daemon's Firecracker-tier tests) and the
-    # Firecracker live step boots it. `!cancelled()` keeps the lane running
-    # when that image build fails: nothing embeds, the daemon's Firecracker
-    # tests skip as on hosted, and the last step FAILS naming the image job.
-    # `linux` is a required check and the image job is not, and a job skipped
-    # by a failed `needs` reports success — so without both, a PR that breaks
-    # the guest build would merge green and then break main's
-    # proxd-artifact-linux.
-    needs: [preflight, guest-image-firecracker]
-    if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
+    # Firecracker live step boots it. It does not wait for the hosted
+    # guest-image-firecracker job, which shows on every run that the guest
+    # builds; ci-gate, main's one required check, needs that job itself.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
     # and unsetting it reverts with no deploy, for jobs queued after the unset
@@ -467,12 +463,75 @@ jobs:
         # privileged suite is verified to run there (151/151, 0 skipped).
         if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Fetch this commit's Firecracker guest image (self-hosted only)
-        if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: firecracker-guest-image
-          path: ${{ runner.temp }}/fc-guest
+      - name: Build this commit's Firecracker guest image (self-hosted only)
+        # For this job's tests only: a bundle embeds the hosted job's image.
+        # Every job installs the Debian packages of its day: BUILDAH_LAYERS
+        # keeps podman from taking a layer an earlier build left. The builds
+        # clean up when they end, but a cancelled job can be killed first: its
+        # tagged images and its containers stay, no sweep collects them, and a
+        # kernel build can even run on. So the step first removes every
+        # container, a killed image build's (--external) too, and the guest's
+        # images. That is safe only because each guest has one runner, which
+        # runs one job at a time, and so one podman store per job.
+        #
+        # The kernel takes minutes to compile, so the runner keeps one in its
+        # persistent tool cache, named after the pin and build-kernel.sh, which
+        # alone decides its bytes: the step runs that script itself, and build.sh
+        # then finds the kernel there. It is kept at once, before anything else
+        # can fail. Pull-request code can write there, so the copy taken from it
+        # is checked against the pin on every run. A fresh kernel that misses
+        # the pin is used and not kept, as in guest-image-firecracker. That
+        # job's Actions cache cannot serve here: an entry's version holds the
+        # path it was saved from, and a hosted runner's differs.
+        if: runner.environment == 'self-hosted'
+        env:
+          # As in guest-image-firecracker, whose comment names every copy.
+          FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+          KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh') }}
+          OUT_DIR: ${{ runner.temp }}/fc-guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+          BUILDAH_LAYERS: "false"
+        run: |
+          set -euo pipefail
+          podman ps --all --external --quiet | xargs --no-run-if-empty podman rm --force --time 0 \
+            || echo "::warning::could not remove the containers a cancelled job left"
+          podman images --quiet --filter 'reference=localhost/proxenos-firecracker-guest-*' | sort -u \
+            | xargs --no-run-if-empty podman rmi --force \
+            || echo "::warning::could not remove the guest images a cancelled job left"
+          pinned() { echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum --check --status -; }
+          mkdir -p "$OUT_DIR"
+          kernels="${RUNNER_TOOL_CACHE}/proxenos-fc-kernel"
+          kept="${kernels}/${FCGUEST_VMLINUX_SHA256}-${KERNEL_INPUTS}"
+          kernel=built
+          if [ -f "$kept" ]; then
+            cp "$kept" "$OUT_DIR/vmlinux"
+            if pinned; then
+              kernel=kept
+            else
+              echo "::warning::the kernel kept on this runner does not match FCGUEST_VMLINUX_SHA256; rebuilding it from source"
+              rm -f "$OUT_DIR/vmlinux" "$kept"
+            fi
+          fi
+          start=$(date +%s)
+          if [ "$kernel" = built ]; then
+            assets/firecracker-guest/build-kernel.sh
+            if pinned; then
+              # One kernel is kept. Renamed into place, so a cancelled job leaves
+              # no partial file under its name.
+              rm -rf -- "$kernels"
+              mkdir -p "$kernels"
+              cp "$OUT_DIR/vmlinux" "$kept.partial"
+              mv -f "$kept.partial" "$kept"
+            else
+              echo "::warning::freshly built vmlinux does not match FCGUEST_VMLINUX_SHA256; using it, not keeping it (reconcile the pin with docs/build/base-image.md)"
+            fi
+            echo "guest kernel: $(( $(date +%s) - start ))s"
+          fi
+          assets/firecracker-guest/build.sh
+          echo "guest image: $(( $(date +%s) - start ))s, kernel ${kernel}"
+          # Both are in the archive, which the steps below use.
+          rm -f "$OUT_DIR/vmlinux" "$OUT_DIR/rootdisk.ext4"
       - name: Embed this commit's Firecracker guest (self-hosted only)
         # The guests have /dev/kvm, so their proxd embeds this commit's guest
         # and the daemon's Firecracker-tier tests run instead of skipping on
@@ -484,7 +543,7 @@ jobs:
         #   (a step without it would re-run proxenos-sandbox's build script
         #   and rebuild its dependents twice). build.rs keys the embed on the
         #   variable's VALUE (rerun-if-env-changed) and on the file's MTIME
-        #   (rerun-if-changed), and a fresh download is a fresh mtime. The
+        #   (rerun-if-changed), and a fresh build is a fresh mtime. The
         #   archive therefore lives at a content-addressed path in the
         #   runner's persistent tool cache, written only when absent: an
         #   unchanged guest (the archive is byte-reproducible) keeps the path
@@ -509,10 +568,7 @@ jobs:
         #   quota; the copy would also have stayed across jobs. The step
         #   removes this user's copies from /tmp too, since any there is a
         #   leftover.
-        #
-        # Skipped when the image job failed: nothing embeds, and the last
-        # step fails the lane.
-        if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
+        if: runner.environment == 'self-hosted'
         run: |
           set -euo pipefail
           download="${RUNNER_TEMP}/fc-guest/proxenos-firecracker-guest.tar.zst"
@@ -552,9 +608,8 @@ jobs:
         # tmpfs (owed/release-readiness/t13/144). The fixture
         # (`link_shared_base_image`) unpacks once per image hash under this
         # directory, on the runner's disk, and symlinks it into each state
-        # dir; it keeps one hash there and evicts the rest. Not under the
-        # Firecracker guard: a failed guest-image job still embeds the base
-        # image. Hosted runners leave it unset (the temp dir, disk-backed).
+        # dir; it keeps one hash there and evicts the rest. Hosted runners leave
+        # it unset (the temp dir, disk-backed).
         # A copy of this user's in /tmp is a leftover from a run without
         # the variable; it is removed, as the embed step removes its own
         # (the fixture makes only that one directory: its lock is inside).
@@ -699,8 +754,8 @@ jobs:
         # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
         # a first-class CI lane: measured 5 tests in 11.3s on frigg.
         #
-        # The GUEST is this commit's: guest-image-firecracker built it and the
-        # embed step cached the archive. These tests boot two plain files, so
+        # The GUEST is this commit's: a step above built it and the embed step
+        # cached the archive. These tests boot two plain files, so
         # the archive is unpacked ONCE into RUNNER_TEMP (the runner's disk,
         # emptied per job), and the unpack is deleted on exit; the cached
         # archive stays for the next job. The VMM is the one the embed step
@@ -722,13 +777,8 @@ jobs:
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
-          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
           set -euo pipefail
-          if [ "$FC_GUEST_RESULT" != success ]; then
-            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
-            exit 0
-          fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             echo "::error::/dev/kvm is not read-write on this runner: the live micro-VM tier cannot run."
             exit 1
@@ -744,18 +794,6 @@ jobs:
           export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
           sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
-      - name: Require this commit's Firecracker guest image
-        # On every runner, hosted fallback included, and last, so the rest of
-        # the lane has already reported. See the job header for why the
-        # required `linux` check must carry the image build's result.
-        env:
-          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
-        run: |
-          if [ "$FC_GUEST_RESULT" != success ]; then
-            echo "::error::guest-image-firecracker did not succeed (${FC_GUEST_RESULT}): this commit cannot build the Firecracker guest that the Linux proxd bundle embeds."
-            exit 1
-          fi
-          echo "guest-image-firecracker: success"
       - name: Report build-cache disk usage
         # Report only, never delete: eviction is a host concern (a daily
         # cargo-sweep timer), because a cleanup step here would add latency to
@@ -1954,7 +1992,7 @@ jobs:
   # licence-texts, then guest-image-firecracker through proxd-artifact-windows).
   # A change to any of them must be mirrored there; its header enumerates the
   # deliberate deltas (no ref gates, NO attestation, cache-read-only, no event
-  # condition on the guest upload, branch-flavored summaries, licence-texts'
+  # conditions on the producers' steps, branch-flavored summaries, licence-texts'
   # generation steps only).
   bundle-sbom:
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
@@ -2021,6 +2059,9 @@ jobs:
     # reach preflight (scripts/ci-gate-table.py pins that), so this job runs
     # on every event but a dispatch off main, which builds nothing.
     #
+    # On a dispatch it also packs source-runtimes, the sources that every bundle
+    # shares, and the guest images wait for it.
+    #
     # cargo-about is cached by version, saved from `main` only (a PR or queue
     # run restores main's entry and writes none), so the binary a producer's
     # texts come from was built by a reviewed revision; licences.mjs re-checks
@@ -2044,6 +2085,7 @@ jobs:
       PROXENOS_LICENCES_OFFLINE: "1"
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -2092,11 +2134,38 @@ jobs:
         # would re-run cargo-about three times for an upload nobody reads.
         if: github.event_name == 'workflow_dispatch'
         run: |
-          mkdir -p "${RUNNER_TEMP}/licence-texts"
+          mkdir -p "${RUNNER_TEMP}/licence-texts" "${RUNNER_TEMP}/crates"
           for artifact in proxd-linux proxd-macos proxd-windows; do
             node tools/licences/licences.mjs generate --artifact "$artifact" \
-              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
+              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt" \
+              --crates "${RUNNER_TEMP}/crates/${artifact}"
           done
+          # The crates whose source we publish, each once.
+          LC_ALL=C sort -u "${RUNNER_TEMP}/crates"/* >"${RUNNER_TEMP}/mpl-crates.jsonl"
+      - name: Fetch, pack and check the sources that every bundle shares
+        # Bun, Node.js and the MPL-2.0 crates (owed release-readiness t13/72).
+        # Here, because this job makes the crates' list, and the guest images,
+        # which hold Bun and Node.js, wait for it: whoever is signed in to GitHub
+        # can download an artifact as soon as it is up. The fetching runs in a
+        # container that gets one fresh folder and no environment
+        # (tools/licences/source-archive.sh).
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-runtimes "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/mpl-crates.jsonl"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: source-runtimes
+          path: ${{ runner.temp }}/sources/source-runtimes.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         if: github.event_name == 'workflow_dispatch'
@@ -2112,26 +2181,25 @@ jobs:
 
   guest-image-firecracker:
     # Build the Firecracker micro-VM guest (ELF vmlinux + read-only ext4
-    # rootdisk) from THIS commit, for two consumers:
-    #   1. proxd-artifact-linux embeds it through the
-    #      PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch, so a seat installed
-    #      from the bundle offers the micro-VM tier — the parity the macOS and
-    #      Windows producers already have with their guests. Before this job
-    #      every Linux bundle embedded the empty placeholder and the tier came
-    #      up ABSENT on bundle-installed seats.
-    #   2. the self-hosted `linux` lane's Firecracker live step boots its two
-    #      files, so the live tier tests the guest this commit builds, not the
-    #      runner-local copies that went stale whenever the guest changed.
+    # rootdisk) from THIS commit. On a dispatch proxd-artifact-linux embeds it
+    # through the PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch, so a seat
+    # installed from the bundle offers the micro-VM tier — the parity the
+    # macOS and Windows producers already have with their guests. Before this
+    # job every Linux bundle embedded the empty placeholder and the tier came
+    # up ABSENT on bundle-installed seats. On every other event nothing reads
+    # the image: the run shows that it builds, and nothing is uploaded.
+    # The self-hosted `linux` lane builds its own for its tests.
     #
     # Unlike the dispatch-only guest-image-{macos,windows}, this runs on
-    # every pull_request, merge_group and push (consumer 2 is a PR lane), and
-    # on a dispatch on main (consumer 1); it skips a dispatch off main, which
-    # builds nothing. Like them it has NO `needs: preflight`, so the Linux
-    # producer depends on nothing preflight decides. It runs on a post-merge
+    # every pull_request, merge_group and push, so that a change that breaks
+    # the guest does not merge (ci-gate needs it), and on a dispatch on main;
+    # it skips a dispatch off main, which builds nothing. Like them it has NO
+    # `needs: preflight`, so the Linux producer depends on nothing preflight
+    # decides. It runs on a post-merge
     # push even when preflight skips `linux`, at about 4 hosted minutes per
     # merge (measured 4m13s and 4m31s on two push runs, 2026-10-14): that run
-    # is what saves main's kernel cache below, which every PR and queue entry
-    # restores; it uploads no image. ci-gate requires it on every push. HOSTED:
+    # is what saves main's kernel cache below, which this job restores on every
+    # PR and queue entry. ci-gate requires it on every push. HOSTED:
     # the image ends up inside an attested bundle, so it is never built on the
     # self-hosted pool that runs unreviewed PR code (proxd-artifact-linux's
     # security call).
@@ -2147,7 +2215,13 @@ jobs:
     # mismatched entry behind. A restore that still mismatches (corruption, a
     # poisoned entry) is dropped and rebuilt, never shipped, and the warning
     # names the key for the operator to delete.
+    #
+    # It waits for licence-texts, which has the same condition: on a dispatch that
+    # job uploads the sources of the Bun and Node.js in this image first. A
+    # dispatch also builds the base image here, and packs and uploads the sources
+    # of both images before them (owed release-readiness t13/72).
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -2156,12 +2230,23 @@ jobs:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
       # guest kernel"). The kernel cache below is keyed on it, verifies every
       # restore against it, and gates every save on it. A kernel repin updates
-      # this constant, branch-bundles.yml's and release.yml's copies, and the
-      # doc baseline in the same commit.
+      # this constant, the `linux` job's copy, branch-bundles.yml's and
+      # release.yml's copies, and the doc baseline in the same commit.
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1). On a dispatch alone, as the uploads below.
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
@@ -2172,7 +2257,7 @@ jobs:
         # The kernel's true inputs all live in two files: build-kernel.sh
         # holds the version default, the tarball sha256, the digest-pinned
         # build container and the CONFIG delta (there is no patch set);
-        # build.sh passes KERNEL_VERSION through. build.sh phase [5/6] skips
+        # build.sh asks it for the version. build.sh phase [5/6] skips
         # the kernel build whenever $OUT_DIR/vmlinux exists — the restore IS
         # the integration; the rootdisk/entrypoint half rebuilds every run,
         # so nothing workspace-derived can go stale. No restore-keys: another
@@ -2180,7 +2265,10 @@ jobs:
         id: kernel-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/guest/vmlinux
+          # The configuration goes into the source archive of a bundle.
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
           key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
       - name: Verify the restored vmlinux against the doc baseline
         if: steps.kernel-cache.outputs.cache-hit == 'true'
@@ -2188,10 +2276,10 @@ jobs:
           KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
           OUT_DIR: ${{ runner.temp }}/guest
         run: |
-          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c && [ -s "${OUT_DIR}/vmlinux.config" ]; then
             echo "restored vmlinux matches the doc-baseline sha"
           else
-            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
+            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256, or came without its configuration; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
             rm -f "${OUT_DIR}/vmlinux"
           fi
       - name: Rust toolchain (rust-toolchain.toml)
@@ -2239,16 +2327,64 @@ jobs:
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: steps.kernel-fresh.outputs.cacheable == 'true'
         with:
-          path: ${{ runner.temp }}/guest/vmlinux
+          # The restore's paths, in its order: the list is part of an entry's
+          # version, so any difference is a miss on every run.
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+      - name: Build the base image
+        # Here and not in the bundle's job: one archive holds the sources of both
+        # images, and it goes up before either of them. On a dispatch alone,
+        # as the packing and the uploads below. -s, not -f: an empty archive
+        # would ship a proxd with no container image.
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          OUT_DIR: ${{ runner.temp }}/base-image
+          WORKSPACE_DIR: ${{ github.workspace }}
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/base-image/build.sh
+          img="${OUT_DIR}/proxenos-base-image.tar.zst"
+          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
+      - name: Fetch, pack and check the sources of both images
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-linux-guests "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/base-image/proxenos-base-image-packages.jsonl" \
+            --image "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-firecracker-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" \
+            --build assets/firecracker-guest/build-kernel.sh \
+            --build "${RUNNER_TEMP}/guest/vmlinux.config"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: source-linux-guests
+          path: ${{ runner.temp }}/sources/source-linux-guests.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
-        # Not on a push: the `linux` job is hosted there and no bundle is built,
-        # so no job reads it (consumers 1 and 2 above).
-        if: github.event_name != 'push'
+        # Only where a job reads it: proxd-artifact-linux, on a dispatch.
+        if: github.event_name == 'workflow_dispatch'
         with:
-          name: firecracker-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          name: linux-guest-images
+          # In the artifact: guest/ and base-image/.
+          path: |
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
+            ${{ runner.temp }}/base-image/proxenos-base-image.tar.zst
+            ${{ runner.temp }}/base-image/proxenos-base-image-LICENSES.txt
+            ${{ runner.temp }}/base-image/proxenos-base-image-packages.jsonl
           retention-days: 1
           if-no-files-found: error
       - name: Summary
@@ -2332,8 +2468,20 @@ jobs:
       id-token: write      # attest-build-provenance signs via OIDC
       attestations: write
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-firecracker.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - name: Free up runner disk
-        # The real base image is built and embedded here, so this job carries
+        # The real base image is embedded here, so this job carries
         # the same target/ weight as the linux lane that ENOSPC'd on the stock
         # runner volume.
         run: |
@@ -2342,8 +2490,7 @@ jobs:
           df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
-        # Pins the compiler AND the musl target build.rs needs to cross-compile
-        # the base-image entrypoint.
+        # Pins the compiler.
         run: |
           rustup --version
           rustup show active-toolchain || rustup toolchain install
@@ -2367,29 +2514,32 @@ jobs:
           SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
           LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
         run: ': "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
-      - name: Fetch the real Firecracker guest image
+      - name: Fetch the real guest images (the Firecracker guest and the base image)
         # Without it build.rs embeds the empty placeholder and every seat
         # installing this bundle comes up with the micro-VM tier ABSENT — the
         # silent capability downgrade the macOS/Windows producers refuse.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
-          path: ${{ runner.temp }}/guest
-      - name: Point the prebuilt hatch at the image
+          path: ${{ runner.temp }}/guests
+      - name: Point the prebuilt hatches at the images
         # -s, not -f: an EMPTY file is exactly the degraded hatch this step
         # exists to avoid, so refuse it as loudly as a missing one. This job
         # runs no tests, so the job-wide export cannot reach the ENOSPC trap
         # (every proxd-spawning test unpacking the guest into /tmp).
         run: |
-          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
-          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
-          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+          guest="${RUNNER_TEMP}/guests/guest/proxenos-firecracker-guest.tar.zst"
+          base="${RUNNER_TEMP}/guests/base-image/proxenos-base-image.tar.zst"
+          for img in "$guest" "$base"; do
+            [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          done
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$guest" >> "$GITHUB_ENV"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$base" >> "$GITHUB_ENV"
       - name: Build proxd + proxenos-test-client + proxenos-ssh + proxenos-factor (release, real base image + Firecracker guest)
-        # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
-        # via Docker (preinstalled here), so the published proxd can create
-        # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
-        # buys ~13 MB for ~250-280s and is a shipped-release cost, not a
-        # per-merge one.
+        # The REAL base image, from guest-image-firecracker, so the published proxd can
+        # create sandboxes. Its zstd level stays at build.sh's default 12 (~7s):
+        # level 22 buys ~13 MB for ~250-280s and is a shipped-release cost, not
+        # a dev bundle's.
         #
         # proxenos-test-client is not optional packaging garnish: selfhost's
         # register_backend is guarded on it being executable, so a bundle
@@ -2438,6 +2588,8 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
+            --guest "$PROXENOS_PREBUILT_BASE_IMAGE" \
+            --guest "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-factor \
@@ -2473,6 +2625,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-linux-guests\` and \`source-runtimes\`, artifacts of this run |"
             echo "| bundle | \`$(basename "$bundle")\` |"
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
@@ -2504,12 +2657,25 @@ jobs:
     # A dispatch on `main` only, and NO `needs: preflight`, both for the
     # producer's reasons (see proxd-artifact-linux): preflight answers
     # run=false on every dispatch, and a skipped image would skip the bundle.
+    # It waits for licence-texts, which uploads the sources of the image's Bun and
+    # Node.js first.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # build.sh cross-compiles proxenos-agent-entrypoint to
@@ -2545,11 +2711,32 @@ jobs:
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
+      - name: Fetch, pack and check the sources of its packages
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-macos-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-macos-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-macos-guest.tar.zst"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-macos-guest
+          path: ${{ runner.temp }}/sources/source-macos-guest.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: macos-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-macos-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-macos-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -2584,6 +2771,18 @@ jobs:
       id-token: write      # attest-build-provenance signs via OIDC
       attestations: write
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-macos.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         run: |
@@ -2658,6 +2857,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-macos.txt" \
+            --guest "$PROXENOS_PREBUILT_MACOS_GUEST_IMAGE" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -2687,6 +2887,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-macos-guest\` and \`source-runtimes\`, artifacts of this run |"
             echo "| bundle | \`$(basename "$bundle")\` |"
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
@@ -2713,7 +2914,10 @@ jobs:
     # A dispatch on `main` only, and NO `needs: preflight`, both for the
     # producer's reasons (see proxd-artifact-linux): preflight answers
     # run=false on every dispatch, and a skipped image would skip the bundle.
+    # It waits for licence-texts, which uploads the sources of the image's Bun and
+    # Node.js first.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    needs: licence-texts
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -2728,7 +2932,17 @@ jobs:
       WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-attempt: ${{ github.run_attempt }}
     steps:
+      - name: Refuse sources of an earlier attempt
+        # This image holds Bun and Node.js, and licence-texts uploaded their sources,
+        # for 3 days. "Re-run failed jobs" could upload the image after those are
+        # gone, so only an attempt that made its own sources goes on
+        # (rr-source-archives-gate-1).
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Pull Docker Hub images through the GHCR mirror (hosted)
         # podman tries the digest-pinned copies on ghcr.io first and falls back
@@ -2748,7 +2962,10 @@ jobs:
         id: kernel-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/guest/bzImage
+          # The configuration goes into the source archive.
+          path: |
+            ${{ runner.temp }}/guest/bzImage
+            ${{ runner.temp }}/guest/bzImage.config
           key: winguest-kernel-${{ runner.os }}-${{ hashFiles('assets/windows-guest/build-kernel.sh') }}
       - name: Verify the restored bzImage against the doc baseline
         # The cache-restore checkpoint in the existing integrity trio (doc
@@ -2763,10 +2980,10 @@ jobs:
           KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
           OUT_DIR: ${{ runner.temp }}/guest
         run: |
-          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c; then
+          if echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c && [ -s "${OUT_DIR}/bzImage.config" ]; then
             echo "restored bzImage matches the doc-baseline sha"
           else
-            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256; evicting the cache entry and rebuilding from source"
+            echo "::warning::restored bzImage does not match WINGUEST_BZIMAGE_SHA256, or came without its configuration; evicting the cache entry and rebuilding from source"
             # Entries are immutable and access-refreshed: without eviction a
             # bad entry would force this rebuild on every future run.
             gh cache delete "$KERNEL_CACHE_KEY" --repo "$GITHUB_REPOSITORY" || true
@@ -2815,13 +3032,40 @@ jobs:
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: steps.kernel-fresh.outputs.cacheable == 'true'
         with:
-          path: ${{ runner.temp }}/guest/bzImage
+          # The restore's paths, in its order: the list is part of an entry's
+          # version, so any difference is a miss on every run.
+          path: |
+            ${{ runner.temp }}/guest/bzImage
+            ${{ runner.temp }}/guest/bzImage.config
           key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+      - name: Fetch, pack and check the sources of its packages and its kernel
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-windows-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-windows-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst" \
+            --build assets/windows-guest/build-kernel.sh \
+            --build "${RUNNER_TEMP}/guest/bzImage.config"
+      - name: Upload the sources, before anything built from them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-windows-guest
+          path: ${{ runner.temp }}/sources/source-windows-guest.tar
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+          # As long as the bundles.
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: windows-guest-image
-          path: ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+          path: |
+            ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-windows-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-windows-guest-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -2853,6 +3097,19 @@ jobs:
       id-token: write      # attest-build-provenance signs via OIDC
       attestations: write
     steps:
+      - name: Refuse sources of an earlier attempt
+        # The bundle and its sources are kept for the same 3 days, counted from
+        # each upload. "Re-run failed jobs" would upload a bundle that outlives the
+        # sources of the attempt before, so only an attempt that made its own
+        # sources goes on (rr-source-archives-gate-1).
+        shell: bash
+        env:
+          RUNTIMES: ${{ needs.licence-texts.outputs.sources-attempt }}
+          GUEST: ${{ needs.guest-image-windows.outputs.sources-attempt }}
+        run: |
+          for made in "${RUNTIMES:?}" "${GUEST:?}"; do
+            [ "$made" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${made}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+          done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
@@ -2925,6 +3182,7 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
+            --guest "$PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
@@ -2955,6 +3213,7 @@ jobs:
             echo
             echo '| | |'
             echo '|---|---|'
+            echo "| its sources | \`source-windows-guest\` and \`source-runtimes\`, artifacts of this run |"
             echo "| bundle | \`$(basename "$bundle")\` |"
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
@@ -3611,6 +3870,16 @@ jobs:
         # committed sha256 list. A real build downloads the right files, so the
         # refusals fire only here. Hermetic: a fake curl, no network.
         run: scripts/test-appimage-tooling.sh
+      - name: AppImage licence record refusal table (scripts/test-appimage-licences.sh)
+        # The record of the AppImage's bundled libraries is made only at a release
+        # tag. This also fails a bump of the AppImage tooling that leaves
+        # tools/licences/components.json behind. Hermetic: a made-up AppDir and host.
+        run: scripts/test-appimage-licences.sh
+      - name: source archive refusal table (scripts/test-source-archive.sh)
+        # An archive of third-party sources is made only for a bundle or a
+        # release. A real one is whole, so the refusals fire only here. Hermetic:
+        # fakes for the servers and the download tools, no container.
+        run: scripts/test-source-archive.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a
         # fake curl, unzip and uname, no network.
