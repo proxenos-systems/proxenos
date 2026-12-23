@@ -3,6 +3,7 @@
 | rr-t7-03-words-1 | 2026-12-23 | Spent. Operator: `invariants.md` names 0.7.0 as the pinned version of `libcontainer` and `libcgroups`, in the pin's own rule and in the clone rule's operand order. |
 | rr-t7-03-plan-1 | 2026-12-23 | Arbiter: `libcontainer` and `libcgroups` move to 0.7.0, not to 0.8.0 or later, and a create that mounts a single socket, pipe or device into a container sandbox stays refused. [§](#rr-t7-03-plan-1--libcontainer-moves-to-070-not-further) |
 | rr-1041-review-1 | 2026-12-23 | Arbiter: `proxd` starts a container only when its first process is in the sandbox's own cgroup. [§](#rr-1041-review-1--a-container-starts-only-in-its-own-cgroup) |
+| rr-1041-words-1 | 2026-12-23 | Spent. Operator: `invariants.md` and the checklist say that a container's bind source is a directory or a regular file, that one kill goes to a pid (an init refused at or before its start), whose child the init is, and what is known of a rootless `root.readonly` on 0.7.0. |
 
 ### rr-t7-03-plan-1 — libcontainer moves to 0.7.0, not further
 
