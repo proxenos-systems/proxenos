@@ -1279,7 +1279,7 @@ jobs:
           body: |
             **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
 
-            **The guest images in these files**, by the sha256 of their archives. In the macOS app: `${{ needs.guest-image.outputs.archive-sha256 }}`. In the AppImage and the Linux proxd bundle: the Firecracker guest `${{ needs.guest-image-firecracker.outputs.guest-sha256 }}` and the Linux base image `${{ needs.guest-image-firecracker.outputs.base-sha256 }}`. To rebuild a Linux guest and compare, use podman and the pinned Rust toolchain without its `rust-src` component, while Debian's mirror still has the same package versions.
+            **The guest images in these files**, by the sha256 of their archives. In the macOS app: `${{ needs.guest-image.outputs.archive-sha256 }}`. In the AppImage and the Linux proxd bundle: the Firecracker guest `${{ needs.guest-image-firecracker.outputs.guest-sha256 }}` and the Linux base image `${{ needs.guest-image-firecracker.outputs.base-sha256 }}`. To rebuild the Firecracker guest and compare, use podman and the pinned Rust toolchain without its `rust-src` component, while Debian's mirror still has the same package versions.
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz

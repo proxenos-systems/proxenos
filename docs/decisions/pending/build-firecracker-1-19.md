@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-release-guest-hashes-1 | 2026-12-23 | Operator: a release's notes list the sha256 of the three guest archives, with one approved sentence on how to rebuild a Linux guest and compare. No path remap for `rust-src`. [§](#rr-release-guest-hashes-1--what-a-release-says-about-its-guest-images) |
+| rr-release-guest-hashes-1 | 2026-12-23 | Operator: a release's notes list the sha256 of the three guest archives, with one approved sentence on how to rebuild the Firecracker guest and compare. No path remap for `rust-src`. [§](#rr-release-guest-hashes-1--what-a-release-says-about-its-guest-images) |
 | rr-fc-version-line-2 | 2026-12-23 | Operator: the words for the move to Firecracker 1.19 are approved, upstream's own host seccomp filter is accepted as it ships, and a release PR reads Firecracker's release table. [§](#rr-fc-version-line-2--what-comes-with-firecracker-119) |
 
 ### rr-release-guest-hashes-1 — what a release says about its guest images
@@ -9,8 +9,8 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The Debian mirror moves, so a later rebuild of a tagged guest gives other bytes (owed release-readiness/t9/03). Does a tag pin the package source, or does the release publish its hashes? And what about a toolchain with `rust-src`, which changes the entrypoint?
-- **Decision:** The release's notes list the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and carry one approved sentence: rebuild with podman and the pinned toolchain without `rust-src`, while the mirror still has the same versions.
-- **Why:** The operator gave no reason. The reasons shown: building a release from Debian's snapshot archive is slow, and the release would then ship something that no pull request had built; for `rust-src`, the other way was a change of four build scripts to read the compiler's version output, a hand-rolled parser change.
+- **Decision:** The release's notes list the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and carry one approved sentence: rebuild the Firecracker guest with podman and the pinned toolchain without `rust-src`, while the mirror still has the same versions.
+- **Why:** The operator gave no reason. The reasons shown: building a release from Debian's snapshot archive is slow, and the release would then ship something that no pull request had built; for `rust-src`, the other way was a change of four build scripts to read the compiler's version output, a hand-rolled parser change. The sentence first said 'a Linux guest'. The base image was taken out of it: a release packs that archive at another compression level than the script's default, and no two hosts' copies were ever compared.
 - **Supersedes:** none
 
 ### rr-fc-version-line-2 — what comes with Firecracker 1.19
