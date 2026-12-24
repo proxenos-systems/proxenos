@@ -240,15 +240,13 @@ zstd = { version = "0.13", default-features = false }
 # version bump. The youki pair's total unique footprint measured 35 crates
 # (~9% of the Linux proxd graph) at the 2026-08-07 audit.
 libcontainer = { version = "=0.7.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
+# Our code calls libcgroups no more; this line holds libcontainer's own
+# `libcgroups = "0.7.0"` at exactly the reviewed version.
 libcgroups = { version = "=0.7.0", default-features = false, features = ["v2", "systemd"] }
-# byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
-# declaration the PRD deps rider requires — `libcgroups`'s public
-# `CgroupManager::add_task` takes `nix::unistd::Pid` (not re-exported;
-# the pid-as-u32 dbus client is private), so placing the Firecracker
-# VMM in its per-sandbox scope needs `Pid::from_raw` and nothing else.
-# Pinned `=0.29.0` to libcgroups' own pin so the types unify; already
-# in Cargo.lock via libcgroups — zero new compiled code.
-nix = { version = "=0.29.0", default-features = false }
+# proxd's two requests to the user's systemd for a micro-VM's scope
+# (`backend/systemd_scope.rs`). Links the system libdbus, as `keyring` already
+# does on Linux; no new package in the lock.
+dbus = { version = "0.9.11", default-features = false }
 oci-spec = { version = "=0.10.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"

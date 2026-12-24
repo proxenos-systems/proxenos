@@ -12,28 +12,29 @@
 
 **What was seen.** Once in CI's `linux` job (run 50945534734, attempt 1, job 157274248668, runner gna-1, head fa4690c8): `live_fc_pty_tty_hardening` failed its first try after 5.4 s and passed its second in 2.4 s. proxd logged, 5.1 s after it started: `firecracker cgroup placement failed: add vmm pid to cgroup: Timeout waiting for pid 365416 to be added to cgroup`. The arbiter's search of 22 recent CI runs found no other such line. The same test failed once in November; that cause was not kept.
 
+That run still went through libcgroups. Since PR #1055 proxd asks systemd itself, and what follows describes that code. The wait and its length stayed.
+
 **What happens.**
 
-1. `place_vmm` (`crates/proxenos-sandbox/src/backend/fc_cgroup.rs`) calls libcgroups' `add_task`. That sends `StartTransientUnit` to the user's systemd for a scope that holds the VMM's pid.
-2. systemd answers with the path of a JOB: accepted, not done. libcgroups 0.6.0 drops that path, and so does 0.7.0, which `owed/release-readiness/t7/03` pins (`systemd/dbus_native/dbus.rs`, `start_transient_unit`), so it never learns how the job ended.
-3. It then reads the scope's `cgroup.procs` every 20 ms until the pid is there, for at most 5 s (`systemd/manager.rs`, `PROCESS_IN_CGROUP_TIMEOUT_DURATION`). The 5 s is a constant in the crate: libcgroups' public `create_cgroup_manager`, which we call, takes no other value.
-4. A scope directory that does not exist yet reads as "not yet". So these four look the same, and all end in the same words: systemd is slow; the job failed; the job was cancelled; the VMM died before the move.
+1. `place_vmm` (`crates/proxenos-sandbox/src/backend/fc_cgroup.rs`) sends `StartTransientUnit` to the user's systemd for a scope that holds the VMM's pid.
+2. systemd answers with the path of a JOB: accepted, not done. proxd does not follow the job, so it never learns how the job ended.
+3. It then looks every 20 ms whether the VMM is in the scope and the scope has its limits, for at most 5 s (`PLACED_TIMEOUT`).
+4. A VMM that died ends the wait at once, with words of its own, and a scope without its limits has its own words too. But a scope that does not exist yet reads as "not yet". So these three look the same, and all end in "it is still in" the old cgroup: systemd is slow; the job failed; the job was cancelled.
 
-**What a user sees.** `internal: internal error` (`crates/proxenos-kernel/src/dispatch/sandbox.rs`, the last arm). The cause is in proxd's log and in the audit row only. The container tier uses the same libcgroups wait through libcontainer.
+**What a user sees.** `internal: internal error` (`crates/proxenos-kernel/src/dispatch/sandbox.rs`, the last arm). The cause is in proxd's log and in the audit row only. The container tier still waits in libcgroups, through libcontainer: 5 s too, a constant in the crate.
 
 ## Bounds
 
 **What is left behind.**
 
 - The VMM is killed and reaped, and its sandbox folder removed. No `sandboxes` row exists. A `sandbox.create_failed` audit row is written with reason `fc_spawn` and the full text.
-- The scope and the per-VM slice are stopped, best effort: libcgroups asks systemd for the unit and skips the stop when systemd does not know it. If systemd is so late that the request is still unread, a slice could appear after that and stay until the next proxd start sweeps empty ones. From reading, not seen.
-- During the 5 s, `place_vmm` holds the per-uid placement lock, so every other micro-VM create of that user waits.
+- The scope and the per-VM slice are stopped, best effort. A unit that systemd does not know counts as stopped. If systemd does not answer the stop either, proxd warns, and an empty slice can stay until the next proxd start sweeps it. From reading, not seen.
+- `place_vmm` holds the per-uid placement lock while systemd answers, at most 10 s, and during the 5 s after that. Every other micro-VM create of that user waits.
 
 ## Candidate fix
 
 **What would tell the causes apart.** At the moment of the timeout, before the rollback, and written to the log once:
 
-- whether the VMM is alive, and its `/proc/<pid>/cgroup`: a move that landed late, or never;
 - what systemd says of the scope: unknown, or its `ActiveState`, `SubState`, `Result` and `Job`. Unknown means the request was not handled or the job already failed and the unit was dropped; a queued `Job` means a slow systemd;
 - how many jobs the user manager has queued, and how long one simple request to it takes.
 

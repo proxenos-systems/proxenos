@@ -3938,8 +3938,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   kickoff's "one wire change" phrasing predated it). The tier adds NO audit
   kind (stays 51), no new IPC RPC tag, no migration, and NO new `unsafe`
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
-  (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
-  libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
+  (guest-entrypoint-only, x86_64) and `dbus` (default-features off — the
+  requests to the user's systemd that place the VMM; it links the system libdbus,
+  as `keyring` already does on Linux).
   The VMM binary is an external process and version-pinned (`v1.16.x`, floor
   `v1.16.2`: GHSA-48ww-rqpp-2mgm);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
@@ -4138,20 +4139,24 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
-  a per-VM cgroup scope (rootless: the systemd user transient
+  a per-VM cgroup scope (the systemd user transient
   `proxenos-vm-<hex>.scope` INSIDE its own per-VM slice
   `proxenos-vm-<hex>.slice` — `<hex>` the UUID's 32-hex simple form, since
-  libcgroups nests slices on hyphens; root: cgroupfs `/proxenos-vm/<id>`)
-  whose ceiling is `memory_bytes` + the fixed VMM overhead headroom — no
+  systemd nests slices on hyphens; as root, which is unsupported, no VMM is
+  placed, and each create WARNs) whose ceiling is `memory_bytes` + the fixed
+  VMM overhead headroom — no
   in-guest workload can trip the host kill by design; the supervisor
   classifies the guest kernel's own ceiling kill as `memory_limit_exceeded`
-  from `memory.events`. Failures BEFORE `add_task` is attempted DEGRADE
-  (WARN): rootless systemd not booted, slice-manager construction,
-  cgroup-manager construction, or placement-lock acquisition. Lock failure
-  returns without attempting placement; it never proceeds unlocked. Once
-  `add_task` is attempted, every failure is fatal, including an error returned
-  after creating a unit. Create kills/reaps the VMM, removes the retained
-  scope/slice, clears pre-start registrations, and emits `sandbox.create_failed`
+  from `memory.events`. Failures BEFORE systemd is asked for the scope DEGRADE
+  (WARN): proxd is root, systemd not booted, no unified cgroup v2, no session
+  bus that answers or no systemd on it, or placement-lock acquisition. Lock
+  failure returns without attempting placement; it never proceeds unlocked. Once
+  systemd is asked, every failure is fatal, a timeout included, and so is a scope
+  that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
+  and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
+  proxd only reads these files and writes none. Create kills/reaps the VMM, stops
+  the scope and the slice, clears pre-start registrations, and emits
+  `sandbox.create_failed`
   with the existing `fc_spawn` reason. No sandbox row is inserted. Removal is
   best-effort; a failed slice stop WARNs and the next startup sweep can reclaim
   it. **The evidence is the SLICE, not the scope**
@@ -4178,15 +4183,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   from the slice. (`ECHILD` needs a competing reaper, which the daemon does
   not install; `failed_child_wait_is_backend_error` pins every
   evidence/hint combination and its observed-status control.) The daemon stops
-  the slice on every exit path (the supervisor task, after the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
-  on the slice); at startup reconcile stops the slice of every surviving
+  the slice on every exit path (the supervisor task, after the sample, by
+  `StopUnit`); at startup reconcile stops the slice of every surviving
   row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
   never reached its stop (a shutdown or crash between the VMM's exit and the stop;
   a test runtime dropped under a live supervisor). Never a non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
-  `add_task` and across the sweep's scan plus stops. The slice-before-scope
+  the placement and across the sweep's scan plus stops. The slice-before-scope
   placement interval therefore cannot be mistaken for a leftover empty slice.
   The lock file is retained, never unlinked. A later placement uses a fresh
   sandbox UUID, so it cannot reuse a slice with a queued stop; no stop-job wait
@@ -4201,6 +4206,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `slice_lifecycle_lock_serializes_placement_and_sweep`,
   `placement_error_after_add_task_rolls_back_the_created_unit`,
   `placement_unavailable_still_reaches_vm_configuration`,
+  `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`,
+  `a_vmm_is_placed_only_once_its_limits_hold`, `a_vmm_that_died_ends_the_wait`,
   `destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed`,
   `failed_child_wait_is_backend_error`, `classify_exit_matrix`,
   `memory_events_parser_is_defensive`, and the live tier's
