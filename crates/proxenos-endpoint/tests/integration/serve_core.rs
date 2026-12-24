@@ -412,10 +412,10 @@ async fn malformed_body_rejects_without_touching_the_backend() {
 
 /// The peer's twin of `dispatch_wiremock.rs`'s
 /// `a_raw_value_nesting_body_is_a_400_not_a_stack_overflow`: the mesh plane
-/// hands `serve_target` a peer's body verbatim, and its parse is the same
-/// `serde_json::Value` one. Up to serde_json 1.0.156 the advisory's body
-/// (RUSTSEC-2026-0650) overflowed the worker's stack there and aborted proxd;
-/// now it is refused as malformed before any backend contact.
+/// hands `serve_target` a peer's body verbatim, and its check is the same one.
+/// When it was a parse into a `serde_json::Value`, up to serde_json 1.0.156, the
+/// advisory's body (RUSTSEC-2026-0650) overflowed the worker's stack there and
+/// aborted proxd; now it is refused as malformed before any backend contact.
 ///
 /// `multi_thread` puts the parse on a tokio worker, as in proxd, which builds
 /// its runtime with the default worker stack.

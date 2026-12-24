@@ -14,14 +14,14 @@
 //! the pre-4.3 behavior (the existing endpoint suites are the regression
 //! bar).
 //!
-//! The engine, in order: RE-run the ingress strip (idempotent for the axum
-//! path — dispatch already stripped; defense-in-depth for the mesh path — a
-//! peer must never inject `authorization`/`x-api-key` under the serving
-//! seat's credential attach) → bind-time credential attach under the
-//! caller's consumer discriminant → advisory `ensure_loaded` → the ONE
-//! `model` rewrite (the serving seat's rewrite; a mesh requester forwards
-//! the body VERBATIM — one rewrite total across the fleet) →
-//! `RouterState::enter` → forward.
+//! The engine, in order: the hosted-egress grant gate (the axum path only) →
+//! the ONE `model` rewrite (the serving seat's rewrite; a mesh requester
+//! forwards the body VERBATIM — one rewrite total across the fleet) → RE-run
+//! the ingress strip (idempotent for the axum path — dispatch already
+//! stripped; defense-in-depth for the mesh path — a peer must never inject
+//! `authorization`/`x-api-key` under the serving seat's credential attach) →
+//! bind-time credential attach under the caller's consumer discriminant →
+//! advisory `ensure_loaded` → `RouterState::enter` → forward.
 
 use std::pin::Pin;
 use std::task::{Context, Poll};

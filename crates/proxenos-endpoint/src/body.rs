@@ -132,8 +132,9 @@ impl Default for ParseGate {
 
 impl ParseGate {
     /// Refuse what parsing into a `Value` refuses, without the tree: no JSON, more
-    /// than 127 levels, half a surrogate pair, a number out of range. The first
-    /// thing that happens to a body, on either path.
+    /// than 127 levels, half a surrogate pair, a number out of range. It also
+    /// refuses every body with [`RAW_TEXT_KEY`] as a key; a `Value` took some of
+    /// those. The first thing that happens to a body, on either path.
     pub(crate) async fn check(&self, body: &[u8]) -> Result<(), serde_json::Error> {
         let _one = self.0.acquire().await;
         serde_json::from_slice::<Checked>(body).map(|Checked| ())
