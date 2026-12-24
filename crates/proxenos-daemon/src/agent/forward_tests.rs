@@ -1938,7 +1938,11 @@ async fn an_open_failures_detail_cannot_forge_a_log_line() {
         ends(task).await;
     }
     let output = std::fs::read_to_string(log.path()).unwrap();
-    let warns: Vec<&str> = output.lines().filter(|l| l.contains("WARN")).collect();
+    // Only the door's own lines: on a slow machine sqlx warns too, when it waits long for a connection.
+    let warns: Vec<&str> = output
+        .lines()
+        .filter(|l| l.contains("WARN mesh:"))
+        .collect();
     assert_eq!(warns.len(), 2, "one WARN per failed open: {output:?}");
     assert!(
         !output.lines().any(|l| l.starts_with("FAKE")),
