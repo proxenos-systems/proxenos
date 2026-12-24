@@ -143,8 +143,9 @@ mod tests {
         );
     }
 
-    /// owed/release-readiness/t9/172's rule holds for a start line in any shape: of
-    /// each only a notice is logged.
+    /// owed/release-readiness/t9/172's rule holds for a start line in each shape
+    /// below: only a notice is logged. A bad byte inside a token is not one of them:
+    /// `loggable` then misses that token.
     #[test]
     fn a_start_line_in_any_shape_leaves_only_a_notice() {
         let left_out = loggable(START_LINE);
