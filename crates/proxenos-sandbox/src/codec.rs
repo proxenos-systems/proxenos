@@ -815,6 +815,8 @@ fn execution_report_to_proto(r: &ExecutionReport) -> proto::ExecutionReportProto
         has_stderr: r.stderr.is_some(),
         wall_time_elapsed_ms: u64::try_from(r.wall_time_elapsed.as_millis()).unwrap_or(u64::MAX),
         peak_memory_bytes: r.peak_memory_bytes,
+        stdout_left_out_bytes: r.stdout_left_out,
+        stderr_left_out_bytes: r.stderr_left_out,
     }
 }
 
@@ -841,7 +843,9 @@ fn proto_to_execution_report(
         },
         termination,
         stdout: if p.has_stdout { Some(p.stdout) } else { None },
+        stdout_left_out: p.stdout_left_out_bytes,
         stderr: if p.has_stderr { Some(p.stderr) } else { None },
+        stderr_left_out: p.stderr_left_out_bytes,
         wall_time_elapsed: Duration::from_millis(p.wall_time_elapsed_ms),
         peak_memory_bytes: p.peak_memory_bytes,
     })
@@ -1272,7 +1276,9 @@ mod tests {
             exit_code: Some(0),
             termination: None,
             stdout: Some(b"out".to_vec()),
+            stdout_left_out: Some(5),
             stderr: Some(Vec::new()),
+            stderr_left_out: Some(0),
             wall_time_elapsed: Duration::from_millis(7),
             peak_memory_bytes: 4096,
         };
@@ -1281,6 +1287,9 @@ mod tests {
         assert_eq!(decoded.termination, None);
         assert_eq!(decoded.stdout, Some(b"out".to_vec()));
         assert_eq!(decoded.stderr, Some(Vec::new()));
+        // Whole (0) and "cannot say" (absent, below) stay two answers.
+        assert_eq!(decoded.stdout_left_out, Some(5));
+        assert_eq!(decoded.stderr_left_out, Some(0));
         assert_eq!(decoded.wall_time_elapsed, Duration::from_millis(7));
         assert_eq!(decoded.peak_memory_bytes, 4096);
     }
@@ -1291,7 +1300,9 @@ mod tests {
             exit_code: None,
             termination: Some(TerminationReason::WallClockExceeded),
             stdout: None,
+            stdout_left_out: None,
             stderr: None,
+            stderr_left_out: None,
             wall_time_elapsed: Duration::from_secs(30),
             peak_memory_bytes: 0,
         };
@@ -1303,5 +1314,23 @@ mod tests {
         );
         assert_eq!(decoded.stdout, None);
         assert_eq!(decoded.stderr, None);
+        assert_eq!(decoded.stdout_left_out, None);
+        assert_eq!(decoded.stderr_left_out, None);
+    }
+
+    /// A proxd from before the two counts sends a report without them: it
+    /// decodes, and the counts read "cannot say", never "whole".
+    #[test]
+    fn a_report_without_the_left_out_counts_decodes_as_unknown() {
+        let older = proto::ExecutionReportProto {
+            has_exit_code: true,
+            has_stdout: true,
+            stdout: b"out".to_vec(),
+            ..Default::default()
+        };
+        let decoded = decode_execution_report(&older.encode_to_vec()).expect("decode");
+        assert_eq!(decoded.stdout, Some(b"out".to_vec()));
+        assert_eq!(decoded.stdout_left_out, None);
+        assert_eq!(decoded.stderr_left_out, None);
     }
 }

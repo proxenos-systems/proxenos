@@ -14,6 +14,8 @@
 > **Trigger:** the next change to `accept_pipe_server` or
 > `read_named_pipe_client`, or a report of an intermittent "agent refused
 > operation" from a Windows client that is not OpenSSH.
+> **Note:** The first trigger was met on 2026-12-23, when the fix for
+> `future/0262` changed `accept_pipe_server`. That change does not fix this item.
 > **Related:** future/0262 (the same listener); the gortyn/phase-8 PRD's
 > P8-18 close text, which states this as an observed narrowing; R39 (the
 > host pipe's identity read, which the door shares).

@@ -85,9 +85,11 @@
 //! `coordinator_connected{coordinator}` /
 //! `coordinator_disconnected{coordinator, cause}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
-//! `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
-//! byzantion/5.4 — an inbound publish that installs is the seat's OWN
-//! trust-state transition); field growth is additive, never a rename),
+//! `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only
+//! (`publish` joined at byzantion/5.4 — an inbound publish that installs is
+//! the seat's OWN trust-state transition; `kept` at release-readiness
+//! t13/215 — the seat's own kept list, at start); field growth is additive,
+//! never a rename),
 //! `relay_dropped{url}` (WARN, byzantion/5.3 — a relay left this seat's
 //! live relay map under the ceiling: an out-of-ceiling bootstrap/config
 //! relay at the ceiling's arrival, or a de-authorized/de-selected relay at
@@ -162,8 +164,8 @@ pub use inference::{
 };
 #[cfg(feature = "mesh")]
 pub use keyfile::{
-    KeyfileError, TransportKey, load_capability_key, load_or_create_capability_key,
-    load_or_create_transport_key, load_transport_key,
+    KeyfileError, TransportKey, create_mesh_dir, load_capability_key,
+    load_or_create_capability_key, load_or_create_transport_key, load_transport_key,
 };
 /// Re-exported for the daemon wiring (the policy is part of [`MeshConfig`]'s
 /// surface; consumers should not need a direct proxenos-mesh-cert edge).
@@ -178,7 +180,7 @@ pub use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
 };
 #[cfg(feature = "mesh")]
-pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen};
+pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen, wall_ms};
 #[cfg(feature = "mesh")]
 pub use ssh_agent::{
     AGENT_MAX_FRAME_LEN, AGENT_MAX_INNER_MESSAGE_LEN, AGENT_OPEN_MAX_LEN,
@@ -191,8 +193,8 @@ pub use ssh_agent::{
 pub use stoa::{StoaClient, StoaHandler, StoaRequest, StoaResponse};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
-    CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, MeshConfig, MeshEvent,
-    MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
+    CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, KeptList, MeshConfig,
+    MeshEvent, MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
     REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer, path_kind_str,
 };
 

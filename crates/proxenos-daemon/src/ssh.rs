@@ -716,7 +716,7 @@ where
             _slot: slot,
             bytes_up: 0,
             bytes_down: 0,
-            started: std::time::Instant::now(),
+            started_at: std::time::SystemTime::now(),
             eof_seen: false,
             errored: false,
         };
@@ -805,7 +805,7 @@ struct DialedStreamGuard {
     _slot: Option<tokio::sync::OwnedSemaphorePermit>,
     bytes_up: u64,
     bytes_down: u64,
-    started: std::time::Instant,
+    started_at: std::time::SystemTime,
     eof_seen: bool,
     errored: bool,
 }
@@ -891,7 +891,7 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
-        let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let duration_ms = proxenos_mesh::wall_ms(self.started_at);
         tracing::info!(
             target: "grants",
             peer_device_uuid = %self.peer_device_uuid,
@@ -2225,7 +2225,7 @@ mod tests {
             _slot: None,
             bytes_up: 0,
             bytes_down: 0,
-            started: std::time::Instant::now(),
+            started_at: std::time::SystemTime::now(),
             eof_seen: false,
             errored: false,
         }
@@ -2379,6 +2379,33 @@ mod tests {
         assert_eq!(row.bytes_up, 0);
         assert_eq!(row.bytes_down, 0);
         assert!(!row.clean, "an orphaned stream never observed target EOF");
+    }
+
+    /// `duration_ms` of the row for a stream opened at `started_at`.
+    async fn dialed_ms(started_at: std::time::SystemTime) -> u64 {
+        let audit = Arc::new(RecordingAudit::default());
+        let (_far, near) = tokio::io::duplex(64);
+        let mut guard = dialed_guard(audit.clone(), Box::new(PlainMeshStream::new(near)));
+        guard.started_at = started_at;
+        drop(guard);
+        await_row(&audit).await;
+        let row: audit_proto::SshStreamClosedPayload = audit.sole_with_actors(dial_actors());
+        row.duration_ms
+    }
+
+    /// A start an hour back that this process did not live through stands for
+    /// an hour of host sleep (owed/release-readiness/t13/207).
+    #[tokio::test]
+    async fn a_dialed_close_counts_wall_time_the_process_did_not_see() {
+        let hour = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now;
+        let recorded = std::time::Duration::from_millis(dialed_ms(now() - hour).await);
+        assert!(
+            (hour..hour + std::time::Duration::from_secs(60)).contains(&recorded),
+            "{recorded:?}"
+        );
+        // The clock was set back while the stream was open.
+        assert_eq!(dialed_ms(now() + hour).await, 0);
     }
 
     /// A one-slot cap for the gortyn/5.3 P5-7 pins: the "5th CONNECT" is a
@@ -2641,7 +2668,7 @@ mod tests {
             _slot: None,
             bytes_up: 0,
             bytes_down: 0,
-            started: std::time::Instant::now(),
+            started_at: std::time::SystemTime::now(),
             eof_seen: false,
             errored: false,
         };

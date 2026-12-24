@@ -23,7 +23,7 @@ release path runs it inline on a tokio worker thread:
 - `close_uvm` (destroy()'s path), after the confirmed shutdown, under the sandbox's `ExitGate`;
 - the wall-clock arm's confirmed stop (`windows_uvm_supervisor_task.rs`, `enforce_wall_clock`),
   under the gate;
-- `settle_harness_image` on `stop_after_failed_create`'s observed-stop path. This is the
+- `stop_after_failed_create` and its `stop_until_confirmed`, on the confirmed stop. This is the
   heaviest path: a failed create's never-started image is deleted;
 - create's early error returns after the hold is taken, where the hold drops with the frame.
 

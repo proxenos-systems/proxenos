@@ -73,7 +73,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_grants::{DenyReason, Requester};
@@ -96,6 +96,7 @@ use zeroize::Zeroizing;
 use crate::agent::upstream::Upstream;
 use crate::agent::{
     CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row, stamp_connection,
+    wall_micros,
 };
 use crate::grants::refusal_budget::{PeerRefusalGate, RefusalBudget, RowVerdict};
 use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict_holding};
@@ -709,7 +710,7 @@ struct KeyHoldingSession {
     request_index: u64,
     tainted: bool,
     bind_attempt: Option<BindOutcome>,
-    started: Instant,
+    started_at: SystemTime,
     /// Why the handler ended the stream, for the close row that
     /// [`AgentStreamEnd::Local`] deliberately does not guess.
     local_close: Option<&'static str>,
@@ -728,7 +729,7 @@ impl KeyHoldingSession {
             request_index: 0,
             tainted: false,
             bind_attempt: None,
-            started: Instant::now(),
+            started_at: SystemTime::now(),
             local_close: None,
         }
     }
@@ -863,10 +864,9 @@ impl AgentSession for KeyHoldingSession {
             request_index,
             tainted,
             bind_attempt,
-            started: stream_started,
+            started_at: _session_started_at,
             local_close,
         } = self;
-        let _ = stream_started;
         let started = Instant::now();
         let now = now_unix();
         let gate = inner.gate(peer, now);
@@ -1304,7 +1304,7 @@ impl AgentSession for KeyHoldingSession {
                 connection_id: self.connection_id.clone(),
                 reason: reason.to_owned(),
                 requests,
-                duration_us: micros(self.started),
+                duration_us: wall_micros(self.started_at),
                 // Resolving the peer again here would need a snapshot the
                 // close path does not have; the row's correlation is the
                 // `connection_id` its request rows carry.

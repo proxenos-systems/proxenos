@@ -472,6 +472,10 @@ control-channel-only listener above, which cannot carry an `OpenSession`.
   `not_found`, `FeatureUnsupported`/`InvalidLimits`/`InvalidSpec`/`KindMismatch` →
   `bad_request`, `CapabilityDenied` → the capability mapper, everything internal
   → `internal`; a `None` registry → `unavailable`.
+- **A limit on captured output.** An exec's report keeps the end of stdout and
+  stderr, at most one IPC frame less 64 KiB together, and a launch's setup report
+  at most 48 KiB; each says how many bytes were left out (invariants.md
+  §Sandboxing).
 
 The full `create → exec → destroy` lifecycle against a live container is **not**
 part of 4.8: `create` needs cgroup access and `exec` needs a completed

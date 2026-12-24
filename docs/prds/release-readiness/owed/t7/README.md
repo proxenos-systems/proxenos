@@ -55,7 +55,7 @@
 
 **[26](./26-bun-1-4-4s-refusal-of-the-eight-compromised-emudhra-keys-is-upstreams-claim.md)** Bun 1.4.4's refusal of the eight compromised eMudhra keys is upstream's claim, not tested here — Owed · limitation · cost.
 
-**[27](./27-build-rs-keeps-an-old-agent-entrypoint-in-the-image-when-only-a-crate-it-is-built-from-changes.md)** `build.rs` keeps an old agent entrypoint in the image when only a crate it is built from changes — Owed · defect · medium · cost.
+**[27](./27-build-rs-keeps-an-old-agent-entrypoint-in-the-image-when-only-a-crate-it-is-built-from-changes.md)** `build.rs` keeps an old agent entrypoint in the image when only a crate it is built from changes — Fixed · defect · medium · cost. Fixed: PR #1053 (2026-12-23) — shipped crates/proxenos-sandbox/build.rs::ENTRYPOINT_INPUTS; deviation the root Cargo.toml is watched too, and most changes to it or to Cargo.lock rebuild an image that does not change; pin proxenos-sandbox::the_build_script_watches_every_input_of_the_entrypoint; run 20261224-013942Z-31480-000000 MET 0/1; applies when a build makes the Linux base image or the macOS guest image itself
 
 **[28](./28-the-linux-container-tier-never-writes-sandbox-create-failed.md)** The Linux container tier never writes `sandbox.create_failed` — Owed · defect · low · cost.
 
@@ -67,11 +67,11 @@
 
 **[32](./32-a-failed-create-can-leave-a-container-or-its-folders-that-no-row-names.md)** A failed create can leave a container, or its folders, that no row names — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t7/33: unfiled -->
+**[33](./33-a-captured-exec-has-no-limit-on-its-output.md)** a captured exec has no limit on its output — Fixed · defect · medium · second-opinion. Fixed: 2f9ebe34 and b91af447 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/kept_output.rs::KeptOutput; deviation very long start commands can still make the job list too large (owed t7/34), and the pins play the guest and start no VM; pin proxenos-sandbox::a_flood_of_output_is_cut_at_its_start_and_the_report_says_so; run 20261223-222232Z-64234-000000 MET 0/1; applies when always
 
-<!-- owed/release-readiness/t7/34: unfiled -->
+**[34](./34-very-long-recipe-start-commands-can-still-make-the-job-list-too-large.md)** very long recipe start commands can still make the job list too large — Owed · limitation · low · cost.
 
-<!-- owed/release-readiness/t7/35: unfiled -->
+**[35](./35-many-captured-execs-at-once-have-no-limit-together.md)** many captured execs at once have no limit together — Owed · limitation · low · second-opinion.
 
 <!-- owed/release-readiness/t7/36: unfiled -->
 

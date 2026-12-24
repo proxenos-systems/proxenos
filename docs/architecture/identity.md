@@ -26,7 +26,8 @@ What identity explicitly **does not** do in v1:
 - No remote authentication. No tokens, no SSO, no API keys. The
   trust root is the OS peer-credential check.
 - No user management UI / CLI. The single user is auto-created by
-  the first connection; subsequent users would be added via
+  the first connection from the daemon's own account (see "Initial-user
+  creation"); subsequent users would be added via
   direct SQL, but Phase 1 has no use case for that.
 
 ## Trust root: peer-credential verification
@@ -98,7 +99,9 @@ invariant — see CLAUDE.md §"Normative invariants".
    │   PeerInfo verified  │
    └──────────┬───────────┘
               ▼
-   client sends OpenSession   ─►  IdentityStore::get_or_create_local_user
+   client sends OpenSession   ─►  the daemon's own account?
+                                    yes: IdentityStore::get_or_create_local_user
+                                    no:  IdentityStore::local_user (never creates)
                                   IdentityStore::open_session  ─►  audit: session.opened
               ▼
    ┌──────────────────────┐
@@ -130,7 +133,7 @@ Phase 1 registers four payload kinds:
 | `session.opened`    | `IdentityStore::open_session` succeeds          | `client_name`, `client_version`, `client_host` |
 | `session.closed`    | `IdentityStore::close_session`                  | `close_reason`                                |
 | `session.expired`   | (reserved; Phase 1 has no expiry sweep)         | empty                                         |
-| `user.created`      | first-connection auto-create succeeds           | `uid_or_sid`, `username`                      |
+| `user.created`      | the daemon's own account creates the owner      | `uid_or_sid`, `username`                      |
 
 Each kind has a `// AUDITED: kind = "..."` marker in
 `proto/audit_events.proto` and an `AuditPayload` impl in
@@ -142,10 +145,13 @@ typed decoding).
 
 ## Initial-user creation
 
-The owner is created by the first CONNECTION, never at startup: the
-dispatch door calls `get_or_create_local_user` with the connecting
-peer's OS identity (its uid on Unix, its SID on Windows). Resolving the
-daemon's own identity through this path at startup is a trap: on a
+The owner is created by the first CONNECTION from the daemon's own
+account, never at startup. The dispatch door compares the connecting
+peer's OS identity (its uid on Unix, its SID on Windows) with the
+daemon's own and calls `get_or_create_local_user` only when they are
+equal; any other peer goes to `local_user`, which never creates. A
+daemon that runs as LocalSystem creates no owner. Resolving the
+daemon's own identity through the creating path at startup is a trap: on a
 root-run daemon it would claim the single-user slot for root (see
 `IdentityStore::seat_user`). Against an empty `users` table the store:
 
@@ -159,8 +165,8 @@ root-run daemon it would claim the single-user slot for root (see
 Later connections by the owner's identity find those rows without
 taking a lock. Only a miss takes the write lock and repeats the lookup
 and the empty-table check under it, so two first connections cannot both
-become owner. A different identity, with the table non-empty, gets
-`AutoCreateRefused` (on every attempt): the store logs the stored and
+become owner. A different identity gets `AutoCreateRefused` (on every
+attempt, on an empty table too): the store logs the stored and
 presented identities (WARN), and the door answers `unauthenticated`
 naming neither. The transport's admission (the peer-uid check on Unix,
 the pipe's DACL on Windows) keeps most such peers out, but not all: a

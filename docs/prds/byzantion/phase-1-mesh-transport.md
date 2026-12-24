@@ -592,6 +592,10 @@ close — staged texts below):*
   peer outside the set is skipped pre-dial AND refused symmetrically at
   admission. Recorded trigger for derived dialing: phase-2 discovery (the
   config key survives as a manual override).
+  *Amended (2026-12-23, release-readiness/t13/215):* with `snapshot_path`
+  absent, the supervisor starts on the member list the seat kept
+  (`<state_dir>/mesh/snapshot.kept.bin`), and deny-all only without a usable
+  one.
 - **The `VerifierPolicy` opt-in.** `[mesh] verifier_policy = "production" |
   "allow-dev-software"`; **absent → `Production`** — the invariant's letter
   ("constructs `Production` unless an explicit dev config opt-in").

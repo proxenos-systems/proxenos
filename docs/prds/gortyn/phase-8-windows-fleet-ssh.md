@@ -1232,11 +1232,18 @@ findings); the record `results/M8.3.jsonl`, the transcript
     review W46: both splices re-ran through panoptest's
     `discriminate-package` suite at `1430897c`; run ids in
     [`results/M8.x-pins.md` §8.3](results/M8.x-pins.md#83--the-shared-pipe-listener-no-numbered-item).)*
+    *(Update, 2026-12-23, #1051: that pin,
+    `a_failed_connect_stands_the_replacement_up_before_dropping_the_instance`, is
+    gone, approved by the operator by name (rr-1051-tests-1). The rule holds and is
+    now pinned by running the step:
+    `next_pipe_client_tests::the_instance_in_hand_outlives_a_failing_create_table`.)*
   - A cancelled accept returns its instance to the slot (`edcf476b`;
     `a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next`,
     windows, with a control that sees a released name).
   - The remaining gap, a failed create under resource exhaustion, predates
-    8.3 and is filed as `docs/future/0262`.
+    8.3 and is filed as `docs/future/0262`. *(Update, 2026-12-23, #1051: closed.
+    The listener keeps its last instance until the next one stands:
+    rr-pipe-name-1.)*
 - `mod agent`'s blanket Windows dead-code allowance is gone, and
   `forward_tests` runs on the `windows` lane.
 
