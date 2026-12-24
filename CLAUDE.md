@@ -311,7 +311,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   connection's permit until the OS resolver gives up).
 - Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
   in every accept loop (all four backends), held for the connection's whole life; a
-  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
+  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1) and
+  per target seat (16).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
