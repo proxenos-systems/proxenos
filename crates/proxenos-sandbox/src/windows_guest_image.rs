@@ -26,7 +26,7 @@
 //!
 //! On non-Windows targets, [`WINDOWS_GUEST_IMAGE_TARBALL`] is empty and
 //! [`unpack_if_needed`] returns
-//! [`crate::base_image::UnpackOutcome::NotApplicable`].
+//! [`crate::UnpackOutcome::NotApplicable`].
 //!
 //! **Permissions discipline (Windows ACLs, not Unix modes).** Unlike the
 //! macOS module's `chmod` block, the unpacked kernel + `rootdisk.vhdx` are read
@@ -41,8 +41,8 @@
 //! (Bypass-traverse-checking, held by Everyone by default, covers directory
 //! traversal, so only the file-level grant is needed.)
 
-use crate::base_image::UnpackOutcome;
 use crate::error::SandboxError;
+use crate::unpack::UnpackOutcome;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 

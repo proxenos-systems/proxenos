@@ -59,11 +59,10 @@ use crate::backend::control_host::{
     orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::fc_api::FcApiClient;
-use crate::backend::gate::{DestroyRecord, ExitGate};
+use crate::backend::gate::{DESTROY_KILL_BOUND, DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, VMM_PIDFD_REQUIREMENT};
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-use crate::backend::native_linux::DESTROY_KILL_BOUND;
-use crate::backend::supervisor_task::read_proc_stat;
+use crate::backend::proc_stat::read_proc_stat;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
@@ -3234,7 +3233,7 @@ mod tests {
             .backend
             .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
             .await;
-        let decoy_alive = super::super::supervisor_task::pid_alive(decoy_pid).unwrap();
+        let decoy_alive = super::super::proc_stat::pid_alive(decoy_pid).unwrap();
         let _ = decoy.kill();
         let _ = decoy.wait();
         result.expect("the pidfd's process is killed and observed dead");
@@ -3420,7 +3419,7 @@ mod tests {
             .await
             .expect("an already-reaped VMM is the supervisor's to record");
         fixture.assert_active().await;
-        assert!(super::super::supervisor_task::pid_alive(fixture.pid).unwrap());
+        assert!(super::super::proc_stat::pid_alive(fixture.pid).unwrap());
         fixture.finish_with_external_sigkill().await;
     }
 

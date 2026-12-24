@@ -490,7 +490,7 @@ fn missing_from_placement(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::backend::supervisor_task::read_oom_kill_count;
+    use crate::backend::oom_evidence::read_oom_kill_count;
 
     fn id() -> SandboxId {
         SandboxId(uuid::Uuid::new_v4())
