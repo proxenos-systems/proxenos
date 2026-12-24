@@ -9,8 +9,8 @@
 
 use proxenos_capabilities::{
     AgentApproval, AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation,
-    DnsHostPattern, HostPattern, HttpMethod, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob,
-    Protocol,
+    DnsHostPattern, GRANT_KIND_STRINGS, HostPattern, HttpMethod, HttpMethodSet, IsolationTier,
+    NetworkPolicy, PathGlob, Protocol, grant_kind_str,
 };
 use proxenos_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -558,6 +558,92 @@ fn cross_variant_pairs_are_never_comparable() {
             b,
             a
         );
+    }
+}
+
+/// One grant of every kind this build knows, each as wide as its kind goes
+/// where the kind has a width. The kinds are checked against the codec's own
+/// list, so a new kind fails here until it is added.
+fn one_of_every_kind() -> Vec<CapabilityGrant> {
+    let everything = || vec!["**".to_string()];
+    let paths = || vec![PathGlob::new("/**").unwrap()];
+    let grants = vec![
+        CapabilityGrant::SystemMetadata,
+        CapabilityGrant::TaskManage,
+        CapabilityGrant::CapabilityIssue,
+        CapabilityGrant::CredentialUse {
+            credential_ids: vec![cred_id(1)],
+            operations: vec![CredentialOperation::Generic],
+        },
+        CapabilityGrant::CredentialManage,
+        CapabilityGrant::sandbox_lifecycle_all(),
+        CapabilityGrant::SandboxExec {
+            sandbox_patterns: everything(),
+        },
+        CapabilityGrant::WasmModuleManage,
+        CapabilityGrant::WasmModuleExec {
+            module_patterns: everything(),
+        },
+        CapabilityGrant::FilesystemRead { paths: paths() },
+        CapabilityGrant::FilesystemWrite { paths: paths() },
+        CapabilityGrant::ContextPin,
+        CapabilityGrant::HttpRequest {
+            hosts: vec![HostPattern::Any],
+            methods: vec![HttpMethodSet::from_method(HttpMethod::Get)],
+        },
+        CapabilityGrant::McpTool {
+            server_id: server_id(1),
+            tool_patterns: everything(),
+        },
+        CapabilityGrant::McpServerManage,
+        CapabilityGrant::A2ATask {
+            peer_patterns: everything(),
+            skill_patterns: everything(),
+        },
+        CapabilityGrant::A2APeerManage,
+        CapabilityGrant::Checkpoint,
+        CapabilityGrant::MemoryRead {
+            namespace_prefix: "user".into(),
+        },
+        CapabilityGrant::MemoryWrite {
+            namespace_prefix: "user".into(),
+        },
+        CapabilityGrant::MemoryAttest {
+            namespace_prefix: "user".into(),
+        },
+        CapabilityGrant::NetworkPolicy(simple_policy()),
+        CapabilityGrant::PoolManage,
+        CapabilityGrant::RecipeManage,
+        CapabilityGrant::MeshInference {
+            model_patterns: everything(),
+        },
+        CapabilityGrant::SshDial {
+            target_device_uuids: vec![UUID_A.into()],
+        },
+        CapabilityGrant::AgentBrokering {
+            approval: AgentApproval::Prompt,
+        },
+        CapabilityGrant::AgentForward {
+            target_device_uuids: vec![UUID_A.into()],
+        },
+        CapabilityGrant::Keryx,
+    ];
+    let kinds: Vec<_> = grants.iter().map(grant_kind_str).collect();
+    assert_eq!(kinds, GRANT_KIND_STRINGS, "one of every kind, in order");
+    grants
+}
+
+/// future/0102: the envelope that carries `Keryx` is valid from 24 hours before
+/// to 24 hours after the clock of the seat that made it. So it must be worth
+/// nothing at every other door that takes an envelope, and no other grant may
+/// open the hand-over.
+#[test]
+fn keryx_covers_only_itself_and_only_itself_covers_it() {
+    let keryx = CapabilityGrant::Keryx;
+    for other in one_of_every_kind() {
+        let same = other == keryx;
+        assert_eq!(other.is_at_most_as_permissive_as(&keryx), same, "{other:?}");
+        assert_eq!(keryx.is_at_most_as_permissive_as(&other), same, "{other:?}");
     }
 }
 

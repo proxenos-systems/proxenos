@@ -1,0 +1,24 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-keryx-2 | 2026-12-24 | Operator: the normative texts of the grant kind `keryx`, and the comments on the audit rows of the hand-over. [§](#rr-keryx-2--the-texts-of-the-grant-kind-and-of-the-audit-rows) |
+| rr-keryx-1 | 2026-12-23 | Operator: the permanent names of the way in which seats hand each other the member list and the grant set. [§](#rr-keryx-1--the-names-of-the-hand-over-between-seats) |
+
+### rr-keryx-2 — the texts of the grant kind and of the audit rows
+
+- **Date:** 2026-12-24
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With which words do the normative texts state the grant kind of rr-keryx-1, and the comments on the audit rows what each new field means? And if the giving seat cannot write its `serve_grant_set` row, does it still hand the grant set over?
+- **Decision:** The texts were approved word for word: the two passages of the invariants, the checklist line in CLAUDE.md, the comment in `capabilities.proto`, and the comments in `audit_events.proto`, which come with the commits that write those fields. The set is handed over even if the row cannot be written; one warning names the seat and the set instead.
+- **Why:** What was shown: a grant is revoked by leaving it out of the next set, so a seat that cannot write its log would otherwise keep a revoked grant alive on the others. The price was shown too: `mesh.stoa_served` then has two rules, and if the giving seat cannot write its log and the receiving seat is dishonest, no row says who got the set. The operator gave no further reason.
+- **Supersedes:** none
+
+### rr-keryx-1 — the names of the hand-over between seats
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Seats are to hand each other the member list and the grant set (future/0102). What are the permanent names of the protocol, of the grant kind that opens it, of the setting and of the words in the audit log?
+- **Decision:** The set of names was approved. The protocol is `proxenos/keryx/1`, after the Greek word for a herald; the grant kind is `keryx`, number 30; the setting is `[mesh] serve_signed_state`. In the audit log: the sources `peer` and `kept`, the reasons `same_seq_other_content` and `issuer_not_peer`, the operation `serve_grant_set`, and the fields `peer_device_uuid`, `grant_set_seq` and `suppressed`. Approved in the same set: the file `grant-set.kept.bin`, and the names of the fields and states in which a seat shows how it stands with each other seat.
+- **Why:** The operator wanted a better name than the first proposal, seat-sync, and leaned towards a Greek one.
+- **Supersedes:** none

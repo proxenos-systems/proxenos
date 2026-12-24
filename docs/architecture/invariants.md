@@ -714,9 +714,20 @@ See also `docs/architecture/capabilities.md`,
   for the issuance, and
   `agent_forward_create_checks_the_tag_29_capability_against_its_own_target`
   for the raw create, where a capability minted for K1 behind a spec naming K2
-  refuses). The `ExecCommandProto` / `ExecutionReportProto` tags in
-  `proto/sandbox.proto` are likewise append-only. Message-field tags are
-  append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
+  refuses), and `future/0102` the `keryx = 30` unit variant (`Keryx`: it opens
+  `proxenos/keryx/1`, the protocol over which seats hand each other the member
+  list and the grant set, and nothing else; a kind of its own because the
+  envelope that carries it is valid from 24 hours before to 24 hours after the
+  clock of the seat that made it, so it must be worth nothing at every other door
+  that takes an envelope; proxd mints it for itself, and no local door asks for
+  it; never template-seeded, so the owner set stays 8; pinned by
+  `keryx_encodes_at_oneof_tag_30` for the tag,
+  `keryx_covers_only_itself_and_only_itself_covers_it` for the lattice,
+  `clause_5_keryx_opens_no_stoa_op` for the stoa door and
+  `keryx_is_never_template_seeded` for the seed). The `ExecCommandProto` /
+  `ExecutionReportProto` tags in `proto/sandbox.proto` are likewise append-only.
+  Message-field tags are append-only as well (e.g.
+  `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
   release-readiness harness image's `MountProto.harness_image = 6`
@@ -6270,7 +6281,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   envelope would gain the peer seat's binding graph with no new authorization
   decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
   `query_audit` + `query_pools` — but the coupling is invisible from the stoa
-  side and must not be rediscovered.
+  side and must not be rediscovered. `proxenos/keryx/1` (`future/0102`) hands a
+  grant set to other seats and does not fire trigger (2): it is not a stoa op, and
+  it asks for a grant kind of its own, `keryx`, never for `SystemMetadata`. What
+  it opens is a decision of its own, not the reach of an older grant: every member
+  that proves its capability key can read the grant set over it, and so which seat
+  may reach which.
 - **There are exactly THREE enforcement points, and they share ONE verify
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),

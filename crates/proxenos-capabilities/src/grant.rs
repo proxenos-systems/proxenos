@@ -558,6 +558,16 @@ pub enum CapabilityGrant {
         /// exactly the one target being asked for.
         target_device_uuids: Vec<String>,
     },
+
+    // ---- future/0102 (seats hand each other the list and the set) ----
+    /// Opens `proxenos/keryx/1`, the protocol over which seats hand each
+    /// other the member list and the grant set, and nothing else. proxd mints
+    /// it for itself, inside the envelope that proves to one other seat which
+    /// seat is asking. A kind of its own because that envelope is valid from 24
+    /// hours before to 24 hours after the clock of the seat that made it: at any
+    /// other door it must be worth nothing. Never template-seeded, and no local
+    /// door asks for it.
+    Keryx,
 }
 
 impl CapabilityGrant {
@@ -801,6 +811,9 @@ impl Attenuable for CapabilityGrant {
                     target_device_uuids: p,
                 },
             ) => c.iter().all(|id| p.contains(id)),
+
+            // ---- future/0102 (seats hand each other the list and the set) ----
+            (Keryx, Keryx) => true,
 
             // Cross-variant pairs are never comparable.
             _ => false,

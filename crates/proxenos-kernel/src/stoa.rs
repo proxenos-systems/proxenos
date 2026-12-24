@@ -234,6 +234,25 @@ mod tests {
         );
     }
 
+    /// future/0102: the grant inside a hand-over envelope opens no stoa op, and
+    /// what opens a stoa op does not open the hand-over.
+    #[test]
+    fn clause_5_keryx_opens_no_stoa_op() {
+        let keryx = encode_delegated_grant(&CapabilityGrant::Keryx).unwrap();
+        for op in [CapabilityGrant::SystemMetadata, CapabilityGrant::PoolManage] {
+            assert_eq!(
+                enforce_envelope_grant(&keryx, &op).unwrap_err(),
+                "insufficient_grant"
+            );
+            let other = encode_delegated_grant(&op).unwrap();
+            assert_eq!(
+                enforce_envelope_grant(&other, &CapabilityGrant::Keryx).unwrap_err(),
+                "insufficient_grant"
+            );
+        }
+        assert!(enforce_envelope_grant(&keryx, &CapabilityGrant::Keryx).is_ok());
+    }
+
     /// The stoa op-string vocabulary is append-only: this pins the COMPLETE
     /// set. Growing it is an append here plus the proto `op`-field comment
     /// (`MeshStoaRequestedPayload`/`MeshStoaServedPayload`), never a rename.
