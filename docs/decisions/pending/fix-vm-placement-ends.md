@@ -21,6 +21,6 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** proxd asks systemd over the session bus to place each micro-VM, and at startup to stop the slices that an earlier proxd left. What does a bus or a systemd that does not answer hold up, and for how long?
-- **Decision:** The paragraph in `invariants.md` is approved word for word. A create opens its connection before it takes the lock that other creates need. The opening has 10 s, and so has each request to systemd; at most 4 threads open connections. At startup every surviving VMM is killed first; then the slices are stopped over one connection, up to the first stop that systemd does not answer. What is left waits for the next start.
+- **Decision:** The paragraph in `invariants.md` is approved word for word. A create opens its connection before it takes the lock that other creates need. The opening has 10 s, and so has each request to systemd; at most 4 threads open connections. The request that starts the scope is made under the lock, so one that gets no answer also holds up this user's other micro-VM creates for that time. At startup, when the micro-VM tier is offered, every surviving VMM that proxd can still identify is killed first; then the slices are stopped over one connection, up to the first stop that systemd does not answer. What is left waits for the next start, which stops the slices that are empty by then.
 - **Why:** The operator gave no reason.
 - **Supersedes:** none

@@ -4167,17 +4167,20 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (WARN): proxd is root, systemd not booted, no unified cgroup v2, no session
   bus that answers or no systemd on it, or placement-lock acquisition. Lock
   failure returns without attempting placement; it never proceeds unlocked.
-  proxd opens its connection to the session bus BEFORE it takes the lock, so a
-  bus that does not answer holds up its own create only. The opening has 10 s in
-  all, and so has each request to systemd. A thread does the opening, since the
+  proxd opens its connection to the session bus BEFORE it takes the lock, so an
+  opening that gets no answer holds up its own create only. The opening has 10 s
+  in all, and so has each request to systemd. The request that starts the scope
+  is made under the lock: one that gets no answer also holds up this user's
+  other micro-VM creates for that time. A thread does the opening, since the
   kernel's `connect` to a bus with a full queue has no limit; there are never
   more than 4 of these threads, and while all 4 wait, a create waits for a place
-  within its own 10 s. At startup proxd first kills every surviving VMM. Then it
-  stops the slices left behind over ONE connection; without a connection, or at
-  the first stop that systemd does not answer, it asks no further, WARNs, and
-  leaves the rest to the next start. The rows are closed whatever systemd
-  answers. Once systemd is asked, every failure is fatal, a timeout included,
-  and so is a scope
+  within its own 10 s. At startup, when the micro-VM tier is offered, proxd
+  first kills every surviving VMM that it can still identify. Then it stops the
+  slices left behind over ONE connection; without a connection, or at the first
+  stop that systemd does not answer, it asks no further, WARNs, and leaves the
+  rest. The next start stops those that are empty by then. The rows are closed
+  whatever systemd answers. Once systemd is asked, every failure is fatal, a
+  timeout included, and so is a scope
   that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
   and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
   proxd only reads these files and writes none. Create kills/reaps the VMM, stops
