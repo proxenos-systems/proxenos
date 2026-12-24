@@ -32,6 +32,35 @@ const RETRY: Duration = Duration::from_secs(60);
 const LAST_TRIES: u32 = 10;
 const LAST_PAUSE: Duration = Duration::from_millis(100);
 
+/// Refuse a config `key` that names a file proxd writes here itself: a list
+/// that comes over the mesh would replace the operator's file.
+///
+/// The kept file need not be there yet, so the folder is compared resolved and
+/// the name without letter case (one file on macOS and Windows; elsewhere a
+/// name nobody needs). A link to the file counts once the file is there.
+pub fn refuse_own_file(key: &str, named: &Path, mesh_dir: &Path) -> anyhow::Result<()> {
+    let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let resolved = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (named, mesh_dir) = (absolute(named), absolute(mesh_dir));
+    let same_folder = named
+        .parent()
+        .is_some_and(|dir| resolved(dir) == resolved(&mesh_dir));
+    for own in [KEPT_LIST_FILE, KEPT_LIST_TEMP] {
+        let same_name = named
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(own));
+        let own = mesh_dir.join(own);
+        if (same_folder && same_name) || resolved(&named) == resolved(&own) {
+            anyhow::bail!(
+                "{key} names {}, which is proxd's own copy of the member list: give {key} a \
+                 file of its own",
+                own.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Have the supervisor read and keep its member list in `mesh_dir`. The
 /// returned task is the one writer; the caller spawns it. It ends when the
 /// supervisor drops its sender, never on the shutdown signal: the supervisor

@@ -416,31 +416,62 @@ async fn the_last_write_is_tried_again_and_given_up_aloud() {
     }
 }
 
-/// `snapshot_path` is the operator's file; proxd must never be told to write
-/// over it.
+/// The files these keys name are the operator's; proxd must never be told to
+/// write over one.
 #[test]
-fn a_snapshot_path_that_names_the_kept_list_is_refused() {
-    let table = |path: &Path| {
+fn a_config_path_that_names_the_kept_list_is_refused() {
+    // Each of the three keys that name a file of the operator's.
+    let snapshot = |named: &Path, dir: &Path| {
         let mut table: crate::config::MeshFileConfig = toml::from_str("").unwrap();
-        table.snapshot_path = Some(path.to_path_buf());
-        table
+        table.snapshot_path = Some(named.to_path_buf());
+        crate::mesh::config_from_file(table, dir).map(drop)
     };
+    let root = |named: &Path, dir: &Path| {
+        let mut table: crate::config::MeshFileConfig = toml::from_str("").unwrap();
+        table.root_pub_path = Some(named.to_path_buf());
+        crate::mesh::config_from_file(table, dir).map(drop)
+    };
+    let grants = |named: &Path, dir: &Path| {
+        let mut table: crate::config::GrantsFileConfig = toml::from_str("").unwrap();
+        table.set_path = Some(named.to_path_buf());
+        crate::grants::Settings::resolve(Some(&table), dir, true).map(drop)
+    };
+    type Resolve<'a> = &'a dyn Fn(&Path, &Path) -> anyhow::Result<()>;
+    let keys: [(&str, Resolve<'_>); 3] = [
+        ("[mesh] snapshot_path", &snapshot),
+        ("[mesh] root_pub_path", &root),
+        ("[grants] set_path", &grants),
+    ];
     let refused = |named: &Path, dir: &Path| {
-        let Err(refused) = crate::mesh::config_from_file(table(named), dir) else {
-            panic!("accepted: {}", named.display());
-        };
-        assert!(refused.to_string().contains(KEPT_LIST_FILE), "{refused}");
+        for (key, resolve) in keys {
+            let Err(refused) = resolve(named, dir) else {
+                panic!("{key} accepted: {}", named.display());
+            };
+            let said = refused.to_string();
+            assert!(said.starts_with(key), "{said}");
+            assert!(said.contains(KEPT_LIST_FILE), "{said}");
+        }
+    };
+    let accepted = |named: &Path, dir: &Path| {
+        for (key, resolve) in keys {
+            resolve(named, dir).unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
     };
     // By name alone, before either file is there.
     let dir = Path::new("/s");
     refused(&kept(dir), dir);
     refused(&kept(dir).with_file_name(KEPT_LIST_TEMP), dir);
-    crate::mesh::config_from_file(table(&dir.join("mesh/snapshot.bin")), dir).unwrap();
+    accepted(&dir.join("mesh/snapshot.bin"), dir);
+    accepted(&dir.join(KEPT_LIST_FILE), dir);
 
-    // Once the file is there, by any other path to it.
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     std::fs::create_dir(dir.join("mesh")).unwrap();
+    // By another spelling, still before the kept file is there.
+    refused(&dir.join("mesh/../mesh").join(KEPT_LIST_FILE), dir);
+    refused(&dir.join("mesh/Snapshot.Kept.bin"), dir);
+
+    // Once it is there, by any other path to it.
     std::fs::write(kept(dir), b"kept").unwrap();
     std::fs::write(dir.join("mesh/snapshot.bin"), b"the operator's").unwrap();
     refused(&dir.join("mesh/../mesh").join(KEPT_LIST_FILE), dir);
@@ -450,5 +481,5 @@ fn a_snapshot_path_that_names_the_kept_list_is_refused() {
         std::os::unix::fs::symlink(kept(dir), &link).unwrap();
         refused(&link, dir);
     }
-    crate::mesh::config_from_file(table(&dir.join("mesh/snapshot.bin")), dir).unwrap();
+    accepted(&dir.join("mesh/snapshot.bin"), dir);
 }

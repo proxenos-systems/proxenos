@@ -5476,7 +5476,7 @@ impl MeshSupervisor {
                 }
             },
         };
-        let keep_installs = kept_list.map(|kept| kept.installs);
+        let (kept_path, keep_installs) = kept_list.map(|kept| (kept.path, kept.installs)).unzip();
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
@@ -5507,11 +5507,22 @@ impl MeshSupervisor {
         };
         for (bytes, source) in &lists.unsigned {
             offer(bytes, *source);
-            if *source == SnapshotSource::Kept {
+            if let (SnapshotSource::Kept, Some(kept)) = (source, &kept_path) {
+                // Another root's is replaced by the next list that installs.
+                let way_out = if lists.keep_file_install {
+                    String::new()
+                } else {
+                    format!(
+                        ". A newer list from the mesh replaces it. To replace it by hand, stop \
+                         proxd, put the newest signed member list at {} and delete the kept file",
+                        cfg.snapshot_path.display()
+                    )
+                };
                 tracing::warn!(
                     target: "mesh",
                     "the member list this machine kept is not signed by its mesh root and is \
-                     ignored; the list in use may be older than the one it had"
+                     ignored: {}; the list in use may be older than the one it had{way_out}",
+                    kept.display()
                 );
             }
         }
@@ -10644,6 +10655,16 @@ mod tests {
                     .all(|line| line.contains(said.unwrap_or_default())),
                 "{case}: {about:?}"
             );
+            // The file by name; the way out only where that file stands.
+            if said == Some(UNSIGNED) {
+                let kept_file = rig.dir.path().join(KEPT).display().to_string();
+                assert!(about[0].contains(&kept_file), "{case}: {about:?}");
+                assert_eq!(
+                    about[0].contains("stop proxd, put the newest signed member list at"),
+                    kept != Some(&foreign[..]),
+                    "{case}: {about:?}"
+                );
+            }
         }
     }
 
