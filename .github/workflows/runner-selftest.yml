@@ -1,200 +1,60 @@
-# Manual health check for the self-hosted macOS runner (hardening spec §4.4):
-# runs scripts/runner-bootstrap-assert-macos.sh under a REAL runner session —
-# the mechanical form of "prove a capability before claiming its label". The
-# `avf` input additionally runs the live AVF self-test whose recorded verdict
-# decides whether the runner may carry the `avf` label
-# (docs/build/self-hosted-ci-runner-macos.md).
-#
-# runs-on names the capability-label SET, never a hostname (§3.4). GitHub
-# QUEUES a dispatch forever rather than failing it when no online runner
-# carries the set (the trap nightly-cache-refresh.yml documents) — if a
-# dispatch sits queued, the runner is offline or mislabeled; cancel it and
-# look there. Dispatching is safe before the gate lane is flipped: this
-# workflow is the intended way to validate the runner while vars.MACOS_RUNNER
-# is still unset.
-#
-# This is the manual half of §4.4; the scheduled daily runner-health workflow
-# remains a follow-on (see the doc's ledger).
+# MEASUREMENT BRANCH ONLY, never merged: this file replaces the runner selftest on this branch, because GitHub dispatches only a workflow
+# whose name is on main. It runs ONE daemon test on ONE Linux runner, alternated between main and #1055. In both arms only the test's
+# own wait for its guest is longer (scripts/k2/wait.patch). Owed release-readiness/t13/199 has the background.
 name: Runner selftest
 
 on:
   workflow_dispatch:
     inputs:
-      avf:
-        description: "Also build, sign, and run the live AVF suites directly"
-        type: boolean
-        default: false
+      machine:
+        description: "The one runner, by its own label"
+        type: choice
+        options: [guest-hlin]
+        default: guest-hlin
 
 permissions:
   contents: read
-  actions: read   # the avf path downloads the CI guest-image artifact
 
 jobs:
-  macos:
-    runs-on: [self-hosted, proxenos-ci, macos, arm64]
-    # The avf tier builds the AVF test binaries; a cold target/ makes that
-    # slow, a wedged box makes it eternal. Bound it.
-    timeout-minutes: 90
+  notice-ab:
+    runs-on: ${{ inputs.machine }}
+    # Two builds (one warm, one cold), then at most 20 tries. The script starts no new try after minute 66.
+    timeout-minutes: 75
     steps:
+      - name: Note the start
+        run: echo "K2_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # Always self-hosted here: keep the warm ignored target/ (see the
-          # macos gate job's checkout comment in ci.yml).
           clean: false
+          fetch-depth: 0
       - name: Reset tree, preserving ignored build caches
         run: git clean -ffd && git reset --hard HEAD
+      - name: Start the resource sampler
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh start
       - name: Rust toolchain (rust-toolchain.toml)
-        # Same idiom as ci.yml, and for the same reason it precedes the
-        # assertions there: a pin bump installs itself before being asserted.
         shell: bash
         run: |
           rustup --version
           rustup show active-toolchain || rustup toolchain install
           rustup show active-toolchain
-          rustc -vV
-      - name: Bootstrap assertions
-        run: scripts/runner-bootstrap-assert-macos.sh
-      - name: Resolve the latest CI guest image (avf)
-        # The runner box has no container engine (deliberately), so the avf
-        # self-test embeds the REAL image the guest-image-macos producer job
-        # built on the last ci.yml dispatch on main — the same artifact class
-        # every seat's bundle embeds. Producers run on demand since 2026-10-14
-        # (a push builds none). The artifact has 1-day retention: dispatch
-        # this within a day of `gh workflow run ci.yml --ref main`, or re-run
-        # the producer first. No gh
-        # on the box (no-PAT posture) — plain curl with the job token.
-        #
-        # PROVENANCE, not name (PR #277 review found the defect in both
-        # selftests; the unsafe Windows HCS twin was subsequently deferred):
-        # the repo-wide
-        # `?name=` artifact list is newest-first across ALL runs, so any
-        # run uploading an artifact of this name would win it, and this
-        # image then boots in a real VM the suite execs into. Resolve the
-        # RUN first — newest fully-green ci.yml workflow_dispatch run on main
-        # (only a collaborator with write access can dispatch, and the ref is
-        # main; whole-run success implies the producer job succeeded) — then
-        # take that run's artifact by name, run-SCOPED.
-        # Fail closed if either step is ambiguous.
-        if: inputs.avf
-        id: resolve_guest
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
         with:
-          github-token: ${{ github.token }}
-          script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const expectedRepository = `${owner}/${repo}`;
-            const expectedWorkflowPath = ".github/workflows/ci.yml";
-            const expectedArtifactName = "macos-guest-image";
-
-            const { data: runs } = await github.rest.actions.listWorkflowRuns({
-              owner,
-              repo,
-              workflow_id: "ci.yml",
-              branch: "main",
-              event: "workflow_dispatch",
-              status: "success",
-              per_page: 1,
-            });
-            if (!Array.isArray(runs.workflow_runs) || runs.workflow_runs.length !== 1) {
-              core.setFailed(
-                "expected exactly one latest fully-green ci.yml dispatch run on main " +
-                "(gh workflow run ci.yml --ref main); " +
-                `API returned ${runs.workflow_runs?.length ?? "no"}`,
-              );
-              return;
-            }
-
-            const run = runs.workflow_runs[0];
-            if (!Number.isSafeInteger(run.id) || run.id <= 0) {
-              core.setFailed(`ci.yml run has an invalid id: ${JSON.stringify(run.id)}`);
-              return;
-            }
-            const runErrors = [];
-            if (run.head_branch !== "main") runErrors.push(`head_branch=${JSON.stringify(run.head_branch)}`);
-            if (run.event !== "workflow_dispatch") runErrors.push(`event=${JSON.stringify(run.event)}`);
-            if (run.status !== "completed") runErrors.push(`status=${JSON.stringify(run.status)}`);
-            if (run.conclusion !== "success") runErrors.push(`conclusion=${JSON.stringify(run.conclusion)}`);
-            if (run.path !== expectedWorkflowPath) runErrors.push(`path=${JSON.stringify(run.path)}`);
-            if (run.head_repository?.full_name !== expectedRepository) {
-              runErrors.push(`head_repository=${JSON.stringify(run.head_repository?.full_name)}`);
-            }
-            if (runErrors.length !== 0) {
-              core.setFailed(`ci.yml run ${run.id} failed provenance checks: ${runErrors.join(", ")}`);
-              return;
-            }
-
-            const { data: artifacts } = await github.rest.actions.listWorkflowRunArtifacts({
-              owner,
-              repo,
-              run_id: run.id,
-              name: expectedArtifactName,
-              per_page: 100,
-            });
-            const artifactCount = Array.isArray(artifacts.artifacts)
-              ? artifacts.artifacts.length
-              : 0;
-            if (artifacts.total_count !== 1 || artifactCount !== 1) {
-              core.setFailed(
-                `expected exactly one ${expectedArtifactName} artifact on run ${run.id}; ` +
-                `API reported total_count=${JSON.stringify(artifacts.total_count)}, returned=${artifactCount}`,
-              );
-              return;
-            }
-
-            const artifact = artifacts.artifacts[0];
-            if (!Number.isSafeInteger(artifact.id) || artifact.id <= 0) {
-              core.setFailed(`artifact on run ${run.id} has an invalid id: ${JSON.stringify(artifact.id)}`);
-              return;
-            }
-            const artifactErrors = [];
-            if (artifact.name !== expectedArtifactName) {
-              artifactErrors.push(`name=${JSON.stringify(artifact.name)}`);
-            }
-            if (artifact.expired !== false) {
-              artifactErrors.push(`expired=${JSON.stringify(artifact.expired)}`);
-            }
-            if (artifact.workflow_run?.id !== run.id) {
-              artifactErrors.push(`workflow_run.id=${JSON.stringify(artifact.workflow_run?.id)}`);
-            }
-            if (artifactErrors.length !== 0) {
-              core.setFailed(
-                `artifact ${artifact.id} failed provenance checks: ${artifactErrors.join(", ")}`,
-              );
-              return;
-            }
-
-            core.info(
-              `resolved ${expectedArtifactName} artifact ${artifact.id} from main ci.yml run ${run.id}`,
-            );
-            core.setOutput("run_id", String(run.id));
-            core.setOutput("artifact_id", String(artifact.id));
-      - name: Fetch the resolved CI guest image (avf)
-        if: inputs.avf
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ steps.resolve_guest.outputs.run_id }}
-          ARTIFACT_ID: ${{ steps.resolve_guest.outputs.artifact_id }}
-        run: |
-          case "$RUN_ID" in
-            ''|*[!0-9]*) echo "resolver returned an invalid run id"; exit 1 ;;
-          esac
-          case "$ARTIFACT_ID" in
-            ''|*[!0-9]*) echo "resolver returned an invalid artifact id"; exit 1 ;;
-          esac
-          echo "staging macos-guest-image artifact $ARTIFACT_ID from main ci.yml run $RUN_ID"
-          # The id in the path is load-bearing: target/ stays warm, and Cargo
-          # tracks the prebuilt hatch's VALUE rather than the pointed-to bytes.
-          # Same immutable artifact => cache hit; new artifact => build.rs rerun.
-          zip="$RUNNER_TEMP/guest-image-$ARTIFACT_ID.zip"
-          guest="$RUNNER_TEMP/guest-$ARTIFACT_ID"
-          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip"
-          /usr/bin/ditto -x -k "$zip" "$guest"
-          img="$guest/proxenos-macos-guest.tar.zst"
-          [ -s "$img" ] || { echo "downloaded artifact is missing or empty"; exit 1; }
-          echo "downloaded macos-guest-image artifact $ARTIFACT_ID to $img"
-          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: Live AVF self-test
-        if: inputs.avf
-        run: scripts/runner-bootstrap-assert-macos.sh --avf
+          tool: cargo-nextest
+      - name: The notice test, main and #1055 alternated
+        run: scripts/k2/run.sh
+      - name: Stop the resource sampler
+        if: always()
+        continue-on-error: true
+        run: scripts/ci-resource-sampler.sh stop
+      - name: Keep the readings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: notice-ab
+          path: |
+            ${{ runner.temp }}/k2/readings
+            ${{ runner.temp }}/resource-sampler.log
+          if-no-files-found: ignore
+          retention-days: 14
