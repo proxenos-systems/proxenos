@@ -3324,7 +3324,7 @@ fn serve_agent_listener(
         match stream {
             Ok(client) => {
                 let connect = connect.clone();
-                std::thread::spawn(move || match connect(transport) {
+                spawn_relay_thread("agent", move || match connect(transport) {
                     Ok(upstream) => relay_pump("agent", client, upstream),
                     Err(e) => eprintln!("proxenos-agent-entrypoint: agent connect: {e}"),
                 });
@@ -3334,6 +3334,20 @@ fn serve_agent_listener(
             }
         }
     }
+}
+
+/// Start a relay's thread. A guest with no thread left loses this one
+/// connection: `work` is dropped, and with it both sockets it holds.
+/// `std::thread::spawn` would panic instead, and in an accept loop that ends the
+/// relay for as long as the sandbox lives.
+fn spawn_relay_thread(
+    label: &str,
+    work: impl FnOnce() + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .spawn(work)
+        .inspect_err(|e| eprintln!("proxenos-agent-entrypoint: {label} thread: {e}"))
+        .ok()
 }
 
 /// Connect the agent relay's upstream: vsock [`AGENT_VSOCK_PORT`] on the
@@ -3375,7 +3389,9 @@ fn spawn_relay_listener(
         for stream in listener.incoming() {
             match stream {
                 Ok(client) => {
-                    std::thread::spawn(move || relay_one(label, client, transport, connect));
+                    spawn_relay_thread(label, move || {
+                        relay_one(label, client, transport, connect);
+                    });
                 }
                 Err(e) => {
                     eprintln!("proxenos-agent-entrypoint: {label} accept: {e}");
@@ -3562,7 +3578,7 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
     };
 
     // client -> upstream on a worker thread.
-    let pump = std::thread::spawn(move || {
+    let pump = spawn_relay_thread(label, move || {
         let mut src = client_to_up;
         let mut dst = upstream;
         let eof = io::copy(&mut src, &mut dst).is_ok();
@@ -3577,6 +3593,9 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
             let _ = dst.shutdown(std::net::Shutdown::Both);
         }
     });
+    let Some(pump) = pump else {
+        return;
+    };
 
     // upstream -> client on this thread.
     let mut src = up_to_client;
@@ -4502,6 +4521,120 @@ mod tests {
             ended,
             "the relay waits for its client after an upload error"
         );
+    }
+
+    /// A guest with no thread left loses the connection that needed one, never the
+    /// relay: both accept loops serve the next client once threads are there again,
+    /// and a pump without its worker closes both ends. The limit
+    /// (`RLIMIT_NPROC`) is the whole process's, so this runs in a child re-exec
+    /// of this test binary. Root is exempt from the limit: there the child
+    /// reports that it could not take the threads away, and the test fails.
+    #[test]
+    fn a_relay_outlives_a_guest_without_a_free_thread() {
+        const CHILD: &str = "PROXENOS_TEST_NO_THREAD_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            no_thread_child();
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "linux::tests::a_relay_outlives_a_guest_without_a_free_thread",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("re-exec the test binary");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for line in [
+            "no-thread: agent loop ok",
+            "no-thread: tcp loop ok",
+            "no-thread: pump ok",
+        ] {
+            assert!(
+                stderr.contains(line),
+                "want {line:?} (status {:?}); stderr:\n{stderr}",
+                out.status
+            );
+        }
+    }
+
+    /// The re-exec'd child of `a_relay_outlives_a_guest_without_a_free_thread`.
+    fn no_thread_child() -> ! {
+        /// An upstream that says `hi` and hangs up.
+        fn greet(_: Transport) -> Result<DaemonStream, String> {
+            let (ours, mut theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
+            theirs.write_all(b"hi").map_err(|e| e.to_string())?;
+            Ok(DaemonStream::Unix(ours))
+        }
+        /// What a new client of the relay reads until its end.
+        fn read_all(client: io::Result<impl Read>) -> String {
+            let mut got = String::new();
+            match client.and_then(|mut c| c.read_to_string(&mut got)) {
+                Ok(_) => got,
+                Err(e) => format!("{e}"),
+            }
+        }
+        fn threads(allowed: bool) {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: both calls get one live `rlimit`; the hard limit stays.
+            unsafe {
+                assert_eq!(libc::getrlimit(libc::RLIMIT_NPROC, &mut limit), 0);
+                limit.rlim_cur = if allowed { limit.rlim_max } else { 0 };
+                assert_eq!(libc::setrlimit(libc::RLIMIT_NPROC, &limit), 0);
+            }
+            let started = std::thread::Builder::new().spawn(|| {}).is_ok();
+            assert_eq!(started, allowed, "RLIMIT_NPROC did not decide");
+        }
+
+        let transport = Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        };
+        let dir = scratch_dir("nothread");
+        let path = dir.join("agent.sock");
+        let listener = bind_agent_socket(&path).unwrap();
+        std::thread::spawn(move || {
+            serve_agent_listener(listener, transport, std::sync::Arc::new(greet));
+        });
+        // The listener binds by address: a port that was free a moment ago.
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap();
+        spawn_relay_listener("tcp", &addr.to_string(), transport, greet);
+        let agent = || UnixStream::connect(&path);
+        let tcp = || std::net::TcpStream::connect(addr);
+        assert_eq!(read_all(agent()), "hi");
+        assert_eq!(read_all(tcp()), "hi");
+
+        threads(false);
+        let without = (read_all(agent()), read_all(tcp()));
+        let (mut client, relay_client) = UnixStream::pair().unwrap();
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        let pump = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            relay_pump("test", relay_client, DaemonStream::Unix(upstream));
+        }));
+        let mut rest = Vec::new();
+        let ends = (client.read_to_end(&mut rest), daemon.read_to_end(&mut rest));
+        threads(true);
+
+        eprintln!("no-thread: without: {without:?}; pump {pump:?} {ends:?}");
+        let (agent, tcp) = (read_all(agent()), read_all(tcp()));
+        eprintln!("no-thread: after: agent {agent:?}, tcp {tcp:?}");
+        if without.0.is_empty() && agent == "hi" {
+            eprintln!("no-thread: agent loop ok");
+        }
+        if without.1.is_empty() && tcp == "hi" {
+            eprintln!("no-thread: tcp loop ok");
+        }
+        if pump.is_ok() && matches!(ends, (Ok(0), Ok(0))) {
+            eprintln!("no-thread: pump ok");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        std::process::exit(0);
     }
 
     /// Upstream EOF closes the client: when the daemon side hangs up (the
