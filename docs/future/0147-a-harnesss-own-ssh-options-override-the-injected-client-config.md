@@ -87,7 +87,9 @@ counted use is spent, and again about the connection itself before any byte. An
 impostor that takes the port between the two sees an empty connection and
 costs one counted use.
 
-**On macOS and Linux** the target asks nobody. What aborts such a session there
+**On macOS and Linux** the target asks nobody
+([future/0331](0331-on-macos-and-linux-the-ssh-bridge-does-not-ask-who-holds-the-target-seats-ssh-port.md)).
+What aborts such a session there
 is the dialer's ssh CLIENT checking the KEX host key against the pins
 (`StrictHostKeyChecking yes`): the impostor lacks the private host keys.
 Before that it has burned a counted use and seen the client's banner and key

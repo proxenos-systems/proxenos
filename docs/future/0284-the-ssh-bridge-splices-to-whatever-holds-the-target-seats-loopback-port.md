@@ -4,19 +4,16 @@
 > **Kind:** hardening
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. The dialer's ssh client checks the KEX host key
-> against the pins and aborts before user authentication. On a Windows
-> target, though, the bridge's `127.0.0.1:<port>` is claimable by any local
-> user while sshd does not hold it, and proxd splices an admitted stream to
-> it without asking who listens. Such an impostor costs the dialer a use of a
-> counted grant and sees the client's banner and key exchange first; a harness
-> that loosens its own host-key check reaches it.
-> **Trigger:** a Windows seat with `serve_ssh = true` shared with another
-> local account, or the measurement below showing a second account can bind
-> `127.0.0.1:22` while sshd runs, or the next change to the bridge's splice.
+> `docs/security-posture.md`. On Windows proxd now connects an admitted SSH
+> stream only to the process of the running service named `sshd`. The item
+> stays open until the proof runs are cited here: the splices, and one good
+> and one refused dial on a Windows seat with a real `sshd` service.
+> **Trigger:** those runs.
 > **Related:** the gortyn/phase-8 code security review's W7 (the record
 > `docs/prds/gortyn/phase-8-code-security-review.md`; operator ruling
-> 2026-10-16: a doc fix now, this item for the check);
+> 2026-10-16: a doc fix then, this item for the check);
+> [future/0331](0331-on-macos-and-linux-the-ssh-bridge-does-not-ask-who-holds-the-target-seats-ssh-port.md)
+> (macOS and Linux, which this check does not cover);
 > [future/0147](0147-a-harnesss-own-ssh-options-override-the-injected-client-config.md)
 > §"A loopback impostor on the target seat";
 > [future/0271](0271-an-unelevated-windows-seat-cannot-read-the-ssh-host-public-keys.md)
@@ -24,48 +21,54 @@
 
 ## The gap
 
-`proxenos-daemon`'s `destination_for` answers `127.0.0.1:<target_port>` for
-the `ssh` service, and `proxenos_mesh`'s splice connects to it after the
-admission. Nothing between the admission and the connect checks who owns
-that listener, and the counted grant's use is spent before the connect.
+proxd on a target seat connects an admitted SSH stream to
+`127.0.0.1:<target_port>` on its own machine. It did not ask who listens there,
+and a counted grant's use was spent before the connect.
 
-- On Linux a port below 1024 needs root (or `CAP_NET_BIND_SERVICE`), so
-  only a privileged process can hold `:22`. On macOS this is unverified.
-- On Windows any standard user can bind `127.0.0.1:22` while sshd is down:
-  stopped, restarting (the dead-man's arming restart is such a window), or
-  not yet started at boot. It may be possible while sshd RUNS too. Public
-  source for Win32-OpenSSH shows `sshd` setting `SO_REUSEADDR` before its
-  bind and never `SO_EXCLUSIVEADDRUSE`, and a specific-address bind can
-  coexist with a wildcard bind on Windows when the first socket did not
-  take exclusive use. Unmeasured.
+On Windows any local user can take `127.0.0.1:22` while sshd is stopped, and
+beside a running sshd too, because sshd shares its address (measured on
+2026-12-23, on one Windows build with OpenSSH 9.5p2). The dialer's ssh client
+checks the host key against the pins and stops before it logs in, but by then
+such an impostor had cost one counted use and had seen the client's banner and
+key exchange. A harness that loosens its own host-key check reached it. proxd's
+own pin checks do not help: they compare the host keys that the target proxd
+serves, and those are the real ones.
 
-proxd's own pin checks (the host door's `pin_or_verify`, the egress proxy's
-step 8) compare the host keys the target proxd SERVES, read from the
-admin-owned `.pub` files. They pass against an impostor, which never shows
-up in them.
+## The check, as built
 
-## What the check would be
+On Windows only (`crates/proxenos-daemon/src/ssh_listener.rs`; the rule is in
+`docs/architecture/invariants.md`):
 
-Before the spend and before the splice, look up the owner of the
-`127.0.0.1:<port>` listener (on Windows: `GetExtendedTcpTable` for the
-listening PID, then that process's token user) and refuse unless it is
-`LocalSystem`, `BUILTIN\Administrators`, or the configured sshd service
-account. The refusal names the owner it found. This is new `unsafe` Win32
-code, ruled out of proportion for the review's fix round. It TIGHTENS: an
-unusual seat whose sshd runs under another account would be refused, so
-the admitted set needs a config knob or a stated rule.
+- **Whom it trusts:** the process of the running service named `sshd`, under
+  whatever account that service runs (rr-ssh-port-owner-1). Not an account: any
+  other process of that account would pass, and an unelevated proxd may not read
+  another account's process. Only an administrator can create a service.
+- **The first look,** before the verdict and so before a use is spent: every
+  listener that could take a connection to `127.0.0.1:<port>` must be that
+  process's. If not, the dial is refused with `target_service_unverified`
+  (rr-ssh-port-owner-2), at every grant posture.
+- **The second look,** after the connect and before any byte: the other end of
+  that one connection must be that process's. If not, the connection is dropped
+  unused.
+- An answer that is missing, late or unreadable is a failure. A seat makes at
+  most four looks at once, and a look has ten seconds.
 
-## Measurements owed
+## Its limits
 
-- **The coexistence question.** On a test box (not mjolnir), as a SECOND
-  standard account while sshd runs, attempt one plain bind to
-  `127.0.0.1:22` and one with `SO_REUSEADDR`, closing each at once; record
-  success, `WSAEACCES` or `WSAEADDRINUSE`. Then repeat with sshd stopped
-  (expected: success, the known window). The review record lists this as
-  not taken.
-- **Read-only, any Windows seat:** `Get-NetTCPConnection -LocalPort 22
-  -State Listen | Select LocalAddress,OwningProcess` shows the current
-  holders only.
+- Between the two looks another program can take the port. It gets an empty
+  connection, and the dialer loses one counted use.
+- A local account can block mesh SSH to the seat by holding the port.
+- A seat with a different SSH server is refused. No setting names another
+  service.
+- Windows answers questions about the service only to administrators, services
+  and accounts with an interactive logon. A proxd without a signed-in user
+  refuses every mesh SSH dial, and warns of it at its start
+  (rr-ssh-port-owner-5).
+- A peer whose uses are spent reads `target_service_unverified` first, and its
+  own reason once sshd holds the port again.
+- With OpenSSH 9.5p2 the service's own process holds the server's end of each
+  connection. If a later version hands connections to another process, the second
+  look refuses them.
 
 ## Where it came from
 

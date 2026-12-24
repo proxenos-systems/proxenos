@@ -324,6 +324,10 @@ before-state, from that same §G5 (2026-10-13):
 
 - `[mesh] serve_ssh = true` in the seat's `config.toml`, the seat task
   restarted, `proxenos/ssh/1` bound in its log (P8-24; an operator line).
+- Port 22 is held by the running service named `sshd`, and proxd runs in a
+  signed-in session (`future/0284`). Otherwise the seat refuses every bridge dial
+  that a grant covers with `target_service_unverified`, and proxd's log names the
+  cause.
 - The `ssh-admission` record (PRD decision 11 (b): target mjolnir, dialer
   mac-dev's seat, user `dustin`) is INSTALLED on mjolnir
   (`grant.set_installed` at the seq that carries it). Without it rule 2
