@@ -150,7 +150,9 @@ Per request (`dispatch.rs`):
 2. **Lenient parse** — exactly `{model, stream}` is read; the body is
    otherwise opaque. It is checked as JSON whole, but only its top level is
    kept, never a tree of it (`body.rs`), and each sandbox, the host listener
-   and each mesh member has one body read at a time.
+   and each mesh member has one body read at a time. One key is refused
+   wherever it stands, `$serde_json::private::RawValue`: serde_json keeps it
+   for itself (RUSTSEC-2026-0650).
 3. **Route** — `RouteRequest` with the path's flavor as a hard filter;
    `allow_hosted` comes **from the alias only** (no request-level widening
    surface exists over HTTP in v1, deliberately). A fresh registry snapshot
@@ -188,6 +190,33 @@ Per request (`dispatch.rs`):
 `RouterState` (the per-backend in-flight counters the scorer weighs as
 headroom) is **fed by this dispatch path** since 7.2 — the 6.3 bare-`Arc`
 comment cashed in.
+
+## What a body costs in memory
+
+A body is read as text and not as a tree, because the tree costs many times the
+bytes it is read from. Measured on 2026-12-24 on macOS with serde_json 1.0.157
+and bodies of 64 MiB. The body itself is in neither column:
+
+| Body | As a tree | The check now |
+|---|---|---|
+| `{"a":0}` repeated | 10,736 MiB | next to nothing |
+| zeros | 2,240 MiB | next to nothing |
+| chat messages of 2 KB | 360 MiB | next to nothing |
+| one string full of escapes | not measured | 48 MiB |
+
+"As a tree" is what the endpoint did before #1069: read the body into a
+`serde_json::Value`, copy it with another `model`, and write the copy out. The
+second column is the check alone, which took at most 0.16 s; what is then
+written out for the backend takes the body's size once more. The top level's
+keys cost more than their bytes: 200,000 short ones took 15.8 MB, about seven
+times what they are as text.
+
+How it was measured: a program of its own, whose global allocator passes each
+call on to the system's and counts the live bytes and their highest value. For
+each body it notes the live bytes, runs the step, and prints how far the highest
+value rose above them. Each body is an object with a `model` and one more field,
+an array (or, in the last row, a string) filled with the item up to 64 MiB. A
+chat message there is a `role` and a `content` of 2,000 characters.
 
 ## Attribution is structural
 

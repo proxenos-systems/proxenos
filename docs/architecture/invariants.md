@@ -3223,15 +3223,19 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   `Retry-After` on the backend-down 503. Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
-  owns its own validation). **The body must be a JSON OBJECT, and that gate is
-  semantic rather than syntactic** (repo-correctness hardening, R6): `[]`, `1`,
-  `"x"`, `true` and `null` all parse, and `serve_target` refuses each as
-  `malformed`. The rewrite itself is TOTAL: it reads the body as an object and
-  answers anything else with an error, never a panic, so the property does not
-  rest on a caller-side gate. A body is never parsed into a tree. It is checked
-  as JSON whole, by serde_json's own parser, and only its top level is kept;
-  below that every byte goes out as it came. Each sandbox, the host listener and
-  each mesh member has one body read at a time. Pinned by
+  owns its own validation), with one exception: a body with the key
+  `$serde_json::private::RawValue`, at any depth, is refused as if it were no
+  valid JSON, because serde_json keeps that key for itself (RUSTSEC-2026-0650).
+  Pinned by `serde_json_s_own_key_is_refused`. **The body must be a JSON
+  OBJECT, and that gate is semantic rather than syntactic** (repo-correctness
+  hardening, R6): `[]`, `1`, `"x"`, `true` and `null` all parse, and
+  `serve_target` refuses each as `malformed`. The rewrite itself is TOTAL: it
+  reads the body as an object and answers anything else with an error, never a
+  panic, so the property does not rest on a caller-side gate. A body is never
+  parsed into a tree. It is checked as JSON whole, by serde_json's own parser,
+  and only its top level is kept; below that every byte goes out as it came. Each
+  sandbox, the host listener and each mesh member has one body read at a time.
+  Pinned by
   `a_body_that_only_a_full_read_refuses_is_refused_on_both_paths`,
   `nested_values_reach_the_backend_as_they_were_sent`,
   `one_source_reads_one_body_at_a_time` and
