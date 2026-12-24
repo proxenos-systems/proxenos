@@ -108,6 +108,10 @@ use tracing_subscriber::EnvFilter;
 /// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
 /// so that its shutdown is bounded (Astra review A8-04). Every platform.
 fn main() -> anyhow::Result<()> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

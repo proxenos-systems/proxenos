@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Where this process loads its DLLs from (owed release-readiness/t9/156).
+//! Where this process loads its DLLs from (owed release-readiness/t9/156
+//! and t9/168).
 
 use std::io;
 
@@ -15,9 +16,9 @@ use windows_sys::Win32::System::LibraryLoader::{
 /// for the whole process, and Windows cannot take it back.
 ///
 /// It comes too late for the DLLs the exe is linked to, which Windows loads
-/// before `main`: those need the linker's `/DEPENDENTLOADFLAG`, as
-/// `proxenos-hcs-helper`'s build script sets it. A DLL named by its full path,
-/// or loaded with search flags of its own, is not covered.
+/// before `main`: those need the linker's `/DEPENDENTLOADFLAG`, which the build
+/// scripts of our programs set through this crate's `windows_link_args.rs`. A DLL
+/// named by its full path, or loaded with search flags of its own, is not covered.
 pub fn load_dlls_from_system_dir_only() -> io::Result<()> {
     // SAFETY: takes one flag by value; no memory of ours is involved.
     if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
