@@ -77,15 +77,23 @@ for an impostor listening on the TARGET seat's loopback, where the bridge
 splices an admitted stream (`127.0.0.1:<target_port>`). The served keys are
 the real target proxd's, read from the admin-owned `.pub` files, so step 8
 and the host door's `pin_or_verify` both pass: they compare the served keys,
-and never see the listener behind the splice. On a Windows target any local
-user can bind `127.0.0.1:22` while sshd is not bound (and possibly while it
-runs: sshd sets `SO_REUSEADDR`, unmeasured).
+and never see the listener behind the splice.
 
-What aborts such a session is the dialer's ssh CLIENT checking the KEX host
-key against the pins (`StrictHostKeyChecking yes`): the impostor lacks the
-private host keys. Before that it has burned a counted use and seen the
-client's banner and key exchange. A harness that loosens its own host-key
-check (the `-o` overrides above) gets past step 8 to the impostor, and the
-destination-bound grant (case B) is the remaining backstop. The listener-owner
-check that would close this is
+**On a Windows target** any local user can bind `127.0.0.1:22` while sshd is
+not bound, and beside a running sshd too (measured on 2026-12-23, on one
+Windows build with OpenSSH 9.5p2). So the target now asks who holds the port,
+and splices only to the process of the running `sshd` service. It asks before a
+counted use is spent, and again about the connection itself before any byte. An
+impostor that takes the port between the two sees an empty connection and
+costs one counted use.
+
+**On macOS and Linux** the target asks nobody. What aborts such a session there
+is the dialer's ssh CLIENT checking the KEX host key against the pins
+(`StrictHostKeyChecking yes`): the impostor lacks the private host keys.
+Before that it has burned a counted use and seen the client's banner and key
+exchange. A harness that loosens its own host-key check (the `-o` overrides
+above) gets past step 8 to the impostor, and the destination-bound grant
+(case B) is the remaining backstop.
+
+The check and its limits:
 [future/0284](0284-the-ssh-bridge-splices-to-whatever-holds-the-target-seats-loopback-port.md).

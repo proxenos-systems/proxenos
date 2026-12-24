@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-ssh-port-owner-3 | 2026-12-23 | Operator: the texts of the Windows SSH port check in the invariants, and the SSH agent's relay gate accepts 37 reasons. [§](#rr-ssh-port-owner-3--the-texts-of-the-check-and-the-agents-relay-gate) |
 | rr-ssh-port-owner-2 | 2026-12-23 | Operator: a seat that cannot confirm who holds the SSH port refuses with the permanent reason `target_service_unverified` and an approved sentence. [§](#rr-ssh-port-owner-2--the-refusal-when-the-ssh-ports-holder-is-not-confirmed) |
 | rr-ssh-port-owner-1 | 2026-12-23 | Operator: on Windows the SSH bridge trusts only the service named `sshd` to hold its port; macOS and high ports are an item of their own. [§](#rr-ssh-port-owner-1--who-may-hold-the-ssh-bridges-port-on-windows) |
+
+### rr-ssh-port-owner-3 — the texts of the check, and the agent's relay gate
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How do the normative texts state the check of rr-ssh-port-owner-1 and its reason? And does the SSH agent's relay gate, which repeats another seat's refusal reason only if it is on a fixed list, accept the new reason too?
+- **Decision:** The texts were approved word for word: in the invariants the rule itself, the second exception to "audit enforces nothing", and the counts of reasons; the comment beside the `grant.denied` record; one headline in the mesh rules file. The gate accepts the new reason, so 37 instead of 36.
+- **Why:** The operator gave no reason. What was shown for 37: every grant refusal is on that list; no honest seat sends this reason there, and a dishonest one could only make a log line say it. Keeping 36 needs a second list of excluded reasons for one word.
+- **Supersedes:** none
 
 ### rr-ssh-port-owner-2 — the refusal when the SSH port's holder is not confirmed
 

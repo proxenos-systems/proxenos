@@ -142,7 +142,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   field rather than three kinds — the verdict is the event, the point is where
   it happened; `grant.denied`'s `reason` is exactly the
   `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
-  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
+  gortyn/phase-6 appended its four local-only approval outcomes; seventeen
+  since `future/0284` appended `target_service_unverified`), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -5042,6 +5043,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   so teardown and task abort report like a normal EOF (the sweep's kill must
   not lose the flow record; the discriminating test aborts a live splice and
   still receives the record).
+  On Windows an admitted stream reaches only the process of the running
+  `sshd` service (`future/0284`): the owner of every listener that could take
+  the connection is checked before the counted use is spent, and the owner of
+  the connection itself before any byte is copied. If the first check fails,
+  the stream is refused; if the second fails, the connection is dropped unused.
+  An unreadable answer counts as a failure. This holds at every grant posture.
+  On macOS and Linux nothing is checked.
   THREE guards keep its `sweep` clause from applying ssh admission policy to
   every connection kind, and **only one of them is checkable** — a
   distinction the staged text got backwards and the splices corrected. The
@@ -5271,7 +5279,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
-  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  twelve and `target_service_unverified`. After that one alone the door adds
+  this seat's own sentence for it, never the target's words. The four
+  local-only approval outcomes (`LOCAL_ONLY_REASONS`,
   gortyn/phase-6) are refused like any peer-authored string: an
   `ssh-admission` verdict never asks a human, so a target answering
   `approval_declined` is lying or skewed. Any such string is
@@ -6237,10 +6247,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   because a sweep that closed an advisory-admitted connection would make
   `audit` HARSHER than `on` at the connection level — `on` refuses only the
   uncovered stream and the connection stands. Audit observes and never
-  enforces, the sweep included; membership teardown is unaffected. **The one
-  exception is a PEER requester** — see the key-holding seat below: there the
-  collapse is skipped as a property of the requester TYPE, never of a posture
-  read.
+  enforces, the sweep included; membership teardown is unaffected. **There
+  are two exceptions.** A PEER requester — see the key-holding seat below: there
+  the collapse is skipped as a property of the requester TYPE, never of a
+  posture read. And the Windows check of who holds the SSH port
+  (`future/0284`): it judges this machine, not a grant, so it refuses under
+  `audit` too, and its row is not advisory.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
@@ -6497,8 +6509,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   four approval outcomes only a local ask can author (`approval_timeout`,
   `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
   never prompts, so a remote one is a forgery of a human's decision). Anything
-  else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 45 registered: the broker crate's 38 less those four, plus the two
+  else becomes that fixed fallback string. The accepted set is therefore 37
+  of the 46 registered: the broker crate's 39 less those four, plus the two
   only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
@@ -6569,7 +6581,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   and a verdict a LOCAL sandbox's request drew carries that sandbox in
   `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
   `future/0150`). `GRANT_DENIAL_REASONS`
-  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  (17 strings: gortyn/1.1's twelve, `future/0284`'s
+  `target_service_unverified`, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
