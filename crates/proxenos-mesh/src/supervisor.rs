@@ -249,8 +249,9 @@ pub struct KeptList {
 pub struct MeshConfig {
     /// The pinned SEC1 root public key — REQUIRED readable at startup.
     pub root_pub_path: PathBuf,
-    /// The membership snapshot file. May be absent: the supervisor boots
-    /// deny-all (empty set, epoch 0) and keeps polling.
+    /// The membership snapshot file. May be absent: the supervisor starts on
+    /// [`Self::kept_list`]'s list, and without a usable one deny-all (empty
+    /// set, epoch 0), and keeps polling.
     pub snapshot_path: PathBuf,
     /// The seat's own kept list ([`KeptList`]). Only the daemon sets it;
     /// `None` reads and keeps nothing.
@@ -5315,8 +5316,8 @@ impl MeshSupervisor {
     ///    signed in `snapshot_path` and the seat's kept file (`BootLists`) —
     ///    BEFORE bind since
     ///    byzantion/5.3, so the bind posture derives from the installed
-    ///    ceiling (absent/invalid file = the deny-all empty-set boot posture
-    ///    — logged, NOT fatal; the poll loop keeps watching);
+    ///    ceiling (no usable list in either = the deny-all empty-set boot
+    ///    posture — logged, NOT fatal; the poll loop keeps watching);
     /// 4. build the relay posture: installed ⇒ the effective ceiling
     ///    (authorized ∩ selected; empty ⇒ `Disabled` — the signed LAN-only
     ///    posture) with config `relay_urls` IGNORED (out-of-ceiling entries

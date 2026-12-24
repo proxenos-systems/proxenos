@@ -556,6 +556,12 @@ seat's OWN install transitions (`source ∈ {file, coordinator, publish}`,
 append-only). Structural guarantee, CI-pinned: the crate hosting the
 serving half cannot name `Store` or `AuditLog`.
 
+> **Amended (2026-12-23, release-readiness/t13/215):** a seat now keeps the
+> newest member list it installed, a published one included, in a file of
+> its own, `<state_dir>/mesh/snapshot.kept.bin` (ADR 0020 decision 1).
+> `snapshot_path` stays read-only to the daemon, and everything else
+> received stays in RAM.
+
 **What a coord client learns from a proxd-embedded coordinator:** exactly
 what agora serves — the latest installed snapshot for the claimed
 authority (self-authenticating; the client re-verifies against ITS pinned
@@ -1394,6 +1400,9 @@ deferred with its trigger); invariants.md ADDs the graduation line:
    traffic un-audited and MeshEvent-silent, state dir byte-unchanged
    under serving, audit kinds STAY 51 with citations unmoved. (5.4 +
    m55 `zdr_arm`.)
+   *Amended (2026-12-23, release-readiness/t13/215):* the state dir now
+   changes in one place, the member list the seat keeps when it installs
+   one. The `zdr_arm` record describes the build of its time.
 7. Coordinator discovery composes: the `coord` flag published +
    consumed; a seat learns coordinators it never configured; static
    config is bootstrap + override for BOTH relays and coordinators.

@@ -7,7 +7,7 @@ the Proxenos Root app on your phone. You run three commands on the machine:
 | --- | --- |
 | `proxd identity` | Makes the machine's two mesh keys if they don't exist yet, and shows what the phone needs to add it |
 | `proxd join` | Checks the files the phone sends back, asks you to confirm the mesh's root key, installs the files and shows a join code |
-| `proxd leave` | Removes what `proxd join` installed, and nothing else |
+| `proxd leave` | Removes what `proxd join` installed and proxd's own copy of the member list, and nothing else |
 
 None of them starts the daemon. Their output and flags may still change
 between releases, so don't build scripts around them yet.
