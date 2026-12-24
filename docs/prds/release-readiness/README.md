@@ -2558,7 +2558,9 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     then the Paused reason, then `WallClockExceeded` if any attempt sent the
     stop, else `Graceful`. `Paused` is not terminal while a stop is enforced.
   - **Deviations.** Operator: the Windows helper-call timeout is deferred to
-    future/0090 (0118's timeout acceptance descoped); the native-Linux pidfd
+    future/0090 (0118's timeout acceptance descoped; *update, 2026-12-23, #1051,
+    rr-helper-stop-deadline-1: a stop gives up after 90 s, and only a create and
+    a start stay deferred*); the native-Linux pidfd
     residual is an accepted risk; the HCS observation is only as truthful as
     the helper (owed/release-readiness/t6/04). There is no hermetic macOS
     `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
