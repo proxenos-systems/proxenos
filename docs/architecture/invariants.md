@@ -211,21 +211,31 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
-- **The owner is created by the first connection, never at startup, and the
-  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
-  the peer's identity up without a lock (every later connection by the owner's
-  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
-  repeats the lookup and the empty-table check under it, so two first
-  connections cannot both become owner, and the same identity twice gets one
-  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
-  table its first connection is refused like a second identity's
-  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
-  (gortyn/phase-8 review W4). A refusal logs the stored and presented
-  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
-  tests, which hold the write lock so both first connections reach the
-  decision together. The LocalSystem refusal is pinned by
-  `local_system_first_on_an_empty_store_never_becomes_owner` and
-  `local_system_racing_the_operator_never_becomes_owner`.
+- **The owner is created by the first connection from the daemon's own
+  account, never at startup, and the create-or-refuse decision is
+  serialized.** The dispatch door compares the peer's OS identity with the
+  daemon's own (the uid on Unix, the process token's user SID on Windows).
+  Only an equal peer may create the owner, through
+  `get_or_create_local_user`. Any other peer is only looked up
+  (`local_user`, which never writes), so on an empty table it is refused
+  like a second identity's (`AutoCreateRefused`, WARN), LocalSystem
+  included, though the host pipe's DACL admits it. A peer that carries a
+  vsock, HvSocket or mesh identity never creates the owner, nor does any
+  peer when the daemon's own identity cannot be read. A daemon that itself
+  runs as LocalSystem (`S-1-5-18`) creates no owner: who owns such a seat is
+  not decided (`docs/future/0028`). An owner already stored is served
+  whatever account the daemon runs as.
+  `get_or_create_local_user` looks the peer's identity up without a lock
+  (every later connection by the owner's identity ends there); only a miss
+  takes the write lock (`BEGIN IMMEDIATE`) and repeats the lookup and the
+  empty-table check under it, so two first connections cannot both become
+  owner, and the same identity twice gets one user. A refusal logs the
+  stored and presented identities (WARN). Pinned by `proxenos-identity`'s
+  `two_first_connections_*` tests, which hold the write lock so both first
+  connections reach the decision together, and by `proxenos-kernel`'s
+  `only_the_daemons_own_account_may_create_the_owner_table`,
+  `a_foreign_peer_on_an_empty_store_creates_nothing` and
+  `a_foreign_peer_racing_the_daemons_account_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -1600,14 +1610,18 @@ See also `docs/architecture/sandboxing.md`,
     another way may run until the helper restarts. Its sandbox stays ACTIVE and its
     harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
     left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked at most three times and never again.
+    ACTIVE: its stop is asked three times before the create's error returns, and
+    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
+    helper confirms it or proxd ends.
   - HCS: a crashed helper's handle close only starts the teardown, so a retry's
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
-  - HCS: a helper that accepts and never answers parks the supervisor, and any
-    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
-    0118's timeout acceptance is descoped by the operator's ruling).
+  - HCS: a helper that accepts and never answers holds the supervisor, and any
+    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
+    stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
+    a start request has no deadline (`future/0090`).
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
@@ -1617,6 +1631,7 @@ See also `docs/architecture/sandboxing.md`,
     start's reconcile orphans every Linux survivor.
   Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
   (refused, closed without a response, nothing listening),
+  `a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active`,
   `repeated_hcs_wall_clock_attempts_close_the_row_once`,
   `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
   `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
@@ -1821,7 +1836,8 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry and no timeout of its own. The pass therefore
+  connects per call with no retry, and a stop request's own 90 s deadline is
+  longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
   bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call
@@ -3402,8 +3418,9 @@ Capabilities above; this section covers the app + the distribution build.)
   of another account — strict SID equality, `LocalSystem` refused, the Unix uid
   rule. Session is not a boundary: pipe names are machine-global. An upstream
   that names the door pipe, compared as `CreateFileW` opens it (through Win32's
-  path rewrite, ignoring case), refuses startup. A name another account takes
-  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  path rewrite, ignoring case), refuses startup.
+  While the listener lives, no account outside the pipe's access list can
+  take the name (§ "Every Windows host IPC pipe is scoped at construction").
   On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
   standard
   before it points ssh at it, judged from outside by `lstat` and never by a
@@ -3750,7 +3767,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   caller can request the OS default DACL.** `Listener::bind_pipe` resolves the
   daemon process's user SID and applies owner + `LocalSystem` SDDL to the first
   `\\.\pipe\proxenos` instance and every successor; failure to resolve or
-  apply that SID fails the bind. The helper uses `bind_pipe_scoped` for its
+  apply that SID fails the bind.
+  A living listener never closes its last instance: the one in hand, its
+  client connected or its connect failed, stays open until the next one
+  stands, across a create that keeps failing and across a cancelled accept.
+  An instance that has had a client, or whose connect failed, never takes
+  another one, since its read buffer could carry one client's bytes to the
+  next. An empty slot claims the name as a first
+  instance and never joins a pipe that is already there.
+  The helper uses `bind_pipe_scoped` for its
   distinct daemon-SID + `LocalSystem` principal set. Accepted host clients are
   attributed by both `GetNamedPipeClientProcessId` and an impersonation-derived
   SID; the frozen `PeerInfo.uid` remains the Unix numeric carrier and its

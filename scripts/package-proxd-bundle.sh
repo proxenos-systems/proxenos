@@ -513,7 +513,9 @@ tar --numeric-owner "${tar_id[@]}" \
     | zstd -19 -T0 -q -o "$BUNDLE" -f
 rm -f "${STAGE}.filelist"
 
-"${SHA256[@]}" "$BUNDLE" | awk '{print $1}' >"${BUNDLE}.sha256"
+# From standard input: given a path that holds a backslash (a Windows runner's
+# temp folder), GNU sha256sum prints one before the hash too (owed t13/182).
+"${SHA256[@]}" <"$BUNDLE" | awk '{print $1}' >"${BUNDLE}.sha256"
 
 echo "==> ${BUNDLE}"
 echo "    sha256  $(cat "${BUNDLE}.sha256")"

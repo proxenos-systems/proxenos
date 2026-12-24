@@ -2829,6 +2829,32 @@ async fn a_close_row_carries_the_streams_identity_and_its_request_count() {
     );
 }
 
+/// `duration_us` of the close row for a stream accepted at `started_at`.
+async fn key_holding_micros(started_at: SystemTime) -> u64 {
+    let rig = Rig::new(EnforcePosture::On).await;
+    let mut session = KeyHoldingSession::new(rig.handler.inner.clone(), endpoint(2), open_frame());
+    session.started_at = started_at;
+    Box::new(session).ended(AgentStreamEnd::Fin, 1).await;
+    let closed = rig.closed().await;
+    assert_eq!(closed.len(), 1, "exactly one close row per stream");
+    closed[0].duration_us
+}
+
+/// A start an hour back that this process did not live through stands for an
+/// hour of host sleep (owed/release-readiness/t13/207).
+#[tokio::test]
+async fn a_key_holding_close_counts_wall_time_the_process_did_not_see() {
+    let hour = std::time::Duration::from_secs(3600);
+    let recorded = key_holding_micros(SystemTime::now() - hour).await;
+    let recorded = std::time::Duration::from_micros(recorded);
+    assert!(
+        (hour..hour + std::time::Duration::from_secs(60)).contains(&recorded),
+        "{recorded:?}"
+    );
+    // The clock was set back while the stream was open.
+    assert_eq!(key_holding_micros(SystemTime::now() + hour).await, 0);
+}
+
 /// **P4-29.** Every `AgentStreamEnd` maps to a reason in the payload's
 /// append-only set, and `Local` reports the reason the HANDLER recorded rather
 /// than a guess.

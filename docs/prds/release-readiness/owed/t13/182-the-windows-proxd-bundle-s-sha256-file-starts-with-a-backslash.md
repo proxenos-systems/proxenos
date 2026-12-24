@@ -24,3 +24,7 @@ The cause: GNU `sha256sum` puts a backslash before the hash when the file's path
 ## Candidate fix
 
 Hash the bundle from standard input (`<"$BUNDLE"`), so that no path is printed. It closes when a Windows bundle job uploads a `.sha256` file that holds 64 hex digits and nothing before them.
+
+**Shipped in PR #1053 (2026-12-23), with one step left.** `scripts/package-proxd-bundle.sh` hashes from standard input. `scripts/test-package-bundle-helpers.sh`, which CI runs, has a row that packages a made-up file into a folder with a backslash in its name and compares the `.sha256` file with the bundle's hash. It is red with the old line (`20261224-013951Z-34922-000000`).
+
+**Left:** a Windows bundle job uploads a clean file, as said above. No job builds a Windows bundle by itself: `ci.yml`'s runs only when started by hand on `main`, and `branch-bundles.yml` only by hand. The next such run after the merge can show it.

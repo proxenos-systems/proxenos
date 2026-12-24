@@ -452,12 +452,10 @@ listing the pipe namespace. It never opens it, since an open would be a
 request on your behalf. Without a handle there is no owner to read, so the
 check proves only that a pipe of that name exists. proxd's own bind refuses
 a name another process holds, so another process can hold the name while
-proxd is down. It can also take it while proxd runs, in a brief gap: if
-proxd cannot make the pipe's next instance (a resource failure) and no
-other connection is open, proxd's last instance closes before a next one
-exists. A name taken in that gap stays taken for the rest of proxd's run,
-and proxd's next start refuses while it is held
-([`future/0262`](../future/0262-a-windows-pipe-listener-can-lose-its-name-to-another-account.md)).
+proxd is down, and proxd's next start refuses while the name is held. While
+proxd serves the door it keeps at least one instance of the pipe open, so no
+account outside the pipe's access list can take the name. It gives the name up
+when its shutdown begins, which can be some time before the process ends.
 `enable` says on success that the door was found by name only and its owner
 was not checked.
 

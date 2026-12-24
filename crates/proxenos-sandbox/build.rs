@@ -40,6 +40,29 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// What `proxenos-agent-entrypoint` is built from, relative to the workspace.
+/// An input that is missing here silently leaves the entrypoint built before
+/// its change in the image (owed/release-readiness/t7/27). A new path
+/// dependency of the entrypoint has to be added by hand.
+///
+/// `src/` is watched as a directory (cargo scans it recursively): `main.rs` is
+/// a thin dispatcher, and the guest-side logic lives beside it. The
+/// entrypoint compiles `proto/` through `proxenos-proto`. `Cargo.lock` holds the
+/// versions of its other dependencies, and the root `Cargo.toml` their
+/// features, and a `[profile.release]` if one is ever added (none today).
+/// Most changes to these two do not reach the entrypoint, and rebuild the
+/// image all the same.
+const ENTRYPOINT_INPUTS: &[&str] = &[
+    "crates/proxenos-agent-entrypoint/src",
+    "crates/proxenos-agent-entrypoint/Cargo.toml",
+    "crates/proxenos-proto/src",
+    "crates/proxenos-proto/build.rs",
+    "crates/proxenos-proto/Cargo.toml",
+    "proto",
+    "Cargo.lock",
+    "Cargo.toml",
+];
+
 fn main() {
     // The crate root sits at `<workspace>/crates/proxenos-sandbox`.
     // Two `pop()`s walk us back to the workspace root.
@@ -52,24 +75,22 @@ fn main() {
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo"));
 
-    // Shared rerun: the entrypoint sources affect both images, since
-    // both archives bundle the same `proxenos-agent-entrypoint`
+    // Shared rerun: whatever the entrypoint is built from affects both
+    // images, since both archives bundle the same `proxenos-agent-entrypoint`
     // binary (cross-compiled to x86_64-musl for Linux, aarch64-musl
-    // for macOS). Watch the whole `src/` directory (cargo scans it
-    // recursively) — `main.rs` is just a thin dispatcher and the real
-    // code lives in `linux.rs`, so watching only `main.rs` would miss
-    // edits to the guest-side logic (mounts, landlock, the control
-    // protocol) and silently ship a stale entrypoint in the image.
-    let entrypoint_src_dir = workspace_dir
-        .join("crates")
-        .join("proxenos-agent-entrypoint")
-        .join("src");
-    let entrypoint_manifest = workspace_dir
-        .join("crates")
-        .join("proxenos-agent-entrypoint")
-        .join("Cargo.toml");
-    println!("cargo:rerun-if-changed={}", entrypoint_src_dir.display());
-    println!("cargo:rerun-if-changed={}", entrypoint_manifest.display());
+    // for macOS).
+    for input in ENTRYPOINT_INPUTS {
+        println!(
+            "cargo:rerun-if-changed={}",
+            workspace_dir.join(input).display()
+        );
+    }
+    // For tests/integration/entrypoint_inputs.rs only, so the paths are
+    // relative: no build path reaches a binary.
+    println!(
+        "cargo:rustc-env=PROXENOS_ENTRYPOINT_INPUTS={}",
+        ENTRYPOINT_INPUTS.join(";")
+    );
     // Every guest image's Containerfile runs this shared check.
     println!(
         "cargo:rerun-if-changed={}",

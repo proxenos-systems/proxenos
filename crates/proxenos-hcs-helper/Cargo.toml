@@ -9,6 +9,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Test-only surface (`HelperClient::with_stop_deadline`). Enabled only as
+# proxenos-sandbox's DEV-dependency feature, never in a production build.
+test-seams = []
+
 # The narrow privileged HCS-lifecycle helper (v1.0/phase-12 M12.5b): a tiny
 # elevated process that does ONLY create/start/stop UVMs, so the broker daemon
 # runs per-user (never SYSTEM). Builds on every platform (the workspace gate) but

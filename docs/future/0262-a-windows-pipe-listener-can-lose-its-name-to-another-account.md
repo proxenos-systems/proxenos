@@ -1,11 +1,14 @@
 # future/0262 — A Windows pipe listener can lose its name to another account
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
+> **Resolved:** release-readiness owed wave (2026-12-23) — the listener keeps
+> its last instance open until the next one stands, and an empty slot claims
+> the name as a first instance (rr-pipe-name-1). See "What closed it".
 > **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
 > before it ships; accepted at the source gate (PRD SRC-2) and named in
-> `docs/security-posture.md`. When `proxenos_ipc`'s named-pipe listener
+> `docs/security-posture.md` until its fix. When `proxenos_ipc`'s named-pipe listener
 > cannot stand up a pipe instance (resource exhaustion), it drops the
 > instance in hand. With no other connection open, that frees the pipe's
 > name until the listener's refill, and the refill creates without
@@ -17,7 +20,65 @@
 > that another local account shares.
 > **Related:** the gortyn/phase-8 PRD's Q-2 (the door's exists-only check,
 > whose compensators this narrows); `docs/user/ssh-agent-forwarding.md`'s
-> Windows section, which states the gap.
+> Windows section, which stated the gap.
+
+## What closed it
+
+`next_pipe_client` in `crates/proxenos-ipc/src/listener.rs`, for the host IPC
+pipe, the host agent door and the HCS helper's pipe:
+
+- **The instance in hand stays open** while creating the next one fails, its
+  client connected or its connect failed. The client waits and is then served;
+  before, it was dropped. A cancelled accept puts the instance back, and an
+  instance that has had its connect never takes another client.
+- **A failed connect is retried after a pause**, on the next instance. Before, a
+  connect that kept failing at once would have been a loop without a pause.
+- **An empty slot claims, never joins** (option 2 below, without its owner
+  check): it creates with `FILE_FLAG_FIRST_PIPE_INSTANCE` and waits while the
+  name is held.
+- **The empty store** (§Bounds) is closed apart from this: only proxd's own
+  account can become the owner (`future/0301`).
+
+Pinned by `next_pipe_client_tests` on every platform and by `pipe_refill_tests`
+over real pipes on Windows; the runs are under "Proof".
+
+What stays:
+
+- proxd gives both names up when its shutdown begins, not when its process ends.
+- While creates fail, a client waits instead of being dropped. A call to the HCS
+  helper waits too: a stop gives up after 90 s (rr-helper-stop-deadline-1), a create
+  or a start waits until the helper's creates work again (`future/0090`).
+- Not measured: another account trying to take the name (the tests claim it from
+  proxd's own account, which has more rights on the pipe), and a real connect
+  that fails.
+
+## Proof (2026-12-23, #1051)
+
+One batch at `155e4ff62e21a481cda1ed3c924e7db2dfbc8c57` on a Windows 11 box, without
+administrator rights, with its predictions frozen before the run. Each splice takes one
+rule away and fails its test with the predicted message; each control is the same test
+without a splice. One test per run.
+
+| Taken away | Test | Splice (MET, 1 failed) | Control (VIOLATED, 1 passed) |
+|---|---|---|---|
+| The instance in hand stays open while creates fail | `the_instance_in_hand_outlives_a_failing_create_table` | `20261224-022209Z-4040-000000` | `20261224-022156Z-2320-000000` |
+| The same, over a real pipe | `a_failing_refill_never_frees_the_name_and_then_serves_the_client` | `20261224-022233Z-26672-000000` | `20261224-022202Z-22992-000000` |
+| The same, its client gone | `a_client_that_leaves_during_a_failing_refill_does_not_free_the_name` | `20261224-022238Z-12876-000000` | `20261224-022159Z-26708-000000` |
+| A cancelled accept puts the instance back | `a_cancelled_refill_puts_the_held_instance_back_table` | `20261224-022213Z-31544-000000` | `20261224-022150Z-11348-000000` |
+| The same, over a real pipe | `a_cancelled_failing_refill_hands_its_client_to_the_next_accept` | `20261224-022242Z-8316-000000` | `20261224-022157Z-860-000000` |
+| A connected instance keeps its stage | `an_instance_past_its_connect_is_never_connected_again_table` | `20261224-022217Z-13616-000000` | `20261224-022154Z-12032-000000` |
+| An instance whose connect failed keeps its stage | `an_instance_past_its_connect_is_never_connected_again_table` | `20261224-022221Z-22292-000000` | `20261224-022154Z-12032-000000` |
+| The pause after a failed connect | `a_connect_that_keeps_failing_is_a_slow_retry` | `20261224-022229Z-30688-000000` | `20261224-022152Z-7304-000000` |
+| An empty slot claims the name | `an_empty_slot_claims_the_name_as_a_first_instance` | `20261224-022225Z-17992-000000` | `20261224-022153Z-30948-000000` |
+| The same, over a real pipe | `an_empty_slot_never_joins_a_pipe_that_is_already_there` | `20261224-022247Z-26544-000000` | `20261224-022205Z-13824-000000` |
+| A waiting client is in the slot when the accepts end | `a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name` | `20261224-022251Z-13772-000000` | `20261224-022203Z-15572-000000` |
+| That client is counted | `a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name` | `20261224-022256Z-9720-000000` | `20261224-022203Z-15572-000000` |
+| That client is let go with the listener | `a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name` | `20261224-022259Z-24960-000000` | `20261224-022203Z-15572-000000` |
+| A stop has a deadline | `only_a_stop_gives_up_on_a_helper_that_never_answers` | `20261224-022358Z-2892-000000` | `20261224-022139Z-31344-000000` |
+| The same, behind the wall clock and `destroy()` | `a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active` | `20261224-022416Z-13200-000000` | `20261224-022134Z-12304-000000` |
+| Only a stop has it | `only_a_stop_gives_up_on_a_helper_that_never_answers` | `20261224-022412Z-9232-000000` | `20261224-022139Z-31344-000000` |
+
+The rest of this note is as it was filed.
 
 ## Where it came from
 
@@ -92,7 +153,7 @@ This note holds the case that is left.
   instance of an existing pipe (`FILE_CREATE_PIPE_INSTANCE`); it is not
   measured here.
 
-## Options (3 done; the listener-side fix not chosen)
+## Options (as filed: 3 done; the listener-side fix not chosen)
 
 1. **Keep the instance in hand.** On a failed create, keep that instance
    open (disconnect its client with `DisconnectNamedPipe` and reuse it)
