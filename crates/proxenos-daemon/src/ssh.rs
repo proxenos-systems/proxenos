@@ -64,6 +64,7 @@ use proxenos_proto::audit as audit_proto;
 #[cfg(test)]
 use crate::grants::signing::{SigningDecision, SigningRequest, SigningVerdict, signing_verdict};
 use crate::mesh::hex;
+use crate::ssh_listener::{PortOwner, Unverified, check_connection, check_listeners};
 #[cfg(test)]
 use proxenos_grants::{Requester, SignKind};
 
@@ -103,6 +104,10 @@ pub(crate) struct KernelSshHandler {
     /// `[mesh].ssh_target_port` (default 22): the loopback port the `"ssh"`
     /// service splices to.
     target_port: u16,
+    /// Who holds that port (`docs/future/0284`): Windows' sshd service, asked
+    /// before the spend and again on the connection. `None` where the platform
+    /// has no such service to ask, and nothing is checked.
+    port_owner: Option<Arc<dyn PortOwner>>,
 }
 
 impl KernelSshHandler {
@@ -112,6 +117,7 @@ impl KernelSshHandler {
         flow_audit: FlowAuditSink,
         host_keys_dir: PathBuf,
         target_port: u16,
+        port_owner: Option<Arc<dyn PortOwner>>,
     ) -> Self {
         Self {
             plane,
@@ -119,6 +125,7 @@ impl KernelSshHandler {
             flow_audit,
             host_keys_dir,
             target_port,
+            port_owner,
         }
     }
 
@@ -128,12 +135,12 @@ impl KernelSshHandler {
     /// the bridge only ever reaches a listener on this seat.
     ///
     /// Loopback is not ownership. On Windows `127.0.0.1:22` is claimable by
-    /// any local user while sshd does not hold it (gortyn/phase-8 review W7),
-    /// and nothing here checks who listens. proxd's pin checks still pass
-    /// against such an impostor (they compare the host keys this seat SERVES,
-    /// read from the admin-owned `.pub` files), so the control is the
-    /// dialer's ssh client checking the KEX host key against those pins. The
-    /// listener-owner check is `docs/future/0284`.
+    /// any local user (gortyn/phase-8 review W7), and proxd's pin checks pass
+    /// against such an impostor: they compare the host keys this seat SERVES,
+    /// read from the admin-owned `.pub` files. So there `port_owner` is asked
+    /// who holds the port (`crate::ssh_listener`, `docs/future/0284`). On
+    /// macOS and Linux nothing is asked, and the control is the dialer's ssh
+    /// client, which checks the KEX host key against those pins.
     ///
     /// `None` is structurally unreachable — the vocabulary is closed at the
     /// grant layer (`binding_covers` is exact membership over
@@ -240,6 +247,43 @@ impl SshHandler for KernelSshHandler {
                 .await;
         };
 
+        // Who holds the port is looked at BEFORE the verdict, because the verdict
+        // spends the counted use (future/0284). A failed look refuses at every
+        // posture: `audit` observes grant policy, it does not vouch for a
+        // listener. Only a peer that a grant covers is told so (at `audit`,
+        // everyone, since everyone would be let in); any other goes on to the
+        // verdict and gets its reason, and learns nothing about the port.
+        let unverified = match (&self.port_owner, self.destination_for(&open.target_service)) {
+            (Some(owner), Some(destination)) => {
+                check_listeners(owner, destination.port()).await.err()
+            }
+            _ => None,
+        };
+        if let Some(why) = &unverified
+            && (advisory
+                || self.plane.covered_against(
+                    &ClassOperation::SshAdmission {
+                        dialer: &dialer,
+                        target_service: &open.target_service,
+                    },
+                    &set,
+                    now_unix(),
+                ))
+        {
+            self.warn_unverified(&peer, why, "refusing the stream; no use is spent");
+            return self
+                .record_admission(
+                    Verdict::Deny(DenyReason::TargetServiceUnverified),
+                    false,
+                    // Enforced, so never recorded as advisory.
+                    false,
+                    dialer,
+                    peer,
+                    &open.target_service,
+                )
+                .await;
+        }
+
         // Spawn-isolated for the reason `GrantEgressAuthorizer::verdict` gives
         // in full: `verify` commits its ledger spend inside `try_spend`, and a
         // dropped `JoinHandle` does not cancel a task. The mesh serve task can
@@ -262,6 +306,15 @@ impl SshHandler for KernelSshHandler {
                     now,
                 )
                 .await;
+            let verdict = match &unverified {
+                Some(why) => {
+                    if matches!(verdict, Verdict::Allow { .. }) {
+                        handler.warn_unverified(&peer, why, "refusing a stream just granted");
+                    }
+                    never_allowed(verdict)
+                }
+                None => verdict,
+            };
             handler
                 .record_admission(
                     verdict,
@@ -332,12 +385,52 @@ impl SshHandler for KernelSshHandler {
         )
     }
 
+    async fn destination_confirmed(
+        &self,
+        peer: MeshId,
+        destination: SocketAddr,
+        ours: SocketAddr,
+    ) -> bool {
+        let Some(owner) = &self.port_owner else {
+            return true;
+        };
+        match check_connection(owner, destination, ours).await {
+            Ok(()) => true,
+            Err(why) => {
+                self.warn_unverified(&peer, &why, "dropping the connection before any byte");
+                false
+            }
+        }
+    }
+
     fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
         self.record_stream_closed(peer, info);
     }
 }
 
+/// A verdict after a failed look at the port. A grant set that lands between the
+/// coverage question and the verdict can turn it into an Allow; the stream is
+/// refused all the same, and only that ordering spends a use on it.
+fn never_allowed(verdict: Verdict) -> Verdict {
+    match verdict {
+        Verdict::Allow { .. } => Verdict::Deny(DenyReason::TargetServiceUnverified),
+        denied => denied,
+    }
+}
+
 impl KernelSshHandler {
+    /// Name what the look at the port found. For this seat's log alone: the peer
+    /// and the audit chain get the reason, never a process id.
+    fn warn_unverified(&self, peer: &MeshId, why: &Unverified, action: &str) {
+        tracing::warn!(
+            target: "grants",
+            peer = %hex(peer),
+            port = self.target_port,
+            why = %why,
+            "the SSH bridge's port is not known to be held by the sshd service; {action}"
+        );
+    }
+
     /// Audit the admission verdict and translate it for the mesh.
     ///
     /// `append_or_log` for the `GrantEgressAuthorizer::record` reason: the
@@ -1131,6 +1224,32 @@ mod tests {
         id
     }
 
+    /// A port whose holder is scripted: `Some` is what a look finds wrong.
+    #[derive(Default)]
+    struct ScriptedPort {
+        wrong: Mutex<Option<Unverified>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl ScriptedPort {
+        fn answer(&self, question: String) -> Result<(), Unverified> {
+            self.asked.lock().unwrap().push(question);
+            self.wrong.lock().unwrap().clone().map_or(Ok(()), Err)
+        }
+    }
+
+    impl PortOwner for ScriptedPort {
+        fn listeners(&self, port: u16) -> Result<(), Unverified> {
+            self.answer(format!("listeners {port}"))
+        }
+
+        fn connection(&self, destination: SocketAddr, ours: SocketAddr) -> Result<(), Unverified> {
+            self.answer(format!("connection {ours} to {destination}"))
+        }
+    }
+
+    const STRANGER: Unverified = Unverified::OtherOwner { found: 7, sshd: 9 };
+
     struct Rig {
         handler: KernelSshHandler,
         audit: Arc<RecordingAudit>,
@@ -1233,6 +1352,7 @@ mod tests {
                     flow_audit,
                     keys.path().to_path_buf(),
                     22,
+                    None,
                 ),
                 audit,
                 plane,
@@ -1240,6 +1360,16 @@ mod tests {
                 root,
                 _keys: keys,
             }
+        }
+
+        /// Put a scripted holder on the port, with `wrong` as what a look finds.
+        fn port_held(&mut self, wrong: Option<Unverified>) -> Arc<ScriptedPort> {
+            let port = Arc::new(ScriptedPort {
+                wrong: Mutex::new(wrong),
+                ..Default::default()
+            });
+            self.handler.port_owner = Some(port.clone());
+            port
         }
 
         /// Install one `ssh-admission` grant admitting DIALER for SERVICE.
@@ -1499,6 +1629,124 @@ mod tests {
         accepted(rig.admit().await);
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert!(row.advisory);
+    }
+
+    /// future/0284: a stranger on the port refuses a covered dial with its own
+    /// reason BEFORE the counted use is spent, and the log says who holds it. The
+    /// one use is still there for the next dial, once sshd is back.
+    #[tokio::test]
+    async fn a_stranger_on_the_port_refuses_before_the_use_is_spent() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let mut rig = Rig::new(EnforcePosture::On);
+        rig.grant(Some(1));
+        let port = rig.port_held(Some(STRANGER));
+        let traces = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(CaptureTraceLayer(traces.clone()));
+        let refused = {
+            let _traced = tracing::subscriber::set_default(subscriber);
+            rig.admit().await
+        };
+        assert_eq!(
+            refused,
+            SshAdmission::Refused {
+                reason: "target_service_unverified".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "target_service_unverified");
+        assert_eq!(row.enforcement_point, ADMISSION_POINT);
+        assert_eq!(row.peer_device_uuid, DIALER);
+        assert!(!row.advisory);
+        let warned = traces.lock().unwrap().iter().any(|event| {
+            event.level == "WARN"
+                && trace_text(event.fields.get("why"))
+                    == Some("process 7 holds the port, and the sshd service is process 9")
+        });
+        assert!(warned, "the log names the holder: {traces:?}");
+
+        rig.audit.0.lock().unwrap().clear();
+        *port.wrong.lock().unwrap() = None;
+        accepted(rig.admit().await);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert!(row.counted, "the one use was still there");
+        assert_eq!(
+            *port.asked.lock().unwrap(),
+            ["listeners 22", "listeners 22"]
+        );
+    }
+
+    /// A peer that no grant covers gets the refusal it gets today: it learns
+    /// nothing about who holds the port.
+    #[tokio::test]
+    async fn an_uncovered_peer_is_not_told_about_the_port() {
+        let mut rig = Rig::new(EnforcePosture::On);
+        rig.port_held(Some(STRANGER));
+        assert_eq!(
+            rig.admit().await,
+            SshAdmission::Refused {
+                reason: "no_grant_set".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "no_grant_set");
+    }
+
+    /// `audit` observes grant policy; it does not vouch for a listener. The
+    /// refusal is enforced, so its row is not advisory.
+    #[tokio::test]
+    async fn an_audit_posture_still_refuses_a_stranger_on_the_port() {
+        let mut rig = Rig::new(EnforcePosture::Audit);
+        rig.port_held(Some(Unverified::NotRunning));
+        assert_eq!(
+            rig.admit().await,
+            SshAdmission::Refused {
+                reason: "target_service_unverified".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "target_service_unverified");
+        assert!(!row.advisory, "nothing went ahead");
+    }
+
+    /// After a failed look no verdict lets a stream in, and a denial keeps its
+    /// own reason.
+    #[test]
+    fn a_failed_look_turns_an_allow_into_a_refusal_and_keeps_a_denial() {
+        assert_eq!(
+            never_allowed(Verdict::Allow {
+                grant_id: "g-ssh".into()
+            }),
+            Verdict::Deny(DenyReason::TargetServiceUnverified)
+        );
+        assert_eq!(
+            never_allowed(Verdict::Deny(DenyReason::NoMatchingGrant)),
+            Verdict::Deny(DenyReason::NoMatchingGrant)
+        );
+    }
+
+    /// The second look is asked about the very connection it is handed, and its
+    /// answer is the handler's. Without a service to ask, every connection stands.
+    #[tokio::test]
+    async fn the_connection_is_confirmed_by_whoever_holds_its_other_end() {
+        let mut rig = Rig::new(EnforcePosture::On);
+        let (to, from) = (
+            SocketAddr::from(([127, 0, 0, 1], 22)),
+            SocketAddr::from(([127, 0, 0, 1], 50000)),
+        );
+        let confirmed = async |rig: &Rig| {
+            rig.handler
+                .destination_confirmed(endpoint(2), to, from)
+                .await
+        };
+        assert!(confirmed(&rig).await, "nothing to ask on this platform");
+        let port = rig.port_held(None);
+        assert!(confirmed(&rig).await);
+        *port.wrong.lock().unwrap() = Some(STRANGER);
+        assert!(!confirmed(&rig).await);
+        assert_eq!(
+            *port.asked.lock().unwrap(),
+            ["connection 127.0.0.1:50000 to 127.0.0.1:22"; 2]
+        );
     }
 
     /// The serving-side flow-audit row (gortyn/2.1 P2-5): `stream_closed`

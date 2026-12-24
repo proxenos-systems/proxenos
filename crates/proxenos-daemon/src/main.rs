@@ -75,8 +75,8 @@ mod ssh;
 // future/0284: who holds the loopback port that the bridge connects to.
 #[cfg(feature = "mesh")]
 #[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the bridge asks it from the next commit on")
+    not(any(test, windows)),
+    expect(dead_code, reason = "only Windows has the service to ask")
 )]
 mod ssh_listener;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
@@ -2021,6 +2021,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 ssh_flow_audit.clone(),
                 ssh_host_keys_dir,
                 ssh_target_port,
+                ssh_listener::for_this_platform(),
             )));
         }
         // gortyn/4.2: the key-holding seat, on the same fail-closed binding —

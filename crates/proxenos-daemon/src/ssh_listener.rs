@@ -23,10 +23,13 @@
 //! read. Unless the two agree, sshd ended in between, and the id may be another
 //! process's by now.
 //!
-//! macOS and Linux have no such service to ask; they are not checked here.
+//! macOS and Linux have no such service to ask; they are not checked here
+//! ([`for_this_platform`] gives nothing).
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
 use proxenos_ipc::TcpRow;
 #[cfg(windows)]
@@ -34,6 +37,84 @@ use windows_service::{
     service::ServiceAccess,
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
+
+/// The one service whose process may hold the port.
+#[cfg(windows)]
+const SSHD_SERVICE: &str = "sshd";
+
+/// How long one look may take before it counts as unreadable. A look is a few
+/// system calls; this bounds a service manager that does not answer, so that a
+/// dial ends inside its peer's 30 s.
+const LOOK_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long the other end of a new connection may take to appear in the table,
+/// and the pause between two looks for it.
+const ROW_WAIT: Duration = Duration::from_secs(1);
+const ROW_PAUSE: Duration = Duration::from_millis(10);
+
+/// Who holds the bridge's port, asked of this machine. Both calls block.
+pub(crate) trait PortOwner: Send + Sync {
+    /// Before the spend: does sshd own every listener that could take a
+    /// connection to `127.0.0.1:port`?
+    fn listeners(&self, port: u16) -> Result<(), Unverified>;
+
+    /// After the connect: does sshd own the other end of the connection from
+    /// `ours` to `destination`?
+    fn connection(&self, destination: SocketAddr, ours: SocketAddr) -> Result<(), Unverified>;
+}
+
+/// The check this platform has: Windows' sshd service, and none elsewhere.
+pub(crate) fn for_this_platform() -> Option<Arc<dyn PortOwner>> {
+    #[cfg(windows)]
+    return Some(Arc::new(SshdService));
+    #[cfg(not(windows))]
+    None
+}
+
+/// The first look.
+pub(crate) async fn check_listeners(
+    owner: &Arc<dyn PortOwner>,
+    port: u16,
+) -> Result<(), Unverified> {
+    let owner = owner.clone();
+    look(move || owner.listeners(port)).await
+}
+
+/// The second look. The connection's other end may be in the table a moment after
+/// the connect returned, so its absence alone is looked at again, up to
+/// [`ROW_WAIT`].
+pub(crate) async fn check_connection(
+    owner: &Arc<dyn PortOwner>,
+    destination: SocketAddr,
+    ours: SocketAddr,
+) -> Result<(), Unverified> {
+    let give_up = tokio::time::Instant::now() + ROW_WAIT;
+    loop {
+        let asked = owner.clone();
+        match look(move || asked.connection(destination, ours)).await {
+            Err(Unverified::NoConnection) if tokio::time::Instant::now() < give_up => {
+                tokio::time::sleep(ROW_PAUSE).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
+/// One look, off the async threads. No answer in time is no answer.
+async fn look(
+    ask: impl FnOnce() -> Result<(), Unverified> + Send + 'static,
+) -> Result<(), Unverified> {
+    match tokio::time::timeout(LOOK_DEADLINE, tokio::task::spawn_blocking(ask)).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => Err(Unverified::Unreadable(format!(
+            "the check ended early: {e}"
+        ))),
+        Err(_) => Err(Unverified::Unreadable(format!(
+            "no answer within {} s",
+            LOOK_DEADLINE.as_secs()
+        ))),
+    }
+}
 
 /// Why the holder of the port is not known to be sshd. For this seat's own log:
 /// a peer is never told which process was found.
@@ -88,7 +169,7 @@ fn takes_ipv4_loopback(ip: IpAddr) -> bool {
 
 /// Whether sshd owns every listener that could take a connection to
 /// `127.0.0.1:port`, and at least one of them is in the IPv4 table.
-pub(crate) fn listeners_verified(
+fn listeners_verified(
     port: u16,
     before: Option<u32>,
     v4: &[TcpRow],
@@ -118,7 +199,7 @@ pub(crate) fn listeners_verified(
 
 /// Whether sshd owns the other end of the connection from `ours` to
 /// `destination`. That end's row has the two addresses the other way round.
-pub(crate) fn connection_verified(
+fn connection_verified(
     destination: SocketAddr,
     ours: SocketAddr,
     before: Option<u32>,
@@ -145,19 +226,34 @@ pub(crate) fn connection_verified(
     }
 }
 
-/// The first question, asked of this machine as it is now: are the listeners on
-/// `port` those of `service`? Blocking: a few system calls.
+/// The sshd service of this machine.
 #[cfg(windows)]
-pub(crate) fn listeners_of(service: &str, port: u16) -> Result<(), Unverified> {
+struct SshdService;
+
+#[cfg(windows)]
+impl PortOwner for SshdService {
+    fn listeners(&self, port: u16) -> Result<(), Unverified> {
+        listeners_of(SSHD_SERVICE, port)
+    }
+
+    fn connection(&self, destination: SocketAddr, ours: SocketAddr) -> Result<(), Unverified> {
+        connection_of(SSHD_SERVICE, destination, ours)
+    }
+}
+
+/// The first question, asked of this machine as it is now: are the listeners on
+/// `port` those of `service`?
+#[cfg(windows)]
+fn listeners_of(service: &str, port: u16) -> Result<(), Unverified> {
     let before = service_process(service)?;
     let v4 = proxenos_ipc::tcp_rows_v4().map_err(table_unreadable)?;
     let v6 = proxenos_ipc::tcp_rows_v6().map_err(table_unreadable)?;
     listeners_verified(port, before, &v4, &v6, service_process(service)?)
 }
 
-/// The second question, asked of the connection just made. Blocking, as the first.
+/// The second question, asked of the connection just made.
 #[cfg(windows)]
-pub(crate) fn connection_of(
+fn connection_of(
     service: &str,
     destination: SocketAddr,
     ours: SocketAddr,
@@ -420,6 +516,67 @@ mod tests {
         ];
         for (why, text) in cases {
             assert_eq!(why.to_string(), text);
+        }
+    }
+
+    /// An owner whose answers about a connection are scripted: the last one stays.
+    struct Scripted(std::sync::Mutex<Vec<Result<(), Unverified>>>);
+
+    impl PortOwner for Scripted {
+        fn listeners(&self, _: u16) -> Result<(), Unverified> {
+            unreachable!("the second look asks about a connection only")
+        }
+
+        fn connection(&self, _: SocketAddr, _: SocketAddr) -> Result<(), Unverified> {
+            let mut answers = self.0.lock().unwrap();
+            if answers.len() > 1 {
+                answers.remove(0)
+            } else {
+                answers[0].clone()
+            }
+        }
+    }
+
+    /// The second look waits for a row that is late, for a second and no longer,
+    /// and for nothing else. The clock is paused: it moves with the sleeps.
+    #[tokio::test(start_paused = true)]
+    async fn a_late_row_is_waited_for_and_any_other_answer_stands_at_once() {
+        use Unverified::NoConnection;
+        let late = |times: usize| {
+            let mut answers = vec![Err(NoConnection); times];
+            answers.push(Ok(()));
+            answers
+        };
+        // (answers in turn, the result, the least and most time it takes in ms)
+        let cases = [
+            ("there at once", vec![Ok(())], Ok(()), 0, 0),
+            ("a little late", late(3), Ok(()), 30, 60),
+            (
+                "never there",
+                vec![Err(NoConnection)],
+                Err(NoConnection),
+                1000,
+                1100,
+            ),
+            (
+                "a stranger's",
+                vec![other(STRANGER), Ok(())],
+                other(STRANGER),
+                0,
+                0,
+            ),
+        ];
+        let at = |port| SocketAddr::from(([127, 0, 0, 1], port));
+        for (case, answers, expected, least, most) in cases {
+            let owner: Arc<dyn PortOwner> = Arc::new(Scripted(std::sync::Mutex::new(answers)));
+            let started = tokio::time::Instant::now();
+            assert_eq!(
+                check_connection(&owner, at(22), at(50000)).await,
+                expected,
+                "{case}"
+            );
+            let took = started.elapsed().as_millis();
+            assert!((least..=most).contains(&took), "{case}: {took} ms");
         }
     }
 

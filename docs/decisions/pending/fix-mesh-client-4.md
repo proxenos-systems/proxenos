@@ -1,6 +1,17 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-ssh-port-owner-2 | 2026-12-23 | Operator: a seat that cannot confirm who holds the SSH port refuses with the permanent reason `target_service_unverified` and an approved sentence. [§](#rr-ssh-port-owner-2--the-refusal-when-the-ssh-ports-holder-is-not-confirmed) |
 | rr-ssh-port-owner-1 | 2026-12-23 | Operator: on Windows the SSH bridge trusts only the service named `sshd` to hold its port; macOS and high ports are an item of their own. [§](#rr-ssh-port-owner-1--who-may-hold-the-ssh-bridges-port-on-windows) |
+
+### rr-ssh-port-owner-2 — the refusal when the SSH port's holder is not confirmed
+
+- **Date:** 2026-12-23
+- **Decided by:** operator (that there is a reason, its name and its sentence); arbiter (a peer honestly sends it, so it is not one of the local-only reasons)
+- **Status:** in force
+- **Question:** When the check of rr-ssh-port-owner-1 fails, does the refusal get a permanent reason of its own in the audit chain, and what does the person who dials read?
+- **Decision:** Yes. `target_service_unverified` joins the append-only set of denial reasons. The person who dials reads it with one sentence, whose words were approved: the seat could not confirm that the SSH server holds the port, so it did not connect them.
+- **Why:** The operator gave no reason. What was shown for a reason of its own: the person who dials sees why. For the name: it is true in all three cases (the service is not running; another program holds or shares the port; the check cannot be read), and each narrower name would be wrong in at least one; it also fits the later work on macOS and high ports; and "service" is the word these rows already use, while "daemon" means proxd here.
+- **Supersedes:** none
 
 ### rr-ssh-port-owner-1 — who may hold the SSH bridge's port on Windows
 

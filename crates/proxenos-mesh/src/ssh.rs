@@ -289,6 +289,22 @@ pub trait SshHandler: Send + Sync {
     /// own, so one instant decides a sweep.
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str, now: u64) -> bool;
 
+    /// Did the connection just made reach the service it was meant for? Asked once
+    /// per admitted stream, after the connect to `destination` and before a byte
+    /// is copied either way; `ours` is our own end's address. On `false` the
+    /// connection is dropped unused and the stream ends; the connection to
+    /// `peer` stands (`docs/future/0284`).
+    ///
+    /// The admission cannot answer it: on a shared machine another program can
+    /// take the port between the admission's look and this connect. There is no
+    /// default, so no implementor passes over the question in silence.
+    async fn destination_confirmed(
+        &self,
+        peer: MeshId,
+        destination: SocketAddr,
+        ours: SocketAddr,
+    ) -> bool;
+
     /// One admitted stream closed (gortyn/2.1): the serving loop reports the
     /// flow's metadata — bytes, duration, path, clean flag — EXACTLY once,
     /// through a drop guard, so teardown and task abort report like a normal
@@ -567,6 +583,15 @@ async fn splice(
             return;
         }
     };
+    // Before either pump starts, so a stranger on the port sees an empty
+    // connection: no banner is sent to it and none of its bytes reach the peer.
+    let confirmed = match tcp.local_addr() {
+        Ok(ours) => guard.handler.destination_confirmed(destination, ours).await,
+        Err(_) => false,
+    };
+    if !confirmed {
+        return; // the handler says why; the guard reports clean = false, zero bytes
+    }
     let (tcp_rd, tcp_wr) = tcp.into_split();
     let up = pump(rd, tcp_wr, guard.bytes_up.clone());
     let down = pump(tcp_rd, wr, guard.bytes_down.clone());
@@ -1193,6 +1218,10 @@ mod tests {
             target_service == "ssh"
         }
 
+        async fn destination_confirmed(&self, _: MeshId, _: SocketAddr, _: SocketAddr) -> bool {
+            true
+        }
+
         fn stream_closed(&self, _peer: MeshId, _info: SshStreamClosed) {}
     }
 
@@ -1388,11 +1417,16 @@ mod wire_tests {
         }
     }
 
-    /// A handler with a fixed admission answer that records every
-    /// `stream_closed` report.
+    /// Every `(destination, ours)` that `destination_confirmed` was asked about.
+    type Asked = Arc<Mutex<Vec<(SocketAddr, SocketAddr)>>>;
+
+    /// A handler with fixed answers that records every connection it is asked
+    /// about and every `stream_closed` report.
     struct Recording {
         admit: bool,
         destination: std::net::SocketAddr,
+        confirm: bool,
+        asked: Asked,
         closed: ClosedRecords,
     }
 
@@ -1413,6 +1447,15 @@ mod wire_tests {
         fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _now: u64) -> bool {
             true
         }
+        async fn destination_confirmed(
+            &self,
+            _: MeshId,
+            destination: SocketAddr,
+            ours: SocketAddr,
+        ) -> bool {
+            self.asked.lock().unwrap().push((destination, ours));
+            self.confirm
+        }
         fn stream_closed(&self, peer: MeshId, info: SshStreamClosed) {
             self.closed.lock().unwrap().push((peer, info));
         }
@@ -1423,6 +1466,22 @@ mod wire_tests {
     async fn drive(
         admit: bool,
         destination: std::net::SocketAddr,
+    ) -> (
+        tokio::io::DuplexStream,
+        mpsc::Receiver<Event>,
+        Closes,
+        ClosedRecords,
+        tokio::task::JoinHandle<()>,
+    ) {
+        drive_confirming(admit, destination, true, Asked::default()).await
+    }
+
+    /// [`drive`], with the handler's answer about the connection it makes.
+    async fn drive_confirming(
+        admit: bool,
+        destination: std::net::SocketAddr,
+        confirm: bool,
+        asked: Asked,
     ) -> (
         tokio::io::DuplexStream,
         mpsc::Receiver<Event>,
@@ -1446,6 +1505,8 @@ mod wire_tests {
             Arc::new(Recording {
                 admit,
                 destination,
+                confirm,
+                asked,
                 closed: closed.clone(),
             }),
             Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -1577,6 +1638,8 @@ mod wire_tests {
                 admit: false,
                 // Refusal never consults the destination.
                 destination: ([127, 0, 0, 1], 22).into(),
+                confirm: true,
+                asked: Asked::default(),
                 closed: closed.clone(),
             }),
             Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -1623,6 +1686,45 @@ mod wire_tests {
         );
         assert!(rx.try_recv().is_err(), "no admission was recorded");
         assert!(!task.is_finished(), "the connection continues serving");
+        task.abort();
+    }
+
+    /// future/0284: an unconfirmed destination gets nothing. The dialer writes
+    /// before the answer is there; the listener still reads an empty connection,
+    /// and what it sends does not reach the dialer. One flow row, unclean, with
+    /// zero bytes; the peer's connection stands. The handler was asked about the
+    /// very connection the listener accepted.
+    #[tokio::test]
+    async fn an_unconfirmed_destination_gets_no_byte_and_leaves_the_connection_up() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        let asked = Asked::default();
+        let (mut theirs, _rx, closes, closed, task) =
+            drive_confirming(true, destination, false, asked.clone()).await;
+        open_admitted(&mut theirs).await;
+        theirs.write_all(b"SSH-2.0-client\r\n").await.unwrap();
+
+        let (mut stranger, accepted_from) = bounded(listener.accept()).await.unwrap();
+        // It may be gone already: only what reaches the dialer counts.
+        let _ = stranger.write_all(b"SSH-2.0-stranger\r\n").await;
+        let mut seen = Vec::new();
+        // A reset is an end too: what was read before it is what counts.
+        let _ = bounded(stranger.read_to_end(&mut seen)).await;
+        assert_eq!(seen, b"", "the stranger reads nothing of the dialer's");
+        let mut answer = Vec::new();
+        let _ = bounded(theirs.read_to_end(&mut answer)).await;
+        assert_eq!(answer, b"", "the dialer reads nothing of the stranger's");
+
+        let (_, row) = await_record(&closed).await;
+        assert_eq!((row.bytes_up, row.bytes_down, row.clean), (0, 0, false));
+        assert_eq!(closed.lock().unwrap().len(), 1, "one flow row");
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(destination, accepted_from)],
+            "asked once, about this connection"
+        );
+        assert!(closes.lock().unwrap().is_empty(), "the connection stands");
+        assert!(!task.is_finished(), "and goes on serving");
         task.abort();
     }
 
@@ -1817,6 +1919,8 @@ mod wire_tests {
             Arc::new(Recording {
                 admit: true,
                 destination,
+                confirm: true,
+                asked: Asked::default(),
                 closed: closed.clone(),
             }),
             Arc::new(RwLock::new(AuthorizedSet::default())),
