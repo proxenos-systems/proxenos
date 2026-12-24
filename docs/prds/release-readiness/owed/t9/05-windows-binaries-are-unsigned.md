@@ -4,8 +4,8 @@
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (T9): A Windows user who installs a public release can have Defender
 > kill or quarantine the helper (and `proxenos-ssh.exe`), so the HCS tier stops with no Proxenos
-> error. The item's own `## Gate` section and the track table (`README.md:308`) already say
-> RELEASE only; this row keeps that (rr-owed-gates-1117-1).
+> error. The gate is RELEASE (rr-owed-gates-1117-1), but for the helper: it is signed in every
+> published Windows build, a beta included (operator, 2026-12-23, rr-posture-rows-13).
 > **Filed:** 2026-10-20 — the harness-image HCS measurement (mjolnir); filed by the release-readiness coordinator on the operator's ruling the same day (paraphrased: file it, Gate RELEASE only, not BETA or earlier testing; the operator's next priority after the Apple account moves to the PBC team id)
 
 ## The gap
@@ -23,8 +23,13 @@ Developers building from source hit it today.
 
 ## Gate
 
-RELEASE (the public release) only. Beta and earlier testing ship unsigned Windows builds
-(operator, 2026-10-20).
+RELEASE (the public release), but for the helper: every published Windows build that contains
+`proxenos-hcs-helper.exe` has it signed, a beta included (operator, 2026-12-23,
+rr-posture-rows-13). For the other Windows programs this item gates neither a beta nor earlier
+testing (operator, 2026-10-20). Other gates stand beside it: what gortyn/phase-8 added ships in a
+tagged release only once signing exists (`docs/prds/gortyn/README.md`, its entry gate of
+2026-10-05), and the beta's Windows seat is source-only (`docs/prds/release-readiness/README.md`,
+after BETA-7).
 
 *(2026-10-22, gortyn/8.5 L3 on mjolnir: a second detection, the same threat and ThreatID
 2147731849, signatures 1.461.145.0. While a read-only check hashed the staged CI bundle of

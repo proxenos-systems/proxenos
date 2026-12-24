@@ -15,7 +15,8 @@
 //!   serves under the service account. Not meant to be run by hand.
 //! - `install-service --allow-sid <sid> [--account <acct>] [--pipe <p>]` — copy
 //!   this exe to `Program Files\Proxenos` and register the copy as an auto-start
-//!   service (needs elevation). It refuses if that folder is already there. To
+//!   service (needs elevation). It refuses if that folder is already there, or if
+//!   another account can change this exe, its folder or a folder above it. To
 //!   update: `uninstall-service`, delete the folder by hand, then this again from
 //!   the new build.
 //! - `uninstall-service` — stop + remove the service (needs elevation); the copy
@@ -64,6 +65,8 @@ fn main() -> anyhow::Result<()> {
             allow_sid: String,
         },
         /// Install the helper as an auto-start Windows service (needs elevation).
+        /// Refused if another account can change this exe, its folder or a folder
+        /// above it, if a link leads to it, or if it is on a share.
         InstallService {
             /// The per-user daemon's SID — baked into the service ImagePath as the
             /// pipe's scoped ACL principal. Required.
@@ -84,7 +87,9 @@ fn main() -> anyhow::Result<()> {
         InstallDaemonTask {
             /// Path to `proxd`; defaults to a sibling `proxd.exe` next to this exe.
             /// The installed copy in Program Files has none beside it, so from
-            /// there this is needed.
+            /// there this is needed. Refused if another account can change that
+            /// file, its folder or a folder above it, if a link leads to it, or if
+            /// it is on a share.
             #[arg(long)]
             proxd: Option<String>,
         },

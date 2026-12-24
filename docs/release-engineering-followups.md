@@ -141,12 +141,17 @@ links here rather than carrying the detail inline.
   Private inbound UDP allow plus the Public inbound TCP and UDP blocks) with
   the mesh unaffected
   (`docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt` §G4b).
-  Authenticode signing is planned shortly after launch, not during initial
-  testing: Microsoft's code-signing certificate is more involved and more
-  expensive to obtain. The existing scope note in
+  One exception since 2026-12-23: no Windows build is published with an
+  unsigned helper in it, a beta included (rr-posture-rows-13), so the helper's
+  signing comes before the first published Windows build that contains it. For
+  the other programs, Authenticode signing is planned before the public release
+  (t9/05's gate), not during initial testing: Microsoft's code-signing
+  certificate is more involved and more expensive to obtain. The existing scope
+  note in
   `docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md` §Non-goals (L77–80:
   the Tauri Windows app, "Authenticode/EV signing + MSIX/WiX packaging")
-  covers the app, not the daemon binary; this item is the daemon's.
+  covers the app, not the daemon binary; this item is the daemon's and the
+  helper's.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
