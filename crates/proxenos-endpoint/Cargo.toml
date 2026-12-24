@@ -26,6 +26,8 @@ proxenos-audit.workspace = true
 # v1.0/phase-7: the HTTP server (default features off — a loopback JSON server
 # needs only json + tokio(serve) + http1; see the root-manifest dep comment).
 axum.workspace = true
+# The sandbox channel's own accept loop, HTTP/1 only (`http1.rs`).
+hyper-util.workspace = true
 tokio.workspace = true
 # CancellationToken — the daemon's graceful-shutdown signal, threaded into
 # `axum::serve(...).with_graceful_shutdown(...)`.

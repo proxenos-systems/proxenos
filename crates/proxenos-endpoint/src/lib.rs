@@ -25,6 +25,7 @@ mod down_warned;
 mod egress_grant;
 mod error;
 mod handlers;
+mod http1;
 mod mesh_dialer;
 mod models;
 mod serve;
@@ -155,14 +156,16 @@ where
     // dispatch reads it for the `route.decided` requestor-context field.
     let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
     let mut app = router(state).layer(axum::Extension(attribution));
+    if !is_host_loopback {
+        http1::serve(listener, app, shutdown).await;
+        return Ok(());
+    }
     // The host TCP listener is the one ingress a browser origin or a
     // DNS-rebinding request can physically reach (v1.0/8r, Finding A). Gate it
     // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox
     // channel (`Attribution::Sandbox`) is never browser-reachable and is left
     // untouched — its requests carry no browser `Origin`.
-    if is_host_loopback {
-        app = app.layer(axum::middleware::from_fn(host_loopback_guard));
-    }
+    app = app.layer(axum::middleware::from_fn(host_loopback_guard));
     axum::serve(listener, app)
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await

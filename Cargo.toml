@@ -206,6 +206,10 @@ wiremock = "0.6"
 # features (json + tokio + http1) are exactly what a loopback JSON server needs —
 # no http2 (loopback plain-HTTP clients are HTTP/1.1), no form/multipart.
 axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+# The connection server under `axum::serve`, in the tree through it. Named for the
+# sandbox channel, which serves HTTP/1 only: another crate turns on hyper-util's
+# `http2`, and `axum::serve` then accepts HTTP/2 and has no switch against it. MIT.
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "server", "service", "tokio"] }
 # proxenos-prover's `smt` feature (off by default): high-level bindings for
 # the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature is
 # deliberately NOT enabled; crates/proxenos-prover/README.md). Needed only to

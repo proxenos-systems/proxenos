@@ -305,3 +305,123 @@ async fn a_client_that_ends_its_sending_half_mid_request_ends_the_request() {
     drop(tx);
     server.await.unwrap().unwrap();
 }
+
+/// The client half of HTTP/2 up to its first answer: the preface and an empty
+/// SETTINGS frame. Returns what the server sends back, up to 64 bytes.
+async fn http2_greeting<S: AsyncReadExt + AsyncWriteExt + Unpin>(mut stream: S) -> Vec<u8> {
+    let greeting = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00";
+    stream.write_all(greeting).await.unwrap();
+    let mut answer = vec![0u8; 64];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut answer))
+        .await
+        .expect("the server answers or closes")
+        .unwrap_or(0);
+    answer.truncate(read);
+    answer
+}
+
+/// One connection of a sandbox carries one request at a time: its channel does not
+/// speak HTTP/2, which carries 200. The host listener does, as before.
+#[tokio::test]
+async fn a_sandbox_channel_speaks_http_1_only() {
+    /// Byte 3 of an HTTP/2 frame is its type; 4 is SETTINGS, a server's first.
+    fn speaks_http2(answer: &[u8]) -> bool {
+        answer.get(3) == Some(&4)
+    }
+    let h = Harness::new().await;
+    let (tx, rx) = mpsc::channel::<DuplexStream>(8);
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        ChannelListener::new(rx, shutdown.clone()),
+        Attribution::Sandbox(SandboxId(Uuid::from_u128(1))),
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+    let (guest, daemon_side) = tokio::io::duplex(16 * 1024);
+    tx.send(daemon_side).await.unwrap();
+    let answer = http2_greeting(guest).await;
+    assert!(!speaks_http2(&answer), "the sandbox channel: {answer:?}");
+    drop(tx);
+    server.await.unwrap().unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        listener,
+        Attribution::HostLoopback,
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+    let answer = http2_greeting(tokio::net::TcpStream::connect(addr).await.unwrap()).await;
+    assert!(speaks_http2(&answer), "the host listener: {answer:?}");
+    shutdown.cancel();
+    server.await.unwrap().unwrap();
+}
+
+/// When the channel ends, a request that runs gets its answer first, and a
+/// connection that is kept open without one is closed.
+#[tokio::test]
+async fn a_channel_that_ends_answers_what_runs_and_closes_what_idles() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"type": "message"}))
+                .set_delay(Duration::from_secs(1)),
+        )
+        .mount(&mock)
+        .await;
+    let h = Harness::new().await;
+    let backend = h
+        .register_backend(
+            &format!("{}/v1", mock.uri()),
+            BackendKind::Mlx,
+            "m",
+            (0.0, 0.0),
+        )
+        .await;
+    let sandbox = h.seed_sandbox().await;
+    let (tx, rx) = mpsc::channel::<DuplexStream>(8);
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        ChannelListener::new(rx, shutdown.clone()),
+        Attribution::Sandbox(sandbox),
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+
+    let (mut idle, daemon_side) = tokio::io::duplex(16 * 1024);
+    tx.send(daemon_side).await.unwrap();
+    idle.write_all(b"GET /healthz HTTP/1.1\r\nHost: proxenos-channel\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0u8; 12];
+    idle.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+
+    let (running, daemon_side) = tokio::io::duplex(16 * 1024);
+    tx.send(daemon_side).await.unwrap();
+    let running = tokio::spawn(async move {
+        let body = serde_json::json!({"model": "m", "messages": []});
+        raw_http_roundtrip(running, "POST /v1/messages HTTP/1.1", Some(&body)).await
+    });
+    while h.router_state.in_flight(&backend) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    drop(tx);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!server.is_finished(), "the server waits for what runs");
+    let limit = Duration::from_secs(10);
+    let (status, _) = tokio::time::timeout(limit, running).await.unwrap().unwrap();
+    assert!(status.contains("200"), "got: {status}");
+    tokio::time::timeout(limit, server)
+        .await
+        .expect("the idle connection does not hold the server")
+        .unwrap()
+        .unwrap();
+    let mut rest = Vec::new();
+    idle.read_to_end(&mut rest).await.unwrap();
+}

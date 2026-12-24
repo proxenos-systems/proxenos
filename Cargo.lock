@@ -5875,6 +5875,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures-util",
+ "hyper-util",
  "prost",
  "proxenos-audit",
  "proxenos-backends",
