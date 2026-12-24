@@ -31,12 +31,12 @@ one test missed on both tries: the first red job.
   other seven failed boots were not read then. The boots read since are under "Candidate fix".
 - The count says nothing about older runs: 212 more jobs since 2026-12-08 have no readable log, among them all 26
   on GitHub's own runners. It was not compared with the load on the machines.
-- Seen in CI only. Whether a real host can boot a guest this slowly was not looked at. The 10 s is the tests' own
-  limit: a recipe's setup step waits up to 30 s for the guest (`SETUP_READY_WAIT`).
+- Seen in CI only. On 2026-12-23 one of these tests booted 1100 guests, one after another, on a Linux machine that is
+  not nested: each was there after 0.86 to 0.92 s. That fits CI's nested machines as the cause and does not prove it.
+  The 10 s is the tests' own limit: a recipe's setup step waits up to 30 s for the guest (`SETUP_READY_WAIT`).
 - `retries = 1` in `.config/nextest.toml` hides it: a second slow boot in a row would fail the job.
-- Not the failure of owed/release-readiness/t13/129, which is step S8 of one of these tests, after the handshake.
-  That item measured a stall on the same machines (nested page faults fixed by the outer host) whose cause is also
-  not established. Whether it slows these boots too was not tested.
+- Not the failure of t13/129 (step S8 of one of these tests, after the handshake): a stall on the same machines (nested
+  page faults fixed by the outer host), its cause not established. Whether it slows these boots was not tested.
 - Being the first test after the guest's disk image is unpacked does not explain it: that test missed in 2 of the 9
   jobs. In the first red job the machine showed almost no CPU, memory or IO pressure while both guests were waited for.
 
