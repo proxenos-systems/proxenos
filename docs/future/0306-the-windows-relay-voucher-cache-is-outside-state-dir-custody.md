@@ -107,8 +107,8 @@ directory.
   it works, and a WARN when it does not. On macOS and Linux it stays until the
   next write; other accounts cannot enter the state directory there.
 - **A write that fails** removes its own temporary file, on every platform, and a
-  WARN names one that it cannot remove. This is the one change for macOS and
-  Linux.
+  WARN names one that it cannot remove. This was the one change for macOS and
+  Linux until `t9/168`'s pull request.
 - **On Windows the new file is synced** before the rename, so that a power cut
   leaves no empty cache. No test can show that.
 - **A seat whose config has no `[mesh]` table** does not look at the file. It gets

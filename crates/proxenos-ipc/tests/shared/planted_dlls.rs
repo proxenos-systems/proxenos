@@ -69,7 +69,9 @@ impl Program {
             }
         });
         let stderr = String::from_utf8_lossy(&std::fs::read(&stderr).unwrap()).into_owned();
-        std::fs::remove_dir_all(&folder).unwrap();
+        // A failure is let go: something can still hold a file there, a virus scanner
+        // say, and that must not hide how the program ended.
+        let _ = std::fs::remove_dir_all(&folder);
         (ended, stderr)
     }
 

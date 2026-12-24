@@ -580,6 +580,11 @@ pub async fn refresh_task<F, Fut>(
     // client build, so a seat whose client cannot be built still drops a
     // stale cache.
     let mut voucher_held = settle_cached_voucher(&mesh_dir, &judgment);
+    // Whether a refusal has a cache to clear although nothing is held: a start
+    // that could not read the cache holds nothing, and a removal can fail. The
+    // next start would bring back what was declined. A withheld cache is not this
+    // mesh's: the settle had it.
+    let mut clear_owed = judgment.verdict == proxenos_mesh::CachedVoucher::Absent;
     let client = match voucher_client() {
         Ok(c) => c,
         Err(e) => {
@@ -638,12 +643,21 @@ pub async fn refresh_task<F, Fut>(
             }
             FetchOutcome::Refused(reason) => {
                 delay = FetchOutcome::Refused(reason).next_delay(&settings);
+                if voucher_held || clear_owed {
+                    clear_owed = match clear_cached_voucher(&mesh_dir) {
+                        Ok(()) => false,
+                        Err(e) => {
+                            tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
+                            true
+                        }
+                    };
+                }
                 if voucher_held {
                     voucher_held = false;
                     // The seat is holding a credential the issuer will not
-                    // renew. Drop it on BOTH horizons: the cache, so a restart
-                    // cannot resurrect it (`mesh.rs` seeds the supervisor from
-                    // this file at boot), and the live install, so the pane
+                    // renew. Drop it on BOTH horizons: the cache (above), so a
+                    // restart cannot resurrect it (`mesh.rs` seeds the supervisor
+                    // from this file at boot), and the live install, so the pane
                     // stops claiming a tier and relay actors created from here
                     // on stop presenting it. Cache first: a cache-write failure
                     // must not stop the live clear (the `Minted` arm takes the
@@ -653,9 +667,6 @@ pub async fn refresh_task<F, Fut>(
                     // Live QUIC connections are deliberately untouched — insert
                     // and remove never restart a live relay actor — so transit
                     // ends when the relay's own slot horizon lapses, not here.
-                    if let Err(e) = clear_cached_voucher(&mesh_dir) {
-                        tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
-                    }
                     relay_auth.set(None).await;
                     tracing::warn!(
                         target: "mesh",
@@ -664,14 +675,6 @@ pub async fn refresh_task<F, Fut>(
                          relay voucher has been dropped"
                     );
                 } else {
-                    // A start that could not read the cache holds nothing, and
-                    // the next one would bring back what is declined here. A
-                    // withheld cache is not this mesh's: the settle had it.
-                    if judgment.verdict == proxenos_mesh::CachedVoucher::Absent
-                        && let Err(e) = clear_cached_voucher(&mesh_dir)
-                    {
-                        tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
-                    }
                     // Quiet and daily: the settled state of an unpaid mesh is
                     // not an incident.
                     tracing::debug!(target: "mesh", reason, "entitlement service declined; no voucher");
@@ -1415,21 +1418,42 @@ mod tests {
         );
     }
 
-    /// The service declines the mesh while the seat holds no voucher. A cache that
-    /// the start could not read (here: that came after it) goes, or the next start
-    /// would present it. One rewritten since a voucher was withheld stays: the next
-    /// start judges it.
+    /// The service declines the mesh. A cache that the start could not read (here:
+    /// that came after it) goes, or the next start would present it. One rewritten
+    /// since a voucher was withheld stays: the next start judges it. A held voucher
+    /// whose file could not be removed goes at the next refusal.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refusal_clears_a_cache_that_the_start_did_not_read() {
         use proxenos_mesh::CachedVoucher;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let ours = minted_for(&root);
         let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
-        for (at_start, verdict, kept) in [
-            (None, CachedVoucher::Absent, false),
-            (Some(theirs), CachedVoucher::OtherRoot, true),
+        // What happens to the file before each question to the service.
+        type BeforePass = fn(usize, &Path, &str);
+        let rewritten: BeforePass = |pass, mesh_dir, token| {
+            if pass == 0 {
+                write_cached_voucher(mesh_dir, token).unwrap();
+            }
+        };
+        // A directory in its place, which the first refusal cannot remove.
+        let stuck_once: BeforePass = |pass, mesh_dir, token| {
+            let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
+            if pass == 0 {
+                std::fs::remove_file(&cache).unwrap();
+                std::fs::create_dir(&cache).unwrap();
+            } else if pass == 1 {
+                std::fs::remove_dir(&cache).unwrap();
+                write_cached_voucher(mesh_dir, token).unwrap();
+            }
+        };
+        for (at_start, verdict, before_pass, passes, kept) in [
+            (None, CachedVoucher::Absent, rewritten, 1, false),
+            (Some(&theirs), CachedVoucher::OtherRoot, rewritten, 1, true),
+            (Some(&ours), CachedVoucher::Kept, stuck_once, 2, false),
         ] {
             let service = MockServer::start().await;
             Mock::given(method("POST"))
@@ -1446,7 +1470,7 @@ mod tests {
             std::fs::create_dir_all(&mesh_dir).unwrap();
             std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
             if let Some(token) = at_start {
-                write_cached_voucher(&mesh_dir, &token).unwrap();
+                write_cached_voucher(&mesh_dir, token).unwrap();
             }
             let table = toml::from_str("lan_discovery = false").expect("mesh table");
             let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
@@ -1454,10 +1478,11 @@ mod tests {
             let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
             let judged = sup.voucher_judgment();
             assert_eq!(judged.verdict, verdict, "the supervisor's verdict");
-            write_cached_voucher(&mesh_dir, &minted_for(&root)).unwrap();
 
             let shutdown = CancellationToken::new();
-            let (_nudge, forced) = tokio::sync::mpsc::channel(1);
+            let (nudge, forced) = tokio::sync::mpsc::channel(1);
+            let pass = AtomicUsize::new(0);
+            let (in_pass, token) = (mesh_dir.clone(), ours.clone());
             let task = tokio::spawn(refresh_task(
                 Settings {
                     url: service.uri(),
@@ -1466,18 +1491,21 @@ mod tests {
                 mesh_dir.clone(),
                 judged,
                 sup.relay_auth_client(),
-                || async {
-                    Some(Posture {
+                // Asked once a pass, before the service is.
+                move || {
+                    before_pass(pass.fetch_add(1, Ordering::SeqCst), &in_pass, &token);
+                    std::future::ready(Some(Posture {
                         bootstrap_active: false,
-                        effective: vec!["https://fsn1.relay.proxenos.systems".into()],
+                        effective: vec!["https://test.relay.proxenos.systems".into()],
                         bootstrap_urls: vec![],
-                    })
+                    }))
                 },
                 forced,
                 shutdown.clone(),
             ));
             tokio::time::timeout(Duration::from_secs(20), async {
-                while service.received_requests().await.unwrap().is_empty() {
+                while service.received_requests().await.unwrap().len() < passes {
+                    let _ = nudge.try_send(());
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             })

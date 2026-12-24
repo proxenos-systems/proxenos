@@ -24,10 +24,10 @@
 //! startup WARN names the door; and an unarmed door answers the owner's
 //! client `SSH_AGENT_FAILURE` and writes its row.
 //!
-//! It is also the one hermetic test in which a real `proxd` runs the mesh on
-//! Windows, so it holds the check that `proxd` still gets an answer from WMI while
-//! it takes DLLs from the system folder only (owed release-readiness/t9/168): the
-//! mesh asks WMI for the default route, and WMI loads DLLs of its own.
+//! A real `proxd` runs the mesh here on Windows, so this test also holds the check
+//! that `proxd` still gets an answer from WMI while it takes DLLs from the system
+//! folder only (owed release-readiness/t9/168): the mesh asks WMI for the default
+//! route, and WMI loads DLLs of its own.
 //!
 //! Windows has no SIGTERM, so the daemon ends by `kill`: the graceful drain is
 //! not exercised here. The request row is committed before the door writes
