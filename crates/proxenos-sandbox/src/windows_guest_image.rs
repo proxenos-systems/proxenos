@@ -199,10 +199,7 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
 /// on every host). Idempotent — re-granting the same ACE is a no-op.
 #[cfg(target_os = "windows")]
 fn grant_vm_worker_read(path: &Path) -> Result<(), SandboxError> {
-    let output = std::process::Command::new("icacls")
-        .arg(path)
-        .arg("/grant")
-        .arg("*S-1-5-83-0:(RX)")
+    let output = grant_vm_worker_read_command(path)?
         .output()
         .map_err(|e| SandboxError::Backend(format!("spawn icacls for {}: {e}", path.display())))?;
     if !output.status.success() {
@@ -215,6 +212,17 @@ fn grant_vm_worker_read(path: &Path) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// `icacls` by its full path: for a bare name Rust looks beside this exe first
+/// (owed release-readiness/t9/168).
+#[cfg(target_os = "windows")]
+fn grant_vm_worker_read_command(path: &Path) -> Result<std::process::Command, SandboxError> {
+    let system = proxenos_hcs::system_dir()
+        .map_err(|e| SandboxError::Backend(format!("find the Windows system folder: {e}")))?;
+    let mut icacls = std::process::Command::new(system.join("icacls.exe"));
+    icacls.arg(path).arg("/grant").arg("*S-1-5-83-0:(RX)");
+    Ok(icacls)
+}
+
 /// Deterministic paths to the image files inside `${state_dir}/windows-guest/`.
 /// `kernel` is fixed; `rootdisk` is `Some` iff `rootdisk.vhdx` exists on disk.
 /// Call AFTER [`unpack_if_needed`] so the probe is meaningful (before unpack the
@@ -225,5 +233,23 @@ pub fn guest_image_paths(state_dir: &Path) -> WindowsGuestPaths {
     WindowsGuestPaths {
         kernel: dir.join("bzImage"),
         rootdisk: rootdisk.exists().then_some(rootdisk),
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    /// Owed release-readiness/t9/168: a bare `icacls` is looked for beside this
+    /// exe first.
+    #[test]
+    fn icacls_is_started_from_the_system_folder() {
+        let icacls = grant_vm_worker_read_command(Path::new("bzImage")).unwrap();
+        let program = Path::new(icacls.get_program());
+        assert_eq!(
+            program,
+            proxenos_hcs::system_dir().unwrap().join("icacls.exe")
+        );
+        assert!(program.is_file(), "{program:?}");
     }
 }

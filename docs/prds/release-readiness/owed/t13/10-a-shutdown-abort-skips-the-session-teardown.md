@@ -83,6 +83,20 @@ Candidate fix (unverified): run the insert and its audit row in a task that owns
 permit, so that dropping the caller cannot stop between them, and have shutdown wait for that task
 before it closes the store.
 
+## A destroy that proxd's stop cuts short (found 2026-12-22, `owed/release-readiness/t11/06`'s fix)
+
+Two ways, both by reading:
+
+- The abort drops a destroy that is still waiting after the drain's 30 s. One destroy alone is bounded below that
+  on Linux and macOS (5 s and 12 s for the stop, 2 s for a harness image's flush), so it has to wait behind others
+  for the same sandbox. On Windows a helper call has no time limit (`future/0090`).
+- On Linux and macOS a destroy that gave up after its stop was sent leaves its capability and reason in memory, for
+  the supervisor that sees the exit later. proxd's stop does not wait for the supervisors, so a stop that comes
+  first loses them. On Windows such a destroy leaves neither, whether proxd stops or not.
+
+Either way no `sandbox.destroyed` names who asked and why. The next start's reconcile closes a row that is still
+active, as its own finding and not as that destroy.
+
 ## Bounds
 
 - Almost no authority is reachable through the left-over SESSION-BOUND grants after the restart:
@@ -95,7 +109,8 @@ before it closes the store.
   sandbox (`owed/release-readiness/t13/183`).
 - What is wrong is the record: the audit log shows a session that never
   closed and grants that were never revoked, and the store agrees.
-- Needs a request in flight past the 30 s drain.
+- Needs a request in flight past the 30 s drain, except for a destroy that gave up. There, on Linux and macOS, it is
+  enough that proxd stops before the sandbox's supervisor has recorded the exit; on Windows it needs no stop of proxd.
 
 ## Candidate fixes (unverified)
 
@@ -106,3 +121,11 @@ before it closes the store.
 - Or, at startup, close every session the store still holds open and revoke
   its session-bound grants, with a close reason that names the abort (an
   appended reason string; the repair needs the plan template's Warrant).
+- Neither keeps the record of a destroy that was cut short or gave up. For one that gave up on
+  Linux or macOS: at shutdown, wait a bounded time for the sandbox supervisors, so that one that
+  sees the exit still records it. For one that the abort drops, and on Windows, where the
+  supervisor sees no exit of its own (`owed/release-readiness/t7/16`): write down who asked and why
+  before the stop goes out. That is a new audit event or a stored field, and needs a ruling first.
+
+The item closes only when all three are fixed: the session's teardown, the audit row of a grant
+whose mint the abort interrupts, and the destroy's record.

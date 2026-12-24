@@ -20,6 +20,12 @@
 //! when none exists yet, which is what makes the packaged daemon actually
 //! serve the endpoint. An existing file is left untouched (the operator
 //! owns it).
+//!
+//! The plist does name the daemon's log file: launchd throws a daemon's
+//! output away unless told otherwise, and never limits a file it is given, so
+//! proxd keeps the file itself (owed release-readiness/t13/208). It is an
+//! environment variable and not a flag because an older proxd ignores a
+//! variable it doesn't know, but refuses to start on such a flag.
 
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
@@ -54,11 +60,21 @@ fn bundled_proxd_path() -> Option<PathBuf> {
     proxd.exists().then_some(proxd)
 }
 
+fn home() -> Result<PathBuf, AppError> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| AppError::local("io", "HOME is not set"))
+}
+
 fn plist_path() -> Result<PathBuf, AppError> {
-    let home = std::env::var_os("HOME").ok_or_else(|| AppError::local("io", "HOME is not set"))?;
-    Ok(PathBuf::from(home)
+    Ok(home()?
         .join("Library/LaunchAgents")
         .join(format!("{LABEL}.plist")))
+}
+
+/// The daemon's log, where a Mac keeps logs (docs/user/daemon-log-on-a-mac.md).
+fn log_path(home: &Path) -> PathBuf {
+    home.join("Library/Logs/Proxenos/proxd.log")
 }
 
 /// The current user's launchd GUI domain target (`gui/<uid>`).
@@ -66,15 +82,15 @@ fn gui_domain() -> String {
     format!("gui/{}", rustix::process::getuid().as_raw())
 }
 
-/// Minimal XML text escaping for the one interpolated value (the proxd
-/// path). Paths almost never contain these, but a plist is XML.
+/// Minimal XML text escaping for the interpolated paths. Paths almost never
+/// contain these, but a plist is XML.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-fn plist_contents(proxd: &Path) -> String {
+fn plist_contents(proxd: &Path, log: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -86,6 +102,11 @@ fn plist_contents(proxd: &Path) -> String {
     <array>
         <string>{path}</string>
     </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PROXENOS_LOG_FILE</key>
+        <string>{log}</string>
+    </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -98,6 +119,7 @@ fn plist_contents(proxd: &Path) -> String {
 </plist>
 "#,
         path = xml_escape(&proxd.display().to_string()),
+        log = xml_escape(&log.display().to_string()),
     )
 }
 
@@ -155,7 +177,7 @@ fn enable() -> Result<(), AppError> {
         std::fs::create_dir_all(parent)
             .map_err(|e| AppError::local("io", format!("create LaunchAgents dir: {e}")))?;
     }
-    std::fs::write(&plist, plist_contents(&proxd))
+    std::fs::write(&plist, plist_contents(&proxd, &log_path(&home()?)))
         .map_err(|e| AppError::local("io", format!("write plist: {e}")))?;
 
     // Idempotent (re-)bootstrap: bootout any stale instance first (ignore
@@ -288,7 +310,7 @@ mod tests {
     #[test]
     fn plist_has_label_path_and_runatload() {
         let p = Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd");
-        let s = plist_contents(p);
+        let s = plist_contents(p, Path::new("/l"));
         assert!(s.contains(&format!("<string>{LABEL}</string>")));
         assert!(s.contains("<string>/Applications/Proxenos.app/Contents/MacOS/proxd</string>"));
         assert!(s.contains("<key>RunAtLoad</key>"));
@@ -507,7 +529,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("p.plist");
         let proxd = Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd");
-        std::fs::write(&f, plist_contents(proxd)).unwrap();
+        std::fs::write(&f, plist_contents(proxd, Path::new("/l"))).unwrap();
         let out = Command::new("/usr/bin/plutil")
             .args(["-extract", "ExitTimeOut", "raw", "-expect", "integer"])
             .arg(&f)
@@ -521,10 +543,36 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "50");
     }
 
+    /// The variable proxd reads, as launchd reads the plist: the usual place
+    /// in the user's own folder, its `&` escaped.
+    #[test]
+    fn plist_names_the_log_file_for_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("p.plist");
+        let proxd = Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd");
+        let log = log_path(Path::new("/home-of/a&b"));
+        std::fs::write(&f, plist_contents(proxd, &log)).unwrap();
+        let out = Command::new("/usr/bin/plutil")
+            .args(["-extract", "EnvironmentVariables.PROXENOS_LOG_FILE"])
+            .args(["raw", "-expect", "string"])
+            .arg(&f)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "/home-of/a&b/Library/Logs/Proxenos/proxd.log"
+        );
+    }
+
     #[test]
     fn plist_escapes_an_ampersand_path() {
         let p = Path::new("/Users/a&b/Proxenos.app/Contents/MacOS/proxd");
-        let s = plist_contents(p);
+        let s = plist_contents(p, Path::new("/l"));
         assert!(s.contains("/Users/a&amp;b/Proxenos.app/Contents/MacOS/proxd"));
         assert!(!s.contains("a&b/"));
     }

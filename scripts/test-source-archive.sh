@@ -213,6 +213,14 @@ fresh; A=source-other row an-unknown-archive 1 'source-other: no such archive' a
 fresh; A=source-linux row part-of-an-archive-name 1 'source-linux: no such archive' archive pack "$out"
 fresh; sed -i.bak 's/source-windows-guest/source-windows-guests/' "$in/components.json"
 row a-part-for-an-unknown-archive 1 'components.json, linux: source-windows-guests is no archive' archive pack "$out"
+# A bump of the version alone, and one that also renames the file.
+fresh; sed -i.bak 's/"version":"6.6"/"version":"6.18"/' "$in/components.json"
+row a-version-bumped-alone 1 "linux 6.18: its source is another version's, linux-6.6.tar" archive pack "$out"
+fresh; sed -i.bak 's/"version":"6.6"/"version":"6.18"/; s/"file":"linux-6.6/"file":"linux-6.18/' "$in/components.json"
+row an-address-left-behind 1 "linux 6.18: its source is another version's, https://k.test/linux-6.6.tar" archive pack "$out"
+# Our own list, so that such a bump stops here. This archive takes no part from it.
+fresh; cp "$here/../tools/licences/components.json" "$in/"
+A=source-macos-guest row our-own-components 0 'packed source-macos-guest' archive pack "$out"
 # The kernel goes into both archives.
 fresh; A=source-windows-guest archive pack "$out" >"$tmp/log" 2>&1 || instrument "could not pack"
 row the-kernel-in-the-second-archive 0 'source-windows-guest/upstream/linux-6.6/linux-6.6.tar' tar -tf "$out/source-windows-guest.tar"

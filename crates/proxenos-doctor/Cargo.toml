@@ -22,8 +22,8 @@ uuid.workspace = true
 
 # The Landlock probes (the micro-VM tier's writable-share advisory and the
 # `sandbox` report). Already a workspace dependency (proxenos-sandbox links
-# it), so this is graph-neutral. This binary is deliberately
-# backend-crate-free (the Windows-arm precedent), so it compiles
+# it), so this is graph-neutral. This binary deliberately does not depend on
+# the backend crate, so it compiles
 # `proxenos-sandbox`'s `backend/host_posture.rs` in via `#[path]` rather than
 # depending on the crate; that file's probes need `landlock`, and `rustix` for
 # the pidfd calls (also already a workspace dependency).
@@ -35,6 +35,13 @@ rustix.workspace = true
 # dependency (the daemon parses the same file with it); Linux-only like the
 # probe that uses it.
 toml.workspace = true
+
+# `system_dir`: asking Windows for its system folder takes `unsafe`, which this
+# crate may not hold (owed release-readiness/t9/168). Never `proxenos-hcs`: the
+# doctor must start on a machine without HCS, and that crate can bring a link to
+# an HCS DLL. `proxenos-ipc` is in the graph already, through proxenos-credentials.
+[target.'cfg(windows)'.dependencies]
+proxenos-ipc.workspace = true
 
 [lints]
 workspace = true

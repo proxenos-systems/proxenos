@@ -127,6 +127,13 @@ fail-fast = false
 [profile.ci.junit]
 path = "junit.xml"
 
+# owed/release-readiness/t13/199: one guest boot that was in time, in every log of
+# the live Firecracker step, to set beside one that was not. No `default` twin: it
+# is for CI's logs. Where the live tier is off, the test prints its skip line.
+[[profile.ci.overrides]]
+filter = 'package(proxenos-sandbox) & test(=firecracker::live_boot_handshake_exec_and_mac_stack)'
+success-output = "immediate"
+
 # byzantion/9.6 benchmark long slow-timeout (see the default-profile twin above).
 [[profile.ci.overrides]]
 filter = 'package(proxenos-daemon) & test(live_fc_workspace_bench)'

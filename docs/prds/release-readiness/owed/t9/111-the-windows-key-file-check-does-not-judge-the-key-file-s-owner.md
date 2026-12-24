@@ -1,33 +1,44 @@
 # owed/release-readiness/t9/111 — The Windows key-file check does not judge the key file's owner
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
 > **Blocking:** The first public production release; its first step is the run that confirms it (the operator's pick, rr-867-secreview-d1-1);
 > and **the first signed Windows binary** (rr-src2-list2-picks-1): fixed before it ships; accepted at the
-> source gate (PRD SRC-2) and named in `docs/security-posture.md`.
+> source gate (PRD SRC-2) and named in `docs/security-posture.md` until its fix.
 > **Filed:** 2026-11-30 — join-r2b, from #867's second security review (rr-867-secreview-d1-1); number assigned by the orchestrator
+> **Fixed:** PR #1036 (2026-12-23) — shipped crates/proxenos-ipc/src/dir_custody.rs::file_owner_admitted; deviation the check itself shipped in PR #948 and this PR brings the suite and the proof, the owners of the key files on both installed Windows seats were read on 2026-12-16 and are the daemon's account, and no proxd was run, neither unelevated nor elevated nor as SYSTEM, the tests call the key loaders; pin crates/proxenos-mesh/src/keyfile.rs::a_key_file_owned_outside_the_trusted_set_is_refused; run 20261223-092957Z-2276-000000 MET 0/1; applies when proxd runs on Windows
 
-## Shipped so far (2026-12-15)
+## Shipped (2026-12-15, proved 2026-12-23)
 
-Step 2, the code and the invariant's text:
+Step 2, the code and the invariant's text, in PR #948:
 
 - On Windows the mesh key loaders refuse a key file owned by anyone but the daemon's account,
   SYSTEM or Administrators, before they judge its access entries. The set is
   `file_owner_admitted` (`crates/proxenos-ipc/src/dir_custody.rs`), shared with the state files.
   The sections below describe the check as it was when this was filed.
-- The rule itself is pinned on every platform. The Win32 read of the owner, and the two tests of
-  step 3 (`a_key_file_owned_outside_the_trusted_set_is_refused` and
-  `a_key_file_owned_by_administrators_loads`, `crates/proxenos-mesh/src/keyfile.rs`, ignored
-  without an elevated token), have not run on a Windows host.
+- The rule itself is pinned on every platform.
 
-Still owed:
+Steps 1 and 3, on a Windows seat under an elevated token, at 15f96b23 (PR #1036's suite
+`discriminate-ignored-package`):
 
-- steps 1 and 3 on a Windows seat, under an elevated token;
-- before an installed Windows seat takes a build with this check, a read of who owns its key
-  files: a file with another owner, which loaded before, would now be refused (`docs/future/0307`
-  says the owners on two seats were never measured).
+- `a_key_file_owned_outside_the_trusted_set_is_refused`: a key file owned by NETWORK SERVICE or by
+  Users is refused by all four loaders. Control `20261223-092954Z-27328-000000` VIOLATED, 1 run /
+  1 passed. With the refusal of a foreign owner taken out of `check_permissions`
+  (`crates/proxenos-mesh/src/keyfile.rs`, patch `f8ef08cc15036b73`):
+  `20261223-092957Z-2276-000000` MET, 1 run / 1 failed, on the missing refusal.
+- `a_key_file_owned_by_administrators_loads`: control `20261223-092955Z-11488-000000` VIOLATED, 1
+  run / 1 passed. With Administrators taken out of `file_owner_admitted`
+  (`crates/proxenos-ipc/src/dir_custody.rs`, patch `d3144da75dc540b2`):
+  `20261223-093010Z-18936-000000` MET, 1 run / 1 failed, on the foreign owner.
+- Both tests are `#[ignore]`d, because they need an elevated token, so CI does not run them.
+
+The owners of the key files on both installed Windows seats were read on 2026-12-16: each is the
+account that runs proxd, an owner this check admits.
+
+Not run: proxd itself, neither unelevated nor elevated nor as SYSTEM. The tests call the key
+loaders.
 
 ## The gap
 

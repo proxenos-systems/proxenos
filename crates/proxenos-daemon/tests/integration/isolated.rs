@@ -120,3 +120,23 @@ pub fn state_tempdir() -> Result<(TempDir, TempDir)> {
     let state_dir = TempDir::new_in(parent.path()).context("create the state tempdir")?;
     Ok((parent, state_dir))
 }
+
+/// A state directory in custody inside `tmp`, for a test that puts a file in
+/// it before the run: on Windows the file inherits the owner-only DACL, without
+/// which proxd refuses to read a `config.toml` there. A state directory that
+/// already holds a file is accepted only in custody, too.
+pub fn new_state_dir(tmp: &Path) -> std::path::PathBuf {
+    let state_dir = tmp.join("state");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir(&state_dir).unwrap();
+        std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let account = proxenos_ipc::current_process_user_sid().unwrap();
+        proxenos_ipc::create_owner_only_dir(&state_dir, &account).unwrap();
+    }
+    state_dir
+}

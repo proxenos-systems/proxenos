@@ -44,10 +44,9 @@
 //! public docs) (R20): the two exit paths leave identical
 //! post-conditions.
 //!
-//! 4.4b cannot recover the init's exit code or terminating signal:
-//! libcontainer's `with_detach(true)` reparents the init to PID 1
-//! via an intermediate-process double-fork, so `waitid(P_PIDFD)`
-//! from the daemon returns `ECHILD`. The audit emits
+//! 4.4b does not recover the init's exit code or terminating signal:
+//! the init is the daemon's own child (libcontainer clones it with
+//! `CLONE_PARENT`), but the daemon never waits for it. The audit emits
 //! `exit_code = -1` (the documented sentinel in
 //! `proto/audit_events.proto`); 4.4c may recover real exit codes
 //! via the entrypoint's control channel.
@@ -378,7 +377,7 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_signa
     // OOM first; then the reason hint from an unconfirmed `destroy()`
     // (future/0088 — a kill was issued and this exit is what it did);
     // else `Graceful`: we cannot distinguish "exit 0" from "killed by
-    // signal" without reaping the grandchild (4.4b Decision 3,
+    // signal" without collecting the init's status (4.4b Decision 3,
     // Decision 4). 4.4c may recover real exit codes via the
     // entrypoint's control channel.
     let reason = if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
@@ -538,7 +537,7 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
         &ctx.gate,
         ctx.sandbox_id,
         &reason,
-        // -1 documented sentinel: daemon cannot reap a grandchild
+        // -1 documented sentinel: the daemon does not wait for the init
         // (4.4b Decision 3). 4.4c may recover via control channel.
         -1,
         ctx.actor_user,
@@ -865,8 +864,8 @@ mod tests {
     /// T13 (future/0088): the liveness wait is zombie-aware and bounded.
     ///
     /// A killed-but-unreaped child is exactly what `destroy()` observes
-    /// on the container tier (the init is reparented; nobody in this
-    /// process reaps it promptly). Its `/proc/<pid>` entry persists, so
+    /// on the container tier (the init is proxd's own child, and nothing
+    /// in proxd waits for it). Its `/proc/<pid>` entry persists, so
     /// the pre-fix `/proc/<pid>` existence poll never saw the death and
     /// burned its full bound on every successful kill.
     ///

@@ -207,7 +207,7 @@ jobs:
       # guest kernel"), part of the cache key. A kernel repin updates this
       # constant, ci.yml's two copies, release.yml's, and the doc baseline in
       # the same commit.
-      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+      FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}
@@ -728,7 +728,7 @@ jobs:
       # HCS guest kernel"). The restore below is verified against it. A
       # kernel repin updates this constant, ci.yml's copy, and the doc
       # baseline in the same commit.
-      WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+      WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-attempt: ${{ github.run_attempt }}

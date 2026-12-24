@@ -69,10 +69,15 @@ could point a client at old, signed code, and the client would install it as the
 
 ## Since the close (2026-12-23, PR #1034)
 
-- The Linux site is now a step of its own in `release.yml`'s `appimage-linux` job;
+- The Linux site is now a job of its own in `release.yml`, `sign-appimage` (owed t9/161);
   `build-app-appimage-linux.sh` no longer signs. Both sites still pass `--app-version "$VERSION"`,
   and the same `ci-gate-table.py` rows check them.
 - As closed, neither site could have signed at a tag: both passed the key with `-f` while
   `TAURI_SIGNING_PRIVATE_KEY` was set, and tauri-cli 2.12.3 refuses the two together. The rehearsal
   above did not show it, and no tag had run. Fixed in 5fce0f71316a5e975fe64b41789c39573cf7b5bd.
-- Splices S1 and S2 of record T13s no longer apply to the new lines. A later proof cuts them again.
+- Splices S1 and S2 of record T13s no longer apply to the new lines. Cut again for PR #1039 and run at
+  92e748e808d8eb8d1cebeb3ae7384a223d914fee (2026-12-23), suite `ci-gate-table`: S1, the macOS signature without
+  `--app-version`, `20261223-202016Z-32418-000000`, and S2, the AppImage's, `20261223-202036Z-43291-000000`, each
+  VIOLATED, with `release-signer-sign-binds-version .github/workflows/release.yml` and
+  `release-signed-and-announced-version-is-VERSION` failing. Controls `20261223-201912Z-48114-000000` and
+  `20261223-202118Z-92778-000000` MET. Both sites are now in `release.yml`, so S1 and S2 fail rows of the same names.

@@ -73,16 +73,17 @@ Not Distroless: forecloses tenant-driven `apt install` workflows.
 Current pins (in `assets/base-image/Containerfile`):
 
 ```
-FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
-FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 ```
 
-Debian digest captured 2026-05-07 via `skopeo inspect
-docker://debian:trixie-slim`. Node donor digest (multi-arch index;
-Node v24.22.1, the Active LTS) captured 2026-10-21 via `docker buildx
-imagetools inspect node:24-trixie-slim` (was Node v24.16.0, `05c08ce4…`,
-captured 2026-06-09; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
+Debian digest (13.8, made 2026-12-18) captured 2026-12-22 via `docker buildx
+imagetools inspect debian:trixie-slim` (was 13.4, `cedb1ef4…`, captured
+2026-05-07). Node donor digest (multi-arch index;
+Node v24.24.0, an LTS line) captured 2026-12-22 via `docker buildx
+imagetools inspect node:24-trixie-slim` (was Node v24.22.1, `43b9ba11…`,
+captured 2026-10-21; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
 index; Bun 1.4.4, matching `.bun-version`) captured 2026-11-17 via
 `docker buildx imagetools inspect oven/bun:1.4.4-debian` (was Bun 1.4.2,
 `4f6e31d1…`, captured 2026-10-01). The same three digests (Debian +
@@ -92,7 +93,8 @@ Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 all four files. The Debian digest is also the build container of
 `assets/firecracker-guest/build-kernel.sh` and
 `assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
-kernel-cache keys, so the next `main` run of each job rebuilds its kernel once).
+kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
+and in `tools/licences/source-archive.sh`, whose container it is as well.
 
 To bump:
 
@@ -290,14 +292,14 @@ PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$OUT_DIR/proxenos-firecracker-guest.ta
   cargo build -p proxenos-daemon --release
 ```
 
-The kernel (`build-kernel.sh`) is `linux-6.6.87`, x86_64 `defconfig` + the
+The kernel (`build-kernel.sh`) is `linux-6.18.70`, x86_64 `defconfig` + the
 virtio delta (`VIRTIO_MMIO`(+cmdline devices)/`VIRTIO_BLK`/`VIRTIO_VSOCKETS`)
 + the in-guest-MAC delta (`SECURITY_LANDLOCK` + `SECCOMP_FILTER` + `MEMCG`) —
 the tier runs the full in-guest MAC stack (ADR 0023 decision 5), unlike the
 AVF/HCS guests. `make vmlinux` (ELF), not `bzImage`. x86_64 only
 (aarch64-linux is `future/0051`). Its downloaded inputs are pinned in
 `build-kernel.sh`: the build container is `debian:trixie-slim` by the same
-digest as the Containerfile, and the `linux-6.6.87.tar.xz` tarball is
+digest as the Containerfile, and the `linux-6.18.70.tar.xz` tarball is
 sha256-checked against kernel.org's signed `sha256sums.asc`. The apt toolchain
 inside the container is not pinned (as in every guest image here); the CI
 baseline check is what notices a toolchain that moved the kernel's bytes.
@@ -410,6 +412,45 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# A newer Debian image and Node.js 24.24.0 (2026-12-22): `faa19aad…` in place of
+# `cedb1ef4…`, and `fc3d17e5…` in place of `43b9ba11…`. The two kernels in the next
+# block were built in the older Debian image first, then once more in this one, on a
+# Mac (Docker) and on a GitHub x86_64 runner (podman): the same bytes each time. No
+# guest image has been measured again: every image hash below is of an older recipe.
+#
+# The two self-built guest kernels, linux-6.18.70 (2026-12-22) — the Firecracker
+# guest's and the Windows guest's moved from 6.6.87 together
+# (owed/release-readiness/t9/165). Each was built on a Mac (Docker 29.10.2, x86_64
+# emulated) and on a GitHub x86_64 runner (Docker 29.4.2), with Debian's packages
+# as of 2026-12-15 (gcc 14.2.0-19, GNU ld 2.44). Both machines gave:
+#   * Firecracker guest kernel (vmlinux), 52,862,456 bytes, FCGUEST_VMLINUX_SHA256:
+#       6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+#   * Windows HCS guest kernel (bzImage), 14,513,152 bytes, WINGUEST_BZIMAGE_SHA256:
+#       a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
+# Both have booted: vmlinux in the live Firecracker tests on one native-Linux
+# machine, bzImage on one Windows machine in all nine live tests of
+# native_windows_vm.rs:
+#   vm_create_exec_destroy_round_trip
+#   vm_registry_create_exec_destroy_round_trip
+#   live_hcs_workspace_share_roundtrip
+#   live_hcs_ro_share_host_enforcement
+#   live_hcs_share_semantics_matrix
+#   live_hcs_vhdx_rootdisk_boot
+#   live_hcs_per_exec_wall_clock
+#   live_hcs_exec_caller_stop
+#   live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file
+# live_hcs_ro_share_host_enforcement passed twice: as it was, and made stricter. Its
+# old remount fails on 6.18 inside the guest (9p refuses its own cache=0x5), so the
+# test no longer reached Windows' own refusal. The new one asks without the old
+# options and fails unless the guest's own side is writable. With the share's
+# ReadOnly flag taken out it fails, because the write lands in the host folder.
+# These two were one hand run each, not panoptest runs: 1 passed, 0 failed; and,
+# with `PLAN9_FLAG_READ_ONLY & 0` in crates/proxenos-hcs/src/document.rs, 0 passed,
+# 1 failed. The check of the write's error text came after them; it was tried on
+# their recorded output, not in a VM.
+# linux-6.18.70.tar.xz is 92226180…, from kernel.org's signed sha256sums.asc. A
+# d3ecb779… or e224dcfb… in the blocks below is 6.6.87.
+#
 # Linux rootfs with its licence texts (2026-12-22) — the image keeps every
 # package's copyright file (owed/release-readiness/t13/72), so the rootfs hash
 # in the next block is the recipe before this one. Built by build.sh in a

@@ -3,8 +3,8 @@
 # `include_bytes!`, and bind-mounted read-only into every native
 # sandbox the daemon spawns.
 #
-# Pinning: digest captured 2026-05-07 via
-#   `skopeo inspect docker://debian:trixie-slim`
+# Pinning: digest captured 2026-12-22 via
+#   `docker buildx imagetools inspect debian:trixie-slim`
 # Bump the digest in lockstep with the apt cleanup script and the
 # reproducibility hash documented in docs/build/base-image.md.
 
@@ -14,18 +14,18 @@
 # dominate; the leaner-base + per-harness-layer refinement is tracked
 # in docs/future/0015). Donor-only — we COPY the runtime out rather
 # than apt-install, because trixie's packaged nodejs is 20.x (past
-# upstream EOL) while harnesses target the active LTS.
+# upstream EOL) while harnesses target a supported LTS line.
 #
-# Pinning: multi-arch index digest captured 2026-10-21 via
+# Pinning: multi-arch index digest captured 2026-12-22 via
 #   `docker buildx imagetools inspect node:24-trixie-slim`
-# (Node v24.22.1; 24 'Krypton' is Active LTS until 2028-04). 24.22.1 is
+# (Node v24.24.0; 24 'Krypton' is an LTS line, supported until 2028-04). 24.22.1 is
 # the floor: it drops `emSign ECC Root CA - G3` from the bundled roots and
 # refuses the eight compromised eMudhra intermediates by key. The SAME
 # digest pins the arm64 manifest in assets/macos-guest/Containerfile —
 # bump both in lockstep. The donor's base is the same Debian release
 # as the pin above, so the node binary's shared-lib needs (libstdc++,
 # libgcc_s) are satisfied by the trixie userland as-is.
-FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
 # ---- Donor stage: Bun ----
 # Bun joins Node as a guest JS runtime. Concrete driver: the in-repo
@@ -45,7 +45,7 @@ FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7c
 FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 
 # ---- The base image ----
-FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS rootfs
 
 # Base userland installed at build time. Tenants can `apt install`
 # whatever else their workload needs at sandbox runtime; the rootfs

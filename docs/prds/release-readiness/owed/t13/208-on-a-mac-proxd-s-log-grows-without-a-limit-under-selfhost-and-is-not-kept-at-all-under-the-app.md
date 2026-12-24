@@ -17,6 +17,13 @@ proxd writes its log to stdout and leaves the rest to whatever started it. On a 
   file for stdout or stderr. So when a tester's seat fails, there are no lines to read or to send. That launchd discards
   the output is not measured.
 
+**2026-12-23, PR #1030.** The app half is built: the LaunchAgent names a log file, and proxd keeps it itself, in
+`~/Library/Logs/Proxenos`, in two files of at most 25 MiB each (rr-app-daemon-log-1). If "Start the daemon at login" was
+last turned on in version 0.31.1 or earlier, there is no log until the switch is turned off and on once. Not seen yet:
+this file written by a proxd that launchd started. That is looked at with the release build, before an outside tester
+gets one. The app's bullet above is the text as filed. What is left is selfhost's file; selfhost does not use the new
+option (`--log-file`, `PROXENOS_LOG_FILE`) yet.
+
 ## Bounds
 
 - Linux is not affected: selfhost and the app both start proxd under systemd, whose journal keeps the lines and by default
@@ -26,6 +33,11 @@ proxd writes its log to stdout and leaves the rest to whatever started it. On a 
   at the default grows slowly. A fault that repeats an `info` or `warn` line would still fill it.
 - `future/0224` is about the app's own warnings, not proxd's. One answer could serve both.
 - Windows was not looked at.
+- The app half's tests are `log_file::tests`, `log_file_e2e` and `plist_names_the_log_file_for_the_daemon`. On macOS 30
+  splices at 83a49d0518df234a710884dcc8eebd1be7d749b6 were all MET, panoptest runs 20261223-110527Z-13309-000000 to
+  20261223-111734Z-99096-000000. Controls: 20261223-111745Z-2804-000000, 23 passed, 3 of them marked leaky by nextest;
+  20261223-111758Z-5705-000000, 1 passed. No splice for `a_moved_and_replaced_file_stays_within_the_limit`, which can fail
+  only on Windows, nor for the property test `two_files_within_the_limit`, whose table twin has three.
 
 ## Candidate fix
 

@@ -9457,7 +9457,7 @@ Field meanings:
 
 - **Date:** 2026-11-05
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-1039-tagrule-2
 - **Question:** Where do the release workflow's nine signing secrets live, so that only a release build can read them?
 - **Decision:** Operator: in a GitHub environment that only `v*` tags may deploy to, with the operator as required reviewer; all nine are environment secrets and none is a repository secret.
   1. The operator named the environment `desktop-release`, since the nine secrets sign the desktop app only (the Developer ID DMG, notarization and the updater key); a later iOS upload or a beta desktop ring gets its own environment.
@@ -10264,7 +10264,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-guest-capability-words-1
 - **Question:** After odin verified the behaviour (the targeted runs, the full gate and the first splice batch), what does invariants.md say about the new `clone` rule in the container profile and in the in-guest filter?
 - **Decision:**
   1. The container profile bullet: only the allow-listed syscalls are permitted, plus `clone` under one argument rule. `clone` is allowed only without a `CLONE_NEW*` flag, through one allow rule on argument 0, a masked-equal test against the namespace flags written in libcontainer 0.6.0's operand order. A fork or a thread passes, and a namespace request falls to the default `EPERM`, as `unshare` does. The in-guest filter carries the same rule. `clone` must not move back to the flat list, and the rule must not be written as a deny rule, because libcontainer drops a rule whose action equals the default. The bullet names its three CI guards.

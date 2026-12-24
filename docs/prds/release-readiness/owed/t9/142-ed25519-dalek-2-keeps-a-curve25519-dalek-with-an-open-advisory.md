@@ -23,6 +23,8 @@ fuzz packages' and the spikes'.
 - The root and `ee/` `deny.toml` each carry the ruled ignore. An ignore is keyed by ID, so it would
   also hide 5.0.0, whose affected code a stable rustc can compile. A `[bans]` entry in each file
   therefore refuses every 5.x below 5.1.0, and CI's `license` and `ee` jobs run `bans` on every PR.
+- `ios/mesh-cert-ffi/deny.toml` carries the ignore too (since 2026-12-23), with no `[bans]` entry:
+  the affected code is x86_64 only, and both targets of that library are arm64.
 
 ## Candidate fix
 
@@ -30,5 +32,5 @@ Not tried yet. Nothing upstream to wait for: `ed25519-dalek` 3.0.0 has been stab
 and declares Rust 1.85. Move the workspace `ed25519-dalek` to 3 and port its call sites
 (`proxenos-mesh-cert`'s `envelope.rs` and `lib.rs`, the broker's `hostkey.rs` and `generators.rs`).
 This is the code that signs and verifies mesh certificates, so the port first checks that keys,
-signatures and the strictness of verification are unchanged. Then remove both ignores, both guards
-and the table row.
+signatures and the strictness of verification are unchanged. Then remove the three ignores, both
+guards and the table row.

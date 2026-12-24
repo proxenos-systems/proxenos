@@ -42,16 +42,16 @@
 //! Filter A allows it only when its flags word has no `CLONE_NEW*` bit
 //! ([`crate::CLONE_NAMESPACE_FLAGS`]), so a fork or a thread passes and a
 //! namespace request gets Filter A's `EPERM`, as `unshare` and `setns` do; the
-//! container tier's OCI profile carries the same rule (future/0159). It
-//! matters more here than there: a Firecracker exec is guest root with
-//! every capability (`future/0182`), so without it every `CLONE_NEW*` works.
+//! container tier's OCI profile carries the same rule (future/0159), and an
+//! exec holds no capability on either tier (`future/0182` for the
+//! Firecracker guest, whose exec is guest root).
 //! `clone_with_a_namespace_flag_returns_eperm_after_arming` proves it
 //! behaviorally.
 //!
 //! **Terminal ioctls.** The allow-list names `ioctl` with any arguments on
-//! both tiers, but a Firecracker exec is guest root with every capability
-//! (`future/0182`), where a container exec has none. A third stacked filter
-//! therefore refuses [`DENIED_TTY_IOCTLS`] with `EPERM`: `TIOCSTI` (inject
+//! both tiers, and an exec holds no capability on either (`future/0182` for
+//! the Firecracker guest). In that guest a third stacked filter also
+//! refuses [`DENIED_TTY_IOCTLS`] with `EPERM`: `TIOCSTI` (inject
 //! input into a terminal), `TIOCCONS` (take over the console) and
 //! `TIOCLINUX`. It narrows an allowed syscall by one argument; it adds none.
 
@@ -64,10 +64,10 @@ use seccompiler::{
 
 /// The `ioctl` requests the in-guest filter refuses with `EPERM`, whatever
 /// the descriptor. On the container tier the same calls fail for want of
-/// `CAP_SYS_ADMIN` (another process's terminal, the console); a
-/// Firecracker exec holds every capability, so here only the filter stops
-/// one process typing into another's terminal (`TIOCSTI`) or redirecting
-/// PID 1's console (`TIOCCONS`), both shown live at #459's review.
+/// `CAP_SYS_ADMIN` (another process's terminal, the console). A Firecracker
+/// exec holds no capability either since `future/0182`; before that, #459's
+/// review showed live one process typing into another's terminal
+/// (`TIOCSTI`) and redirecting PID 1's console (`TIOCCONS`).
 /// `TIOCLINUX` (the virtual-console multiplexer) goes with them: nothing in
 /// a sandbox drives a VT.
 #[allow(clippy::unnecessary_cast)] // the request type is c_int on musl, c_ulong on glibc
@@ -865,9 +865,8 @@ mod tests {
     /// refuse the call with `EINVAL` in `copy_process`'s first flag checks,
     /// before any capability or namespace work and without creating a child,
     /// so `EPERM` can only come from the filter, whatever this process's
-    /// capabilities (a Firecracker exec holds all of them) or the host's userns
-    /// policy. Forked and alloc-free after the fork, like
-    /// `clone3_returns_enosys_after_arming`.
+    /// capabilities or the host's userns policy. Forked and alloc-free after
+    /// the fork, like `clone3_returns_enosys_after_arming`.
     #[test]
     #[allow(clippy::unnecessary_cast)] // the flags are c_int; widen to the c_ulong argument
     fn clone_with_a_namespace_flag_returns_eperm_after_arming() {

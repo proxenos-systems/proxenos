@@ -22,7 +22,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-posture-rows-10
 - **Question:** The security posture statement names every known open item of its kind. This change closes owed release-readiness/t11/06, which has a row, and leaves owed release-readiness/t11/15, which has none: on macOS VMs and native Linux, a sandbox that ends by itself just as a destroy arrives can be recorded as killed by that destroy. Name it, in which words, and does it hold the 1.0 release?
 - **Decision:** Name it, in the words put to the operator. t11/15 takes the place of t11/06, also in the sentence above the table, so the count stays. It does not hold the 1.0 release.
 - **Why:** The operator took the recommended option and gave no reasons of their own. The reason put to them: the statement says that it names every known open item of its kind, and it missed this one.
