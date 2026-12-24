@@ -285,14 +285,16 @@ impl CredentialStore {
         now: OffsetDateTime,
     ) -> Result<bool, CredentialError> {
         let now_str = format_ts(now)?;
-        let result = sqlx::query(
+        let result = sqlx::query(&format!(
             "UPDATE credential_handles \
              SET use_count = use_count + 1 \
              WHERE id = ? \
                AND revoked_at IS NULL \
-               AND expires_at > ? \
+               AND {} > {} \
                AND (use_count_limit IS NULL OR use_count < use_count_limit)",
-        )
+            proxenos_store::time_sort_key("expires_at"),
+            proxenos_store::time_sort_key("?"),
+        ))
         .bind(id.0.to_string())
         .bind(now_str)
         .execute(&self.pool)

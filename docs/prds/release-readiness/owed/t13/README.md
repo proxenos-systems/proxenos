@@ -349,7 +349,7 @@
 
 **[173](./173-moving-a-machine-to-another-mesh-keeps-the-old-mesh-s-peer-and-coordinator-entries.md)** moving a machine to another mesh keeps the old mesh's peer and coordinator entries — Fixed · defect · minor · cost. Fixed: PR #1017 (2026-12-22) — shipped docs/user/adding-a-machine.md::relay_urls; deviation wider than the candidate, the guide also names relay_urls, lan_discovery and ssh_agent_forward_seat; pin none a user guide text, which no test can pin; run none; applies when always
 
-**[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Owed · defect · minor · cost.
+**[174](./174-a-recipe-list-order-test-failed-once-in-a-local-gate-the-suspected-cause-is-timestamps-compared-as-text.md)** a recipe list-order test failed once in a local gate; the suspected cause is timestamps compared as text — Fixed · defect · minor · cost. Fixed: PR #1065 (2026-12-24) — shipped crates/proxenos-store/src/lib.rs::time_sort_key; deviation the identity store and one test helper keep the order of the text, rows with exactly the same time keep no fixed order except network events, and that the two gates failed for this reason is likely but not proven; pin proxenos-recipes::recipes_list_in_the_order_of_their_time_not_of_its_text; run 20261224-105937Z-21339-000000 MET 0/1; applies when always
 
 **[175](./175-folded-ledger-entries-carry-statuses-that-later-entries-or-closed-reviews-made-stale.md)** folded ledger entries carry Statuses that later entries or closed reviews made stale — Owed · defect · minor · cost.
 

@@ -373,8 +373,13 @@ fn recipe_with_ssh(name: &str, host: &str, ports: Vec<u16>) -> HarnessRecipe {
 /// the table, past every writer door (`recipe register --ssh` accepted such
 /// rows from gortyn/3.4 until this rule).
 async fn insert_pre_rule_row(store: &Store, r: &HarnessRecipe) {
+    insert_row_at(store, r, OffsetDateTime::now_utc()).await;
+}
+
+/// Write `r` straight into the table, as created at `at`.
+async fn insert_row_at(store: &Store, r: &HarnessRecipe, at: OffsetDateTime) {
     let blob = proxenos_recipes::codec::encode_recipe(r).unwrap();
-    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let now = at.format(&Rfc3339).unwrap();
     sqlx::query(
         "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -425,6 +430,43 @@ async fn a_pre_rule_mesh_row_still_gets_and_lists() {
         .map(|r| r.id)
         .collect();
     assert_eq!(listed, vec![ordinary, legacy.id]);
+}
+
+/// Two recipes list in the order in which they were created, also inside one
+/// second. The stored text has no trailing zeros in its fraction, so its length
+/// differs from row to row, and `Z` sorts after every digit (owed
+/// release-readiness/t13/174).
+#[tokio::test]
+async fn recipes_list_in_the_order_of_their_time_not_of_its_text() {
+    let mut wrong = Vec::new();
+    for (earlier, later) in [
+        ("2026-12-24T10:00:05.123456Z", "2026-12-24T10:00:05.123457Z"),
+        ("2026-12-24T10:00:05Z", "2026-12-24T10:00:06Z"),
+        ("2026-12-24T10:00:05Z", "2026-12-24T10:00:05.9Z"),
+        ("2026-12-24T10:00:05.12Z", "2026-12-24T10:00:05.123456Z"),
+        ("2026-12-24T10:00:05.12345Z", "2026-12-24T10:00:05.123456Z"),
+    ] {
+        let (_tmp, store, _audit, reg, _actor) = open_registry().await;
+        // The later one is written first, so the order of the rows is not it.
+        for (name, at) in [("later", later), ("earlier", earlier)] {
+            let recipe = HarnessRecipe {
+                id: RecipeId(Uuid::new_v4()),
+                ..sample_recipe(name)
+            };
+            let at = OffsetDateTime::parse(at, &Rfc3339).unwrap();
+            insert_row_at(&store, &recipe, at).await;
+        }
+        for include_disabled in [true, false] {
+            let listed = reg.list_recipes(include_disabled).await.unwrap();
+            let names: Vec<_> = listed.iter().map(|r| r.name.as_str()).collect();
+            if names != ["earlier", "later"] {
+                wrong.push(format!(
+                    "{earlier} before {later}, {include_disabled}: {names:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Registration (the CLI's and the app's `RegisterRecipe`) refuses a
