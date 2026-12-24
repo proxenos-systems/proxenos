@@ -338,6 +338,11 @@ is the seat's existing read-only `snapshot_path` (poll-vs-SIGHUP is
 intake cadence, not authorship — the "deployment-injected and read-only
 to the service" invariant holds verbatim; no second boot file).
 
+> **Amended (2026-12-23, release-readiness/t13/215):** a seat now also starts
+> from the member list it kept, `<state_dir>/mesh/snapshot.kept.bin`, beside
+> `snapshot_path` (ADR 0020 decision 1). The `source` set has since gained
+> `reevaluate` and, for an install from the kept list, `kept`.
+
 **8 — The embed shape: the serving half lifts INTO `proxenos-mesh`
 (`coord_server.rs`); ONE state, ONE gate; the standalone binary
 composes the same implementation.** Crate placement is forced, not
@@ -442,6 +447,10 @@ rollout is binary-before-config for THESE keys — and since the ledger-3
 flip already puts the 5.x binary on every seat before any new key is
 written, the joint phase-4+5 runbook rider is satisfied by ordering
 alone.
+
+> **Amended (2026-12-23, release-readiness/t13/215):** the member list a seat
+> keeps is a second boot file (ADR 0020 decision 1). It has no key of its own:
+> its place in the state directory is fixed.
 
 **Rider — the URL canonical form (pinned; the real iroh gotcha).**
 iroh's `RelayUrl` wraps `url::Url` with standard normalization
@@ -560,7 +569,8 @@ serving half cannot name `Store` or `AuditLog`.
 > newest member list it installed, a published one included, in a file of
 > its own, `<state_dir>/mesh/snapshot.kept.bin` (ADR 0020 decision 1).
 > `snapshot_path` stays read-only to the daemon, and everything else
-> received stays in RAM.
+> received stays in RAM. An install from the kept list is recorded with
+> `source` `kept`.
 
 **What a coord client learns from a proxd-embedded coordinator:** exactly
 what agora serves — the latest installed snapshot for the claimed

@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/215 — a restarted seat goes back to an older member list and accepts a removed machine
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Blocking:** Gate RELEASE (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — mesh-client, found by reading while planning future/0102; number assigned by the orchestrator
+> **Fixed:** PR #1052 (2026-12-23) — shipped crates/proxenos-daemon/src/kept_list.rs::keep_member_list; deviation wider than the candidate: a kept list that cannot be read refuses the start, a join refuses beside one, and a config path that names the file is refused; pin crates/proxenos-daemon/src/kept_list_tests.rs::a_list_from_a_coordinator_survives_a_restart; run 20261224-023906Z-8201-000000 MET 0/2; applies when always, on a seat whose proxd holds the change
 
 ## The gap
 
