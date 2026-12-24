@@ -403,8 +403,14 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
     }
     .await;
     if let Err(error) = &outcome {
-        // First, as the rest can take a while: what failed.
-        eprintln!("{} failed, ending its VMs: {error:#}", tier.label());
+        use std::io::Write as _;
+        // First, as the rest can take a while: what failed. By `writeln!`, as
+        // in `run_g1`.
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} failed, cleaning up: {error:#}",
+            tier.label()
+        );
         destroy_live_vms(&mut rig.daemon).await;
         if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
             eprintln!("no audit rows to show: {e:#}");
@@ -416,11 +422,13 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
 /// How many of the sandbox's newest audit rows a failure prints.
 const ROWS_ON_FAILURE: usize = 60;
 
-/// For a sample that never ended (owed/release-readiness/t13/217): the sandbox's
-/// newest audit rows, oldest first. A request row for that sample says that its
-/// request reached the door and was judged; a close row, how many requests its
-/// connection carried; the exec's row, whether the guest confirmed the stop.
-async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()> {
+/// For a failed notice run (owed/release-readiness/t13/217) or a failed
+/// [`run_g1`](super::g1::run_g1): the sandbox's newest audit rows, oldest first.
+/// An agent request's row says that it reached the door and was judged; the
+/// close row, how many requests its connection carried; a network row, what the
+/// egress proxy saw of a CONNECT (its port alone: CI's logs are public); the
+/// exec's row, whether the guest confirmed the stop.
+pub(super) async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()> {
     let (_store, audit) = daemon.shutdown_and_open_audit().await?;
     let entries = audit.query(AuditQuery::default()).await?;
     let mut rows: Vec<(u64, String)> = Vec::new();
@@ -451,6 +459,51 @@ async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()
             format!(
                 "{} sandbox.exec_failed reason={} detail={}",
                 e.timestamp, r.reason, r.detail
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "network.connection_attempted", sandbox_id) {
+        let r = audit_proto::NetworkConnectionAttemptedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} network.connection_attempted event={} port={} protocol={}",
+                e.timestamp, r.event_id, r.destination_port, r.protocol
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "network.connection_allowed", sandbox_id) {
+        let r = audit_proto::NetworkConnectionAllowedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} network.connection_allowed event={}",
+                e.timestamp, r.event_id
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "network.connection_denied", sandbox_id) {
+        let r = audit_proto::NetworkConnectionDeniedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} network.connection_denied event={} reason={}",
+                e.timestamp, r.event_id, r.denial_reason
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "network.connection_closed", sandbox_id) {
+        let r = audit_proto::NetworkConnectionClosedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} network.connection_closed event={} up={} down={} duration_ms={} clean={}",
+                e.timestamp,
+                r.event_id,
+                r.bytes_uploaded,
+                r.bytes_downloaded,
+                r.duration_ms,
+                r.clean_close
             ),
         ));
     }

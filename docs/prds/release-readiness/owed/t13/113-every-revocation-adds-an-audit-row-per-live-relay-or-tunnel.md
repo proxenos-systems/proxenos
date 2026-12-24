@@ -24,6 +24,9 @@ every live tunnel that re-checked.
 
 This is read from the code, not measured.
 
+*Added 2026-12-24 (owed/release-readiness/t13/219):* a live PTY attach re-judges its `SandboxExec` in
+the same way, so it adds a row per revocation too, and a re-check that meets a store error ends it.
+
 ## Bounds
 
 - A passing re-check changes no verdict and no byte; the rows are the cost.
