@@ -816,12 +816,17 @@ forward on the new root (operator, 2026-10-29).
 - **Per seat, reverse order:** stop with the service verb →
   `seat-restore.sh --state-dir <state> --kit <kit>` (Windows: `-Mode
   Restore`) → start → verify the old-root paths (tag 98 at the old epoch,
-  the old uuids, the old pins). The restore returns every captured file to
-  its captured bytes and path — config, root, snapshot, the old signed grant
-  set at its recorded `set_path`, host pins, the enrollment directory, every
-  `--ref` — puts back the newest OLD-root voucher (the one the switch moved
-  aside), and moves the new root's files aside, never deleting them.
+  the old uuids, the old pins). The restore returns every file the kit's
+  manifest names to its captured bytes and path — config, root, snapshot, the
+  old signed grant set at its recorded `set_path`, host pins, the enrollment
+  directory, every `--ref` — puts back the newest OLD-root voucher (the one the
+  switch moved aside), and moves the new root's files aside, never deleting them.
   Rehearsed on loopback (§15 steps 6 and 9).
+  Not rehearsed, and by hand: the restore does not put back the seat's kept
+  member list. If the kit holds `mesh/snapshot.kept.bin`, copy it over the live
+  one while the seat is stopped (Windows: copy, do not move). The live one is the
+  new root's; without this the seat starts on the kit's `snapshot.bin`, which
+  can be older.
 - **Then the `state.db` references:** re-arm and re-register under the OLD
   uuids, revoke the new-uuid ones.
 - **The new phone root never rolls back.** Its epochs stand; a later W3
