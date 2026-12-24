@@ -28,7 +28,7 @@ WORKFLOW = Path(".github/workflows/ci.yml")
 # Dispatch-on-main only and slow (60-90 min); verify-close.sh judges them on the
 # close commit's workflow_dispatch run.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
-             "guest-image-macos", "guest-image-windows"}
+             "guest-image-macos", "guest-image-macos-again", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
 # push run is also the optimized AppImage build, PRs building it unoptimized),
 # so they must succeed even when preflight skips a post-merge push.
