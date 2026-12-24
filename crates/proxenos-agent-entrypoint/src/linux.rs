@@ -2075,17 +2075,22 @@ impl DaemonStream {
         }
     }
 
-    /// Half-close the write direction so the peer sees EOF. Used by the
-    /// egress relay (v1.0/3.5) after copying one direction. `UnixStream`
-    /// has a native half-close; the vsock `File` needs `shutdown(2)`
-    /// directly since `std::fs::File` exposes none.
-    fn shutdown_write(&self) -> io::Result<()> {
+    /// Shut one or both directions, so the peer sees EOF. Used by the relays
+    /// after copying one direction. `UnixStream` has a native shutdown; the
+    /// vsock `File` needs `shutdown(2)` directly since `std::fs::File`
+    /// exposes none.
+    fn shutdown(&self, how: std::net::Shutdown) -> io::Result<()> {
         match self {
-            Self::Unix(s) => s.shutdown(std::net::Shutdown::Write),
+            Self::Unix(s) => s.shutdown(how),
             Self::Vsock(f) => {
+                let how = match how {
+                    std::net::Shutdown::Read => libc::SHUT_RD,
+                    std::net::Shutdown::Write => libc::SHUT_WR,
+                    std::net::Shutdown::Both => libc::SHUT_RDWR,
+                };
                 // SAFETY: `f` owns a valid open vsock fd; `shutdown(2)`
                 // takes no pointers and does not transfer ownership.
-                let rc = unsafe { libc::shutdown(f.as_raw_fd(), libc::SHUT_WR) };
+                let rc = unsafe { libc::shutdown(f.as_raw_fd(), how) };
                 if rc < 0 {
                     Err(io::Error::last_os_error())
                 } else {
@@ -3437,9 +3442,12 @@ fn relay_one(
 /// direction, and the client's completion rule when the upstream stops.
 /// TCP may keep uploading after the upstream half-closes its reply; an
 /// agent server's EOF is terminal, so its client reader must also stop.
-trait RelayClient: Read + Write + Send + Sized + 'static {
+trait RelayClient: Read + Write + AsRawFd + Send + Sized + 'static {
     fn try_clone(&self) -> io::Result<Self>;
     fn finish_upstream(&self) -> io::Result<()>;
+    /// Make the kernel report a client that is gone, once its EOF was read: a
+    /// Unix socket does so by itself.
+    fn probe_after_eof(&self) {}
 }
 
 impl RelayClient for std::net::TcpStream {
@@ -3448,6 +3456,69 @@ impl RelayClient for std::net::TcpStream {
     }
     fn finish_upstream(&self) -> io::Result<()> {
         self.shutdown(std::net::Shutdown::Write)
+    }
+    /// A TCP client that closed and one that only half-closed send the same
+    /// FIN. Keepalive tells them apart: the kernel answers for a living client,
+    /// however quiet, and for a closed one only until its orphaned socket is gone
+    /// (`tcp_fin_timeout`, 60 s); the next probe is then answered by a reset. No
+    /// limit on a living client. Best effort: without it the relay ends when
+    /// the upstream does.
+    fn probe_after_eof(&self) {
+        for (level, option, value) in [
+            (
+                libc::IPPROTO_TCP,
+                libc::TCP_KEEPIDLE,
+                CLIENT_PROBE_IDLE_SECS,
+            ),
+            (
+                libc::IPPROTO_TCP,
+                libc::TCP_KEEPINTVL,
+                CLIENT_PROBE_EVERY_SECS,
+            ),
+            (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, CLIENT_PROBE_COUNT),
+            (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+        ] {
+            // SAFETY: `self` owns the fd; the option value is a live `c_int`
+            // whose size is passed, and `setsockopt` only reads it.
+            unsafe {
+                libc::setsockopt(
+                    self.as_raw_fd(),
+                    level,
+                    option,
+                    (&raw const value).cast(),
+                    size_of::<libc::c_int>() as libc::socklen_t,
+                );
+            }
+        }
+    }
+}
+
+/// When the first keepalive probe goes to a TCP client whose EOF was read, the
+/// time between probes, and how many may stay without any answer. The hermetic
+/// tests run the same probes, faster.
+const CLIENT_PROBE_IDLE_SECS: libc::c_int = if cfg!(test) { 1 } else { 30 };
+const CLIENT_PROBE_EVERY_SECS: libc::c_int = if cfg!(test) { 1 } else { 10 };
+const CLIENT_PROBE_COUNT: libc::c_int = 3;
+
+/// Whether the kernel reports `client` gone: closed at the far end or reset, or
+/// shut in both directions here (`finish_upstream`). A client that only
+/// half-closed is not. Waits for it without a limit, or looks once.
+fn client_is_gone(client: &impl AsRawFd, wait: bool) -> bool {
+    let mut poll = libc::pollfd {
+        fd: client.as_raw_fd(),
+        // POLLHUP and POLLERR are reported unasked, and nothing else is.
+        events: 0,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `poll` is one live, writable `pollfd`, and 1 is its count.
+        let ready = unsafe { libc::poll(&mut poll, 1, if wait { -1 } else { 0 }) };
+        if ready >= 0 {
+            return poll.revents & (libc::POLLHUP | libc::POLLERR) != 0;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
     }
 }
 
@@ -3465,13 +3536,15 @@ impl RelayClient for UnixStream {
 }
 
 /// Bidirectionally splice an accepted `client` and a connected
-/// `upstream`. Client EOF half-closes the upstream and drains its reply;
-/// upstream EOF applies the client's completion rule before joining the
-/// other worker. Each direction owns an independent `try_clone`d fd so
-/// the two copy loops don't contend on a single handle. Factored out of
-/// [`relay_one`] so the byte-pump is
-/// unit-testable without a real egress endpoint; `label` names the arm
-/// in the failure log.
+/// `upstream`. Client EOF half-closes the upstream and drains its reply, and
+/// once the client is gone the upstream is shut in both directions: Firecracker
+/// passes a one-sided vsock shutdown on to nobody, so without the second step
+/// the daemon would hold the connection until the VM ends. Upstream EOF
+/// applies the client's completion rule before joining the other worker. Each
+/// direction owns an independent `try_clone`d fd so the two copy loops don't
+/// contend on a single handle. Factored out of [`relay_one`] so the byte-pump
+/// is unit-testable without a real egress endpoint; `label` names the arm in
+/// the failure log.
 fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonStream) {
     let client_to_up = match client.try_clone() {
         Ok(c) => c,
@@ -3492,8 +3565,17 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
     let pump = std::thread::spawn(move || {
         let mut src = client_to_up;
         let mut dst = upstream;
-        let _ = io::copy(&mut src, &mut dst);
-        let _ = dst.shutdown_write();
+        let eof = io::copy(&mut src, &mut dst).is_ok();
+        let _ = dst.shutdown(std::net::Shutdown::Write);
+        if eof {
+            src.probe_after_eof();
+        }
+        // Wait only after a clean EOF. After an error the client is gone by now
+        // or the upstream stopped reading; the upstream may have answered first,
+        // and shutting the vsock's read half would drop that answer unread.
+        if client_is_gone(&src, eof) {
+            let _ = dst.shutdown(std::net::Shutdown::Both);
+        }
     });
 
     // upstream -> client on this thread.
@@ -4285,6 +4367,141 @@ mod tests {
         upload_result.expect("TCP client must still be able to upload after reply EOF");
         upload_read_result.expect("upstream must read the upload and EOF");
         assert_eq!(upload, b"upload after reply EOF");
+    }
+
+    /// Run [`relay_pump`] on a thread. The receiver hears when it has returned,
+    /// which is when both workers and their descriptors are gone.
+    fn spawn_pump<C: RelayClient>(
+        client: C,
+        upstream: UnixStream,
+    ) -> std::sync::mpsc::Receiver<()> {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            relay_pump("test", client, DaemonStream::Unix(upstream));
+            let _ = done_tx.send(());
+        });
+        done_rx
+    }
+
+    fn tcp_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    }
+
+    /// owed/release-readiness/t13/218: the client asks, reads its answer and
+    /// closes, and the daemon's side stays open, as it does on Firecracker, where
+    /// the half-close never arrives. The relay must end by itself.
+    fn relay_ends_after_its_client<C: RelayClient>(mut client: C, relay_client: C) {
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        let done = spawn_pump(relay_client, upstream);
+        client.write_all(b"ask").unwrap();
+        let mut got = [0u8; 6];
+        daemon.read_exact(&mut got[..3]).unwrap();
+        daemon.write_all(b"answer").unwrap();
+        client.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"answer");
+        drop(client);
+        let ended = done
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .is_ok();
+        // Frees a relay that did not end, before the assertion.
+        drop(daemon);
+        assert!(
+            ended,
+            "the relay outlives its client while the daemon's side is open"
+        );
+    }
+
+    #[test]
+    fn agent_relay_ends_when_its_client_has_closed() {
+        let (client, relay_client) = UnixStream::pair().unwrap();
+        relay_ends_after_its_client(client, relay_client);
+    }
+
+    #[test]
+    fn tcp_relay_ends_when_its_client_has_closed() {
+        let (client, relay_client) = tcp_pair();
+        // The orphaned socket's life, `tcp_fin_timeout` (60 s) by default.
+        let linger: libc::c_int = 1;
+        // SAFETY: `client` owns the fd; the value is a live `c_int` of that size.
+        let rc = unsafe {
+            libc::setsockopt(
+                client.as_raw_fd(),
+                libc::IPPROTO_TCP,
+                libc::TCP_LINGER2,
+                (&raw const linger).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(rc, 0, "TCP_LINGER2: {}", io::Error::last_os_error());
+        relay_ends_after_its_client(client, relay_client);
+    }
+
+    /// The other side of the two tests above: a client that closed only its
+    /// sending half is alive and gets its answer, also after more than
+    /// `CLIENT_PROBE_COUNT` rounds of probes.
+    fn half_closed_client_gets_a_late_answer<C: RelayClient>(
+        mut client: C,
+        relay_client: C,
+        half_close: impl FnOnce(&C),
+    ) {
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        let done = spawn_pump(relay_client, upstream);
+        client.write_all(b"ask").unwrap();
+        half_close(&client);
+        let mut asked = Vec::new();
+        daemon.read_to_end(&mut asked).unwrap();
+        assert_eq!(asked, b"ask");
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let sent = daemon.write_all(b"late answer");
+        drop(daemon);
+        let mut got = Vec::new();
+        let read = client.read_to_end(&mut got);
+        sent.expect("the upstream was shut under a living client");
+        read.unwrap();
+        assert_eq!(got, b"late answer");
+        done.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the relay ends with its upstream");
+    }
+
+    #[test]
+    fn agent_relay_keeps_a_half_closed_client() {
+        let (client, relay_client) = UnixStream::pair().unwrap();
+        half_closed_client_gets_a_late_answer(client, relay_client, |c| {
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+        });
+    }
+
+    #[test]
+    fn tcp_relay_keeps_a_half_closed_client() {
+        let (client, relay_client) = tcp_pair();
+        half_closed_client_gets_a_late_answer(client, relay_client, |c| {
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+        });
+    }
+
+    /// An upload that ends in an error is not a client's EOF: the relay ends
+    /// at once and does not wait for a client that stays open. The client still
+    /// reads what the upstream had answered before it hung up.
+    #[test]
+    fn tcp_relay_ends_on_an_upload_error_while_its_client_stays_open() {
+        let (mut client, relay_client) = tcp_pair();
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        let done = spawn_pump(relay_client, upstream);
+        daemon.write_all(b"refused").unwrap();
+        drop(daemon);
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"refused");
+        // The relay's reader has ended; this wakes the worker, whose write fails.
+        client.write_all(b"more").unwrap();
+        let ended = done.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        drop(client);
+        assert!(
+            ended,
+            "the relay waits for its client after an upload error"
+        );
     }
 
     /// Upstream EOF closes the client: when the daemon side hangs up (the

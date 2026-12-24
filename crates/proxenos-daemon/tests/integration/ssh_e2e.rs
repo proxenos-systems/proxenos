@@ -75,6 +75,8 @@ async fn ssh_doors_on_a_mesh_less_daemon_answer_empty_pins_and_unavailable_dial(
 }
 
 #[cfg(feature = "mesh")]
+mod agent_uses;
+#[cfg(feature = "mesh")]
 mod baselines;
 #[cfg(feature = "mesh")]
 mod g1;
