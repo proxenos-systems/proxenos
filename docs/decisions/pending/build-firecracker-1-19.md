@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-release-guest-hashes-1 | 2026-12-23 | Operator: a release's notes list the sha256 of the three guest archives, with two approved sentences on how to rebuild the Firecracker guest and compare. No path remap for `rust-src`. [§](#rr-release-guest-hashes-1--what-a-release-says-about-its-guest-images) |
+| rr-release-guest-hashes-1 | 2026-12-23 | Operator: a release's notes list the sha256 of the three guest archives and of the Firecracker guest's two files, with two approved sentences on how to rebuild the Firecracker guest and compare. No path remap for `rust-src`. [§](#rr-release-guest-hashes-1--what-a-release-says-about-its-guest-images) |
 | rr-fc-version-line-2 | 2026-12-23 | Operator: the words for the move to Firecracker 1.19 are approved, upstream's own host seccomp filter is accepted as it ships, and a release PR reads Firecracker's release table. [§](#rr-fc-version-line-2--what-comes-with-firecracker-119) |
 
 ### rr-release-guest-hashes-1 — what a release says about its guest images

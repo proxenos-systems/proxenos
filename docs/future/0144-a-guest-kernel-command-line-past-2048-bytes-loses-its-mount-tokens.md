@@ -112,12 +112,11 @@ drive that a harness image adds (PR #701): Firecracker appends 35 bytes more for
 it, so a line of 1,918 to 1,952 bytes passed the daemon and failed at the VMM
 start. With an image the ceiling is now 1,917
 (`FIRECRACKER_APPENDED_DRIVE_BYTES`). The headroom test counts
-the image too: the tightest line is still that seed on Firecracker, 262 bytes under
-1,917. Without the image it was 355 under 1,952 on the same day, not 508: the lines
-had grown since.
+the image too: the tightest line is still that seed on Firecracker, 239 bytes under
+1,917 (2026-12-24). Without the image it is 332 under 1,952, not 508: the lines have
+grown since.
 
-**Pins, each proved to discriminate, but the third and the fifth not in their
-present form:**
+**Pins, each proved to discriminate:**
 - `a_harness_images_drive_lowers_the_firecracker_ceiling` (on Firecracker 1,952
   passes and 1,953 is refused; with a harness image 1,917 and 1,918). Three
   changes fail it, 0 passed and 1 failed each: the 95 bytes dropped
@@ -132,15 +131,19 @@ present form:**
   `20261224-074817Z-3583332-000000`, 4/0.
 - `the_firecracker_ceiling_reserves_what_it_appends` (the two reserves are as long
   as the strings that Firecracker was measured to append). Until PR #1060 it also
-  held the 1,952 and 1,953 cases, and its proof was of those: what is left of it has
-  none.
+  held the 1,952 and 1,953 cases. Two changes fail what is left of it, 0/1 each: the 95
+  made 94 (`20261224-091236Z-6764-000000`) and the 35 made 34
+  (`20261224-091242Z-7199-000000`). The control: `20261224-091206Z-5368-000000`, 1/0.
 - `the_cmdline_ceiling_is_what_the_kernel_keeps` (2,047 passes, 2,048
   refused, the message names the count and `extra_env`): restoring the
   pre-fix 4,096 check fails it ("2048 is truncated").
 - `every_built_recipe_fits_the_guest_kernel_command_line`: adding a 700-byte
   `extra_env` entry to the `claude-code` seed failed it ("guest kernel command
   line is 2054 bytes, over the kernel's 2047-byte ceiling"). Since PR #1060 it
-  counts the harness image and its lower ceiling too: that part has no proof yet.
+  counts the harness image and its lower ceiling too. An entry 300 bytes longer fails only
+  that part, 0/1 (`20261224-091247Z-7478-000000`): it is more than the 239
+  bytes to spare with an image, and less than the 332 without one. The control:
+  `20261224-091225Z-6262-000000`, 1/0.
 
 Option 3 (deliver `extra_env` over the control channel so the line carries
 only fixed-size tokens) remains open as the structural fix; this item's
