@@ -1870,7 +1870,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   comes through libcgroups. Where the host accounts swap per cgroup, proxd asks
   systemd for a swap limit of 0 with the scope, and refuses the create when
   `memory.swap.max` is not 0 within 5 s. A proxd that runs as root, which is
-  unsupported, gives the VMM no swap limit. Container sandboxes are unchanged.*
+  unsupported, gives the VMM no swap limit. The same holds for a create that
+  goes on without a scope, with a warning. Container sandboxes are unchanged.*
 
 - **0185 (T7c, 2026-10-15):** the micro-VM tier's ABSENT reason names every
   missing prerequisite (`/dev/kvm`, the VMM, the embedded guest) through the

@@ -55,14 +55,13 @@ is the sandbox's whole network posture, `#[non_exhaustive]`:
 |---|---|---|
 | `None` | none | a fully air-gapped sandbox |
 | `DaemonOnly` | none (only the daemon IPC socket) | **the default** for agent sandboxes; the daemon mediates any need |
-| `Host` | full host networking | **strongly discouraged**, development only; requires the matching `SandboxLifecycle` attenuation |
+| `Host` | none: refused at create on every platform and tier | none; name the hosts in a `NetworkPolicy` instead |
 | `DnsAllowList(NetworkPolicy)` | the declared allow list, via the egress proxy | this subsystem |
 
-Only `DnsAllowList` carries a policy and engages the egress proxy; the other
-three are postures the backend realizes directly (an empty netns for `None` /
-`DaemonOnly`, host netns for `Host`). `Host` exists for local development and is
-gated behind capability attenuation precisely because it is the escape hatch the
-rest of the design exists to avoid.
+Only `DnsAllowList` carries a policy and engages the egress proxy. With `None`
+and `DaemonOnly` the sandbox has no network: an empty network namespace on the
+Linux container tier, a guest without a network device on the micro-VM tiers.
+`Host` is refused before a tier is chosen (`invariants.md` §Sandboxing).
 
 ## Architecture: mediated egress
 

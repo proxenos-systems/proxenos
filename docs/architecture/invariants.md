@@ -1413,6 +1413,9 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- `NetworkingMode::Host` is refused at the registry's create door on every platform
+  and tier (`bad_request`), before a tier is chosen; pinned by
+  `host_networking_is_refused_at_the_door`.
 - **A container starts only when its init is in the sandbox's own cgroup.** Between
   libcontainer's create and start, proxd reads the init's cgroup, in root and in
   rootless mode (`check_init_cgroup`). If it is another one, or cannot be read,
@@ -4156,8 +4159,18 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   from `memory.events`. Failures BEFORE systemd is asked for the scope DEGRADE
   (WARN): proxd is root, systemd not booted, no unified cgroup v2, no session
   bus that answers or no systemd on it, or placement-lock acquisition. Lock
-  failure returns without attempting placement; it never proceeds unlocked. Once
-  systemd is asked, every failure is fatal, a timeout included, and so is a scope
+  failure returns without attempting placement; it never proceeds unlocked.
+  proxd opens its connection to the session bus BEFORE it takes the lock, so a
+  bus that does not answer holds up its own create only. The opening has 10 s in
+  all, and so has each request to systemd. A thread does the opening, since the
+  kernel's `connect` to a bus with a full queue has no limit; there are never
+  more than 4 of these threads, and while all 4 wait, a create waits for a place
+  within its own 10 s. At startup proxd first kills every surviving VMM. Then it
+  stops the slices left behind over ONE connection; without a connection, or at
+  the first stop that systemd does not answer, it asks no further, WARNs, and
+  leaves the rest to the next start. The rows are closed whatever systemd
+  answers. Once systemd is asked, every failure is fatal, a timeout included,
+  and so is a scope
   that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
   and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
   proxd only reads these files and writes none. Create kills/reaps the VMM, stops
@@ -4210,6 +4223,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   KVM; self-skip without a session bus; serialized with the live tier —
   the slice tree is shared state),
   `slice_lifecycle_lock_serializes_placement_and_sweep`,
+  `a_silent_bus_costs_its_own_caller_only_the_time_we_set`,
+  `the_bus_is_opened_before_the_placement_lock_is_taken`,
+  `a_bus_with_a_full_queue_costs_its_caller_only_the_time_we_set`,
+  `openings_that_do_not_return_are_bounded_in_number`,
+  `a_systemd_that_does_not_answer_ends_the_stops_at_startup`,
+  `reconcile_ends_every_surviving_vm_whatever_systemd_answers`,
   `placement_error_after_add_task_rolls_back_the_created_unit`,
   `placement_unavailable_still_reaches_vm_configuration`,
   `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`,
