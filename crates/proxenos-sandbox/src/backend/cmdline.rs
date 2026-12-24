@@ -48,6 +48,11 @@ const _: () = assert!(HCS_PLAN9_PORT == proxenos_hcs::PLAN9_PORT);
 const NONCE_TOKEN: &str = "proxenos.nonce=";
 const ENV_TOKEN: &str = "proxenos.env.";
 
+/// Asks a Firecracker guest's relays to send their bytes on the data ports in
+/// pieces, with an end that Firecracker cannot swallow (`crate::pieces`). The
+/// number is the format's: it goes up with the greeting's when the format changes.
+pub(crate) const DATA_PIECES_TOKEN: &str = "proxenos.data_pieces=1";
+
 /// What proxd logs in place of a line [`loggable`] leaves out.
 const LEFT_OUT: &str = "(a line that names this sandbox's start values was left out)";
 
@@ -581,10 +586,11 @@ pub(crate) fn assemble_guest_cmdline(
         // validated (`reboot=k panic=1 pci=off`). `proxenos.seccomp=allowlist`
         // (byzantion/8.2) tells the entrypoint to arm the full in-guest MAC
         // stack — there is no OCI runtime inside the VM to do it (ADR 0023
-        // decision 5); only this shape emits it.
+        // decision 5); only this shape emits it, and only it asks for pieces on
+        // the data ports ([`DATA_PIECES_TOKEN`]).
         GuestCmdlineShape::Firecracker => format!(
             "proxenos.sandbox_id={sandbox_id} {NONCE_TOKEN}{nonce_hex} \
-             proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
+             proxenos.transport=vsock proxenos.seccomp=allowlist {DATA_PIECES_TOKEN} console=ttyS0 \
              reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
         ),
         // `proxenos.transport=vsock` tells the entrypoint to dial the daemon
@@ -1040,6 +1046,7 @@ mod tests {
         let fc = guest_kernel_cmdline(GuestCmdlineShape::Firecracker, &spec, EGRESS_AND_INFERENCE)
             .unwrap();
         assert!(fc.contains(" proxenos.seccomp=allowlist "));
+        assert!(fc.contains(" proxenos.data_pieces=1 "));
         assert!(fc.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace:/harness:/run/proxenos:/tmp"));
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
@@ -1053,6 +1060,7 @@ mod tests {
             .unwrap();
         assert!(win.starts_with("console=ttyS0 proxenos.sandbox_id="));
         assert!(!win.contains("LANDLOCK") && !win.contains("/run/proxenos"));
+        assert!(!win.contains("data_pieces"));
         assert!(win.ends_with(
             "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
              proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw"
@@ -1061,6 +1069,7 @@ mod tests {
         let avf =
             guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
         assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
+        assert!(!avf.contains("data_pieces"));
     }
 
     /// Firecracker's two reserves are exactly the strings it was measured

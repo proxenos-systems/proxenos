@@ -902,7 +902,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    the IPC listener removes and rebinds a socket on `AddrInUse`
    (`crates/proxenos-ipc/src/listener.rs:423-433`), so a second instance
    would hijack the live seat. The rehearsal exercises R4's new-root composer
-   path and the two-signing re-root. This answers `future/0067`.
+   path and the two-signing re-root. This answers `future/0067`, but for an
+   older program version on a seat and the relay's rollback.
 5. OP + AGENT: purchase → active beta row → voucher 200 under the beta
    `issuer_key_id` → agora-beta admits; the same voucher against production
    fsn1 is refused. If H6 or Paid Apps is pending, `comp add` the test root
@@ -1865,6 +1866,11 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   `the_container_init_reaps_orphans_and_has_no_swap` and the FC arm's swap
   read (each fails with its line spliced out: reads `max`), on odin; the trade-off
   is in future/0177.
+  *As-built note, 2026-12-23 (#1055): the Firecracker VMM's scope no longer
+  comes through libcgroups. Where the host accounts swap per cgroup, proxd asks
+  systemd for a swap limit of 0 with the scope, and refuses the create when
+  `memory.swap.max` is not 0 within 5 s. A proxd that runs as root, which is
+  unsupported, gives the VMM no swap limit. Container sandboxes are unchanged.*
 
 - **0185 (T7c, 2026-10-15):** the micro-VM tier's ABSENT reason names every
   missing prerequisite (`/dev/kvm`, the VMM, the embedded guest) through the
@@ -2389,6 +2395,10 @@ registered in `results/evidence-registry.json`.)*
     supersedes the record's note "The owed item t7/05's Status stays Owed;
     its fate is the close triage's"; `results/T7g.jsonl` itself is
     unchanged.
+  - **Note, 2026-12-23.** Since #1049 an exec whose captured output is lost
+    to a fault of proxd's own returns an error, past its wall time too: the
+    caller then gets no `WallClockExceeded` report. The `wall_clock` audit
+    row is written first, as before.
 
 *Close texts (2026-10-20, release-readiness/T7f — the referenced form, as
 T9's block above: the item below is indexed by `results/T7f.jsonl`,

@@ -26,13 +26,12 @@
 //!
 //! VM-level OOM classification (byzantion/8.4, PRD ledger 14;
 //! future/0085): on exit, the task reads `memory.events` from the
-//! placed cgroup's EVIDENCE path — rootless, the per-VM slice the
-//! scope sits in, whose hierarchical counters outlive the scope's
-//! garbage collection (the scope itself is gone ~10 ms after the VMM
-//! exits, and the kernel's per-file notify throttle drops the
-//! `oom_kill` wake, so neither a sample on the scope nor a watcher can
-//! win that race — `super::fc_cgroup`'s module doc); root, the
-//! cgroupfs directory, which has no GC. A nonzero `oom_kill`
+//! placed cgroup's EVIDENCE path — the per-VM slice the scope sits
+//! in, whose hierarchical counters outlive the scope's garbage
+//! collection (the scope itself is gone ~10 ms after the VMM exits,
+//! and the kernel's per-file notify throttle drops the `oom_kill`
+//! wake, so neither a sample on the scope nor a watcher can win that
+//! race — `super::fc_cgroup`'s module doc). A nonzero `oom_kill`
 //! classifies the exit `MemoryLimitExceeded`, even over exit-0. No
 //! cgroup ⇒ the 8.1 arms stand (`Graceful`/`BackendError`); a placed
 //! cgroup whose evidence is still unreadable is recorded LEGIBLY — the
@@ -297,9 +296,8 @@ async fn run(mut ctx: Context) {
     // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
     // wall-clock, destroy-killed — the destroy-owned arm below returns
     // AFTER this), so it owns the scope removal AND the slice stop
-    // (future/0085): best-effort, after the read (rootless scopes
-    // self-GC but the slice does not; the root-mode cgroupfs directory
-    // would leak without it). `destroy()` never touches the cgroup, so
+    // (future/0085): best-effort, after the read (the scope self-GCs,
+    // the slice does not). `destroy()` never touches the cgroup, so
     // this needs no gate either.
     if let Some(cg) = ctx.vmm_cgroup.take() {
         let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;

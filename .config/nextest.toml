@@ -42,6 +42,8 @@
 # descriptor-exhaustion pins (each lowers the process's `RLIMIT_NOFILE` the
 # same way; they print `needs nextest process isolation`) — the stated
 # exception: their claim IS the effect (rr-process-4's boundary);
+# proxenos-sandbox's `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`
+# counts the process's sockets — the stated exception: half its claim IS that count;
 # proxenos-daemon's hard-core-limit-0 warning tests
 # (`approval::declines_outside_nextest`) lower the process's hard core limit,
 # which nothing unprivileged raises again, or spend a once-per-process latch;

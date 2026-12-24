@@ -12,23 +12,20 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
-## Accepted until the first signed Windows binary (6)
+## Accepted until the first published Windows build
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
-signed Windows binary ships.
+published Windows build ships, signed or not.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| `future/0262` | Another local account can take the IPC or agent-door pipe name, receive the owner's agent requests, or become owner of an empty store | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `future/0301` | Any non-SYSTEM principal that reaches an empty store first becomes its owner | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `future/0306` | Another account can read the seat's relay voucher, a bearer credential, when the cached file carries that account's read entry | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/168` | On Windows, a DLL that lies beside `proxd`, `proxenos-ssh`, `proxenos-test-client` or `proxenos-doctor` can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first signed Windows binary. | rr-posture-rows-4, rr-posture-rows-6, rr-posture-rows-12 |
+| `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first published Windows build, signed or not. | rr-sweep-picks-1, rr-windows-gate-1 |
+| `owed/release-readiness/t6/03` | On Windows, a guest can read and change files inside a folder shared with it that its user's own account may not open (measured) | Accepted at the source gate (PRD SRC-2); fixed before the first published Windows build, signed or not. | rr-sweep-picks-1, rr-windows-gate-1, rr-posture-rows-16 |
+| `owed/release-readiness/t9/168` | On Windows, a DLL that lies beside `proxd`, `proxenos-ssh`, `proxenos-test-client` or `proxenos-doctor` can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first published Windows build, signed or not. | rr-posture-rows-4, rr-posture-rows-6, rr-posture-rows-12, rr-windows-gate-1 |
 
 ## Accepted and named
 
-### Someone outside the trust given to them crosses a boundary (11)
+### Someone outside the trust given to them crosses a boundary
 
 Each needs a configuration the product warns about or does not support, or a precondition that
 the row states. `owed/release-readiness/t13/44` is a set of questions not yet measured.
@@ -47,7 +44,7 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 | `owed/release-readiness/t13/44` | Eight questions about the macOS VM layer are unmeasured. A wrong answer to either of two would be a finding: a race on a VM connection's descriptor, or a process the daemon starts inheriting one | No wrong answer is known. Each question is a short live probe, due before the first release. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it, before an administrator runs the command there, can get administrator or SYSTEM rights (read from the code and Windows' documentation, unmeasured). Somebody who changed the `proxd.exe` before `install-daemon-task` looks at it, or who opened it for writing before then and still has it open, has their program run at each logon of the person who ran the command, with that person's rights, even if they can no longer change it by then. A task that was registered before is not looked at until the command runs again. | A program that was swapped before it starts cannot check itself. The README says to make sure that no other user can change the helper, its folder or a folder above it. The command sees who can change a `proxd.exe`, not whether somebody has changed it or still has it open; the README says to keep that file in a folder of your own. | rr-t9-156-plan-2, rr-t9-156-round-1, rr-posture-rows-13, rr-operator-2659-1 |
 
-### Reach through the mesh or a relay (15)
+### Reach through the mesh or a relay
 
 Most rows are a party the mesh trusts or once trusted keeping reach.
 `owed/release-readiness/t9/100` needs only a completed handshake; `future/0190` and
@@ -69,23 +66,25 @@ more.
 | `owed/release-readiness/t8/15` | A prober admitted to a seat's relay that knows the seat's endpoint id can tell the seat is online and when it leaves | The prober learns that the seat is online and when it leaves, never an address, a connection or data; the invariants state the limit. The candidate fixes, none built, are upstream or a vendored patch. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/100` | A handshaked peer can make an endpoint send probe traffic to addresses it names, and learns the machine's interface addresses | The QUIC library cannot turn either behaviour off at the pinned version; ADR 0028's door amendment states the gap. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/172` | After a person removes a machine on the phone because its keys may have leaked, the other machines of a mesh with no relay, and no coordinator other than that machine, keep trusting the old keys until the new member list is put on each of them | The user guide states the limit and gives the by-hand step. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/216` | After a switch to a new mesh root that is rolled back, a machine that was removed shortly before can be accepted by a seat until that seat fetches the newer member list | Only a seat whose member list file was behind when the switch was prepared. The runbook gives the step that puts the newer list back by hand. | rr-posture-rows-17 |
 | `owed/release-readiness/t8/19` | Seats and relays still use relay protocol v2, under which a hostile relay could pass a seat's relay sign-in on to another relay | Once a seat holds its mesh's signed member list it dials only the relays that list authorizes, so the hostile relay would have to be one of those. Requiring v3 would lock out older seats and relays. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/35` | The request composer does not refuse a member that the installed member list shows as revoked when it is given as an existing one | No installed member list carries a revocation list today, and the runbook has a stop line. Due before the first revocation ceremony run from the phone. | rr-src2-delta-picks-1 |
 | Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
-### Faults, races and closed sessions (30)
+### Faults, races and closed sessions
 
-Most rows need a store, kernel, host or environment fault. `future/0087`
-and `owed/release-readiness/t11/02` are races,
+Most rows need a store, kernel, host or environment fault. `future/0087`,
+`owed/release-readiness/t11/02` and `owed/release-readiness/t7/30` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
 `owed/release-readiness/t13/10` follows a shutdown that cut a long request short or a destroy that
-was not confirmed, `owed/release-readiness/t13/207` follows a host sleep,
+was not confirmed,
 `owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, `owed/release-readiness/t11/15` also a stop that macOS refused,
 and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation. `future/0175` follows a
-daemon crash. `future/0019`, `future/0106` and `future/0214` need no fault: each
-records an ordinary event with a wrong or missing reason. `owed/release-readiness/t13/183` needs
-no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
+daemon crash. `future/0019`, `future/0106`, `future/0214` and
+`owed/release-readiness/t7/31` need no fault: each records an ordinary event with a wrong or
+missing reason. `owed/release-readiness/t13/183` needs no fault either, and
+`owed/release-readiness/t13/184` follows a daemon stop.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -104,7 +103,7 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 | `owed/release-readiness/t13/211` | A session can be recorded as closed with no `session.closed` row in the audit log | It needs the database to fail, or proxd to die, between two writes that follow each other. The session's own record keeps the time and the reason of the close, and its capabilities are revoked before it, unless that revoke fails too (`owed/release-readiness/t13/193`). | rr-posture-rows-3, rr-posture-rows-7 |
 | `future/0239` | An unaddressable container init can keep running past its wall clock or a destroy | It needs the container's runtime state to be gone and its cgroup not provably the sandbox's; the wall-clock arm then signals nothing, rather than a possibly recycled process, and retries with a WARN, but a destroy records the sandbox orphaned and leaves the init running unwatched. | rr-sweep-picks-1 |
 | `future/0249` | An HCS survivor with no handle is recorded killed without a stop, though its VM may still be running | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
-| `owed/release-readiness/t6/06` | On Windows, a VM left by a failed create may stay untracked, running or never started, until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (read from the code, not reproduced) | No attacker. A VM is left running only when a create fails and its stops fail or are cut short as well; a failed create alone can leave one that was made and never started, and its image can then be released. No exec reaches that VM, and a running one's worker still blocks a second attach by its own exclusive open of the image. | rr-posture-t6-06-1 |
+| `owed/release-readiness/t6/06` | On Windows, a VM left by a failed create may stay untracked, running or never started, until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (read from the code, not reproduced) | No attacker. After a create that fails, the daemon goes on asking the helper to stop the VM, so one is left running only when the daemon ends, or the helper never confirms, before it has stopped. When the create call itself fails for a sandbox without a harness image, nothing asks for a stop, but such a VM was never started. A failed create alone can leave one that was made and never started, and its image can then be released. No exec reaches that VM, and a running one's worker still blocks a second attach by its own exclusive open of the image. | rr-posture-t6-06-1, rr-posture-rows-17 |
 | `owed/release-readiness/t11/02` | A PID-wrap race at startup could signal an unrelated process group, and a survivor whose identity cannot be read is orphaned while its VMM may still run | It needs a process id to wrap within a few instructions at daemon start, or an unreadable process entry; the item's trigger is jailer or density work. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/08` | After a double fault a confined container runs unsupervised and destroy reports success | It needs two faults at once (the pidfd open fails and the rollback's stop observes no death); the container stays confined, but its wall clock is not enforced until the next daemon start's reconcile. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/10` | A sandbox reported failed can briefly hold a live channel and may have been sent its credentials | It needs two things: the store write that records the create must fail, and the sandbox's hello must land in the short window before the rollback forfeits it. The sandbox stays confined, has no egress, and no caller holds its id. | rr-sweep-picks-1 |
@@ -112,28 +111,29 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 | `owed/release-readiness/t13/154` | A credential's plaintext can stay unzeroized in the daemon's own memory on three exits, among them a guest that closes its channel during a send | Only the daemon itself can reach that memory, the same class as the documented non-zeroizing send window. | rr-src2-list2-picks-1 |
 | `future/0312` | A member list file that is there but cannot be read is skipped with no warning and no audit row. The seat keeps its old list, so a removal in the new one takes no effect, and the first sign is the next restart refusing to start | It needs a local fault: file permissions, an I/O error or a lock that never lifts. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/06` | A crash or a failed audit append just after a recipe edit is saved loses that edit's audit row, a widened allowed-kinds list included | It needs a crash or a store fault in that window, which the architecture docs state. On a failed append the caller is told that the change was saved and its audit write failed. | rr-src2-delta-picks-1 |
-| `owed/release-readiness/t13/207` | The recorded duration of a closed ssh stream or agent connection leaves out host sleep on Linux and macOS and counts it on Windows, and no document says which | Only the duration field is short: the closing row's own timestamp is right, but there is no opening row with the same id to work the true length out from. Changed or documented before the first release. | rr-posture-rows-3 |
-| `owed/release-readiness/t13/40` | If the macOS virtualization framework's queue hangs, the daemon's own stop of a VM can be recorded as the guest's | It needs a hung queue, which no live run has shown. The stop is still recorded; only its cause is wrong. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t13/40` | If the macOS virtualization framework's queue hangs, the daemon's own stop of a VM can be recorded as the guest's | It needs a hung queue, which no live run has shown. The stop is still recorded, but its cause is wrong, and the record can lack who asked for it. | rr-src2-delta-picks-1, rr-posture-rows-17 |
 | `future/0019` | A command in a sandbox that exits with an error, or whose terminal is closed, is recorded as a failure to start | Only the reason is wrong: the row is written, and its detail carries the exit code or the signal. | rr-src2-delta-picks-1 |
 | `future/0106` | An SSH server whose RSA host key is smaller than 2048 or larger than 4096 bits has its proof of identity refused, and the audit row says the signature is invalid when it could not be checked | It fails closed; only the reason is wrong. | rr-src2-delta-picks-1 |
 | `future/0175` | After a daemon crash, the capabilities bound to the sessions then open stay recorded as unrevoked, and a later session of the same user can derive from one a capability that outlives every session | The old capabilities cannot be used again themselves, except through a credential handle that has not expired (`owed/release-readiness/t13/183`). Deriving from one needs the owner's right to issue capabilities, which can mint the same capability directly, so no authority is gained today. | rr-src2-delta-picks-1 |
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/171` | On Windows, if the drive or share that holds proxd's state folder drops out while a start checks the files in it, and comes back before the store opens, a file can be used whose owner and access list were not checked (read from the code, not tried) | It needs that fault within one check of a start, and a file that another account can write in a folder that has just passed its own check. | rr-posture-t9-171-1 |
+| `owed/release-readiness/t7/28`, `owed/release-readiness/t7/30`, `owed/release-readiness/t7/31`, `owed/release-readiness/t7/32` | On the opt-in Linux container tier: a failed create leaves no `sandbox.create_failed` row, and a program that failed is recorded as a graceful exit; of two creates at the same time, one can start the other's container before the daemon has checked its cgroup; and after a create that failed at its last step, a container can run on without its time limit and with no row that names it (most of it read from the code, not run) | The tier is off unless the owner opts in. Code inside a sandbox can bring about only the wrong reason for its own end; the rest needs a create that fails, or two at the same time. A container that runs on keeps its memory, CPU and task limits. | rr-posture-rows-17 |
+| `owed/release-readiness/t9/173` | When a VM create fails, the error text of the VM monitor or of the system goes into the daemon's log, the audit row and the caller's error unread. On Windows and macOS it is not known whether that text can quote the guest's command line, which carries the literal environment values of the sandbox | It needs a create that fails. Firecracker answers with fixed sentences (read from its code), and the two such errors in our own logs quote nothing. Brokered credentials are never on that line. | rr-posture-rows-17 |
 
-### Supply chain and release (8)
+### Supply chain and release
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| `future/0172` | An advisory against the vendored share-plane crate would go unseen | Only the vendored crates themselves are outside the advisory scan; their dependencies stay in view. | rr-sweep-picks-1 |
+| `future/0172` | An advisory against the vendored share-plane crate would go unseen between two releases | The daily advisory scan cannot see that crate, although it reads the lockfile that names it. The crate's dependencies stay in view, and it is checked by hand before each release. | rr-sweep-picks-1, rr-posture-rows-17 |
 | `future/0226` | Build code runs where the attesting token can be minted | The risk lands in every attesting build job in CI on `main`. At a release a separate job makes the attestation and builds nothing. The item blocks no gate and is release-engineering work. | rr-sweep-picks-1, rr-posture-rows-11 |
-| `owed/release-readiness/t9/05` | Windows binaries are unsigned | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
+| `owed/release-readiness/t9/05` | Windows binaries are unsigned | The risk lands at a release, which is gated on its own, not at the source gate. The Windows helper has to be signed in every published Windows build, a beta included. | rr-sweep-picks-1, rr-posture-rows-13, rr-posture-rows-17 |
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
 | `owed/release-readiness/t9/166` | The Firecracker line that the Linux bundles carry has had no more fixes from its makers since 2026-12-03, so the next fault found in it stays open until we move | No published fault was open against our version on 2026-12-22. The move to a supported line comes before the first release with a Linux bundle. | rr-fc-version-line-1 |
-| `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, which is gated on its own, not at the source gate. | rr-sweep-picks-1 |
+| `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, not at the source gate. Due before 1.0. | rr-sweep-picks-1, rr-posture-rows-17 |
 | `owed/release-readiness/t9/175` | The daily advisory check does not report every crate that the RustSec database marks as unsound in the root and `ee/` lockfiles: one that comes in only through another crate is missed | Three such advisories were hidden on 2026-12-23. The crates that bring in two of them do not use the unsound code, and no use of the third was found. Fixed before 1.0. | rr-posture-rows-15 |
 | `owed/release-readiness/t9/176` | The daily advisory check does not read the lockfile of `spikes/iroh-mesh`, from which the tools of the mesh ceremonies are built, so an advisory against a crate that only it holds can go unseen | The tools are not shipped. A one-off check on 2026-12-23 found 13 vulnerability findings in that lockfile; which of them the tools can reach was not checked. The phone shows what it signs, and the coordinator checks the signature of a published snapshot. | rr-posture-rows-15 |
 
-### Stated limits of the design and the approval screen (20)
+### Stated limits of the design and the approval screen
 
 Most rows are limits the design states. Several have a change planned or proposed; among them,
 `future/0131`, `future/0209` and `owed/release-readiness/t13/49` are defects,
@@ -152,7 +152,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0256` | The same tool-credential custody gap, seen from its proposed fix | A stated limit of the design. | rr-sweep-picks-1 |
 | `owed/release-readiness/t4/04` | Owner-authority raw create, or the owner's own link, can read or alter another recipe's harness image, sign-ins included | A stated limit of the design. | rr-sweep-picks-1 |
 | byzantion/phase-1 residual (no tracker id) | A mesh device's transport key at rest can be lifted from a backup and impersonate that one device | A stated limit of the design. | rr-sweep-picks-1 |
-| `future/0147` | A harness that loosens its own host-key check can reach an impostor on first contact; the grant is the backstop | A stated limit of the design. | rr-sweep-picks-1 |
+| `future/0147` | A harness that loosens its own host-key check can reach an impostor on first contact with a host that is not a seat of the mesh; the grant is the backstop | A stated limit of the design. | rr-sweep-picks-1, rr-posture-rows-17 |
 | `future/0162` | A destination can learn public keys bound to other destinations | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0166` | A target cannot tell a sandbox's ssh stream from the operator's | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0149` | Install hosts stay reachable while the agent runs | A stated limit of the design. | rr-sweep-picks-1 |
@@ -163,7 +163,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0209` | On the phone's approval screen, a grant card that covers both logins and git signing reads as if signing were limited to the listed hosts; it is not | A display gap: it can mislead the person reading the card, and changes nothing in what is signed. Due at the next change to that screen's code. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t10/02` | When a request file names a key twice, the iOS root app takes the first value, so another reader of the same file can see a different value | The app's screen and its signature agree, and neither of the project's composers can write a repeated key. | rr-src2-delta-picks-1 |
 
-### Ruled not to block the source gate (3)
+### Ruled not to block the source gate
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -171,16 +171,16 @@ Most rows are limits the design states. Several have a change planned or propose
 | `owed/release-readiness/t9/94` | An unexplained red in the PR review's permission probe on Linux is a possible gap in its deny posture; a call that read past a deny could carry the CI job's own tokens | Ruled not a blocker of the source gate; it stays as filed. Repository CI, not the product. | rr-go-public-picks-2 |
 | `future/0325` | A relay voucher issuer key that may have leaked timing information still signs | A gate on the first release, not on the source gate: no release ships until the key is replaced. | rr-go-public-picks-1 |
 
-### Dependency advisories (4)
+### Dependency advisories
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | RUSTSEC-2023-0071 (`rsa`; four Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs breaking upgrades: `ssh-key` 0.7 for the daemon and the SSH agent broker's fuzz package, and `sqlx` 0.9 for the three lockfiles (the root, `ee/` and `spikes/iroh-mesh`) that list the crate through `sqlx-mysql`, which none of them builds (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
 | RUSTSEC-2026-0459 (the SQLite bundled by `libsqlite3-sys`; `owed/release-readiness/t9/143`) | SQLite can return uninitialized memory when it opens a database and write-ahead file that a less trusted party wrote | The daemon and the entitlement service open only their own databases. An owner who gives a sandbox a writable mount of the state directory lets it write such a pair, and the product warns about that mount. The fix needs Rust 1.94 and `sqlx` 0.9.1 or later. | rr-advisories-dispositions-1 |
-| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | That backend compiles only under a nightly compiler, and Proxenos ships on pinned stable, so no shipped binary holds it. A CI check refuses the affected 5.x releases. | rr-advisories-dispositions-1 |
+| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions. In 4.1.3 that backend compiles only under a nightly compiler, and Proxenos ships on pinned stable; 5.1.0 has the fix. So no shipped binary holds the faulty code. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
 | RUSTSEC-2026-0387 (`crypto-bigint`; `owed/release-readiness/t9/30`) | Timing variability in arithmetic meant to be constant-time | Every shipped path that handles a secret key is on a fixed release. The one route left, in the SSH agent broker, only verifies public data, and a CI check allows the old curve crates on that route alone. | advlane-3 |
 
-### Named by the follow-ups list (1)
+### Named by the follow-ups list
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|

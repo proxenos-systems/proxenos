@@ -59,6 +59,9 @@ mod fc_api;
 // only by the sibling `firecracker` module + its supervisor.
 #[cfg(target_os = "linux")]
 mod fc_cgroup;
+// The requests to the user's systemd that `fc_cgroup` places VMMs with.
+#[cfg(target_os = "linux")]
+mod systemd_scope;
 // byzantion/9.3 (ADR 0026): the in-daemon 9P2000.L file-share server for
 // writable host `Bind`s on the Firecracker tier — the `p9` crate + a
 // per-thread landlock restriction. Used only by the sibling `firecracker`
@@ -234,18 +237,18 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
 /// Whether this host's cgroup v2 accounts swap per cgroup. The sandbox
 /// cgroups' swap ceiling (future/0181) is written only when it does: on a
 /// kernel booted with `swapaccount=0` or `cgroup.memory=noswap`, or built
-/// without swap, no cgroup has `memory.swap.max`, and libcgroups' write of it
-/// fails the whole container create or VMM placement (it opens the file
-/// without creating it). There a memory limit caps RAM only, which
-/// [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
+/// without swap, no cgroup has `memory.swap.max`: libcgroups' write of it fails
+/// the whole container create (it opens the file without creating it), and a
+/// VMM never counts as placed (`fc_cgroup`). There a memory limit caps RAM
+/// only, which [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
 ///
 /// A cgroup answer is cached for the process life. Without one (no
 /// memory-enabled first-level cgroup yet, e.g. a non-systemd root host before
 /// its first sandbox), the kernel's own signals decide and the answer is NOT
 /// cached, so the next call re-probes and the first sandbox's cgroup becomes
 /// the evidence. A failed create leaves that evidence: libcgroups 0.7.0
-/// removes only the leaf cgroup, never the memory-enabled `/proxenos` or
-/// `/proxenos-vm` above it, so a wrong presumption fails only the first
+/// removes only the leaf cgroup, never the memory-enabled `/proxenos`
+/// above it, so a wrong presumption fails only the first
 /// create per boot (and any racing it), whose error says so
 /// (`presumed_swap_note`).
 #[doc(hidden)]

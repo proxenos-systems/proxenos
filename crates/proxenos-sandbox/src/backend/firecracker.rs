@@ -68,6 +68,7 @@ use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
+use crate::pieces::DataPorts;
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
 use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
@@ -1123,7 +1124,7 @@ impl FirecrackerBackend {
         // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
         // per-sandbox cgroup BEFORE InstanceStart, so every guest
         // memory fault from first boot is charged to the scope.
-        // Before add_task is attempted, unavailable host support still
+        // Before systemd is asked, unavailable host support still
         // degrades: cgroup-less 8.1–8.3 hosts and hermetic CI keep working.
         // After that boundary an error may own a unit without a ceiling;
         // kill/reap and remove it before returning a failed create.
@@ -1145,29 +1146,14 @@ impl FirecrackerBackend {
             failed => {
                 rollback(Some(pgid)).await;
                 let _ = child.wait().await;
+                // A placement that panicked may already have created units too.
+                let _ = tokio::task::spawn_blocking(move || {
+                    super::fc_cgroup::remove_units_best_effort(sandbox_id)
+                })
+                .await;
                 let detail = match failed {
-                    Ok(Err(PlacementError::Partial { detail, cleanup })) => {
-                        let _ =
-                            tokio::task::spawn_blocking(move || cleanup.remove_best_effort()).await;
-                        detail
-                    }
-                    Err(join_err) => {
-                        // A panicked placement may already have created units.
-                        // Reconstruct their id-scoped removers after reaping.
-                        let _ = tokio::task::spawn_blocking(move || {
-                            use libcgroups::common::CgroupManager;
-                            let rootless = !rustix::process::geteuid().is_root();
-                            if (!rootless || libcgroups::systemd::booted())
-                                && let Ok(manager) = libcgroups::common::create_cgroup_manager(
-                                    super::fc_cgroup::cgroup_spec(sandbox_id, rootless))
-                                && let Err(error) = manager.remove()
-                            {
-                                tracing::warn!(%sandbox_id, %error, "failed placement scope rollback failed");
-                            }
-                            super::fc_cgroup::stop_slice_best_effort(sandbox_id);
-                        }).await;
-                        format!("placement task failed: {join_err}")
-                    }
+                    Ok(Err(PlacementError::Partial(detail))) => detail,
+                    Err(join_err) => format!("placement task failed: {join_err}"),
                     _ => unreachable!("successful and pre-placement outcomes handled above"),
                 };
                 let err =
@@ -1378,10 +1364,15 @@ impl FirecrackerBackend {
         // the inference mux the daemon's endpoint dispatch. An unwired
         // dep, or a sandbox outside the gate, keeps the 8.2 drop loop —
         // fail-closed, never a silent bypass.
+        // What the guest's relays send on these three ports comes in pieces.
+        let data_ports = DataPorts::new(sandbox_id);
         let egress_task = Some(match (egress_wired, self.egress.clone()) {
-            (true, Some(egress)) => {
-                tokio::spawn(run_egress_accept_loop(egress_listener, egress, sandbox_id))
-            }
+            (true, Some(egress)) => tokio::spawn(run_egress_accept_loop(
+                egress_listener,
+                egress,
+                sandbox_id,
+                Arc::clone(&data_ports),
+            )),
             _ => tokio::spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
         });
         let inference_task = Some(match &self.inference {
@@ -1391,6 +1382,7 @@ impl FirecrackerBackend {
                     inference_listener,
                     handle,
                     sandbox_id,
+                    Arc::clone(&data_ports),
                 ))
             }
             _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
@@ -1416,7 +1408,10 @@ impl FirecrackerBackend {
                     notice,
                 );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
-                    listener, handle, sandbox_id,
+                    listener,
+                    handle,
+                    sandbox_id,
+                    move |stream| Box::new(data_ports.wrap(stream)),
                 )))
             }
             _ => None,
@@ -1898,13 +1893,7 @@ impl FirecrackerBackend {
                 );
             }
             let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
-            // byzantion/8.4: reap the root-mode VMM cgroup directory,
-            // best-effort (a just-killed group may empty it a beat
-            // later; a rootless scope self-GCs and this path simply
-            // does not exist).
-            let _ =
-                std::fs::remove_dir(format!("/sys/fs/cgroup/proxenos-vm/{}", record.sandbox.id));
-            // future/0085: the rootless per-VM SLICE outlives its scope
+            // future/0085: the per-VM SLICE outlives its scope
             // by design, and the supervisor task that would have stopped
             // it died with the daemon — stop it here. Row-scoped, never
             // a listing of `proxenos-vm.slice` (a concurrent daemon of
@@ -2066,7 +2055,8 @@ async fn run_control_accept_loop(
 /// [`EgressProxy`], which parses the `CONNECT`, matches the policy,
 /// re-checks the capability, audits, and (on allow) splices the tunnel
 /// — the proxy code is shared with the UDS/AVF/HCS paths and
-/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7).
+/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7). [`DataPorts::wrap`]
+/// takes the guest's framing off before that.
 ///
 /// The originating sandbox is this listener's own `sandbox_id` — the
 /// listener is per-VM, so no per-connection attribution lookup and no
@@ -2076,6 +2066,7 @@ async fn run_egress_accept_loop(
     listener: UnixListener,
     egress: Arc<EgressProxy>,
     sandbox_id: SandboxId,
+    data_ports: Arc<DataPorts>,
 ) {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
@@ -2095,9 +2086,10 @@ async fn run_egress_accept_loop(
             continue;
         };
         let egress = Arc::clone(&egress);
+        let data_ports = Arc::clone(&data_ports);
         tokio::spawn(async move {
             egress
-                .serve_vsock_connection(sandbox_id, stream, permit)
+                .serve_vsock_connection(sandbox_id, data_ports.wrap(stream), permit)
                 .await;
         });
     }
@@ -2120,6 +2112,7 @@ async fn run_inference_accept_loop(
     listener: UnixListener,
     handle: InferenceChannelHandle,
     sandbox_id: SandboxId,
+    data_ports: Arc<DataPorts>,
 ) {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
@@ -2134,7 +2127,7 @@ async fn run_inference_accept_loop(
                 break;
             }
         };
-        if !handle.push(Box::new(stream)) {
+        if !handle.push(Box::new(data_ports.wrap(stream))) {
             tracing::debug!(
                 sandbox_id = %sandbox_id,
                 "inference channel server gone; dropping connection"
@@ -2836,8 +2829,8 @@ mod tests {
 
     async fn check_placement_failure(partial: bool) {
         use super::super::fc_cgroup::{self, PlacementError};
+        use super::super::systemd_scope::{Bus, StartError};
         use crate::spec::{ResourceLimits, WasiFeatures};
-        use libcgroups::common::CgroupManager;
         use prost::Message;
 
         if partial && fc_cgroup::tests::rootless_gate_skips() {
@@ -2894,18 +2887,28 @@ mod tests {
                             "injected before placement".into(),
                         ));
                     }
-                    fc_cgroup::place_vmm_with_add_task(id, pid, memory, |manager, pid| {
+                    fc_cgroup::place_vmm_with(id, pid, memory, Bus::open, |bus, scope| {
                         // The error AND the side effect coexist: this is a real
                         // StartTransientUnit, not a refusal before touching systemd.
-                        manager.add_task(pid).map_err(|e| e.to_string())?;
-                        let path = super::super::cgroup_fs_path_for_pid(pid.as_raw()).unwrap();
+                        bus.start_scope(scope)?;
+                        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                        let path = loop {
+                            let path = super::super::cgroup_fs_path_for_pid(pid).unwrap();
+                            if path.ends_with(&scope.unit) {
+                                break path;
+                            }
+                            assert!(std::time::Instant::now() < deadline, "never moved");
+                            std::thread::sleep(Duration::from_millis(20));
+                        };
                         assert_eq!(
                             path.parent().unwrap().file_name().unwrap(),
                             fc_cgroup::slice_unit_name(id).as_str()
                         );
                         assert!(path.join("cgroup.procs").exists());
-                        *capture.lock().unwrap() = Some((id, pid.as_raw(), Some(path)));
-                        Err("injected after transient unit created".into())
+                        *capture.lock().unwrap() = Some((id, pid, Some(path)));
+                        Err(StartError::Asked(
+                            "injected after transient unit created".into(),
+                        ))
                     })
                 },
             )
@@ -2939,7 +2942,7 @@ mod tests {
             assert!(stopped, "partial placement must remove its scope and slice");
             assert!(
                 matches!(result, Err(SandboxError::Backend(ref e))
-                if e.contains("cgroup placement failed: add vmm pid to cgroup: injected after transient unit created")),
+                if e.contains("cgroup placement failed: injected after transient unit created")),
                 "partial placement must fail before configuring the VMM: {result:?}"
             );
         } else {
@@ -3845,6 +3848,7 @@ mod tests {
             listener,
             handle,
             SandboxId(uuid::Uuid::new_v4()),
+            DataPorts::new(SandboxId(uuid::Uuid::new_v4())),
         ));
         tokio::task::yield_now().await;
 
@@ -3882,7 +3886,10 @@ mod tests {
             .await
             .unwrap()
             .expect("fresh connection accepted after recovery");
-        fresh.write_all(b"f").await.unwrap();
+        fresh
+            .write_all(b"\0\x11proxenos-pieces/1\0\x01f")
+            .await
+            .unwrap();
         let mut byte = [0u8; 1];
         timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
             .await
@@ -3987,7 +3994,8 @@ mod tests {
         let handle = InferenceChannelHandle::new(sender);
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let task = tokio::spawn(
-            run_inference_accept_loop(listener, handle, sandbox_id).with_subscriber(events.clone()),
+            run_inference_accept_loop(listener, handle, sandbox_id, DataPorts::new(sandbox_id))
+                .with_subscriber(events.clone()),
         );
         peer.write_all(b"x").unwrap();
         tokio::time::timeout(Duration::from_secs(5), task)

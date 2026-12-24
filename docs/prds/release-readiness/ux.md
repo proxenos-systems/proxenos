@@ -3,9 +3,10 @@
 > **Status:** T4's builders merged (2026-10-14): this PRD #617, then the
 > system builder #626, the panes builder #632, the relay workflow E #635, the
 > 0141 harness folder #629 and the follow-up #642, all on `main`; 0141 is
-> closed, and 0142 and 0213 keep their ruled-open halves (§Deferred), after 1.0
-> since 2026-12-23. T3 pass 2 (§T3 pass 2) is still planned. The rest of this block is the design-time
-> status, kept as written.
+> closed, and 0142 and 0213 keep their ruled-open halves (§Alternatives
+> considered), after 1.0 since 2026-12-23; what is left of 0142 is its option 2
+> on the command line. T3 pass 2 (§T3 pass 2) is still planned. The rest of
+> this block is the design-time status, kept as written.
 > **Design status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
 > session 1, Fable 5.1, in `release-readiness/t4-ux-desktop`; the operator
 > ruled every item in the design window of 2026-10-12 19:30 – 2026-10-13
@@ -803,6 +804,8 @@ recovery path's wording, whether the subscription page is hidden at BETA.
   was withdrawn after a pros/cons pass); not a release gate. They stay in
   0142 as the remaining fix; option C (the version guard) covers released
   users meanwhile.
+  *Superseded 2026-10-19 by `future/0268`'s build: it shipped option 4, and
+  option 1 is moot, since a stale save is refused.*
 - **0213's keys-no-record-covers half**: a new read of the agent's keys.
   Rejected for T4; 0213 keeps it as its open half.
 - **0068's symbolon seam, label and vectors**: chosen — a later branding
