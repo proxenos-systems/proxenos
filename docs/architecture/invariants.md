@@ -1595,7 +1595,9 @@ See also `docs/architecture/sandboxing.md`,
     another way may run until the helper restarts. Its sandbox stays ACTIVE and its
     harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
     left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked at most three times and never again.
+    ACTIVE: its stop is asked three times before the create's error returns, and
+    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
+    helper confirms it or proxd ends.
   - HCS: a crashed helper's handle close only starts the teardown, so a retry's
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is

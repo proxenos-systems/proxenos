@@ -91,8 +91,8 @@ impl HelperClient {
     /// across it, and a helper that cannot make its next pipe instance leaves
     /// a connected client waiting (`docs/future/0262`). No answer in time is an
     /// unconfirmed stop like any other error: the VM may still stop, and a caller
-    /// with a row keeps everything for a retry. A failed create has no row: it
-    /// asks three times, and then nothing asks again (owed release-readiness/t6/06).
+    /// with a row keeps everything for a retry. A failed create has no row: a
+    /// task of the backend goes on asking for it.
     /// The other two calls have no deadline, since a create that timed out could
     /// leave a VM nobody tracks (`docs/future/0090`).
     pub async fn shutdown_uvm(&self, vm_id: Guid) -> anyhow::Result<()> {

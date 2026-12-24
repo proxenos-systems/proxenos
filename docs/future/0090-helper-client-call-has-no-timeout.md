@@ -27,7 +27,8 @@
   error, the supervisor asks again, the row stays ACTIVE. Both calls under the gate,
   named below, are bounded by it, each on its own: a stop that waits for the gate
   first takes that much longer. A failed create has no row, so after three such
-  stops nothing asks again (`owed/release-readiness/t6/06`).
+  stops a task goes on asking until the helper confirms or proxd ends
+  (rr-failed-create-stop-1).
 - **What stays open:** `create_uvm` and `start_uvm` have no deadline. A create that
   timed out could leave a VM nobody tracks (below, "What to do").
 
