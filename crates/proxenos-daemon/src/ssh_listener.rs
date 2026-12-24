@@ -717,6 +717,30 @@ mod tests {
             );
         }
 
+        /// What the first look costs against the real sshd service. Off by default,
+        /// with the switch of `tests/integration/sshd_service_live_e2e.rs`: few
+        /// machines run that service.
+        #[test]
+        fn a_hundred_looks_at_the_real_sshd() {
+            const SWITCH: &str = "PROXENOS_LIVE_SSHD_TEST";
+            if std::env::var(SWITCH).as_deref() != Ok("1") {
+                eprintln!(
+                    "skipping a_hundred_looks_at_the_real_sshd: set {SWITCH}=1 on a Windows \
+                     machine with a running sshd service"
+                );
+                return;
+            }
+            let mut took: Vec<Duration> = (0..100)
+                .map(|_| {
+                    let started = Instant::now();
+                    assert_eq!(listeners_of(SSHD_SERVICE, 22), Ok(()));
+                    started.elapsed()
+                })
+                .collect();
+            took.sort_unstable();
+            println!("100 LOOKS: median {:?}, longest {:?}", took[50], took[99]);
+        }
+
         #[test]
         fn another_process_on_the_port_is_refused_by_both_looks() {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
