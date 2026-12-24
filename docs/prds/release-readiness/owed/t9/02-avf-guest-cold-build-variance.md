@@ -30,7 +30,8 @@ two runners can have two versions of zstd. When only the archives themselves dif
 If the package lists differ, it warns and compares nothing.
 
 **Left, and what closes this item:** a dispatch run whose log shows that the unpacked contents of the two archives
-were compared and are equal. A green job alone does not show it. No two emulated builds have been compared yet.
+were compared and are equal. A green job alone does not show it. No two emulated builds of the fixed recipe have been
+compared yet; the pair of 2026-08-21, before the fix, differed.
 
 ## The gap
 

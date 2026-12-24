@@ -2746,9 +2746,10 @@ jobs:
   guest-image-macos-again:
     # Builds the AVF guest a second time and compares what is in the two archives, so
     # that a recipe that stops being reproducible is seen (owed/release-readiness/t9/02).
-    # Not the compressed bytes: the two runners may have two versions of zstd. A hosted
-    # runner has an empty layer cache, so this is a cold build like the first. No bundle
-    # waits for it. A dispatch on `main` only, and no preflight, as for guest-image-macos.
+    # A difference in the compressed bytes alone only warns: the two runners may have two
+    # versions of zstd. A hosted runner has an empty layer cache, so this is a cold build
+    # like the first. No bundle waits for it. A dispatch on `main` only, and no preflight,
+    # as for guest-image-macos.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: guest-image-macos
     runs-on: ubuntu-latest

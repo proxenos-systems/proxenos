@@ -116,7 +116,8 @@ the image too: the tightest line is still that seed on Firecracker, 262 bytes un
 1,917. Without the image it was 355 under 1,952 on the same day, not 508: the lines
 had grown since.
 
-**Pins, each proved to discriminate:**
+**Pins, each proved to discriminate, but the third and the fifth not in their
+present form:**
 - `a_harness_images_drive_lowers_the_firecracker_ceiling` (on Firecracker 1,952
   passes and 1,953 is refused; with a harness image 1,917 and 1,918). Three
   changes fail it, 0 passed and 1 failed each: the 95 bytes dropped
@@ -131,13 +132,15 @@ had grown since.
   `20261224-074817Z-3583332-000000`, 4/0.
 - `the_firecracker_ceiling_reserves_what_it_appends` (the two reserves are as long
   as the strings that Firecracker was measured to append). Until PR #1060 it also
-  held the 1,952 and 1,953 cases, and its proof was of those.
+  held the 1,952 and 1,953 cases, and its proof was of those: what is left of it has
+  none.
 - `the_cmdline_ceiling_is_what_the_kernel_keeps` (2,047 passes, 2,048
   refused, the message names the count and `extra_env`): restoring the
   pre-fix 4,096 check fails it ("2048 is truncated").
 - `every_built_recipe_fits_the_guest_kernel_command_line`: adding a 700-byte
-  `extra_env` entry to the `claude-code` seed fails it ("guest kernel command
-  line is 2054 bytes, over the kernel's 2047-byte ceiling").
+  `extra_env` entry to the `claude-code` seed failed it ("guest kernel command
+  line is 2054 bytes, over the kernel's 2047-byte ceiling"). Since PR #1060 it
+  counts the harness image and its lower ceiling too: that part has no proof yet.
 
 Option 3 (deliver `extra_env` over the control channel so the line carries
 only fixed-size tokens) remains open as the structural fix; this item's

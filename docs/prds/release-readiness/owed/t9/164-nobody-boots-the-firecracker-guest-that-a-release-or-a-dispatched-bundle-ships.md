@@ -44,6 +44,6 @@ That leaves the dispatched bundle. Three more ways, none needed for the gate:
 
 **Shipped in PR #1060:** check 5 of section 2 in `docs/build/release.md`. The bundle's own `proxd` unpacks its guest, and the live Firecracker tests run on that guest and on the bundle's own VMM. A rehearsal's draft gets the check too.
 
-**Tried once,** on 2026-12-23 on a Linux machine with KVM, with a dispatched bundle that still carried v1.16.2: 15 of 15 live tests passed. The step as written differs from that run in three things: the run set `TMPDIR`, and it gave nextest `--retries 0` and `--no-fail-fast`. No test skipped itself; the word "skipping" stood in four lines of that log, all from the guest's kernel ("skipping orphan cleanup").
+**Tried once,** on 2026-12-23 on a Linux machine with KVM, with a dispatched bundle that still carried v1.16.2: 15 of 15 live tests passed. The step as written differs from that run in three things: the run set `TMPDIR`, and it gave nextest `--retries 0` and `--no-fail-fast`. The step now picks 16 live tests, one more than that run had. No test skipped itself; the word "skipping" stood in four lines of that log, all from the guest's kernel ("skipping orphan cleanup").
 
 **Not shown:** the step on a real draft, and on a bundle with v1.19.0. The AppImage's own `proxd` is not started by it.

@@ -69,7 +69,7 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
 - The docker export: build with podman only, or restore the files it changes
   from the image's own layer. Neither is tried.
 
-**Shipped in PR #1060** (`rr-release-guest-hashes-1`). The draft's text lists the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and a draft with one of them missing is refused. Two sentences say how to rebuild the Firecracker guest and compare: with podman and a toolchain without `rust-src`, while the mirror still has the same versions; and to compare the unpacked files where another `tar` or `zstd` gives another hash.
+**Shipped in PR #1060** (`rr-release-guest-hashes-1`). The draft's text lists the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and the sha256 of the Firecracker guest's two unpacked files, and a draft with one of these five missing is refused. Two sentences say how to rebuild the Firecracker guest and compare: with podman and a toolchain without `rust-src`, while the mirror still has the same versions; and to compare the unpacked files where another `tar` or `zstd` gives another hash.
 
 **Not shown.**
 - The step has not run at a tag. It was tried on made-up files, a missing hash included.
