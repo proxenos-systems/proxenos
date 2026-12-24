@@ -95,6 +95,8 @@ mod join_e2e;
 mod windows_daemon_e2e;
 // Where the built `proxd` takes its DLLs from. Hermetic; empty off Windows.
 mod windows_dlls;
+// The two calls that see to it, read in `main.rs`. Every platform.
+mod main_dll_order;
 
 // Live suites — each gated by its own inner `#![cfg(target_os = ...)]`, so the
 // non-matching platform's module compiles to empty. The Linux halves are the

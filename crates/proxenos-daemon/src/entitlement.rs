@@ -594,7 +594,8 @@ pub async fn refresh_task<F, Fut>(
     // later is the next start's to judge, so something must be there now; an
     // error other than its absence counts as something. Two files go all the
     // same, unjudged: one written between the start's read and this look, and one
-    // that is put in the place of an unreadable one before the refusal.
+    // that is put, before the refusal, in the place of one that is empty, is no text
+    // or cannot be read.
     let mut clear_owed = judgment.verdict == proxenos_mesh::CachedVoucher::Absent
         && !matches!(
             mesh_dir.join(VOUCHER_CACHE_FILE).symlink_metadata(),

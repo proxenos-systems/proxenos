@@ -36,6 +36,7 @@ With one fault at a time put into the code, the test for it fails (MET 0/1 each)
 
 - The DLLs: the programs' runs above show nothing about that half.
 - Two things are outside the rule: a DLL loaded by its full path or with search flags of its own, and a machine on which an administrator has turned `<exe>.local` or `<exe>.manifest` redirection back on.
+- The linker flag alone does not cover a DLL that a linked DLL hands a function on to, as `advapi32.dll` does to `cryptbase.dll`. `proxd` needed the late load for that. For all five programs the test with every name planted fails when another such DLL comes in.
 - With the rule a copy of `VCRUNTIME140.dll` beside a program does not help (`t9/167`).
 - The runs do not show that a real program beside ours ran before the fix: the tests plant files that are no programs, and for `proxd` the test reads only the name that it would start.
 - Nor do they show that the doctor starts on a machine without HCS: the one they ran on has it.
