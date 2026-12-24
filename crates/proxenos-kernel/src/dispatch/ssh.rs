@@ -36,14 +36,6 @@ pub(crate) const SSH_CLOSE_CAPABILITY_REVOKED: &str = "capability_revoked";
 /// `SshClosed.reason` — the dial's `SshDial` capability expired while the
 /// relay ran (owed/release-readiness/t13/14).
 pub(crate) const SSH_CLOSE_CAPABILITY_EXPIRED: &str = "capability_expired";
-/// The longest the relay's expiry wait sleeps before it reads the wall clock
-/// again. `check` judges expiry by the wall clock, but tokio's timer runs on
-/// `Instant`, which stops while the host is suspended on macOS and Linux, so
-/// one sleep computed at the dial could outlive a suspend by its whole length
-/// (the egress proxy's `EXPIRY_POLL`, owed/release-readiness/t13/04). On
-/// Windows `Instant` counts sleep (`docs/future/0154`): the slices are only
-/// redundant there.
-const EXPIRY_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The project-authored substitute for a target refusal reason that is not
 /// one of the registered `DenyReason` strings — a peer-authored string never
 /// reaches an operator's terminal unclassified (the tag-98 `gate_reason`
@@ -164,13 +156,7 @@ pub(crate) async fn handle_ssh_dial(
     else {
         return Ok(false);
     };
-    let judge = DialJudge {
-        kernel,
-        capability: pass.capability_id(),
-        required,
-        session: session_id,
-        expires_at: pass.expires_at(),
-    };
+    let held = HeldCapability::new(kernel, &pass, required, session_id, "ssh_dial re-check");
 
     let dialed = match dialer
         .open_ssh(
@@ -224,19 +210,11 @@ pub(crate) async fn handle_ssh_dial(
     // A revocation or expiry that landed during the dial is judged before
     // the switch, so the client never relays a byte under it and the refusal
     // keeps the tag-91 contract (an Error frame, the connection still in RPC
-    // mode). Marked seen BEFORE the check: a revocation during it reaches
-    // the relay.
-    if revocations.has_changed().unwrap_or(true)
-        || judge
-            .expires_at
-            .is_some_and(|at| !(at - OffsetDateTime::now_utc()).is_positive())
-    {
-        revocations.borrow_and_update();
-        if let Err(e) = judge.check().await {
-            drop(dialed);
-            map_capability_error_to_wire(conn, request_id, e).await?;
-            return Ok(false);
-        }
+    // mode).
+    if let Err(e) = held.check_if_due(&mut revocations).await {
+        drop(dialed);
+        map_capability_error_to_wire(conn, request_id, e).await?;
+        return Ok(false);
     }
 
     // The mode switch: after this frame, the connection carries
@@ -249,84 +227,18 @@ pub(crate) async fn handle_ssh_dial(
     })
     .await?;
 
-    run_ssh_relay(conn, dialed.stream, shutdown, &judge, revocations).await;
+    run_ssh_relay(conn, dialed.stream, shutdown, &held, revocations).await;
     Ok(true)
 }
 
-/// The authority a live relay was admitted under, re-judged for its whole
-/// life (owed/release-readiness/t13/14): the capability the dial checked,
-/// the exact value it required, the dial's session, and the expiry the
-/// dial's own pass read (never a later `get()`).
-pub(crate) struct DialJudge<'k> {
-    kernel: &'k Kernel,
-    capability: CapabilityId,
-    required: CapabilityGrant,
-    session: SessionId,
-    expires_at: Option<OffsetDateTime>,
-}
-
-impl DialJudge<'_> {
-    /// The dial's check again, through `check`, the one judge (it writes
-    /// `capability.checked` or `capability.denied` itself). The ownership
-    /// pre-check is not repeated: an owner never changes.
-    async fn check(&self) -> Result<proxenos_capabilities::CapabilityCheckPass, CapabilityError> {
-        let ctx = CheckContext {
-            calling_task: None,
-            calling_session: Some(self.session),
-            calling_sandbox: None,
-            operation_summary: "ssh_dial re-check".to_owned(),
-        };
-        self.kernel
-            .capabilities
-            .check(self.capability, &self.required, ctx)
-            .await
-    }
-
-    /// Resolves only on a refusal, with the close reason: waits for a
-    /// revocation or the expiry, then re-checks. A pass waits again; nothing
-    /// here can admit. A generation whose sender is gone cuts `error`: the
-    /// kernel holds the engine, so that is unreachable, and fail-closed if
-    /// it ever is not. A refusal that is neither a revocation nor an expiry
-    /// (a store fault) cuts `error` too.
-    async fn refusal(&self, mut revocations: tokio::sync::watch::Receiver<u64>) -> &'static str {
-        // Set when the expiry woke the last pass and the re-check passed
-        // anyway (an engine whose clock disagrees by a tick, or a wall clock
-        // stepped back): the next expiry wait first sleeps one poll, so the
-        // disagreement costs one `check` per poll, never a hot loop.
-        let mut backoff = false;
-        loop {
-            let expiry = async {
-                if backoff {
-                    tokio::time::sleep(EXPIRY_POLL).await;
-                }
-                match self.expires_at {
-                    Some(at) => loop {
-                        let left = at - OffsetDateTime::now_utc();
-                        if !left.is_positive() {
-                            break;
-                        }
-                        let left = std::time::Duration::try_from(left).unwrap_or(EXPIRY_POLL);
-                        tokio::time::sleep(left.min(EXPIRY_POLL)).await;
-                    },
-                    None => std::future::pending().await,
-                }
-            };
-            backoff = tokio::select! {
-                changed = revocations.changed() => {
-                    if changed.is_err() {
-                        return SSH_CLOSE_ERROR;
-                    }
-                    false
-                }
-                () = expiry => true,
-            };
-            match self.check().await {
-                Ok(_) => {}
-                Err(CapabilityError::Revoked) => return SSH_CLOSE_CAPABILITY_REVOKED,
-                Err(CapabilityError::Expired) => return SSH_CLOSE_CAPABILITY_EXPIRED,
-                Err(_) => return SSH_CLOSE_ERROR,
-            }
-        }
+/// The close reason for a held `SshDial` that was refused
+/// ([`HeldCapability::refusal`]). A refusal that is neither a revocation nor
+/// an expiry (a store fault, a generation whose sender is gone) is `error`.
+fn ssh_refusal_close_reason(refusal: Option<&CapabilityError>) -> &'static str {
+    match refusal {
+        Some(CapabilityError::Revoked) => SSH_CLOSE_CAPABILITY_REVOKED,
+        Some(CapabilityError::Expired) => SSH_CLOSE_CAPABILITY_EXPIRED,
+        _ => SSH_CLOSE_ERROR,
     }
 }
 
@@ -490,7 +402,7 @@ pub(crate) async fn run_ssh_relay(
     conn: &mut Connection,
     stream: Box<dyn SshStream>,
     shutdown: &CancellationToken,
-    judge: &DialJudge<'_>,
+    held: &HeldCapability<'_>,
     revocations: tokio::sync::watch::Receiver<u64>,
 ) {
     let (mut client_tx, mut client_rx) = conn.split();
@@ -544,7 +456,7 @@ pub(crate) async fn run_ssh_relay(
                 }
             }
         };
-        let refusal = judge.refusal(revocations);
+        let refusal = async { ssh_refusal_close_reason(held.refusal(revocations).await.as_ref()) };
         tokio::pin!(upstream, downstream, refusal);
         tokio::select! {
             biased;
@@ -574,6 +486,19 @@ pub(crate) async fn run_ssh_relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The close reason of every kind of refusal a held `SshDial` can meet.
+    #[test]
+    fn a_refused_dial_capability_closes_with_its_reason() {
+        for (refusal, reason) in [
+            (Some(CapabilityError::Revoked), "capability_revoked"),
+            (Some(CapabilityError::Expired), "capability_expired"),
+            (Some(CapabilityError::NotFound), "error"),
+            (None, "error"),
+        ] {
+            assert_eq!(ssh_refusal_close_reason(refusal.as_ref()), reason);
+        }
+    }
 
     const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
 

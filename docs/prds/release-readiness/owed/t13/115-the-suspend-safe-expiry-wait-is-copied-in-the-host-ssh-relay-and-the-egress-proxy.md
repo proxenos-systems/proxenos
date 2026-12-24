@@ -19,6 +19,9 @@ how a host suspend is handled, must be made in both and can drift.
 
 ## Bounds
 
+- *Since 2026-12-24 (owed/release-readiness/t13/219):* the host ssh relay's copy is
+  `HeldCapability::refusal` in `crates/proxenos-kernel/src/dispatch/held.rs`, which the PTY attach
+  uses too. There are still two copies: that one and the egress proxy's.
 - The two copies agree today; each is pinned by its own door's tests.
 - Nothing is wrong at runtime; the cost is a future change made twice.
 

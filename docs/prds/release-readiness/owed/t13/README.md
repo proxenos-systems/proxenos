@@ -439,7 +439,7 @@
 
 <!-- owed/release-readiness/t13/218: unfiled -->
 
-<!-- owed/release-readiness/t13/219: unfiled -->
+**[219](./219-a-live-pty-attach-outlives-a-revoke-or-the-expiry-of-its-sandboxexec.md)** a live PTY attach outlives a revoke or the expiry of its SandboxExec — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/220: unfiled -->
 

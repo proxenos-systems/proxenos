@@ -1222,6 +1222,13 @@ See also `docs/architecture/sandboxing.md`,
   reattach in v1.0 (`docs/future/0019`). Attach audits through the existing
   `sandbox.exec_*` kinds with the append-only `tty` payload field (the phase-7
   structural-attribution precedent); kinds stay at their registered total.
+  A live attach holds its `SandboxExec` for its whole life: proxd checks it again
+  after every revocation and at the capability's own expiry. On a refusal it takes
+  no more input from the client and sends it no more output, closes the connection
+  and sends the hang-up. This stops the terminal, not the program: the hang-up
+  waits behind input already taken that the program has not read, a program that
+  ignores it runs on, and so does a command that `SandboxExec` has started, until
+  it ends or the sandbox is destroyed.
 - **What an exec captures is limited, and a cut is never silent.** `exec_in` keeps
   at most `MAX_FRAME_BYTES` less 64 KiB of stdout and stderr together, so the
   answer always fits its frame. Over the limit, the longer stream loses its oldest
