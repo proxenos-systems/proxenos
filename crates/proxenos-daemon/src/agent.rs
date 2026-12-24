@@ -58,7 +58,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_capabilities::{AgentApproval, CapabilityEngine, CapabilityGrant, CheckContext};
@@ -316,6 +316,23 @@ impl AgentBroker {
         scope: AgentScope,
         notice: RefusalNotice,
         line: Arc<SandboxLine>,
+        socket: S,
+        stop: CancellationToken,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        self.serve_since(SystemTime::now(), scope, notice, line, socket, stop)
+            .await;
+    }
+
+    /// [`Self::serve`], with the moment the connection started.
+    #[cfg(unix)]
+    async fn serve_since<S>(
+        &self,
+        started_at: SystemTime,
+        scope: AgentScope,
+        notice: RefusalNotice,
+        line: Arc<SandboxLine>,
         mut socket: S,
         stop: CancellationToken,
     ) where
@@ -323,7 +340,6 @@ impl AgentBroker {
     {
         let sandbox = scope.sandbox;
         let connection = uuid::Uuid::new_v4().to_string();
-        let started = Instant::now();
         let mut requests = 0;
         let reason = tokio::select! {
             biased;
@@ -340,7 +356,7 @@ impl AgentBroker {
                     connection_id: connection,
                     reason: reason.to_owned(),
                     requests,
-                    duration_us: micros(started),
+                    duration_us: wall_micros(started_at),
                     // A LOCAL connection: the gortyn/4.2 appends describe the
                     // other seat, and there is none. Empty, never a default
                     // that could read as one.
@@ -1319,6 +1335,17 @@ pub(crate) fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Microseconds on the wall clock since `started_at`: what `duration_us` of
+/// `agent.connection_closed` means at every seat. Not `Instant`, which leaves
+/// out the time the host slept on Linux and macOS and counts it on Windows
+/// (owed/release-readiness/t13/207). A clock set back past the start gives 0.
+pub(crate) fn wall_micros(started_at: SystemTime) -> u64 {
+    started_at
+        .elapsed()
+        .map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
+}
+
+/// How long one request took: `duration_us` of `agent.request`.
 pub(crate) fn micros(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
 }

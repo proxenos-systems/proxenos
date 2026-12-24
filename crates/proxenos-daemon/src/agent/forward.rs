@@ -42,7 +42,7 @@
 //! supervisor starts; unset at request time is `peer_unreachable`.
 
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _, LOCAL_ONLY_REASONS};
 use proxenos_kernel::EnforcePosture;
@@ -61,7 +61,7 @@ use zeroize::Zeroizing;
 
 #[cfg(unix)]
 use super::open_door;
-use super::{AgentBroker, Ask, CoverageCheck, micros, request_row, stamp_connection};
+use super::{AgentBroker, Ask, CoverageCheck, micros, request_row, stamp_connection, wall_micros};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -391,8 +391,8 @@ impl AgentDoors {
     ) where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        self.serve_ask(&Ask::Sandbox { scope, forward }, socket, stop)
-            .await;
+        let ask = Ask::Sandbox { scope, forward };
+        self.serve_ask(&ask, SystemTime::now(), socket, stop).await;
     }
 
     /// gortyn/4.4's entry: the seat's own HOST door. The same driver, the
@@ -408,15 +408,21 @@ impl AgentDoors {
     ) where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        self.serve_ask(&Ask::Host { door }, socket, stop).await;
+        let ask = Ask::Host { door };
+        self.serve_ask(&ask, SystemTime::now(), socket, stop).await;
     }
 
-    async fn serve_ask<S>(&self, ask: &Ask<'_>, mut socket: S, stop: CancellationToken)
-    where
+    /// `started_at` is when the connection started, for its close row.
+    pub(super) async fn serve_ask<S>(
+        &self,
+        ask: &Ask<'_>,
+        started_at: SystemTime,
+        mut socket: S,
+        stop: CancellationToken,
+    ) where
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let connection = uuid::Uuid::new_v4().to_string();
-        let started = Instant::now();
         let mut requests = 0;
         let mut link = Link {
             stream: Stream::Unopened,
@@ -448,7 +454,7 @@ impl AgentDoors {
                     connection_id: connection,
                     reason: reason.to_owned(),
                     requests,
-                    duration_us: micros(started),
+                    duration_us: wall_micros(started_at),
                     peer_device_uuid: ask.target().unwrap_or_default().to_owned(),
                     direction: DIRECTION_DIALED.into(),
                     // The peer is named by uuid; this seat presented nothing.
