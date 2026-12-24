@@ -134,6 +134,8 @@ impl Program {
         );
         self.assert_linked();
         if let Err(why) = self.help_beside_dlls(0, &names) {
+            // Now, in case the search below does not come to its end.
+            eprintln!("{why}");
             panic!("{why}\n{}", self.name_the_dlls(names));
         }
     }
@@ -156,6 +158,10 @@ impl Program {
             run += 1;
             self.help_beside_dlls(run, names).is_ok()
         };
+        // Else the search would name files that have no part in it.
+        if !starts(&[]) {
+            return "it does not start with none of them planted either".into();
+        }
         let mut taken = Vec::new();
         loop {
             let mut part = names.clone();
