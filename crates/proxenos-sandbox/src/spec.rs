@@ -229,9 +229,8 @@ pub enum NetworkingMode {
     /// sandboxes; the daemon mediates any outbound need via syscall
     /// dispatch instead of host network access.
     DaemonOnly,
-    /// Full host networking. Requires the `SandboxLifecycle`
-    /// capability to have been issued with the corresponding
-    /// attenuation. Strongly discouraged.
+    /// The computer's own network. Refused at create on every platform
+    /// and tier.
     Host,
     /// Mediated egress to declared destinations via the daemon-side
     /// egress proxy (Linux UDS, macOS vsock). The carried

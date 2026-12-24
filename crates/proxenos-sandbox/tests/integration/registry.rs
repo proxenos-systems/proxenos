@@ -378,6 +378,49 @@ async fn the_registry_gates_native_create_on_the_opt_in() {
     );
 }
 
+/// No tier gives a sandbox the host's network, and the answer is the same for
+/// all of them: the opted-in container backend, the VM tier that is absent here
+/// and the WASM tier would each answer something else.
+#[tokio::test]
+async fn host_networking_is_refused_at_the_door() {
+    let fx = build_fixture_with(Some(proxenos_sandbox::ContainerOptIn {
+        allowed: true,
+        config_path: "/state/config.toml".into(),
+    }))
+    .await;
+    for kind_requested in [
+        SandboxKindRequest::Native,
+        SandboxKindRequest::NativeVm,
+        SandboxKindRequest::Wasm,
+    ] {
+        let spec = SandboxSpec {
+            kind_requested,
+            networking: NetworkingMode::Host,
+            ..wasm_spec()
+        };
+        let err = fx
+            .registry
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::FeatureUnsupported(m)
+                if m == "a sandbox cannot use this computer's own network. Name the hosts \
+                         that it may reach in its network policy instead."),
+            "{kind_requested:?}: {err:?}"
+        );
+    }
+    assert!(!fx.state_dir.join("sandboxes").exists());
+    assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
+}
+
 /// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review (2026-10-01) at the
 /// registry door, which every backend's create crosses, and at the container
 /// backend's own door.

@@ -281,6 +281,19 @@ pub(crate) fn mesh_destination_refused_by_platform(
         .then(|| SandboxError::FeatureUnsupported(WINDOWS_MESH_DESTINATION_REFUSAL.into()))
 }
 
+/// What a user reads when a sandbox asks for the computer's own network.
+/// Pinned verbatim by `host_networking_is_refused_at_the_door`.
+const HOST_NETWORK_REFUSAL: &str = "a sandbox cannot use this computer's own network. \
+     Name the hosts that it may reach in its network policy instead.";
+
+/// The door for host networking, on every platform and tier. No backend gives
+/// a sandbox the host's network; a VM backend would take the request and start
+/// a sandbox without any.
+fn host_network_refused(networking: &crate::NetworkingMode) -> Option<SandboxError> {
+    matches!(networking, crate::NetworkingMode::Host)
+        .then(|| SandboxError::FeatureUnsupported(HOST_NETWORK_REFUSAL.into()))
+}
+
 /// The container-tier opt-in as the daemon resolved it (release-readiness
 /// T7f, ADR 0038): `[sandbox] allow_container` and the file that holds it.
 #[derive(Debug, Clone)]
@@ -381,6 +394,9 @@ impl SandboxRegistry for SandboxRegistryImpl {
         // answer is the spec's on every host (the backends re-check).
         crate::backend::validate_guest_mount_paths(&spec.mounts)?;
         if let Some(refusal) = agent_socket_refused_by_platform(&spec.mounts) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = host_network_refused(&spec.networking) {
             return Err(refusal);
         }
         if let Some(refusal) = mesh_destination_refused_by_platform(&spec.networking) {
