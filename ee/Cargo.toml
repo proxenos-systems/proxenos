@@ -99,3 +99,10 @@ x509-cert = "0.3"
 # Root registers zeroize with the derive features; this workspace only needs
 # `Zeroizing` (no derives), so the feature list is deliberately narrower.
 zeroize = "1"
+
+# As in the root Cargo.toml: smaller debug info in dev and test builds. "*" also means our
+# crates that this workspace takes by path.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
