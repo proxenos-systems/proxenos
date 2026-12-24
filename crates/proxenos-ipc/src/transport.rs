@@ -1235,7 +1235,7 @@ pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 /// stand still, until enough is read or closed: 23 full streams leave them
 /// running, 24 do not. A suspended ssh client holds one such stream. A sandbox
 /// that does not read holds up to four, its cap on `.mesh` streams, so six
-/// such sandboxes are needed to hold up the rest.
+/// such sandboxes are enough to hold up the rest.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
 /// The QUIC limits of every mesh endpoint but the snapshot door's, for the

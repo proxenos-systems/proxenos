@@ -39,10 +39,11 @@
 //! length, then the message. Two reasons the shared `coord` reader is not
 //! reused, either of which alone would be sufficient:
 //!
-//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]) and both
-//!    existing tenants call it verbatim. Following "the shared coord framing"
-//!    literally would hand this tenant a 16× cap on a plane ANY member
-//!    reaches before membership is resolved.
+//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]), and the
+//!    tenants that use it read under that cap; only `ssh.rs` holds one frame,
+//!    its open frame, to less, with a `take` around the read. Following "the
+//!    shared coord framing" literally would hand this tenant a 16× cap on a
+//!    plane ANY member reaches before membership is resolved.
 //! 2. **It is not cancellation-safe.** `read_exact` that loses a select race
 //!    drops the bytes it already consumed. This tenant's serving loop selects
 //!    a frame read against the progress cadence and against a pending

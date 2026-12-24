@@ -2151,8 +2151,10 @@ See also `docs/architecture/sandboxing.md`,
   and released on any step-8 refusal. The number is 4× `remote-gate`'s peak, which
   gortyn/5.4 MEASURED live at 1 (`results/M5.4.jsonl`), and at most 40% of a target
   sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat: 25 or more
-  declaring sandboxes can still exhaust one target's ~100 QUIC streams, and a dead seat
-  holds a slot for up to ~60 s (`future/0165`). Pinned by
+  declaring sandboxes can still exhaust one target's ~100 QUIC streams, six that do not
+  read their four streams can hold up all other SSH from the seat to that target
+  (`MESH_CONNECTION_WINDOW`), and a dead seat holds a slot for up to ~60 s
+  (`future/0165`). Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
   `a_second_sandbox_is_unaffected_by_the_firsts_cap` and
   `a_slot_cancelled_before_enqueue_frees_at_once`.
@@ -4899,6 +4901,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a slot held until the handshake deadline each time (measured at iroh
   1.7.0).
+- **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
+  nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
+  datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
+  its own. Pinned by
+  `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind` and
+  `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
@@ -5094,7 +5102,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the OUTBOUND dial leg registers `Serving::Nothing` with no handler at all,
   the inference `WeDialed` exemption's ssh twin (a dialer-only seat serves
   nothing on the connection, and its entry is still covered by the
-  kind-agnostic membership and ceiling sweeps). An admitted stream SPLICES
+  kind-agnostic membership and ceiling sweeps). The open frame is at most
+  4 KiB; a larger one ends its stream without a decision. An admitted stream SPLICES
   (gortyn/2.1 P2-3; the gortyn/1.1 park is gone and the Chunk-D teardown
   instrument now measures a real spliced session): the acceptance carries
   the seat's sshd host public keys (`SshAccepted.host_keys`, field 1
