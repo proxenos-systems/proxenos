@@ -60,8 +60,7 @@ const LEFT_OUT: &str = "(a line that names this sandbox's start values was left 
 /// [`LEFT_OUT`] if it holds one of the two tokens. The guest kernel prints its
 /// command line, and Firecracker logs the request that carries it. The whole line
 /// goes, never only its values: a cut or an escaped one would be missed
-/// (owed/release-readiness/t9/172). Every place where a backend logs such a line
-/// calls this.
+/// (owed/release-readiness/t9/172). `super::console` calls this for every backend.
 pub(crate) fn loggable(line: &str) -> &str {
     if line.contains(NONCE_TOKEN) || line.contains(ENV_TOKEN) {
         LEFT_OUT
@@ -709,6 +708,16 @@ pub(crate) mod console_rig {
         proxenos.env.0=EXAMPLE_NAME=example-value root=/dev/vda ro";
     pub(crate) const PLAIN_LINE: &str = "[    0.100000] Run /sbin/proxenos-init as init process";
 
+    /// A console with a start line, a line that is not UTF-8, one that is too long
+    /// to log, and a plain line after them.
+    pub(crate) fn console() -> Vec<u8> {
+        let long = "x".repeat(20_000);
+        let mut bytes = format!("{START_LINE}\r\none ").into_bytes();
+        bytes.push(0xff);
+        bytes.extend(format!(" byte\r\n{long}\r\n{PLAIN_LINE}\r\n").into_bytes());
+        bytes
+    }
+
     #[derive(Clone, Default)]
     pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -741,16 +750,25 @@ pub(crate) mod console_rig {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
 
-        /// The log holds `left_out` notices and `plain` plain lines, and no
-        /// value of a start line.
+        /// The log holds `consoles` times what is to be logged of [`console`],
+        /// `start_lines` notices for start lines, and no value of one.
         #[track_caller]
-        pub(crate) fn assert_holds(&self, left_out: usize, plain: usize) {
+        pub(crate) fn assert_holds(&self, start_lines: usize, consoles: usize) {
             let text = self.text();
             for value in ["0000example0000", "example-value"] {
                 assert!(!text.contains(value), "{value:?} is in the log:\n{text}");
             }
-            assert_eq!(text.matches(super::LEFT_OUT).count(), left_out, "{text}");
-            assert_eq!(text.matches(PLAIN_LINE).count(), plain, "{text}");
+            assert_eq!(text.matches(super::LEFT_OUT).count(), start_lines, "{text}");
+            for line in [
+                "not UTF-8 was left out",
+                "over 16 KiB was left out",
+                PLAIN_LINE,
+            ] {
+                assert_eq!(text.matches(line).count(), consoles, "{line:?} in\n{text}");
+            }
+            for part in ["xxx", "one ", " byte"] {
+                assert!(!text.contains(part), "{part:?} is in the log:\n{text}");
+            }
         }
     }
 }

@@ -1044,7 +1044,7 @@ async fn ssh_known_hosts_is_system_metadata_gated_and_tolerates_both_host_forms(
 
 /// Revoke `cap` from `conn`'s session (the owner's, a DIFFERENT session from
 /// the relay's) and expect the success frame.
-async fn revoke(conn: &mut Connection, req_id: u64, cap: &str) {
+pub(crate) async fn revoke(conn: &mut Connection, req_id: u64, cap: &str) {
     conn.send(&proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::RevokeCapability(
@@ -1068,10 +1068,9 @@ async fn revoke(conn: &mut Connection, req_id: u64, cap: &str) {
 }
 
 /// The `capability.denied` reasons the engine wrote for `cap`, in chain order.
-async fn denied_reasons(rig: &Rig, cap: &str) -> Vec<String> {
+pub(crate) async fn denied_reasons(h: &Harness, cap: &str) -> Vec<String> {
     use prost::Message as _;
-    let mut rows = rig
-        .h
+    let mut rows = h
         .kernel
         .audit
         .query(proxenos_audit::AuditQuery {
@@ -1093,12 +1092,11 @@ async fn denied_reasons(rig: &Rig, cap: &str) -> Vec<String> {
 /// The `operation_summary` of every `capability.checked` row for `cap`, in
 /// chain order, once there are at least `n` (the relay writes its re-check's
 /// row on its own task).
-async fn await_checked_summaries(rig: &Rig, cap: &str, n: usize) -> Vec<String> {
+pub(crate) async fn await_checked_summaries(h: &Harness, cap: &str, n: usize) -> Vec<String> {
     use prost::Message as _;
     tokio::time::timeout(PATIENCE, async {
         loop {
-            let mut rows = rig
-                .h
+            let mut rows = h
                 .kernel
                 .audit
                 .query(proxenos_audit::AuditQuery {
@@ -1176,7 +1174,10 @@ async fn a_live_ssh_relay_is_cut_when_its_dial_capability_is_revoked_from_anothe
     assert_eq!(closed.bytes_down, 7);
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
-    assert_eq!(denied_reasons(&rig, &cap).await, vec!["revoked".to_owned()]);
+    assert_eq!(
+        denied_reasons(&rig.h, &cap).await,
+        vec!["revoked".to_owned()]
+    );
     rig.h.shutdown().await;
 }
 
@@ -1206,7 +1207,10 @@ async fn a_revoke_during_the_dial_refuses_before_the_switch() {
     ping_answers(&mut relay, 4).await;
     let mut far = rig.dialer.take_far_end();
     expect_far_eof(&mut far).await;
-    assert_eq!(denied_reasons(&rig, &cap).await, vec!["revoked".to_owned()]);
+    assert_eq!(
+        denied_reasons(&rig.h, &cap).await,
+        vec!["revoked".to_owned()]
+    );
     rig.h.shutdown().await;
 }
 
@@ -1229,7 +1233,7 @@ async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
     open_session(&mut owner).await;
     revoke(&mut owner, 2, &other).await;
     assert_eq!(
-        await_checked_summaries(&rig, &cap, 2).await,
+        await_checked_summaries(&rig.h, &cap, 2).await,
         vec!["ssh_dial".to_owned(), "ssh_dial re-check".to_owned()],
         "the dial's check, then the relay's passing re-check"
     );
@@ -1239,7 +1243,7 @@ async fn a_revoke_elsewhere_leaves_a_live_ssh_relay_up() {
     let closed = expect_closed(&mut relay).await;
     assert_eq!(closed.reason, "eof");
     expect_connection_end(&mut relay).await;
-    assert!(denied_reasons(&rig, &cap).await.is_empty());
+    assert!(denied_reasons(&rig.h, &cap).await.is_empty());
     rig.h.shutdown().await;
 }
 
@@ -1298,7 +1302,10 @@ async fn a_live_ssh_relay_is_cut_when_its_dial_capability_expires() {
     assert_eq!(closed.reason, "capability_expired");
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
-    assert_eq!(denied_reasons(&rig, &cap).await, vec!["expired".to_owned()]);
+    assert_eq!(
+        denied_reasons(&rig.h, &cap).await,
+        vec!["expired".to_owned()]
+    );
     rig.h.shutdown().await;
 }
 
@@ -1349,7 +1356,7 @@ async fn revoking_the_parent_of_the_dial_capability_cuts_a_live_ssh_relay() {
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
     assert_eq!(
-        denied_reasons(&rig, &child).await,
+        denied_reasons(&rig.h, &child).await,
         vec!["revoked".to_owned()]
     );
     rig.h.shutdown().await;
@@ -1380,7 +1387,7 @@ async fn closing_the_session_that_holds_the_parent_cuts_a_live_ssh_relay() {
     expect_connection_end(&mut relay).await;
     expect_far_eof(&mut far).await;
     assert_eq!(
-        denied_reasons(&rig, &child).await,
+        denied_reasons(&rig.h, &child).await,
         vec!["revoked".to_owned()]
     );
     rig.h.shutdown().await;

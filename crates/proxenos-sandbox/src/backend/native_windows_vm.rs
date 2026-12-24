@@ -2131,41 +2131,14 @@ fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
 
 /// Log the guest's COM0 output line by line until the pipe closes, an unfinished
 /// last line included.
-fn log_com0(mut file: std::fs::File, sandbox_id: SandboxId) {
-    use std::io::Read;
-    let mut buf = [0u8; 4096];
-    let mut line: Vec<u8> = Vec::new();
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break, // pipe closed (UVM gone)
-            Ok(n) => {
-                for &b in &buf[..n] {
-                    match b {
-                        b'\n' => {
-                            tracing::info!(
-                                target: "proxenos::guest_console",
-                                sandbox_id = %sandbox_id,
-                                "{}",
-                                super::cmdline::loggable(&String::from_utf8_lossy(&line))
-                            );
-                            line.clear();
-                        }
-                        b'\r' => {}
-                        _ => line.push(b),
-                    }
-                }
-            }
-            Err(_) => break, // broken pipe on UVM shutdown
-        }
-    }
-    if !line.is_empty() {
+fn log_com0(file: std::fs::File, sandbox_id: SandboxId) {
+    super::console::read_console(file, |line| {
         tracing::info!(
             target: "proxenos::guest_console",
             sandbox_id = %sandbox_id,
-            "{}",
-            super::cmdline::loggable(&String::from_utf8_lossy(&line))
+            "{line}"
         );
-    }
+    });
 }
 
 /// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
@@ -2206,19 +2179,16 @@ mod tests {
     use tempfile::TempDir;
     use time::format_description::well_known::Rfc3339;
 
-    /// owed/release-readiness/t9/172: a guest's start line reaches proxd's log
-    /// without the nonce and the env values, also when the console ends in the
-    /// middle of it; the lines around it are logged.
+    /// owed/release-readiness/t9/172 and t9/174: a guest's start line reaches proxd's
+    /// log without the nonce and the env values, also when the console ends in the
+    /// middle of it, and neither a bad byte nor a long line ends the reading.
     #[test]
     fn com0_is_logged_without_the_start_values() {
-        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        use super::super::cmdline::console_rig::{self, Log, START_LINE};
         let dir = TempDir::new().unwrap();
         let com0 = dir.path().join("com0");
-        std::fs::write(
-            &com0,
-            format!("{START_LINE}\r\n{PLAIN_LINE}\r\n{START_LINE}"),
-        )
-        .unwrap();
+        let console = [console_rig::console(), START_LINE.into()].concat();
+        std::fs::write(&com0, console).unwrap();
         let (log, _guard) = Log::of_this_thread();
         log_com0(
             std::fs::File::open(&com0).unwrap(),
