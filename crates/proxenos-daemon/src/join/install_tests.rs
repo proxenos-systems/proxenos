@@ -253,8 +253,8 @@ fn a_join_refuses_beside_a_kept_list() {
         assert_eq!(
             err,
             format!(
-                "{} is there: a member list kept from an earlier mesh. Nothing was changed. Run \
-                 `proxd leave`, or remove it by hand with the daemon stopped.",
+                "{} is there: a member list kept from an earlier mesh. Nothing was changed. \
+                 Remove it by hand with the daemon stopped, then join again.",
                 rig.path(name).display()
             )
         );

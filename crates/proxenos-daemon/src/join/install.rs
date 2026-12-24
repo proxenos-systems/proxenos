@@ -361,8 +361,8 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
     for path in [&paths.kept, &paths.kept_temp] {
         if exists(path)? {
             bail!(
-                "{} is there: a member list kept from an earlier mesh. Nothing was changed. Run \
-                 `proxd leave`, or remove it by hand with the daemon stopped.",
+                "{} is there: a member list kept from an earlier mesh. Nothing was changed. \
+                 Remove it by hand with the daemon stopped, then join again.",
                 path.display()
             );
         }
@@ -909,14 +909,12 @@ pub fn leave(
                 });
             }
         }
-        // Durable before anything else goes, also when an earlier leave removed
-        // it: after a power cut the later removals could have lasted and the
-        // root's not. No test can show this.
-        if *path == paths.root {
-            sync_dir(path)?;
-        }
+        // Each removal is durable before the next, also one that an earlier
+        // leave made: after a power cut a later one could have lasted without
+        // the root's, or the record's without the others'. No test can show
+        // this.
+        sync_dir(path)?;
     }
-    sync_dir(&paths.record)?;
     Ok(Removed { files: removed })
 }
 
