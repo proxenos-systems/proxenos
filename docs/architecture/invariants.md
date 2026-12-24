@@ -3818,17 +3818,22 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   capability (vmcompute running + the HCS components present; the firmware
   signal is advisory) not edition.
 
-- **The Windows helper takes Windows' own programs and DLLs from the Windows
-  system folder only** (owed release-readiness/t9/156). An administrator runs it
-  from wherever it was downloaded, and a file that lies beside it must not run
-  with those rights. It starts a program of Windows by its full path, from
-  `proxenos_hcs::system_dir`, never by its bare name. For DLLs, `build.rs` sets
-  the linker flag and embeds the manifest, and the first call in `main` is
-  `load_dlls_from_system_dir_only`; if Windows refuses that call, the helper
-  stops. Two things are outside this: a DLL that is loaded by its full path or
+- **The Windows programs take Windows' own programs and DLLs from the Windows
+  system folder only** (owed release-readiness/t9/156 and t9/168): the helper,
+  `proxd`, `proxenos-ssh`, `proxenos-test-client` and `proxenos-doctor`. Each may
+  be run from wherever it was downloaded, the helper by an administrator, and a
+  file that lies beside it must not run with that person's rights. They start a
+  program of Windows by its full path, from `proxenos_ipc::system_dir`, never by
+  its bare name. For DLLs, each `build.rs` sets the linker flag and embeds the
+  manifest, from one shared file, and the first call in `main` is
+  `load_dlls_from_system_dir_only`; if Windows refuses that call, the program
+  stops. `proxd` is also linked to `advapi32.dll`, which hands a function on to
+  `cryptbase.dll`: it loads the first at its first use and the second by name
+  right after that call.
+  Two things are outside this: a DLL that is loaded by its full path or
   with search flags of its own, and a machine on which an administrator has
   turned `<exe>.local` or `<exe>.manifest` redirection back on. The flag and the
-  manifest come only with Microsoft's linker: a helper built for a `windows-gnu`
+  manifest come only with Microsoft's linker: a program built for a `windows-gnu`
   target has neither and is not one to install. This does not protect the helper
   exe itself: one that was swapped before it starts is another program, and cannot
   check itself. `install-service` opens the helper at its resolved path, sharing

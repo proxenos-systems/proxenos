@@ -3,9 +3,15 @@
 
 //! Where `proxenos-doctor virtualization` takes Windows' own files from, through
 //! the real binary (owed release-readiness/t9/168). Windows only; empty elsewhere.
-//! The rest of its report depends on the host, and so does its exit code.
+//! The rest of its report depends on the host, and so does its exit code. Below it,
+//! where the doctor takes its DLLs from.
 
 #![cfg(windows)]
+
+#[path = "../../proxenos-ipc/tests/shared/planted_dlls.rs"]
+mod planted_dlls;
+
+use object::Object as _;
 
 use std::fs::File;
 use std::path::Path;
@@ -62,18 +68,22 @@ fn report(case: &str, prepare: impl FnOnce(&Path, &mut Command)) -> String {
 }
 
 /// The doctor says whether a machine has HCS, so it must start on one that has
-/// not. A dependency on `proxenos-hcs` can link it to one of these DLLs: Windows
-/// would then take the planted file, which is no DLL, and the doctor would not
-/// start.
+/// not. A dependency on `proxenos-hcs` can link it to one of these DLLs. A planted
+/// file would not show that: Windows takes no DLL from beside the doctor.
 #[test]
 fn the_doctor_is_not_linked_to_hcs() {
-    report("hcs", |folder, _| {
-        for name in ["computecore.dll", "virtdisk.dll"] {
-            let planted = folder.join(name);
-            std::fs::write(&planted, b"not a DLL").unwrap();
-            assert!(planted.is_file(), "INSTRUMENT: {planted:?}");
-        }
-    });
+    let doctor = std::fs::read(env!("CARGO_BIN_EXE_proxenos-doctor")).unwrap();
+    let doctor = object::read::pe::PeFile64::parse(&*doctor).unwrap();
+    let linked: Vec<String> = doctor
+        .import_libraries()
+        .unwrap()
+        .map(|library| String::from_utf8_lossy(library.unwrap().name()).to_ascii_lowercase())
+        .collect();
+    let linked_to = |name: &str| linked.iter().any(|library| library == name);
+    assert!(linked_to("kernel32.dll"), "INSTRUMENT: {linked:?}");
+    for hcs in ["computecore.dll", "virtdisk.dll"] {
+        assert!(!linked_to(hcs), "{linked:?}");
+    }
 }
 
 /// The planted files are no programs, so a doctor that takes one cannot start it
@@ -101,4 +111,45 @@ fn the_system_folder_is_not_taken_from_a_variable() {
         doctor.env("SystemRoot", elsewhere);
     });
     assert!(!text.contains(ELSEWHERE), "{text}");
+}
+
+const PROGRAM: planted_dlls::Program = planted_dlls::Program {
+    exe: env!("CARGO_BIN_EXE_proxenos-doctor"),
+    linked_to: "VCRUNTIME140.dll",
+};
+
+#[test]
+fn a_dll_planted_beside_the_doctor_is_not_loaded() {
+    PROGRAM.starts_beside_planted_dlls();
+}
+
+#[test]
+fn a_local_file_beside_the_doctor_redirects_no_dll() {
+    PROGRAM.starts_beside_a_local_file();
+}
+
+#[test]
+fn a_local_folder_beside_the_doctor_redirects_no_dll() {
+    PROGRAM.starts_beside_a_local_folder();
+}
+
+#[test]
+fn a_manifest_beside_the_doctor_redirects_no_dll() {
+    PROGRAM.starts_beside_a_manifest();
+}
+
+/// The report goes to a file that is open for reading only, so its first line
+/// panics, before the doctor starts any of Windows' programs.
+#[test]
+fn a_dll_that_the_doctor_loads_by_name_comes_from_the_system_folder() {
+    PROGRAM.loads_by_name_from_the_system_folder(
+        |folder, doctor| {
+            let read_only = folder.join("read-only.txt");
+            std::fs::write(&read_only, b"").unwrap();
+            doctor
+                .arg("virtualization")
+                .stdout(File::open(&read_only).unwrap());
+        },
+        "failed printing to stdout",
+    );
 }
