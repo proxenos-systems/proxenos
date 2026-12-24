@@ -287,9 +287,11 @@ below). The FC step:
   The job-level `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` reaches this step
   unused, with the same value as every other cargo step, so it costs no
   rebuild;
-- names the workspace and features of the workspace test step, to reuse its build, and
-  runs `-E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'` so it is one
-  bounded invocation.
+- names the workspace and features of the workspace test step, to reuse its build: with
+  `-p proxenos-sandbox` it compiled eight of our crates again (34.54 s and 36.08 s in runs
+  51476363352 and 51475785394). It runs
+  `-E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'` so it is one bounded
+  invocation.
 
 Verified during the run: `/tmp` never exceeded 1%.
 

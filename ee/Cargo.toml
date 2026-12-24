@@ -101,8 +101,10 @@ x509-cert = "0.3"
 zeroize = "1"
 
 # As in the root Cargo.toml: smaller debug info in dev and test builds. "*" also means our
-# crates that this workspace takes by path.
+# crates that this workspace takes by path, so each has a line of its own, and a new one
+# needs one too. CARGO_PROFILE_DEV_DEBUG=2 does not reach them.
 [profile.dev]
 debug = "line-tables-only"
-[profile.dev.package."*"]
-debug = false
+[profile.dev.package]
+"*" = { debug = false }
+proxenos-mesh-cert = { debug = "line-tables-only" }

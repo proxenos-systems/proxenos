@@ -3353,7 +3353,8 @@ mod tests {
 
 // The refusal arm exists only on a mesh-less (--no-default-features) build,
 // so its test compiles only there too — the no-mesh CI check runs it
-// (`cargo nextest run -p proxenos-daemon --no-default-features -E 'test(mesh_refusal)'`).
+// (`cargo nextest run -p proxenos-daemon --no-default-features --bin proxd
+// -E 'test(mesh_refusal)'`).
 // The default gate never sees this module.
 #[cfg(all(test, not(feature = "mesh")))]
 mod mesh_refusal {
