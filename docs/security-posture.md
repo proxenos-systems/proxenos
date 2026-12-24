@@ -73,17 +73,18 @@ more.
 
 ### Faults, races and closed sessions
 
-Most rows need a store, kernel, host or environment fault. `future/0087`
-and `owed/release-readiness/t11/02` are races,
+Most rows need a store, kernel, host or environment fault. `future/0087`,
+`owed/release-readiness/t11/02` and `owed/release-readiness/t7/30` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
 `owed/release-readiness/t13/10` follows a shutdown that cut a long request short or a destroy that
 was not confirmed,
 `owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, `owed/release-readiness/t11/15` also a stop that macOS refused,
 and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation. `future/0175` follows a
-daemon crash. `future/0019`, `future/0106` and `future/0214` need no fault: each
-records an ordinary event with a wrong or missing reason. `owed/release-readiness/t13/183` needs
-no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
+daemon crash. `future/0019`, `future/0106`, `future/0214` and
+`owed/release-readiness/t7/31` need no fault: each records an ordinary event with a wrong or
+missing reason. `owed/release-readiness/t13/183` needs no fault either, and
+`owed/release-readiness/t13/184` follows a daemon stop.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -102,7 +103,7 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 | `owed/release-readiness/t13/211` | A session can be recorded as closed with no `session.closed` row in the audit log | It needs the database to fail, or proxd to die, between two writes that follow each other. The session's own record keeps the time and the reason of the close, and its capabilities are revoked before it, unless that revoke fails too (`owed/release-readiness/t13/193`). | rr-posture-rows-3, rr-posture-rows-7 |
 | `future/0239` | An unaddressable container init can keep running past its wall clock or a destroy | It needs the container's runtime state to be gone and its cgroup not provably the sandbox's; the wall-clock arm then signals nothing, rather than a possibly recycled process, and retries with a WARN, but a destroy records the sandbox orphaned and leaves the init running unwatched. | rr-sweep-picks-1 |
 | `future/0249` | An HCS survivor with no handle is recorded killed without a stop, though its VM may still be running | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
-| `owed/release-readiness/t6/06` | On Windows, a VM left by a failed create may stay untracked, running or never started, until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (read from the code, not reproduced) | No attacker. After a create that fails, the daemon goes on asking the helper to stop the VM, so one is left running only when the daemon ends, or the helper never confirms, before it has stopped; a failed create alone can leave one that was made and never started, and its image can then be released. No exec reaches that VM, and a running one's worker still blocks a second attach by its own exclusive open of the image. | rr-posture-t6-06-1, rr-posture-rows-17 |
+| `owed/release-readiness/t6/06` | On Windows, a VM left by a failed create may stay untracked, running or never started, until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (read from the code, not reproduced) | No attacker. After a create that fails, the daemon goes on asking the helper to stop the VM, so one is left running only when the daemon ends, or the helper never confirms, before it has stopped. When the create call itself fails for a sandbox without a harness image, nothing asks for a stop, but such a VM was never started. A failed create alone can leave one that was made and never started, and its image can then be released. No exec reaches that VM, and a running one's worker still blocks a second attach by its own exclusive open of the image. | rr-posture-t6-06-1, rr-posture-rows-17 |
 | `owed/release-readiness/t11/02` | A PID-wrap race at startup could signal an unrelated process group, and a survivor whose identity cannot be read is orphaned while its VMM may still run | It needs a process id to wrap within a few instructions at daemon start, or an unreadable process entry; the item's trigger is jailer or density work. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/08` | After a double fault a confined container runs unsupervised and destroy reports success | It needs two faults at once (the pidfd open fails and the rollback's stop observes no death); the container stays confined, but its wall clock is not enforced until the next daemon start's reconcile. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/10` | A sandbox reported failed can briefly hold a live channel and may have been sent its credentials | It needs two things: the store write that records the create must fail, and the sandbox's hello must land in the short window before the rollback forfeits it. The sandbox stays confined, has no egress, and no caller holds its id. | rr-sweep-picks-1 |
@@ -123,7 +124,7 @@ no fault either, and `owed/release-readiness/t13/184` follows a daemon stop.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| `future/0172` | An advisory against the vendored share-plane crate would go unseen between two releases | Only that crate is outside the daily advisory scan; its dependencies stay in view, and it is checked by hand before each release. | rr-sweep-picks-1, rr-posture-rows-17 |
+| `future/0172` | An advisory against the vendored share-plane crate would go unseen between two releases | The daily advisory scan cannot see that crate, although it reads the lockfile that names it. The crate's dependencies stay in view, and it is checked by hand before each release. | rr-sweep-picks-1, rr-posture-rows-17 |
 | `future/0226` | Build code runs where the attesting token can be minted | The risk lands in every attesting build job in CI on `main`. At a release a separate job makes the attestation and builds nothing. The item blocks no gate and is release-engineering work. | rr-sweep-picks-1, rr-posture-rows-11 |
 | `owed/release-readiness/t9/05` | Windows binaries are unsigned | The risk lands at a release, which is gated on its own, not at the source gate. The Windows helper has to be signed in every published Windows build, a beta included. | rr-sweep-picks-1, rr-posture-rows-13, rr-posture-rows-17 |
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
@@ -176,7 +177,7 @@ Most rows are limits the design states. Several have a change planned or propose
 |---|---|---|---|
 | RUSTSEC-2023-0071 (`rsa`; four Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs breaking upgrades: `ssh-key` 0.7 for the daemon and the SSH agent broker's fuzz package, and `sqlx` 0.9 for the three lockfiles (the root, `ee/` and `spikes/iroh-mesh`) that list the crate through `sqlx-mysql`, which none of them builds (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
 | RUSTSEC-2026-0459 (the SQLite bundled by `libsqlite3-sys`; `owed/release-readiness/t9/143`) | SQLite can return uninitialized memory when it opens a database and write-ahead file that a less trusted party wrote | The daemon and the entitlement service open only their own databases. An owner who gives a sandbox a writable mount of the state directory lets it write such a pair, and the product warns about that mount. The fix needs Rust 1.94 and `sqlx` 0.9.1 or later. | rr-advisories-dispositions-1 |
-| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | In version 4.1.3, the one our programs use, that backend compiles only under a nightly compiler, and Proxenos ships on pinned stable, so no shipped binary holds it. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
+| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions. In 4.1.3 that backend compiles only under a nightly compiler, and Proxenos ships on pinned stable; 5.1.0 has the fix. So no shipped binary holds the faulty code. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
 | RUSTSEC-2026-0387 (`crypto-bigint`; `owed/release-readiness/t9/30`) | Timing variability in arithmetic meant to be constant-time | Every shipped path that handles a secret key is on a fixed release. The one route left, in the SSH agent broker, only verifies public data, and a CI check allows the old curve crates on that route alone. | advlane-3 |
 
 ### Named by the follow-ups list

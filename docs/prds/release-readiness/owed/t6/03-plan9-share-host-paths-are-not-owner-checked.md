@@ -25,5 +25,5 @@ the disk check's file-owner test does not apply as written.
 ## Candidate fixes (unverified)
 
 1. Done, 2026-12-23: see the Blocking line.
-2. If it is more than the worker account, refuse in the helper a writable share whose folder the
-   connecting principal cannot write (an access check for that principal, not an owner test).
+2. Refuse in the helper a writable share whose folder the connecting principal cannot write (an
+   access check for that principal, not an owner test).

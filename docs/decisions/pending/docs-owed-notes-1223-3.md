@@ -15,6 +15,8 @@
   `t6/06`, `t13/40`, `t9/05`, `t13/61`, `t9/142`, and `future/0172` and `future/0147`. May the six be named and the seven corrected, in the words
   shown?
 - **Decision:** Yes to all, in those words. The six get three rows: one for the four of the container tier, one for `t9/173`, one for `t13/216`.
+  A check of the page then found the new words for `t6/06`, `t9/142` and `future/0172` not exact, and two of the new items missing in the text
+  above the table of faults. The operator said yes to the corrected words as well.
 - **Why:** The operator gave no reason. The reason shown: without the changes the page claims to be complete and right, and is not.
 - **Supersedes:** rr-posture-t6-06-1 (in part: the words of the "Why" cell)
 
@@ -57,4 +59,5 @@
   of the seven were fixed on the same day: `t9/156`, `future/0306`, `future/0262` and `future/0301`.
 - **Why:** The operator gave no reason. The reason shown: whoever installs an unsigned build is exposed to the same faults.
 - **Supersedes:** rr-sweep-picks-1 (in part: the gate of its Windows items); rr-posture-rows-4 (in part: the gate); rr-posture-rows-6 (in part:
-  the gate); rr-posture-rows-12 (in part: the gate)
+  the gate); rr-posture-rows-12 (in part: the gate);
+  rr-src2-list2-picks-1 (in part: the words of the Windows items' Blocking line)
