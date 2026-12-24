@@ -108,13 +108,10 @@ impl Settings {
 /// downstream, ONCE, decode-only, by the supervisor before the first bind
 /// (`MeshSupervisor::voucher_judgment`); [`settle_cached_voucher`] acts on
 /// that judgment for the file (R4b, `docs/future/0215`).
-pub fn read_cached_voucher(mesh_dir: &Path) -> Option<String> {
-    read_cache(mesh_dir).ok().flatten()
-}
-
-/// [`read_cached_voucher`], with the error of a cache that is there but could
-/// not be read. One that is absent or no text is none.
-fn read_cache(mesh_dir: &Path) -> std::io::Result<Option<String>> {
+///
+/// An error is a cache that is there but could not be read. One that is absent
+/// or no text is none.
+fn read_cached_voucher(mesh_dir: &Path) -> std::io::Result<Option<String>> {
     use std::io::ErrorKind;
     match std::fs::read_to_string(mesh_dir.join(VOUCHER_CACHE_FILE)) {
         Ok(raw) => {
@@ -130,8 +127,8 @@ fn read_cache(mesh_dir: &Path) -> std::io::Result<Option<String>> {
 /// who else can open the cache (`docs/future/0306`). On Windows a cache that is
 /// not this account's and SYSTEM's alone is replaced by one that is. The voucher
 /// is used either way: it opens nothing in the seat, and withholding it takes
-/// nothing back from whoever read it. A cache that cannot be read there is not
-/// used and not checked, and a WARN says so.
+/// nothing back from whoever read it. A cache that cannot be read is not used,
+/// and a WARN says so; on Windows a second one says that it was not checked.
 ///
 /// A temporary file that a stopped write left behind holds a voucher too, so on
 /// Windows it goes first, cache or none; elsewhere it stays until the next write,
@@ -140,7 +137,16 @@ fn read_cache(mesh_dir: &Path) -> std::io::Result<Option<String>> {
 pub fn read_cached_voucher_at_start(mesh_dir: &Path) -> Option<String> {
     #[cfg(windows)]
     remove_temp(mesh_dir);
-    let read = read_cache(mesh_dir);
+    let read = read_cached_voucher_at_boot(mesh_dir);
+    if let Err(e) = &read {
+        tracing::warn!(
+            target: "mesh",
+            path = %mesh_dir.join(VOUCHER_CACHE_FILE).display(),
+            error = %e,
+            "the cached relay voucher could not be read and is not used at this start; the next \
+             start tries again"
+        );
+    }
     #[cfg(windows)]
     match &read {
         Ok(Some(token)) => close_loose_cache(mesh_dir, token),
@@ -148,6 +154,22 @@ pub fn read_cached_voucher_at_start(mesh_dir: &Path) -> Option<String> {
         Err(e) => warn_unchecked(mesh_dir, e),
     }
     read.ok().flatten()
+}
+
+/// [`read_cached_voucher`], tried again while another program holds the file, as
+/// often as the boot reads of the mesh files (`proxenos_ipc::retry_boot_read`,
+/// which is async; config resolution is not). Windows only: nowhere else does an
+/// open fail that way.
+fn read_cached_voucher_at_boot(mesh_dir: &Path) -> std::io::Result<Option<String>> {
+    for _ in 1..proxenos_ipc::BOOT_READ_ATTEMPTS {
+        match read_cached_voucher(mesh_dir) {
+            Err(e) if proxenos_ipc::is_sharing_violation(&e) => {
+                std::thread::sleep(proxenos_ipc::BOOT_READ_RETRY_PAUSE);
+            }
+            other => return other,
+        }
+    }
+    read_cached_voucher(mesh_dir)
 }
 
 #[cfg(windows)]
@@ -296,23 +318,32 @@ fn settle_cached_voucher(mesh_dir: &Path, judgment: &proxenos_mesh::VoucherJudgm
         proxenos_mesh::CachedVoucher::Kept => return true,
         proxenos_mesh::CachedVoucher::OtherRoot | proxenos_mesh::CachedVoucher::Undecodable => {}
     }
-    match read_cached_voucher(mesh_dir) {
-        None => tracing::debug!(
-            target: "mesh",
-            "the withheld cached relay voucher is gone or no longer reads as a voucher; left as is"
-        ),
-        current if current != judgment.judged_token => tracing::info!(
-            target: "mesh",
-            "the cached relay voucher changed since start; left in place for the next start to judge"
-        ),
-        Some(_) => match clear_cached_voucher(mesh_dir) {
-            Ok(()) => tracing::debug!(target: "mesh", "removed the withheld cached relay voucher"),
-            Err(e) => tracing::warn!(
+    let removed = match read_cached_voucher(mesh_dir) {
+        Ok(None) => {
+            tracing::debug!(
                 target: "mesh",
-                error = %e,
-                "could not remove the withheld cached relay voucher; it stays unused"
-            ),
-        },
+                "the withheld cached relay voucher is gone or no longer reads as a voucher; left as is"
+            );
+            return false;
+        }
+        Ok(current) if current != judgment.judged_token => {
+            tracing::info!(
+                target: "mesh",
+                "the cached relay voucher changed since start; left in place for the next start to judge"
+            );
+            return false;
+        }
+        Ok(Some(_)) => clear_cached_voucher(mesh_dir),
+        // Not known to be the judged one, so it stays.
+        Err(e) => Err(e),
+    };
+    match removed {
+        Ok(()) => tracing::debug!(target: "mesh", "removed the withheld cached relay voucher"),
+        Err(e) => tracing::warn!(
+            target: "mesh",
+            error = %e,
+            "could not remove the withheld cached relay voucher; it stays unused"
+        ),
     }
     false
 }
@@ -633,6 +664,14 @@ pub async fn refresh_task<F, Fut>(
                          relay voucher has been dropped"
                     );
                 } else {
+                    // A start that could not read the cache holds nothing, and
+                    // the next one would bring back what is declined here. A
+                    // withheld cache is not this mesh's: the settle had it.
+                    if judgment.verdict == proxenos_mesh::CachedVoucher::Absent
+                        && let Err(e) = clear_cached_voucher(&mesh_dir)
+                    {
+                        tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
+                    }
                     // Quiet and daily: the settled state of an unpaid mesh is
                     // not an incident.
                     tracing::debug!(target: "mesh", reason, "entitlement service declined; no voucher");
@@ -660,8 +699,37 @@ pub async fn refresh_task<F, Fut>(
 mod tests {
     use super::*;
 
+    const TOKEN: &str = "dG9rZW4tdDA";
+    const UNREAD: &str = "the cached relay voucher could not be read and is not used at this \
+         start; the next start tries again";
+    const LEFT_OVER: &str = "a left-over temporary copy of the relay voucher could not be \
+         removed; delete it by hand";
+
+    fn cached(mesh_dir: &Path) -> Option<String> {
+        read_cached_voucher(mesh_dir).ok().flatten()
+    }
+
     fn suffixes() -> Vec<String> {
         vec!["relay.proxenos.systems".to_string()]
+    }
+
+    /// What `run` returns and what it logs, which never holds the voucher.
+    fn logged_by<T>(run: impl FnOnce() -> T) -> (T, String) {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let returned = {
+            // Thread-local, never global (F-51).
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .without_time()
+                    .with_ansi(false)
+                    .with_writer(log.reopen().unwrap())
+                    .finish(),
+            );
+            run()
+        };
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert!(!logged.contains(TOKEN), "the voucher is in the log");
+        (returned, logged)
     }
 
     #[test]
@@ -810,14 +878,10 @@ mod tests {
     fn the_cache_round_trips_and_screens_empties() {
         let dir = tempfile::tempdir().unwrap();
         let mesh_dir = dir.path().join("mesh");
-        assert_eq!(
-            read_cached_voucher(&mesh_dir),
-            None,
-            "absent = no credential"
-        );
+        assert_eq!(cached(&mesh_dir), None, "absent = no credential");
 
         write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
-        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("dG9rZW4"));
+        assert_eq!(cached(&mesh_dir).as_deref(), Some("dG9rZW4"));
         assert!(
             !mesh_dir.join(VOUCHER_TEMP_FILE).exists(),
             "the temp file is renamed away, never left behind"
@@ -825,12 +889,12 @@ mod tests {
 
         // A trailing newline (an operator's editor) is not a different token.
         std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), "dG9rZW4\n").unwrap();
-        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("dG9rZW4"));
+        assert_eq!(cached(&mesh_dir).as_deref(), Some("dG9rZW4"));
 
         // An empty cache is NO credential, not an empty one: an empty bearer
         // token reads to the relay as a malformed voucher.
         std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), "   \n").unwrap();
-        assert_eq!(read_cached_voucher(&mesh_dir), None);
+        assert_eq!(cached(&mesh_dir), None);
     }
 
     /// byzantion/10 audit P19: a refusal is the service SAYING SO, never the
@@ -1116,7 +1180,7 @@ mod tests {
         let mesh_dir = dir.path().join("mesh");
         write_cached_voucher(&mesh_dir, "first").unwrap();
         write_cached_voucher(&mesh_dir, "second").unwrap();
-        assert_eq!(read_cached_voucher(&mesh_dir).as_deref(), Some("second"));
+        assert_eq!(cached(&mesh_dir).as_deref(), Some("second"));
     }
 
     /// The temporary file holds the voucher too: a write that fails takes it away.
@@ -1128,6 +1192,29 @@ mod tests {
         std::fs::create_dir_all(mesh_dir.join(VOUCHER_CACHE_FILE).join("x")).unwrap();
         write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap_err();
         assert!(!mesh_dir.join(VOUCHER_TEMP_FILE).exists());
+    }
+
+    /// A directory holds the temporary file's name, so neither the write nor the
+    /// removal after it works.
+    #[test]
+    fn a_failed_write_names_what_it_cannot_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join(VOUCHER_TEMP_FILE);
+        std::fs::create_dir(&temp).unwrap();
+        let (written, logged) = logged_by(|| write_cached_voucher(dir.path(), TOKEN));
+        written.unwrap_err();
+        assert!(temp.exists(), "INSTRUMENT: it cannot be removed");
+        assert_eq!(logged.matches(LEFT_OVER).count(), 1, "{logged}");
+    }
+
+    /// A directory in the cache's place: there, and not to be read.
+    #[test]
+    fn a_cache_that_cannot_be_read_is_named_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(VOUCHER_CACHE_FILE)).unwrap();
+        let (token, logged) = logged_by(|| read_cached_voucher_at_start(dir.path()));
+        assert_eq!(token, None);
+        assert_eq!(logged.matches(UNREAD).count(), 1, "{logged}");
     }
 
     /// byzantion/10 audit P21: the lapse drops the cache, so a restart cannot
@@ -1144,11 +1231,7 @@ mod tests {
 
         write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
         clear_cached_voucher(&mesh_dir).unwrap();
-        assert_eq!(
-            read_cached_voucher(&mesh_dir),
-            None,
-            "a restart reads nothing"
-        );
+        assert_eq!(cached(&mesh_dir), None, "a restart reads nothing");
         // Idempotent: a second refusal on the same settled state is not an
         // error worth logging.
         clear_cached_voucher(&mesh_dir).unwrap();
@@ -1224,11 +1307,7 @@ mod tests {
                 held,
                 "{what}"
             );
-            assert_eq!(
-                read_cached_voucher(&mesh_dir).is_some(),
-                kept,
-                "{what} (file)"
-            );
+            assert_eq!(cached(&mesh_dir).is_some(), kept, "{what} (file)");
         }
     }
 
@@ -1247,7 +1326,7 @@ mod tests {
                 "{verdict:?}: never held"
             );
             assert_eq!(
-                read_cached_voucher(&mesh_dir).as_deref(),
+                cached(&mesh_dir).as_deref(),
                 Some("the-new-root-voucher"),
                 "{verdict:?}: the rewritten cache stays"
             );
@@ -1313,8 +1392,8 @@ mod tests {
 
     /// Something at the cache path that cannot be read as a voucher (here a
     /// DIRECTORY) is never removed and never held: the identity check reads
-    /// nothing to match, so the settle leaves it for the next start. Needs no
-    /// permissions, so it runs as root and on Windows too.
+    /// nothing to match, so the settle leaves it for the next start, and says so.
+    /// Needs no permissions, so it runs as root and on Windows too.
     #[test]
     fn an_unreadable_cache_path_is_left_in_place_and_holds_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1322,17 +1401,98 @@ mod tests {
         let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
         std::fs::create_dir_all(&cache).unwrap();
 
-        assert!(
-            !settle_cached_voucher(
-                &mesh_dir,
-                &judgment(
-                    proxenos_mesh::CachedVoucher::OtherRoot,
-                    "the-judged-voucher"
-                )
-            ),
-            "a cache that was not presented is never held"
+        let judged = judgment(
+            proxenos_mesh::CachedVoucher::OtherRoot,
+            "the-judged-voucher",
         );
+        let (held, logged) = logged_by(|| settle_cached_voucher(&mesh_dir, &judged));
+
+        assert!(!held, "a cache that was not presented is never held");
         assert!(cache.is_dir(), "nothing was removed");
+        assert!(
+            logged.contains("could not remove the withheld cached relay voucher; it stays unused"),
+            "{logged}"
+        );
+    }
+
+    /// The service declines the mesh while the seat holds no voucher. A cache that
+    /// the start could not read (here: that came after it) goes, or the next start
+    /// would present it. One rewritten since a voucher was withheld stays: the next
+    /// start judges it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refusal_clears_a_cache_that_the_start_did_not_read() {
+        use proxenos_mesh::CachedVoucher;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
+        for (at_start, verdict, kept) in [
+            (None, CachedVoucher::Absent, false),
+            (Some(theirs), CachedVoucher::OtherRoot, true),
+        ] {
+            let service = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/v1/voucher"))
+                .respond_with(
+                    ResponseTemplate::new(404)
+                        .set_body_json(serde_json::json!({"error": "unknown_root"})),
+                )
+                .mount(&service)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            crate::custody_dir(dir.path());
+            let mesh_dir = dir.path().join("mesh");
+            std::fs::create_dir_all(&mesh_dir).unwrap();
+            std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
+            if let Some(token) = at_start {
+                write_cached_voucher(&mesh_dir, &token).unwrap();
+            }
+            let table = toml::from_str("lan_discovery = false").expect("mesh table");
+            let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
+            cfg.loopback_only = true;
+            let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+            let judged = sup.voucher_judgment();
+            assert_eq!(judged.verdict, verdict, "the supervisor's verdict");
+            write_cached_voucher(&mesh_dir, &minted_for(&root)).unwrap();
+
+            let shutdown = CancellationToken::new();
+            let (_nudge, forced) = tokio::sync::mpsc::channel(1);
+            let task = tokio::spawn(refresh_task(
+                Settings {
+                    url: service.uri(),
+                    ..Settings::resolve(None)
+                },
+                mesh_dir.clone(),
+                judged,
+                sup.relay_auth_client(),
+                || async {
+                    Some(Posture {
+                        bootstrap_active: false,
+                        effective: vec!["https://fsn1.relay.proxenos.systems".into()],
+                        bootstrap_urls: vec![],
+                    })
+                },
+                forced,
+                shutdown.clone(),
+            ));
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while service.received_requests().await.unwrap().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("INSTRUMENT: the service was asked");
+            // The task looks at this only between passes, so the pass ends first.
+            shutdown.cancel();
+            task.await.unwrap();
+
+            assert_eq!(
+                mesh_dir.join(VOUCHER_CACHE_FILE).exists(),
+                kept,
+                "{verdict:?}: the file after the refusal"
+            );
+        }
     }
 
     /// Who can open the cache on Windows (`docs/future/0306`). `icacls` gives
@@ -1342,7 +1502,6 @@ mod tests {
         use super::*;
         use std::os::windows::fs::OpenOptionsExt as _;
 
-        const TOKEN: &str = "dG9rZW4tdDA";
         const REPLACED: &str = "the cached relay voucher was not closed to other accounts on this \
              machine; it was replaced by a file that only this account and SYSTEM can open. If \
              someone copied it, the copy works until it runs out, at most 7 days.";
@@ -1350,8 +1509,6 @@ mod tests {
             "If someone copied it, the copy works until it runs out, at most 7 days.";
         const UNCHECKED: &str = "whether other accounts can read the cached relay voucher could \
              not be checked; the next start checks it again";
-        const LEFT_OVER: &str = "a left-over temporary copy of the relay voucher could not be \
-             removed; delete it by hand";
 
         struct Rig {
             state: tempfile::TempDir,
@@ -1406,25 +1563,6 @@ mod tests {
             })
         }
 
-        /// What `run` returns and what it logs, which never holds the voucher.
-        fn logged_by<T>(run: impl FnOnce() -> T) -> (T, String) {
-            let log = tempfile::NamedTempFile::new().unwrap();
-            let returned = {
-                // Thread-local, never global (F-51).
-                let _subscriber = tracing::subscriber::set_default(
-                    tracing_subscriber::fmt()
-                        .without_time()
-                        .with_ansi(false)
-                        .with_writer(log.reopen().unwrap())
-                        .finish(),
-                );
-                run()
-            };
-            let logged = std::fs::read_to_string(log.path()).unwrap();
-            assert!(!logged.contains(TOKEN), "the voucher is in the log");
-            (returned, logged)
-        }
-
         /// Another program holds `path` and lets nobody replace or delete it.
         fn held_open(path: &Path) -> std::fs::File {
             const FILE_SHARE_READ: u32 = 1;
@@ -1446,7 +1584,7 @@ mod tests {
 
             assert_eq!(token.as_deref(), Some(TOKEN), "still used");
             assert!(closed(&rig.cache), "closed to everyone else");
-            assert_eq!(read_cached_voucher(&rig.mesh_dir).as_deref(), Some(TOKEN));
+            assert_eq!(cached(&rig.mesh_dir).as_deref(), Some(TOKEN));
             assert_eq!(logged.matches(REPLACED).count(), 1, "{logged}");
             let (_, again) = start(&rig);
             assert_eq!(again, "", "the next start finds nothing to do");
@@ -1470,7 +1608,7 @@ mod tests {
             std::fs::write(&rig.temp, "left over").unwrap();
             grant_everyone(&rig.temp, "(R)");
             write_cached_voucher(&rig.mesh_dir, TOKEN).unwrap();
-            assert_eq!(read_cached_voucher(&rig.mesh_dir).as_deref(), Some(TOKEN));
+            assert_eq!(cached(&rig.mesh_dir).as_deref(), Some(TOKEN));
             assert!(closed(&rig.cache), "the left-over file's entry came along");
         }
 
@@ -1520,11 +1658,35 @@ mod tests {
             let (token, logged) = start(&rig);
 
             assert_eq!(token, None, "INSTRUMENT: it cannot be opened");
+            assert_eq!(logged.matches(UNREAD).count(), 1, "{logged}");
             assert_eq!(logged.matches(UNCHECKED).count(), 1, "{logged}");
             drop(held);
             let (token, logged) = start(&rig);
             assert_eq!(token.as_deref(), Some(TOKEN));
             assert_eq!(logged.matches(REPLACED).count(), 1, "{logged}");
+        }
+
+        /// A virus scanner, say, that lets the file go within the second.
+        #[test]
+        fn a_cache_that_is_let_go_in_time_is_used() {
+            let rig = rig();
+            write_cached_voucher(&rig.mesh_dir, TOKEN).unwrap();
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&rig.cache)
+                .unwrap();
+            assert_eq!(
+                cached(&rig.mesh_dir),
+                None,
+                "INSTRUMENT: it cannot be opened"
+            );
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(held);
+            });
+            assert_eq!(start(&rig), (Some(TOKEN.into()), String::new()));
+            other.join().unwrap();
         }
 
         #[test]
