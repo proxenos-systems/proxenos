@@ -52,13 +52,15 @@
 //! the profile mismatch entirely and need no extra file or crate.
 
 use std::ffi::OsString;
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
+use proxenos_ipc::ProgramStep;
 use tokio_util::sync::CancellationToken;
 use windows_service::define_windows_service;
 use windows_service::service::{
@@ -261,7 +263,48 @@ fn resolve_account(account: &str) -> Option<OsString> {
     }
 }
 
-/// Put a copy of the helper exe `source` in `folder` and return the copy's path.
+/// Lets others read a file that is open, and nothing else (winnt.h).
+const FILE_SHARE_READ: u32 = 1;
+
+/// Open the helper exe `given`, have `judge` look at that path and at the full
+/// one ([`judge_program`]), and return the open file and the full path: what was
+/// judged is what is copied (owed release-readiness/t9/156). Opened first,
+/// because while it is open this way nobody can write or rename the file, or
+/// rename its folder. But then nothing had been judged yet, and a link put on the
+/// path for that moment may have led to another file. So at the end the open file
+/// must be the one at that path.
+fn open_judged(
+    given: &Path,
+    judge: impl FnMut(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<(File, PathBuf)> {
+    let source = resolve_program(given)?;
+    let from = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&source)
+        .with_context(|| format!("open {} for this command alone", source.display()))?;
+    judge_program(given, &source, judge)?;
+    refuse_another_file(&from, &source)?;
+    Ok((from, source))
+}
+
+/// Refuse the open file `from` when it does not lie at `source`, a path from
+/// [`resolve_program`].
+fn refuse_another_file(from: &File, source: &Path) -> anyhow::Result<()> {
+    let opened = proxenos_ipc::opened_path(from)
+        .with_context(|| format!("find where {} was opened", source.display()))?;
+    if on_a_drive(&opened).as_deref() != Some(source) {
+        anyhow::bail!(
+            "{} was swapped while this command ran: it led to {}",
+            source.display(),
+            opened.display()
+        );
+    }
+    Ok(())
+}
+
+/// Put a copy of the helper exe, open as `from`, in `folder` and return the
+/// copy's path. `source` is where it lies; it is not opened again.
 ///
 /// Folder and copy are both made new, so their access lists are what the
 /// folder above hands down, never those of the source or of anything older. No
@@ -271,9 +314,8 @@ fn resolve_account(account: &str) -> Option<OsString> {
 ///
 /// If the copy, or a later step of the install, fails, the new folder stays, and
 /// the next install refuses it like any other.
-fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+fn place_helper(mut from: &File, source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
     let installed = folder.join(INSTALLED_EXE);
-    let mut from = File::open(source).with_context(|| format!("open {}", source.display()))?;
     // The first write, and the only check: it fails if anything has the name,
     // a link included, so nothing can change between a look and an act.
     if let Err(e) = std::fs::create_dir(folder) {
@@ -305,8 +347,9 @@ fn place_helper(source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
     Ok(installed)
 }
 
-/// Copy `source` into `folder` and describe the service that runs the copy.
-/// Without a copy there is no description, so nothing can be registered.
+/// Copy `source` into `folder`, if `judge` lets it pass ([`open_judged`]), and
+/// describe the service that runs the copy. Without a copy there is no
+/// description, so nothing can be registered.
 fn prepare_service(
     name: &str,
     source: &Path,
@@ -314,7 +357,9 @@ fn prepare_service(
     allow_sid: &str,
     account: &str,
     pipe: Option<&str>,
+    judge: impl FnMut(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<ServiceInfo> {
+    let (from, source) = open_judged(source, judge)?;
     let mut launch_arguments = vec![
         OsString::from("run-service"),
         OsString::from("--allow-sid"),
@@ -332,7 +377,7 @@ fn prepare_service(
         // logs in and tries to delegate a VM-lifecycle call.
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: place_helper(source, folder)?,
+        executable_path: place_helper(&from, &source, folder)?,
         launch_arguments,
         dependencies: vec![],
         account_name: resolve_account(account),
@@ -350,14 +395,19 @@ fn prepare_service(
 /// service starts the dispatcher and reads its config from those (reliable)
 /// ImagePath args.
 ///
-/// **Not covered:** this exe, its folder and the folders above it. Nothing checks
-/// them, and the copy is read from this exe's path, not from the running image.
-/// So a user who can change any of these before or during the install can still
-/// decide what LocalSystem runs (owed release-readiness/t9/156). An `sc.exe` or
-/// a DLL put beside this exe is not used: Windows' own programs are started by
-/// their full path, and DLLs come from the system folder (`build.rs`, `main`),
-/// unless an administrator has turned DLL redirection back on for the whole
-/// machine.
+/// This exe is refused when an account other than the caller's and Windows' own
+/// can change it, its folder or a folder above it, when a link leads to it, or
+/// when it is not on a drive of this machine (owed release-readiness/t9/156). It
+/// is opened first, so that what was looked at is what is copied (`open_judged`).
+/// An `sc.exe` or a DLL put beside this exe is not used: Windows' own programs are
+/// started by their full path, and DLLs come from the system folder (`build.rs`,
+/// `main`), unless an administrator has turned DLL redirection back on for the
+/// whole machine.
+///
+/// **Not covered:** an exe that was swapped before it was started. It is another
+/// program, and none of this runs. Nor one that was swapped after the start and
+/// before it is opened here, if whoever did it has given up every right to it, its
+/// folder and the folders above by the time these are looked at.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
 /// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
@@ -405,7 +455,9 @@ fn install_service_in(
         .context("open the service control manager (requires elevation)")?;
 
     let source = std::env::current_exe().context("resolve the helper's own exe path")?;
-    let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe)?;
+    let caller = proxenos_hcs::current_user_sid().context("find this account's SID")?;
+    let judge = |source: &Path| refuse_if_others_can_change(source, &caller);
+    let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe, judge)?;
 
     let service = manager
         .create_service(&service_info, ServiceAccess::CHANGE_CONFIG)
@@ -546,6 +598,159 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
     )
 }
 
+/// The full path of `program`, every link on it followed, as other programs read
+/// a path: a drive letter and no `\\?\`. Refused when the program is not on a
+/// drive of this machine: who can change a file on a share is the server's to say.
+fn resolve_program(program: &Path) -> anyhow::Result<PathBuf> {
+    let resolved = program
+        .canonicalize()
+        .with_context(|| format!("find the full path of {}", program.display()))?;
+    let full = on_a_drive(&resolved).with_context(|| {
+        format!(
+            "{} is not on a drive of this machine ({}). Get it from a source that you trust, into \
+             a folder of your own, and use that one.",
+            program.display(),
+            resolved.display()
+        )
+    })?;
+    // Without `\\?\` Windows reads some names differently, such as one that ends
+    // in a dot. The folders above are compared too, each by its own path, as they
+    // are looked at later: Windows drops a space at the end of a path, but not at
+    // the end of a name in its middle, so another folder would be looked at.
+    let same = full
+        .ancestors()
+        .zip(resolved.ancestors())
+        .all(|(plain, real)| plain.canonicalize().is_ok_and(|read| read == real));
+    if !same {
+        anyhow::bail!(
+            "{} cannot be used: Windows reads a name on this path differently, such as one that \
+             ends in a dot or a space",
+            resolved.display()
+        );
+    }
+    Ok(full)
+}
+
+/// `resolved`, a path that `canonicalize` returned, without its `\\?\`: `None`
+/// when it starts with anything but a drive letter.
+fn on_a_drive(resolved: &Path) -> Option<PathBuf> {
+    let mut parts = resolved.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return None;
+    };
+    let Prefix::VerbatimDisk(letter) = prefix.kind() else {
+        return None;
+    };
+    let mut full = PathBuf::from(format!("{}:", char::from(letter)));
+    full.extend(parts);
+    Some(full)
+}
+
+/// Have `judge` look at a program's path as it was `given`, and at `resolved`,
+/// where [`resolve_program`] found it to lead. The second alone is not enough:
+/// whoever can change a link on the first decides which program is meant (owed
+/// release-readiness/t9/156).
+fn judge_program(
+    given: &Path,
+    resolved: &Path,
+    mut judge: impl FnMut(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let given = std::path::absolute(given)
+        .with_context(|| format!("find the full path of {}", given.display()))?;
+    // Windows may read such a name without its end, so another folder than the
+    // one on the way would be looked at.
+    let trimmed = given.components().any(|part| {
+        matches!(part, Component::Normal(name)
+            if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
+    });
+    // First, so that the advice below names a path that has just passed.
+    judge(resolved)?;
+    let as_given = if trimmed {
+        Err(anyhow::anyhow!("a name on it ends in a dot or a space"))
+    } else {
+        judge(&given)
+    };
+    as_given.map_err(|refusal| {
+        if given == resolved {
+            return refusal;
+        }
+        refusal.context(format!(
+            "{} leads to {}. If that is the program you mean, start it or name it by that path",
+            given.display(),
+            resolved.display()
+        ))
+    })?;
+    // Nobody else can change either path now. But a link may have been on the
+    // first when it was resolved, and be gone since.
+    let now = resolve_program(&given)?;
+    if now != resolved {
+        anyhow::bail!(
+            "{} was swapped while this command ran: it led to {}, and now to {}",
+            given.display(),
+            resolved.display(),
+            now.display()
+        );
+    }
+    Ok(())
+}
+
+/// Refuse `program`, a full path, when an account other than `account` and
+/// Windows' own can change it, its folder or a folder above it
+/// ([`proxenos_ipc::others_who_can_change`]; owed release-readiness/t9/156).
+/// Every such account is named, so one look at the message is enough to repair it.
+/// A link on the path is refused, whoever made it, and so is a folder that a
+/// whole volume is mounted at. That refusal names the first link and nothing else.
+///
+/// This is one look, now. Somebody who had the right earlier may have used it,
+/// and a file or folder that they opened before keeps the rights it was opened
+/// with. Other files that already lie beside the program are not looked at one by
+/// one. And it is a look at the disk that is there now: on one that can be taken
+/// out, whoever puts another in its place decides what lies at this path.
+fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<()> {
+    let mut found = Vec::new();
+    for (path, step) in program_steps(program) {
+        let read = proxenos_ipc::read_object_security_no_link(path)
+            .with_context(|| format!("read who can change {}", path.display()))?;
+        for other in proxenos_ipc::others_who_can_change(read.security(), step, account) {
+            found.push(format!("  {}: {}", path.display(), read.describe(&other)));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "another account can change what runs from {}:\n{}\nThey may have changed it already. Get it \
+         again, into a folder that only you can change, such as one under your user folder, and \
+         use that one.",
+        program.display(),
+        found.join("\n")
+    )
+}
+
+/// Every step of `program`, a full path, and what it is. The drive's root comes
+/// first: once nobody else can replace a folder, what is read below it stays where
+/// it was read.
+///
+/// The root of a drive letter that `subst` made is a folder that can be renamed.
+/// [`judge_program`] looks at the resolved path too, and there it is a folder.
+fn program_steps(program: &Path) -> Vec<(&Path, ProgramStep)> {
+    let mut steps: Vec<_> = program
+        .ancestors()
+        .enumerate()
+        .map(|(up, path)| {
+            let step = match up {
+                0 => ProgramStep::Program,
+                1 => ProgramStep::Directory,
+                _ if path.parent().is_none() => ProgramStep::Root,
+                _ => ProgramStep::DirectoryAbove,
+            };
+            (path, step)
+        })
+        .collect();
+    steps.reverse();
+    steps
+}
+
 /// Register the per-user daemon (`proxd`) as a **logon scheduled task** at the
 /// LIMITED (medium-integrity) run level — the Windows analog of the macOS
 /// LaunchAgent / systemd user service for the daemon itself. The daemon must NOT
@@ -553,15 +758,20 @@ fn resolve_proxd_path(explicit: Option<&str>) -> anyhow::Result<PathBuf> {
 /// minimal, unprivileged-by-design mechanism: it shells `schtasks` (no `unsafe`,
 /// no extra dep).
 ///
+/// The task runs `proxd` from where it lies, at every logon, as the account that
+/// runs this command. So a `proxd` that another account can change, or that a
+/// link leads to, is refused, and the task gets the full path that was looked at.
+/// A task that is there already is not looked at. When this command runs again it
+/// looks at the `proxd` it is given then, and if it refuses, the old task stays.
+///
 /// Minimal by intent (the task is "don't over-build"): the task runs at the
 /// current user's logon. Operators who want to scope it to a specific account or
 /// tweak triggers can edit the task or re-run `schtasks` by hand; this is the
 /// convenience path, not the only one.
 pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
-    let proxd_path = resolve_proxd_path(proxd)?;
-    let status = create_daemon_task_command(&proxd_path)?
-        .status()
-        .context("spawn `schtasks /create`")?;
+    let account = proxenos_hcs::current_user_sid().context("find this account's SID")?;
+    let (proxd_path, mut create) = daemon_task(proxd, &account)?;
+    let status = create.status().context("spawn `schtasks /create`")?;
     if !status.success() {
         anyhow::bail!("schtasks /create exited with {status}");
     }
@@ -571,6 +781,19 @@ pub fn install_daemon_task(proxd: Option<&str>) -> anyhow::Result<()> {
         "installed per-user daemon logon task (LIMITED run level)"
     );
     Ok(())
+}
+
+/// The `proxd` that the logon task will run, by its full path, and the command
+/// that registers it. There is none for a `proxd` that another account can
+/// change.
+fn daemon_task(proxd: Option<&str>, account: &str) -> anyhow::Result<(PathBuf, Command)> {
+    let given = resolve_proxd_path(proxd)?;
+    let program = resolve_program(&given)?;
+    judge_program(&given, &program, |path| {
+        refuse_if_others_can_change(path, account)
+    })?;
+    let create = create_daemon_task_command(&program)?;
+    Ok((program, create))
 }
 
 fn create_daemon_task_command(proxd: &Path) -> anyhow::Result<Command> {
@@ -657,9 +880,27 @@ mod tests {
         );
     }
 
-    /// [`prepare_service`] with the arguments these tests do not vary.
+    /// [`prepare_service`] with the arguments these tests do not vary, and a
+    /// judge of the test's own.
+    fn prepare_judged(
+        source: &Path,
+        folder: &Path,
+        judge: impl FnMut(&Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ServiceInfo> {
+        prepare_service(
+            "test",
+            source,
+            folder,
+            "S-1-5-18",
+            "LocalSystem",
+            None,
+            judge,
+        )
+    }
+
+    /// The same for a source that passes, wherever it lies.
     fn prepare(source: &Path, folder: &Path) -> anyhow::Result<ServiceInfo> {
-        prepare_service("test", source, folder, "S-1-5-18", "LocalSystem", None)
+        prepare_judged(source, folder, |_| Ok(()))
     }
 
     /// A downloaded helper that Everyone can change, in a folder of its own.
@@ -742,13 +983,7 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::write(elsewhere.join("proxd.exe"), b"not ours").unwrap();
         let link = root.0.join("link");
-        // A junction: it needs no privilege, as a symbolic link does.
-        let status = Command::new("cmd")
-            .args(["/c", "mklink", "/J"])
-            .args([&link, &elsewhere])
-            .status()
-            .expect("INSTRUMENT: cmd runs");
-        assert!(status.success(), "INSTRUMENT: mklink /J");
+        mklink_junction(&link, &elsewhere);
         let taken = root.0.join("file");
         std::fs::write(&taken, b"a file").unwrap();
 
@@ -795,11 +1030,110 @@ mod tests {
             failure,
             format!(
                 "copy {} to {}",
-                source.display(),
+                resolve_program(&source).unwrap().display(),
                 folder.join(INSTALLED_EXE).display()
             )
         );
         assert_eq!(std::fs::read(folder.join(INSTALLED_EXE)).unwrap(), b"");
+    }
+
+    /// Owed release-readiness/t9/156: the helper is open before it is judged, so
+    /// nobody can put another in its place between the look and the copy. The
+    /// judge here tries to: it renames the file, then its folder. After the
+    /// install both renames go through, so it was the open file that stopped them.
+    #[test]
+    fn a_helper_cannot_be_swapped_while_it_is_judged() {
+        let root = Folder::new("proxenos-t9-156-order");
+        let downloads = root.0.join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let source = downloads.join("helper-download.exe");
+        std::fs::write(&source, b"the new helper").unwrap();
+        let swap = || {
+            [
+                std::fs::rename(&source, downloads.join("moved.exe")),
+                std::fs::rename(&downloads, root.0.join("moved")),
+            ]
+        };
+
+        let mut judged = false;
+        let info = prepare_judged(&source, &root.0.join("Proxenos"), |_| {
+            judged = true;
+            let renamed = swap();
+            assert!(renamed.iter().all(Result::is_err), "{renamed:?}");
+            Ok(())
+        })
+        .expect("prepared");
+        assert!(judged);
+        assert_eq!(
+            std::fs::read(&info.executable_path).unwrap(),
+            b"the new helper"
+        );
+        let renamed = swap();
+        assert!(
+            renamed.iter().all(Result::is_ok),
+            "INSTRUMENT: nothing else stops them: {renamed:?}"
+        );
+    }
+
+    /// The file that was opened is the one at the path that was judged, or there
+    /// is no install.
+    #[test]
+    fn a_file_opened_somewhere_else_is_refused() {
+        let root = Folder::new("proxenos-t9-156-elsewhere");
+        let paths = ["judged.exe", "elsewhere.exe"].map(|name| {
+            let path = root.0.join(name);
+            std::fs::write(&path, name).unwrap();
+            resolve_program(&path).unwrap()
+        });
+        let [judged, elsewhere] = &paths;
+        refuse_another_file(&File::open(judged).unwrap(), judged).unwrap();
+        let refusal = refuse_another_file(&File::open(elsewhere).unwrap(), judged)
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            refusal.contains("was swapped while this command ran"),
+            "{refusal}"
+        );
+    }
+
+    /// The copy is made from the file that is open, whatever its path holds.
+    #[test]
+    fn the_copy_is_made_from_the_open_file() {
+        let root = Folder::new("proxenos-t9-156-open");
+        let opened = root.0.join("opened.exe");
+        std::fs::write(&opened, b"the judged helper").unwrap();
+        let path = root.0.join("path.exe");
+        std::fs::write(&path, b"another program").unwrap();
+        let installed = place_helper(
+            &File::open(&opened).unwrap(),
+            &path,
+            &root.0.join("Proxenos"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(installed).unwrap(), b"the judged helper");
+    }
+
+    /// A helper that Everyone may change, whose folder they may change, or a
+    /// folder above it, is not installed: no service is described and no folder
+    /// is made. As in the logon task's test, only the place opened here is looked
+    /// for.
+    #[test]
+    fn a_helper_that_another_account_can_change_is_not_installed() {
+        for (case, up) in [("file", 0), ("folder", 1), ("above", 2)] {
+            let root = Folder::new(&format!("proxenos-t9-156-install-{case}"));
+            // Resolved: the temp folder's own path may hold a short name.
+            let source = resolve_program(&a_program(&root)).unwrap();
+            let opened = source.ancestors().nth(up).unwrap();
+            open_to_everyone(opened);
+            let folder = root.0.join("Proxenos");
+            let refusal = prepare_judged(&source, &folder, |source| {
+                refuse_if_others_can_change(source, &account())
+            })
+            .expect_err(case)
+            .to_string();
+            assert_only_names_everyone_at(&refusal, opened);
+            assert!(!folder.exists(), "{case}");
+        }
     }
 
     /// The real install, under a test name and a test folder in Program
@@ -809,7 +1143,7 @@ mod tests {
     /// the SIDs do not say that Users may only read. The service is never
     /// started, and vmcompute's start type is not touched.
     #[test]
-    #[ignore = "needs an elevated token on a Windows host (owed release-readiness/t9/20)"]
+    #[ignore = "needs an elevated token on a Windows host, and a build folder that no other account can change (owed release-readiness/t9/20)"]
     fn an_installed_service_runs_a_copy_in_program_files() {
         const NAME: &str = "proxenos-hcs-helper-test-t9-20";
         let folder = Folder(
@@ -886,6 +1220,298 @@ mod tests {
             let program = Path::new(command.get_program());
             assert_eq!(program, system.join(exe));
             assert!(program.is_file(), "{program:?}");
+        }
+    }
+
+    fn account() -> String {
+        proxenos_hcs::current_user_sid().unwrap()
+    }
+
+    /// `<root>\above\own\proxd.exe`, a file.
+    fn a_program(root: &Folder) -> PathBuf {
+        let own = root.0.join("above").join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let proxd = own.join("proxd.exe");
+        std::fs::write(&proxd, b"proxd").unwrap();
+        proxd
+    }
+
+    /// A junction: it needs no privilege, as a symbolic link does.
+    fn mklink_junction(link: &Path, to: &Path) {
+        let status = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, to])
+            .status()
+            .expect("INSTRUMENT: cmd runs");
+        assert!(status.success(), "INSTRUMENT: mklink /J");
+    }
+
+    /// Owed release-readiness/t9/156: no logon task for a `proxd.exe` that
+    /// Everyone may change, whose folder they may change, or a folder above it.
+    /// The refusal names the place and the SID. The temp folder may itself let
+    /// others in, so what is looked for is the line of the place opened here,
+    /// and that Everyone is named nowhere else.
+    #[test]
+    fn a_proxd_that_another_account_can_change_gets_no_logon_task() {
+        for (case, up) in [("file", 0), ("folder", 1), ("above", 2)] {
+            let root = Folder::new(&format!("proxenos-t9-156-task-{case}"));
+            let proxd = resolve_program(&a_program(&root)).unwrap();
+            let opened = proxd.ancestors().nth(up).unwrap();
+            open_to_everyone(opened);
+            let refusal = daemon_task(proxd.to_str(), &account())
+                .expect_err(case)
+                .to_string();
+            assert_only_names_everyone_at(&refusal, opened);
+        }
+    }
+
+    /// `refusal` names Everyone once, and at `place`.
+    #[track_caller]
+    fn assert_only_names_everyone_at(refusal: &str, place: &Path) {
+        let named: Vec<&str> = refusal
+            .lines()
+            .filter(|line| line.contains(EVERYONE))
+            .collect();
+        let place = format!("  {}: ", resolve_program(place).unwrap().display());
+        assert!(
+            matches!(named[..], [line] if line.starts_with(&place)),
+            "{place:?} in {refusal}"
+        );
+    }
+
+    /// The other side: one of Windows' own programs passes the whole walk, from
+    /// the drive's root down. Nothing this test makes could show that, because
+    /// the temp folder's access list is the machine's.
+    #[test]
+    fn a_program_that_only_windows_can_change_gets_a_logon_task() {
+        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let (registered, command) = daemon_task(program.to_str(), &account()).unwrap();
+        assert_eq!(registered, resolve_program(&program).unwrap());
+        let quoted = format!("\"{}\"", registered.display());
+        assert!(
+            command.get_args().any(|arg| arg == quoted.as_str()),
+            "{command:?}"
+        );
+    }
+
+    /// The advice to name a program by its own path is not given when that path is
+    /// refused as well. Here it differs from the one given only in the letters' case.
+    #[test]
+    fn a_program_that_is_refused_by_its_own_path_gets_no_advice_to_use_it() {
+        let root = Folder::new("proxenos-t9-156-advice");
+        let proxd = resolve_program(&a_program(&root)).unwrap();
+        open_to_everyone(&proxd);
+        let given = proxd.to_str().unwrap().to_uppercase();
+        assert_ne!(Path::new(&given), proxd, "INSTRUMENT: another spelling");
+        let refusal = format!(
+            "{:#}",
+            daemon_task(Some(&given), &account()).expect_err("refused")
+        );
+        let own = format!(
+            "another account can change what runs from {}:",
+            proxd.display()
+        );
+        assert!(refusal.starts_with(&own), "{refusal}");
+    }
+
+    /// The root is a step of its own, unless the program lies in it.
+    #[test]
+    fn a_drives_root_above_the_programs_folder_is_told_apart() {
+        use ProgramStep::{Directory, DirectoryAbove, Program, Root};
+        let steps = |program: &'static str| program_steps(Path::new(program));
+        assert_eq!(
+            steps(r"D:\above\own\proxd.exe"),
+            [
+                (Path::new(r"D:\"), Root),
+                (Path::new(r"D:\above"), DirectoryAbove),
+                (Path::new(r"D:\above\own"), Directory),
+                (Path::new(r"D:\above\own\proxd.exe"), Program),
+            ]
+        );
+        assert_eq!(
+            steps(r"D:\proxd.exe"),
+            [
+                (Path::new(r"D:\"), Directory),
+                (Path::new(r"D:\proxd.exe"), Program),
+            ]
+        );
+    }
+
+    /// A program that a link leads to gets no service and no logon task, whoever
+    /// can change the link. The refusal names the link and the program's own path.
+    /// The program is one of Windows' own, which passes by its own path: the temp
+    /// folder's access list is the machine's.
+    #[test]
+    fn a_program_that_a_link_leads_to_is_refused() {
+        let root = Folder::new("proxenos-t9-156-followed");
+        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let link = root.0.join("link");
+        mklink_junction(&link, program.parent().unwrap());
+        let given = link.join("schtasks.exe");
+        let expected = format!(
+            "{} leads to {}. If that is the program you mean, start it or name it by that path: \
+             read who can change {}: it is a link",
+            given.display(),
+            resolve_program(&program).unwrap().display(),
+            link.display()
+        );
+
+        let folder = root.0.join("Proxenos");
+        let no_service = prepare_judged(&given, &folder, |path| {
+            refuse_if_others_can_change(path, &account())
+        })
+        .expect_err("no service");
+        assert_eq!(format!("{no_service:#}"), expected);
+        assert!(!folder.exists());
+        let no_task = daemon_task(given.to_str(), &account()).expect_err("no task");
+        assert_eq!(format!("{no_task:#}"), expected);
+    }
+
+    /// A link that led to a prepared file, and that a real folder replaced before
+    /// anything was looked at: both paths pass, but the open file is not the one
+    /// that was named.
+    #[test]
+    fn a_link_that_a_folder_replaced_is_refused() {
+        let root = Folder::new("proxenos-t9-156-replaced");
+        let prepared = a_program(&root);
+        let link = root.0.join("link");
+        mklink_junction(&link, prepared.parent().unwrap());
+        let given = link.join("proxd.exe");
+        let folder = root.0.join("Proxenos");
+        let mut looks = 0;
+        let refusal = prepare_judged(&given, &folder, |_| {
+            if looks == 0 {
+                std::fs::remove_dir(&link).unwrap();
+                std::fs::create_dir(&link).unwrap();
+                std::fs::write(&given, b"the helper").unwrap();
+            }
+            looks += 1;
+            Ok(())
+        })
+        .expect_err("refused")
+        .to_string();
+        assert_eq!(looks, 2, "both paths are looked at");
+        assert!(
+            refusal.contains("was swapped while this command ran"),
+            "{refusal}"
+        );
+        assert!(!folder.exists());
+    }
+
+    /// Such a name is refused on the path as it was given too. The program's own
+    /// path has none when the name is a link's.
+    #[test]
+    fn a_given_path_with_a_name_that_windows_trims_is_refused() {
+        let resolved = Path::new(r"C:\own\proxd.exe");
+        for given in [r"C:\link \proxd.exe", r"\\?\C:\link.\proxd.exe"] {
+            let refusal = judge_program(Path::new(given), resolved, |path| {
+                assert_eq!(path, resolved, "the given path was looked at");
+                Ok(())
+            })
+            .expect_err(given);
+            assert_eq!(
+                format!("{refusal:#}"),
+                format!(
+                    "{given} leads to {}. If that is the program you mean, start it or name it \
+                     by that path: a name on it ends in a dot or a space",
+                    resolved.display()
+                )
+            );
+        }
+    }
+
+    /// What `install_service` rests on: a program that was started through a link
+    /// is told the path with the link on it. This test starts itself that way, and
+    /// the second run writes down what it was told.
+    #[test]
+    fn a_program_started_through_a_link_sees_the_link() {
+        const REPORT_TO: &str = "PROXENOS_TEST_REPORT_EXE_TO";
+        let exe = std::env::current_exe().unwrap();
+        if let Some(report) = std::env::var_os(REPORT_TO) {
+            std::fs::write(report, exe.to_str().unwrap()).unwrap();
+            return;
+        }
+        let root = Folder::new("proxenos-t9-156-started");
+        let link = root.0.join("link");
+        mklink_junction(&link, exe.parent().unwrap());
+        let through = link.join(exe.file_name().unwrap());
+        let report = root.0.join("report");
+        let status = Command::new(&through)
+            .args([
+                "--exact",
+                "service::tests::a_program_started_through_a_link_sees_the_link",
+            ])
+            .env(REPORT_TO, &report)
+            .status()
+            .expect("INSTRUMENT: the second run starts");
+        assert!(status.success(), "INSTRUMENT: the second run passes");
+        let told = std::fs::read_to_string(&report).expect("INSTRUMENT: the second run reports");
+        assert_eq!(Path::new(&told), through);
+    }
+
+    /// Absolute, and in the form that other programs read.
+    #[test]
+    fn a_program_is_resolved_to_its_full_path() {
+        let root = Folder::new("proxenos-t9-156-resolve");
+        let real = resolve_program(&a_program(&root)).unwrap();
+        assert!(real.is_absolute(), "{real:?}");
+        assert!(!real.to_string_lossy().contains('?'), "{real:?}");
+        // Relative to this crate's folder, where the test runs.
+        assert_eq!(
+            resolve_program(Path::new("Cargo.toml")).unwrap(),
+            resolve_program(&std::env::current_dir().unwrap().join("Cargo.toml")).unwrap()
+        );
+    }
+
+    /// A link that somebody puts on the path after it was resolved is refused,
+    /// wherever it leads: who made it could point it elsewhere later.
+    #[test]
+    fn a_link_put_on_the_path_later_is_refused() {
+        let root = Folder::new("proxenos-t9-156-link");
+        let proxd = a_program(&root);
+        let link = resolve_program(&root.0).unwrap().join("link");
+        mklink_junction(&link, proxd.parent().unwrap());
+        let program = link.join("proxd.exe");
+        let refusal = refuse_if_others_can_change(&program, &account()).expect_err("refused");
+        assert_eq!(
+            format!("{refusal:#}"),
+            format!("read who can change {}: it is a link", link.display())
+        );
+    }
+
+    /// Windows drops a space at the end of a path, so a folder named `own ` would
+    /// be looked at as `own`, while the program in it runs from `own `.
+    #[test]
+    fn a_program_in_a_folder_whose_name_ends_in_a_space_is_refused() {
+        let root = Folder::new("proxenos-t9-156-space");
+        // Only a `\\?\` path can make such a folder.
+        let own = root.0.canonicalize().unwrap().join("own ");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join("proxd.exe"), b"proxd").unwrap();
+        let program = root.0.join("own ").join("proxd.exe");
+        assert!(
+            program.is_file(),
+            "INSTRUMENT: the program is found without the prefix"
+        );
+        let refusal = resolve_program(&program).expect_err("refused").to_string();
+        assert!(refusal.contains("ends in a dot or a space"), "{refusal}");
+    }
+
+    #[test]
+    fn only_a_path_on_a_drive_is_kept() {
+        for (resolved, full) in [
+            (r"\\?\C:\own\proxd.exe", Some(r"C:\own\proxd.exe")),
+            (r"\\?\C:\", Some(r"C:\")),
+            (r"\\?\UNC\server\share\proxd.exe", None),
+            (r"\\server\share\proxd.exe", None),
+            (r"\\?\Volume\proxd.exe", None),
+            (r"own\proxd.exe", None),
+        ] {
+            assert_eq!(
+                on_a_drive(Path::new(resolved)).as_deref(),
+                full.map(Path::new),
+                "{resolved}"
+            );
         }
     }
 
