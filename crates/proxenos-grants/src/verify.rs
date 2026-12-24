@@ -210,6 +210,14 @@ pub enum DenyReason {
     /// that is simply unowned. The vocabulary is shared with the verdict path
     /// on purpose: `grant.denied` has one reason set, not one per layer.
     SubjectUserUnknown,
+    /// This seat could not confirm that the service the peer asked for holds
+    /// its port, so nothing was connected (`docs/future/0284`; on Windows, that
+    /// the running `sshd` service holds the SSH bridge's port).
+    ///
+    /// Like [`Self::SubjectUserUnknown`], [`verify`] never returns it: the
+    /// admission enforcement point raises it, before anything is spent, and at
+    /// every posture. A peer honestly sends it, so it is not local-only.
+    TargetServiceUnverified,
     /// Nobody approved within the approval timeout: the ask waited in its
     /// line or on the sheet and no answer came (gortyn/phase-6, ADR 0034's
     /// screenless tier).
@@ -250,6 +258,7 @@ impl DenyReason {
             Self::LedgerUnavailable => "ledger_unavailable",
             Self::PromptUnavailable => "prompt_unavailable",
             Self::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+            Self::TargetServiceUnverified => "target_service_unverified",
             Self::ApprovalTimeout => "approval_timeout",
             Self::ApprovalDeclined => "approval_declined",
             Self::ApprovalFailed => "approval_failed",
@@ -289,8 +298,8 @@ fn specificity(reason: DenyReason) -> u8 {
         // truth than a policy answer we did not actually compute.
         DenyReason::LedgerUnavailable => 6,
         // The set- and seat-level reasons are early returns that never enter
-        // the candidate accumulation (SubjectUserUnknown never even reaches
-        // `verify`), and the four approval outcomes are decided by the local
+        // the candidate accumulation (SubjectUserUnknown and
+        // TargetServiceUnverified never even reach `verify`), and the four approval outcomes are decided by the local
         // door's ask AFTER the verdict (gortyn/phase-6) — whose precedence is
         // by stage, not by this rank. So their rank is cosmetic, but the match
         // stays exhaustive so a new variant cannot ship unranked.
@@ -298,6 +307,7 @@ fn specificity(reason: DenyReason) -> u8 {
         | DenyReason::GrantSetStale
         | DenyReason::GrantSetScopeMismatch
         | DenyReason::SubjectUserUnknown
+        | DenyReason::TargetServiceUnverified
         | DenyReason::ApprovalTimeout
         | DenyReason::ApprovalDeclined
         | DenyReason::ApprovalFailed

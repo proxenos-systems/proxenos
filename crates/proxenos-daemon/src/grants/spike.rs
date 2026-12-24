@@ -319,6 +319,8 @@ impl LiveLeg {
                 flow_audit,
                 host_keys_dir,
                 sshd_port,
+                // The rig's sshd is this test's own listener, never a service.
+                None,
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
@@ -855,6 +857,8 @@ impl TwoSeatRig {
                 target_flow_audit,
                 host_keys_dir,
                 sshd_port,
+                // The rig's sshd is this test's own listener, never a service.
+                None,
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
