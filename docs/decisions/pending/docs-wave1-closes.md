@@ -25,7 +25,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-posture-rows-17
 - **Question:** The security posture statement names every open item of its kind that is accepted rather than fixed. When a create on Windows fails and the stops asked for after it fail too, the VM may keep running untracked until the helper restarts, and if the daemon ends before such a VM is confirmed stopped, its harness image is released (owed t6/06, read from the code and not reproduced). A failed create alone can also leave a VM that was made and never started. Fix it first, or accept it and name it?
 - **Decision:** Accept it and name it, in place of the t6/04 row, which goes because that item is fixed. The item stays open.
 - **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: a VM is left running only when a create fails and its stops fail or are cut short as well, no exec reaches a VM that a failed create left, and a running one's worker still blocks a second attach by its own exclusive open of the image.

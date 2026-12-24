@@ -84,8 +84,11 @@ vsock.workspace = true
 # enables the same feature on its own windows-sys).
 # `system_dir` (owed release-readiness/t9/168): `GetSystemDirectoryW`
 # (Win32_System_SystemInformation).
+# `tcp_table` (docs/future/0284): `GetExtendedTcpTable` and its row types
+# (Win32_NetworkManagement_IpHelper).
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

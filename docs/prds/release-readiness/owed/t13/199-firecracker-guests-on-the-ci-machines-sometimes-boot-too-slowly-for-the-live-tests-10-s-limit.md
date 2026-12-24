@@ -9,51 +9,50 @@
 
 ## The gap
 
-The live Firecracker tests in `crates/proxenos-sandbox/tests/integration/firecracker.rs` wait 10 s for a new
-guest's vsock handshake. On the four nested CI machines a guest sometimes misses it, and the test fails with
-"guest did not complete the vsock handshake within 10s".
+The live Firecracker tests in `crates/proxenos-sandbox/tests/integration/firecracker.rs` wait 10 s for a new guest's
+vsock handshake; `notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured` (daemon) waited 15 s, and 120 s
+since 2026-12-23 (rr-t13-199-wait-2). On the four nested CI machines a guest sometimes takes longer: "guest did not
+complete the vsock handshake within 10s", or "sandbox not found".
 
-In the readable `linux` job logs from 2026-12-18 to 2026-12-22 (UTC), 7 of 148 jobs have it, with 8 failed tests. All
-8 passed on their second try, so no job went red for it. All four machines have at least one: hlin-1 3 of 40 jobs,
-gna-1 2 of 33, eir-1 1 of 36, syn-1 1 of 39. Four different tests failed; 5 of the 7 jobs ran on
-2026-12-22, and how many jobs were read per day was not counted.
+Third count, 286 `linux` jobs of 2026-12-18 to 2026-12-24 02:49 UTC, without #1055's: 31 have a slow boot (39 tries); in
+five the second try failed too and the job was red. By machine: eir-1 13 of 70, hlin-1 11 of 77, gna-1 5 of 70, syn-1 2
+of 69.
 
-One guest's boot was read line by line (job 157570606438, hlin-1). Its own kernel clock reaches init at 9.24 s, with
-one gap of 3.0 s (0.078 to 3.069), one of 1.2 s and four of 0.6 to 0.9 s. The second try took 1.8 s in all.
+The notice test alone, whose guest has 4096 MiB (the live tests' guests looked at: 512), 239 jobs since 2026-12-22: 11
+first tries missed, all among the 125 jobs with no or one other `linux` job beside them, none in the 114 with two or
+three. By guest kernel: 6.18.70 (since #1033) 8 of 64, 6.6.87 3 of 175. Both splits were seen after the fact.
 
-2026-12-23, a second count: 9 of the 170 `linux` jobs started from 2026-12-22 to 2026-12-23 09:02 UTC have it, 5.3 %.
-The two counts share jobs of 2026-12-22. The last three of the nine missed twice each. In one, job 158368845087 (#1029),
-one test missed on both tries: the first red job.
+Slow, not stuck: on 2026-12-24 it ran 20 times in a row on one such machine, alone, ten times each on `main` and #1055,
+waiting up to 120 s. 18 guests answered after 2.8 to 4.9 s, two in a row after 44.7 s (#1055) and 47.5 s (`main`).
 
 ## Bounds
 
-- The cause is not known. For the first count one boot was read, and in it the time went before init started; the
-  other seven failed boots were not read then. The boots read since are under "Candidate fix".
-- The count says nothing about older runs: 212 more jobs since 2026-12-08 have no readable log, among them all 26
-  on GitHub's own runners. It was not compared with the load on the machines.
-- Seen in CI only. Whether a real host can boot a guest this slowly was not looked at. The 10 s is the tests' own
-  limit: a recipe's setup step waits up to 30 s for the guest (`SETUP_READY_WAIT`).
-- `retries = 1` in `.config/nextest.toml` hides it: a second slow boot in a row would fail the job.
-- Not the failure of owed/release-readiness/t13/129, which is step S8 of one of these tests, after the handshake.
-  That item measured a stall on the same machines (nested page faults fixed by the outer host) whose cause is also
-  not established. Whether it slows these boots too was not tested.
-- Being the first test after the guest's disk image is unpacked does not explain it: that test missed in 2 of the 9
-  jobs. In the first red job the machine showed almost no CPU, memory or IO pressure while both guests were waited for.
+- The cause is not known. All but the 20 tries is read from job logs. One slow boot in ten does not say if #1055
+  matters.
+- Counted by the length of the failed test (10.0 to 10.6 s; notice test 15.4 to 17.6 s), in jobs whose log can be read.
+- The kernel and the time of day cannot be told apart: no job with 6.6.87 ran in the worst hours (from 2026-12-23 18:00
+  UTC). The two kernels' sources show no difference that explains the rise.
+- Seen in CI only. One of these tests booted 1100 guests on a Linux machine that is not nested, each in 0.86 to 0.92 s.
+  That fits the nested machines as the cause and does not prove it.
+- The limits are the tests' own: a recipe's setup step waits up to 30 s (`SETUP_READY_WAIT`). `retries = 1` in
+  `.config/nextest.toml` hides most of it.
+- Not t13/129's failure, which comes after the handshake (nested page faults fixed by the outer host, cause open).
+- The guest's clock stands still from "Calibrating delay loop" to "Performance Events": use the outside time stamps
+  there.
 
 ## Candidate fix
 
-Find the cause first; until then the limit and the retry count stay as they are. The first missed boot with figures (job
-158874471968, hlin-1, 2026-12-23) was slow all along. In the 10 s wait the guest's first CPU ran all the time, 6.5 s of
-it as system time of the CI machine's kernel, with 10 ms of steal time on the whole machine. That fits a cost of nested
-virtualisation (t13/129) and does not show it.
+Find the cause first; until then the 10 s, the retry count and the guests stay as they are. Since the daemon's wait is
+120 s, a pass does not show a fast start: the time that the notice test prints does. What the logs show:
 
-Two shapes so far. That boot and the one in "The gap" are slow all along. Two, jobs 157622461305 and 158347152524, stop
-at "x86/fpu: Enabled xstate features", at 0.29 s of the guest's clock: one goes on after 8.6 s, the other had not when
-the test gave up. Since #1037 each job prints a normal boot: three of them reach init at 1.3 to 1.9 s.
+- 12 slow boots have a log, and no common place: four stop at "x86/fpu", four before the console is on, four later.
+- It comes and goes within one boot. Before the console is on, a 4096 MiB guest writes 64 MiB of page structures, then a
+  64 MiB bounce buffer, normally 0.5 to 0.6 s each. Jobs 159094069883 and 159162785783 took 13.4 and 12.8 s for the
+  first and 0.6 s for the second; the 44.7 s try 0.5 s, then 40.3 s. The 47.5 s try lost its time after both.
+- After a boot too: in four of the 20 tries the guest came in time and the test then took 8 to 36 s longer than usual.
+- No more work than in a good boot, but dearer: six slow boots took 1.7 to 3.8 ms of CPU time for each page fault, 22
+  good ones 0.2 to 1.2.
+- No wait for a CPU, almost no steal time; in the two slow tries also no throttling and no memory compaction.
 
-A test in the daemon's own suite, `notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured`, failed its
-first try in three jobs of 2026-12-22 and 23 (157550681060, 157961236288, 158475232987) with "sandbox not found" after
-about 17 s, where it waits 15 s for the guest. By reading this is the same slow start; those logs hold no boot line.
-
-2026-12-23, two more red jobs: 158863220130 (eir-1, the queue's run for #1037), that test on both tries, so the daemon's
-suite has to print the boot too; 158887481843 (gna-1, #1042), t13/201's test, whose second try missed the handshake.
+Inferred, not shown: for a while nested virtualisation makes all the guest's work dearer, and a guest with more memory
+has more of it before its first line. Next: what starts and ends such a spell.

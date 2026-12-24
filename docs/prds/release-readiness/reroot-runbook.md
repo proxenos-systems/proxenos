@@ -915,4 +915,6 @@ one day past its before-figure on the same process: frigg (Linux)
 2026-11-11T22:01:23Z. §12 on 11-12: the old test root's comp row was
 removed at 22:31:35Z; the old root's voucher request then answered 404 and
 the new root's 200; the in-flight bound unmeasured (the beta's mint line
-names no root).
+names no root). The rollback (§13) on 11-11: one macOS seat went back to the
+old root and then forward again; both passed. Not covered: an older program
+version on a seat, and the relay's rollback (`future/0067`).

@@ -422,13 +422,19 @@ pub(crate) fn ssh_dial_error_wire_code(err: &SshDialError, target: &str) -> (&'s
             format!("peer device {device} is not in the installed authorized set"),
         ),
         SshDialError::Unavailable(message) => (error_codes::UNAVAILABLE, message.clone()),
-        SshDialError::Refused(reason) => (
-            error_codes::PERMISSION_DENIED,
-            format!(
-                "target {target} refused the ssh dial: {}",
-                relayable_deny_reason(reason)
-            ),
-        ),
+        SshDialError::Refused(reason) => {
+            let reason = relayable_deny_reason(reason);
+            let mut message = format!("target {target} refused the ssh dial: {reason}");
+            // The one refusal that no grant explains: the fault is on the target's
+            // own machine, so the person who dials gets the sentence too. It is
+            // this seat's registered text, never the target's words.
+            if reason == proxenos_grants::DenyReason::TargetServiceUnverified.as_str()
+                && let Some(text) = proxenos_audit::agent_refusal_gloss(reason)
+            {
+                message = format!("{message}: {text}");
+            }
+            (error_codes::PERMISSION_DENIED, message)
+        }
         SshDialError::Protocol(message) => (
             error_codes::INTERNAL,
             format!("ssh dial protocol fault: {message}"),
@@ -447,7 +453,8 @@ pub(crate) fn ssh_dial_error_wire_code(err: &SshDialError, target: &str) -> (&'s
 /// answers a dial with `approval_declined` is lying or skewed — and printed in
 /// the operator's terminal it would read as a human's decision. The same ONE
 /// list the agent relay gate refuses, so the two relays cannot drift; what
-/// remains relayable is gortyn/1.1's twelve.
+/// remains relayable is gortyn/1.1's twelve and `target_service_unverified`
+/// (future/0284).
 pub(crate) fn relayable_deny_reason(reason: &str) -> &str {
     if proxenos_audit::GRANT_DENIAL_REASONS.contains(&reason)
         && !proxenos_audit::LOCAL_ONLY_REASONS.contains(&reason)
@@ -599,6 +606,16 @@ mod tests {
                 error_codes::PERMISSION_DENIED,
                 format!("target {TARGET} refused the ssh dial: no_matching_grant"),
             ),
+            // future/0284: the reason, then the operator's sentence for it.
+            (
+                E::Refused("target_service_unverified".into()),
+                error_codes::PERMISSION_DENIED,
+                format!(
+                    "target {TARGET} refused the ssh dial: target_service_unverified: this seat \
+                     could not confirm that the SSH server (sshd) holds the port, so it did not \
+                     connect you."
+                ),
+            ),
             (
                 E::Refused("<script>alert(1)</script>".into()),
                 error_codes::PERMISSION_DENIED,
@@ -640,7 +657,7 @@ mod tests {
             }
         }
         // gortyn/phase-6, spelled out: registered, and never relayed from a
-        // target — so exactly gortyn/1.1's twelve still relay.
+        // target — so exactly gortyn/1.1's twelve and future/0284's one relay.
         for local_only in [
             "approval_timeout",
             "approval_declined",
@@ -658,8 +675,9 @@ mod tests {
                 .iter()
                 .filter(|r| relayable_deny_reason(r) == **r)
                 .count(),
-            12,
-            "the relay accepts gortyn/1.1's twelve and nothing a target cannot author"
+            13,
+            "the relay accepts gortyn/1.1's twelve, target_service_unverified, and nothing a \
+             target cannot author"
         );
         for foreign in [
             "",

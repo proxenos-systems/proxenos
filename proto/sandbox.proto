@@ -206,8 +206,8 @@ message ExecutionReportProto {
   uint64 wall_time_elapsed_ms = 8;
   uint64 peak_memory_bytes = 9;
   // Bytes of the captured stream that proxd left out, from its start, because
-  // the output was over proxd's limit. 0: `stdout` is whole. Absent: not
-  // captured, or an older proxd that cannot say.
+  // the output was over proxd's limit. 0: nothing is missing before `stdout`.
+  // Absent: not captured, or an older proxd that cannot say.
   optional uint64 stdout_left_out_bytes = 10;
   optional uint64 stderr_left_out_bytes = 11;
 }

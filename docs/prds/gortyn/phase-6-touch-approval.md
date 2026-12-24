@@ -3198,6 +3198,11 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   attributed to the peer, and write nothing to this seat's chain, so no ruled
   property breaks; `LOCAL_ONLY_REASONS`' rustdoc said "every relay", and now
   names the two gated relays and the two ungated paths. Doc only; no pin.
+  *Dated note 2026-12-23 (`future/0284`; `rr-ssh-port-owner-2`,
+  `rr-ssh-port-owner-3`):* the counts above are this close's own.
+  `target_service_unverified` has joined since: 17 denial reasons, 39 of the
+  broker's, 46 registered, 37 of them accepted by the agent relay gate, and
+  thirteen passed on by the tag-102 relay.
 - **P6-17 — the audit appends.** Shipped (`514ec550`; one test row
   `33306fa5`). Q3, the next free numbers on each payload:
   `GrantAllowedPayload` 7 `optional bool human_in_loop`, 8 `string
@@ -4677,7 +4682,8 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
     (steps 3 and 8), the glosses, §Additivity, G6, P6-1, P6-16, P6-20,
     P6-21, the invariants delta, the Codex focus and the Risks; ADR 0034's
     decision-8 note. Counts: 41 → 45 registered, the relay-accepted set
-    still 36, the proto comment's twelve → sixteen.
+    still 36, the proto comment's twelve → sixteen. (Later counts: the dated
+    note of 2026-12-23 under P6-16.)
   - **Why** (the review, S0 and the review session concurred). Reasons are
     one-way and this is the moment before the first row. The locked
     mapping wrote two false rows: EOF → `approval_timeout` (the timeout never

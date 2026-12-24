@@ -1013,7 +1013,10 @@ impl NativeLinuxBackend {
                     crate::agent::RefusalNotice::control_dir(control_socket_dir.clone()),
                 );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
-                    listener, handle, sandbox_id,
+                    listener,
+                    handle,
+                    sandbox_id,
+                    |stream| Box::new(stream),
                 )))
             }
             _ => None,

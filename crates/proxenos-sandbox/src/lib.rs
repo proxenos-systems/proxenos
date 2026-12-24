@@ -94,6 +94,8 @@ pub mod exec;
 pub mod firecracker_guest_image;
 pub mod inference;
 pub mod macos_guest_image;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod pieces;
 pub mod record;
 pub mod registry;
 /// Concrete [`SandboxRegistry`](registry::SandboxRegistry)

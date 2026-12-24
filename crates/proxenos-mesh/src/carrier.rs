@@ -41,6 +41,7 @@
 //! registered, and that client's own gate asks at each request
 //! (`crate::coordinator`).
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -245,6 +246,17 @@ impl Gated<dyn InferenceHandler> {
 impl Gated<dyn SshHandler> {
     pub(crate) async fn admit_stream(&self, by: Admission, open: SshOpen) -> SshAdmission {
         self.handler.admit(by.peer, by.set, open).await
+    }
+
+    /// A question about a stream already admitted, so it needs no admission.
+    pub(crate) async fn destination_confirmed(
+        &self,
+        destination: SocketAddr,
+        ours: SocketAddr,
+    ) -> bool {
+        self.handler
+            .destination_confirmed(self.gate.peer, destination, ours)
+            .await
     }
 
     /// A report about a stream already admitted, so it needs no admission.

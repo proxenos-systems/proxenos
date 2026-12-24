@@ -60,7 +60,9 @@ than a read.
 - The VM tiers reach the door through the in-guest relay over vsock port
   52007 (one number on both VM tiers), not a Unix socket the client holds. What
   the door sees when a guest client leaves depends on the relay forwarding
-  that close, so the watch needs a rule per tier or a relay-level signal.
+  that close, so the watch needs a rule per tier or a relay-level signal. Since
+  owed/release-readiness/t13/218 the door reads the client's end on both VM
+  tiers.
 - The cancellation must keep P4-25: a use already spent at the verdict
   stays spent, and no terminal `agent.request` row is written for the
   cancelled request.

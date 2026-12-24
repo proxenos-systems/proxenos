@@ -276,6 +276,11 @@ daemon cgroup-bounds the VMM process (the wall-clock/memory supervisor);
 the guest holds no host resources beyond the API socket + two image fds.
 Trigger: density / security review.
 
+*As-built note, 2026-12-23 (#1055): a proxd that runs as root, which is
+unsupported, no longer cgroup-bounds the VMM process; it warns at each
+create, and the guest's RAM stays capped by `mem_size_mib`. For every other
+proxd this stands as before.*
+
 **10 — Firecracker distribution: operator-installed, pinned, doctored.**
 The doctor verifies presence + version (`firecracker --version` against the
 pinned `v1.16.x` line; the config key `firecracker_binary` overrides the
@@ -808,6 +813,14 @@ Promotions at their second user: `read_oom_kill_count` → pub(crate),
 the `/proc/<pid>/cgroup` parse → `backend/mod.rs`. Kinds stay **51**
 (`memory_limit_exceeded` is the existing discriminant); no IPC tag, no
 proto field, no migration.
+
+*As-built note, 2026-12-23 (#1055): proxd now asks the user's systemd itself
+for the VMM's scope, over the `dbus` crate, and `nix` is no longer a direct
+dependency. A placement that fails before systemd is asked still degrades as
+above. From the request on, a failure refuses the create, as it has since
+`future/0085`; a request that times out and a scope without its limits
+within 5 s are such failures. A proxd that runs as root, which is
+unsupported, places no VMM and warns at each create.*
 
 **byzantion/8.4b — the app tier-aware launch UX** *(inserted at the 8.3
 close — the operator's call: the app work the 8.3 mount realization makes

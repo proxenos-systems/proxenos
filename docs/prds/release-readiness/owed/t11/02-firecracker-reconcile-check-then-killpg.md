@@ -59,8 +59,8 @@ low. It is the same window `destroy` had before t11/01.
   identity-safe when the cgroup path is checked the way the native-Linux
   reconcile checks it (`reconcile_kill_target`: a path component equals
   the sandbox id).
-  - Placement degrades before `add_task` on hosts with no session bus, so
-    this cannot be the only path. Without the cgroup, today's
+  - Placement degrades before systemd is asked on hosts with no session
+    bus, so this cannot be the only path. Without the cgroup, today's
     check-then-signal stays, and its residual window is stated.
   - Trigger (ledger 8: "revisit at density alongside the jailer trigger"):
     take this together with a jailer, or whenever this window is judged

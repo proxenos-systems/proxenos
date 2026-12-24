@@ -4,7 +4,7 @@
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** later-phase
-> **Blocking:** **The first signed Windows binary** (operator, 2026-12-22): fixed before it ships.
+> **Blocking:** **The first published Windows build, signed or not** (operator, 2026-12-23): fixed before it ships.
 > **Filed:** 2026-12-22 — windows-helper, the local review round of `t9/156`'s fix
 
 ## The gap

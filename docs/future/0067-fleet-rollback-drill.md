@@ -18,8 +18,8 @@
 > **Resolved:** release-readiness/W2 (2026-11-11) — the second shape below, a testing fleet. In the
 > re-root rehearsal on the test mesh, one macOS seat went back from the new root to the old one and
 > then forward again; both passed. Deviation: no older program version was put back, and the relay's
-> rollback was not tried. Pin none: a drill leaves no code. Closed 2026-12-23 on the operator's
-> decision (rr-recheck-gates-2). See "Closed" at the end.
+> rollback was not tried. pin none a drill leaves no code; run none. Closed 2026-12-23 on the
+> operator's decision (rr-recheck-gates-2). See "Closed" at the end.
 
 The B4 runbook (§12) distinguishes fleet rollback (binaries + retained
 snapshot; sound within one format generation) from a phone-baseline restore
@@ -48,7 +48,7 @@ with its own root, so no production identity was in play. The steps were those o
 runbook (`docs/prds/release-readiness/reroot-runbook.md`): the switch to the new root (§8), the
 rollback (§13), then the switch again.
 
-- **Result:** one macOS test seat went back to the old root and then forward to the new one. Both
-  passed.
+- **Result:** on 2026-11-11 one macOS test seat went back to the old root and then forward to the
+  new one. Both passed. The runbook's as-run note (§15) says so too.
 - **Not covered:** going back to an older program version on a seat, and the relay's rollback (the
   gate restore on the relay's side). The other test seats only went forward.

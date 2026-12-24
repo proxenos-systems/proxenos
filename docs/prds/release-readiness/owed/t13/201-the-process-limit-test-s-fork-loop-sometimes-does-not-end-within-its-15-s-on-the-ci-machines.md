@@ -31,14 +31,14 @@ these three and 158264391916, 158361447597, 158494630179. All passed on the seco
 - The cause is not known. All but 6.1 s and 7.7 s of the two failed tries went to that one command; the whole test usually
   takes about 7.8 s (the median of the 60 passing tries). By reading, the shell should stop at its first refused fork. So
   either about 30 process starts did not finish in 15 s, or the shell's end was not reported.
-- The test got slower during the count: over 12 s in 1 of the 28 jobs that started before 06:00 UTC, and in 15 of the 32
-  after it (both cuts chosen after seeing the times). Two versions of the sandbox crate, guest entrypoint and `assets/`
-  have jobs on both sides: three before (6.6 to 6.7 s) and two after (10.8 and 18.0 s); seven before (6.4 to 7.7 s) and
-  one after (18.4 s). That points at the machines more than at the code, and does not prove it: versions were read at
-  each job's head commit, while a PR's job tests that head merged into its base. The machines' load was not looked at.
-- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where this
-  test took over 12 s, and in 9 of the other 44. It took 99.5 s in the third case above. Logs from before
-  about 2026-12-18 can no longer be read.
+- It got slower during the count: over 12 s in 1 of the 28 jobs started before 06:00 UTC and 15 of the 32 after it (both
+  cuts chosen after the fact). Two versions of the sandbox crate, guest entrypoint and `assets/` ran on both sides:
+  three before (6.6 to 6.7 s), two after (10.8 and 18.0 s); seven before (6.4 to 7.7 s), one after (18.4 s). That points
+  at the machines more than the code, not proven: a PR's job tests its head merged into its base; only heads were read.
+- On 2026-12-23 the same test ran 100 times on a Linux machine that is not nested. The loop took at most 0.02 s each
+  time, against its limit of 15 s. That fits CI's nested machines as the cause and does not prove it.
+- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where
+  this test took over 12 s, and in 9 of the other 44. It took 99.5 s in the third case above.
 - `retries = 1` in `.config/nextest.toml` hides it: two such tries in a row would fail the job.
 
 ## Candidate fix

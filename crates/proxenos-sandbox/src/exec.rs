@@ -120,7 +120,9 @@ pub struct ExecCommand {
     /// [`TerminationReason::WallClockExceeded`](crate::TerminationReason::WallClockExceeded),
     /// whether or not the guest confirms the exit. A request the control
     /// channel never took before then gets the same report with no signal
-    /// sent; the audit row's detail says which case happened.
+    /// sent; the audit row's detail says which case happened. Captured output
+    /// that is lost to a fault of proxd's own is an error in place of the
+    /// report, past the wall time too.
     pub wall_time: Duration,
 }
 
