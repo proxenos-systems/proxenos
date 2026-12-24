@@ -12,6 +12,12 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
+Where a row says that nothing inside a sandbox can do something, it means a sandbox without a bind
+over the daemon's own folders: its state directory, its runtime directory and the folder of its
+programs. Create warns about such a bind when it recognises the folder, and does not refuse it. A
+program in such a sandbox can do more than the rows say (`future/0125`,
+`owed/release-readiness/t7/15`).
+
 ## Accepted until the first published Windows build
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
@@ -75,8 +81,8 @@ more.
 Most rows need a store, kernel, host or environment fault. `future/0087`,
 `owed/release-readiness/t11/02` and `owed/release-readiness/t7/30` are races,
 `owed/release-readiness/t13/18` follows a client that went away,
-`owed/release-readiness/t13/10` follows a shutdown that cut a long request short or a destroy that
-was not confirmed,
+`owed/release-readiness/t13/10` follows a shutdown that cut short a long request or a client
+that had stopped reading, or a destroy that was not confirmed,
 `owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, `owed/release-readiness/t11/15` also a stop that macOS refused,
 and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation. `future/0175` follows a
@@ -92,7 +98,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `future/0238` | A destroy whose row write fails leaves an ACTIVE row and no destroyed event | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `future/0318` | A failed best-effort audit append is lost for good | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/15` | A sandbox that ends by itself just as a destroy arrives (macOS VMs and native Linux), or after a destroy whose stop macOS left unanswered and then refused, can be recorded as killed by that destroy | No attacker: the sandbox has to end in the short time before the destroy sees it, or macOS has to leave a stop unanswered for 12 seconds and then refuse it, which no run has shown. In the first case the sandbox is gone. In the second the destroy returned an error, and the sandbox runs on, still listed as active, until it ends or a later stop works. Somebody did ask for the destroy; only the recorded cause is wrong. | rr-posture-rows-5, rr-posture-rows-10 |
-| `owed/release-readiness/t13/10` | A shutdown abort leaves a session recorded open and its grants recorded unrevoked, and a user-bound grant it interrupts can stay live for its owner with no record of its issue; a destroy that is not finished when proxd stops, or that proxd on Windows could not confirm, can leave no record that a person asked for it | No attacker: it needs a request still running when a shutdown's 30 s drain ends, a destroy that proxd could not confirm before it stopped, or, on Windows, any destroy that proxd could not confirm, whose caller got an error. The grant gives its owner nothing they could not ask for again. | rr-t13-10-gate-1, rr-posture-rows-10 |
+| `owed/release-readiness/t13/10` | A shutdown abort leaves a session recorded open and its grants recorded unrevoked, and a user-bound grant it interrupts can stay live for its owner with no record of its issue; a destroy that is not finished when proxd stops, or that proxd on Windows could not confirm, can leave no record that a person asked for it | No attacker: it needs a request still running, or a client that does not read, when a shutdown's 30 s drain ends, a destroy that proxd could not confirm before it stopped, or, on Windows, any destroy that proxd could not confirm, whose caller got an error. The grant gives its owner nothing they could not ask for again. | rr-t13-10-gate-1, rr-posture-rows-10, rr-operator-posture-binds-1 |
 | `owed/release-readiness/t13/13` | A cut, shut-down or errored egress tunnel records zero bytes moved | Only the byte counts are missing: the cut, the shutdown and the error are each still audited with the close's time and an unclean-close flag, a cut also has its denial row, and the architecture docs state the gap for the cut. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/18` | An async calibrate keeps using a hosted credential after its session closed, attributed to the closed session | The job gains no authority beyond the pool-management capability it was checked against. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/42` | A rolled-back create leaves a terminal event with no created event | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |

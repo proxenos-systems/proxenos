@@ -28,8 +28,8 @@ keeps to it only because its guest ends itself (Bounds).
 - Not shown: a restart without the tier, and `destroy`'s `Ok` there. Both are only read.
 - A survivor has lost the sockets that the old proxd served: network, inference, SSH agent, shared folders, control.
   It keeps its own harness image. The next start that offers the tier kills it and closes the row.
-- Nothing inside a sandbox can make a startup check fail. A program there can help to cause the stuck guest, for
-  example by not reading its terminal while an attached user keeps sending input.
+- Only a writable bind over proxd's state folder or a folder of its programs lets a sandbox make a startup check fail;
+  create warns if it knows the folder. Any sandboxed program can help to cause the stuck guest by not reading its terminal.
 - Cited as proof that a VM survives, wrongly: in spike S5 no guest was running, and the reason `daemon_restart`, on
   which `live_fc_daemon_restart_reconciles_orphan` rests, is written for every row. What D9 in the release-readiness
   PRD left unmeasured is now measured for an idle guest.

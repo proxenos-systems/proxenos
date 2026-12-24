@@ -110,15 +110,19 @@ active, as its own finding and not as that destroy.
   sandbox (`owed/release-readiness/t13/183`).
 - What is wrong is the record: the audit log shows a session that never
   closed and grants that were never revoked, and the store agrees.
-- Needs a request in flight past the 30 s drain, except for a destroy that gave up. There, on Linux and macOS, it is
-  enough that proxd stops before the sandbox's supervisor has recorded the exit; on Windows it needs no stop of proxd.
+- Needs a request in flight past the 30 s drain, or a client that does not read: the last frame a connection is sent
+  (`closed` on the ssh door, "daemon shutting down" on the others) waits without a limit for room in its socket. While
+  proxd runs on, the ssh door's wait only delays the teardown until the client reads or leaves. Read, not run
+  (2026-12-24, at `0bb3ffb3`).
+- A destroy that gave up needs neither. On Linux and macOS it is enough that proxd stops before the sandbox's supervisor
+  has recorded the exit; on Windows it needs no stop of proxd.
 
 ## Candidate fixes (unverified)
 
 - Watch the shutdown token while a long request runs, so the request ends and
   the normal teardown runs inside the drain. PR #699 does this for the two
   sync exec doors (t13/03's watcher, `await_watching_client`); other long
-  requests would need the same.
+  requests would need the same. A client that does not read needs a time limit on the last send instead.
 - Or, at startup, close every session the store still holds open and revoke
   its session-bound grants, with a close reason that names the abort (an
   appended reason string; the repair needs the plan template's Warrant).

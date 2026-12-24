@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-operator-posture0147-1 | 2026-12-24 | Operator: the security posture page's row for future/0147 also names an impostor that holds the SSH port of a macOS or Linux seat. [§](#rr-operator-posture0147-1--the-row-for-future0147-names-the-port-of-a-macos-or-linux-seat) |
 | rr-operator-fc-gaps-1 | 2026-12-24 | Operator: owed t11/16 and t11/17, two gaps of the micro-VM tier on Linux, do not block 1.0, and the security posture page gets a row for each. [§](#rr-operator-fc-gaps-1--two-gaps-of-the-micro-vm-tier-on-linux-do-not-block-10) |
+| rr-operator-posture-binds-1 | 2026-12-24 | Operator: the security posture page says once what its rows on programs in a sandbox leave out, a bind over the daemon's own folders, and the row of owed t13/10 also names a client that does not read. [§](#rr-operator-posture-binds-1--what-the-rows-on-programs-in-a-sandbox-leave-out) |
 
 ### rr-operator-posture0147-1 — the row for future/0147 names the port of a macOS or Linux seat
 
@@ -31,3 +32,16 @@
   first, a VM runs on only when two things come together: it was already stuck, which a program in the sandbox can help to cause, and a
   startup check fails at the restart, which nothing inside a sandbox can cause.
 - **Supersedes:** none
+
+### rr-operator-posture-binds-1 — what the rows on programs in a sandbox leave out
+
+- **Date:** 2026-12-24
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Rows of the security posture page say that nothing inside a sandbox can do something. That is not true of a sandbox with a bind
+  over the daemon's own folders: it can change the daemon's settings, for example. And the row of `owed/release-readiness/t13/10` names only a
+  request that still runs, though a client that does not read has the same effect. May the page say the first once, for all rows, and may the
+  row name the second, in the words shown?
+- **Decision:** Yes to both, in those words. No gate changes. The same limit applies to the last reason of rr-operator-fc-gaps-1.
+- **Why:** The reasons shown: the rows were too absolute; such a bind is warned about when the sandbox is created, and other rows name it already.
+- **Supersedes:** rr-posture-rows-10 (in part: the "Why accepted" cell of the row for owed t13/10 and the words on it above the table)
