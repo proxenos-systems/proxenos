@@ -234,28 +234,15 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
     // The `wmi` crate writes this line once WMI has handed it a row, and in `proxd`
     // only the question for the default route uses that crate.
     const WMI_ANSWERED: &str = "Got enumerator";
-    if wmi_knows_the_default_route()? {
+    let wmi_knows = wmi_knows_the_default_route();
+    if matches!(wmi_knows, Ok(true)) {
         let deadline = Instant::now() + Duration::from_secs(60);
-        while !read_log(&log_path).contains(WMI_ANSWERED) {
-            ensure!(
-                Instant::now() < deadline,
-                "WMI gave proxd no answer within 60 s; proxd's log:\n{}",
-                read_log(&log_path)
-            );
+        while !read_log(&log_path).contains(WMI_ANSWERED) && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        let log = read_log(&log_path);
-        ensure!(
-            !log.contains("failed to retrieve default route"),
-            "proxd could not read WMI's answer; its log:\n{log}"
-        );
-    } else {
-        // In CI the check must not vanish unseen.
-        ensure!(
-            std::env::var_os("CI").is_none(),
-            "INSTRUMENT: WMI gives this account no default route"
-        );
-        eprintln!("skipping the check of proxd's own question to WMI");
+        // `proxd` reads the row after that line, and logs only a failure to. One
+        // that takes longer than this is missed.
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 
     child.kill().await.context("stop proxd")?;
@@ -284,5 +271,25 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
         audit.verify_chain(false).await?.valid,
         "audit chain invalid"
     );
+
+    // Last: a machine on which WMI does not answer must hide nothing of the door.
+    if wmi_knows? {
+        let log = read_log(&log_path);
+        ensure!(
+            log.contains(WMI_ANSWERED),
+            "WMI gave proxd no answer within 60 s; proxd's log:\n{log}"
+        );
+        ensure!(
+            !log.contains("failed to retrieve default route"),
+            "proxd could not read WMI's answer; its log:\n{log}"
+        );
+    } else {
+        // In CI the check must not vanish unseen.
+        ensure!(
+            std::env::var_os("CI").is_none(),
+            "INSTRUMENT: WMI gives this account no default route"
+        );
+        eprintln!("skipping the check of proxd's own question to WMI");
+    }
     Ok(())
 }

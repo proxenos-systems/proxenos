@@ -590,8 +590,17 @@ pub async fn refresh_task<F, Fut>(
     // Whether a refusal has a cache to clear although nothing is held: a start
     // that could not read the cache holds nothing, and a removal can fail. The
     // next start would bring back what was declined. A withheld cache is not this
-    // mesh's: the settle had it.
-    let mut clear_owed = judgment.verdict == proxenos_mesh::CachedVoucher::Absent;
+    // mesh's: the settle had it. Where the start found no cache, one that comes
+    // later is the next start's to judge, so something must be there now; an
+    // error other than its absence counts as something. Two files go all the
+    // same, unjudged: one written between the start's read and this look, and one
+    // that is put in the place of an unreadable one before the refusal.
+    let mut clear_owed = judgment.verdict == proxenos_mesh::CachedVoucher::Absent
+        && !matches!(
+            mesh_dir.join(VOUCHER_CACHE_FILE).symlink_metadata(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+    let mut clear_failed = false;
     let client = match voucher_client() {
         Ok(c) => c,
         Err(e) => {
@@ -653,8 +662,15 @@ pub async fn refresh_task<F, Fut>(
                 if voucher_held || clear_owed {
                     clear_owed = match clear_cached_voucher(&mesh_dir) {
                         Ok(()) => false,
+                        // Tried again at each refusal, but named once: the settled
+                        // unpaid state stays quiet.
+                        Err(e) if clear_failed && !voucher_held => {
+                            tracing::debug!(target: "mesh", error = %e, "voucher cache clear failed again");
+                            true
+                        }
                         Err(e) => {
                             tracing::warn!(target: "mesh", error = %e, "voucher cache clear failed");
+                            clear_failed = true;
                             true
                         }
                     };
@@ -723,18 +739,20 @@ mod tests {
         vec!["relay.proxenos.systems".to_string()]
     }
 
+    fn subscriber_into(log: &tempfile::NamedTempFile) -> impl tracing::Subscriber + Send + Sync {
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(log.reopen().unwrap()))
+            .finish()
+    }
+
     /// What `run` returns and what it logs, which never holds the voucher.
     fn logged_by<T>(run: impl FnOnce() -> T) -> (T, String) {
         let log = tempfile::NamedTempFile::new().unwrap();
         let returned = {
             // Thread-local, never global (F-51).
-            let _subscriber = tracing::subscriber::set_default(
-                tracing_subscriber::fmt()
-                    .without_time()
-                    .with_ansi(false)
-                    .with_writer(log.reopen().unwrap())
-                    .finish(),
-            );
+            let _subscriber = tracing::subscriber::set_default(subscriber_into(&log));
             run()
         };
         let logged = std::fs::read_to_string(log.path()).unwrap();
@@ -1425,14 +1443,16 @@ mod tests {
         );
     }
 
-    /// The service declines the mesh. A cache that the start could not read (here:
-    /// that came after it) goes, or the next start would present it. One rewritten
-    /// since a voucher was withheld stays: the next start judges it. A held voucher
-    /// whose file could not be removed goes at the next refusal.
+    /// The service declines the mesh. A cache that the start could not read goes, or
+    /// the next start would present it. One that came later stays, whether the start
+    /// found none or withheld one: the next start judges it. A held voucher whose
+    /// file could not be removed goes at the next refusal. A removal that fails again
+    /// and again is one WARN.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refusal_clears_a_cache_that_the_start_did_not_read() {
-        use proxenos_mesh::CachedVoucher;
+        use proxenos_mesh::CachedVoucher::{Absent, Kept, OtherRoot};
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use tracing::instrument::WithSubscriber as _;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1446,7 +1466,13 @@ mod tests {
                 write_cached_voucher(mesh_dir, token).unwrap();
             }
         };
-        // A directory in its place, which the first refusal cannot remove.
+        // A directory in its place cannot be read, nor removed by a refusal.
+        let let_go: BeforePass = |pass, mesh_dir, token| {
+            if pass == 2 {
+                std::fs::remove_dir(mesh_dir.join(VOUCHER_CACHE_FILE)).unwrap();
+                write_cached_voucher(mesh_dir, token).unwrap();
+            }
+        };
         let stuck_once: BeforePass = |pass, mesh_dir, token| {
             let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
             if pass == 0 {
@@ -1457,11 +1483,19 @@ mod tests {
                 write_cached_voucher(mesh_dir, token).unwrap();
             }
         };
-        for (at_start, verdict, before_pass, passes, kept) in [
-            (None, CachedVoucher::Absent, rewritten, 1, false),
-            (Some(&theirs), CachedVoucher::OtherRoot, rewritten, 1, true),
-            (Some(&ours), CachedVoucher::Kept, stuck_once, 2, false),
+        enum AtStart<'a> {
+            Nothing,
+            Unreadable,
+            Voucher(&'a str),
+        }
+        use AtStart::{Nothing, Unreadable, Voucher};
+        for (at_start, verdict, before_pass, passes, kept, warns) in [
+            (Nothing, Absent, rewritten, 1, true, 0),
+            (Unreadable, Absent, let_go, 3, false, 1),
+            (Voucher(&theirs), OtherRoot, rewritten, 1, true, 0),
+            (Voucher(&ours), Kept, stuck_once, 2, false, 1),
         ] {
+            let case = format!("{verdict:?}, {passes} refusals");
             let service = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/v1/voucher"))
@@ -1476,21 +1510,24 @@ mod tests {
             let mesh_dir = dir.path().join("mesh");
             std::fs::create_dir_all(&mesh_dir).unwrap();
             std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
-            if let Some(token) = at_start {
-                write_cached_voucher(&mesh_dir, token).unwrap();
+            match at_start {
+                Nothing => {}
+                Unreadable => std::fs::create_dir(mesh_dir.join(VOUCHER_CACHE_FILE)).unwrap(),
+                Voucher(token) => write_cached_voucher(&mesh_dir, token).unwrap(),
             }
             let table = toml::from_str("lan_discovery = false").expect("mesh table");
             let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
             cfg.loopback_only = true;
             let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
             let judged = sup.voucher_judgment();
-            assert_eq!(judged.verdict, verdict, "the supervisor's verdict");
+            assert_eq!(judged.verdict, verdict, "{case}: the supervisor's verdict");
 
+            let log = tempfile::NamedTempFile::new().unwrap();
             let shutdown = CancellationToken::new();
             let (nudge, forced) = tokio::sync::mpsc::channel(1);
             let pass = AtomicUsize::new(0);
             let (in_pass, token) = (mesh_dir.clone(), ours.clone());
-            let task = tokio::spawn(refresh_task(
+            let task = refresh_task(
                 Settings {
                     url: service.uri(),
                     ..Settings::resolve(None)
@@ -1509,7 +1546,8 @@ mod tests {
                 },
                 forced,
                 shutdown.clone(),
-            ));
+            );
+            let task = tokio::spawn(task.with_subscriber(subscriber_into(&log)));
             tokio::time::timeout(Duration::from_secs(20), async {
                 while service.received_requests().await.unwrap().len() < passes {
                     let _ = nudge.try_send(());
@@ -1525,8 +1563,15 @@ mod tests {
             assert_eq!(
                 mesh_dir.join(VOUCHER_CACHE_FILE).exists(),
                 kept,
-                "{verdict:?}: the file after the refusal"
+                "{case}: the file after the refusal"
             );
+            let logged = std::fs::read_to_string(log.path()).unwrap();
+            assert_eq!(
+                logged.matches("voucher cache clear failed").count(),
+                warns,
+                "{case}: {logged}"
+            );
+            assert!(!logged.contains(&ours), "{case}: the voucher is in the log");
         }
     }
 
