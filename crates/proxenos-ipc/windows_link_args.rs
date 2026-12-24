@@ -13,7 +13,8 @@
 ///
 /// Not covered: a DLL that one of these hands a function on to. Windows may take that
 /// one from the program's own folder ([`load_advapi32_at_first_use`]). Each program's
-/// test with planted DLLs fails if such a DLL comes in with a new dependency.
+/// test with planted DLLs is there to fail if such a DLL comes in with a new
+/// dependency, as far as `--help` loads it: no command runs there.
 pub fn take_linked_dlls_from_system_dir_only() {
     println!("cargo:rerun-if-changed=../proxenos-ipc/windows_link_args.rs");
     // Microsoft's linker only: mingw's, which the local cross-check uses, has
