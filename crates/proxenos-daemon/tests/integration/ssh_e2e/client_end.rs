@@ -6,9 +6,11 @@
 //! to nobody, so the guest's relay sends the end as data
 //! (`proxenos_sandbox`'s `pieces.rs`), and must not close its own socket early:
 //! 8 s after a close the guest's kernel resets the connection, and the VMM then
-//! drops what the host side has not read. When the destination ends first, both
-//! directions close although the client is still there: an ordinary end, and
-//! audited as one.
+//! drops what the host side has not read. When the destination ends first, the VMM
+//! ends both directions, and the tunnel closes although its client is still there:
+//! an ordinary end, and audited as one. The guest's kernel lets it close at once
+//! only when the relay has read every byte by then
+//! (docs/architecture/sandboxing.md), so the client confirms the answer first.
 
 #![cfg(target_os = "linux")]
 
@@ -34,8 +36,9 @@ const STALL: Duration = Duration::from_secs(12);
 const HELD_MS: u64 = 8_000;
 
 /// The destination, by the first word of a tunnel: answers a question only after
-/// its end, answers a farewell and closes, sends a download without end, and keeps
-/// every other tunnel unread. `downloads` counts those that are open.
+/// its end, answers a farewell and closes once the client has confirmed the answer,
+/// sends a download without end, and keeps every other tunnel unread. `downloads`
+/// counts those that are open.
 async fn accept_all(
     listener: TcpListener,
     unread: Arc<Mutex<Vec<TcpStream>>>,
@@ -56,6 +59,7 @@ async fn accept_all(
                 b"farewell" => {
                     let _ = tunnel.read_exact(&mut word).await;
                     let _ = tunnel.write_all(b"so long").await;
+                    let _ = tunnel.read_exact(&mut [0u8; b"got it".len()]).await;
                 }
                 b"download" => {
                     downloads.fetch_add(1, Ordering::Relaxed);
@@ -281,7 +285,7 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
             .collect::<Result<Vec<_>, _>>()?;
         let farewells: Vec<_> = closed
             .iter()
-            .filter(|r| r.bytes_uploaded == 8 && r.bytes_downloaded == 7)
+            .filter(|r| r.bytes_uploaded == 14 && r.bytes_downloaded == 7)
             .collect();
         eprintln!(
             "CLIENT-END {} tunnels closed, {} clean; the farewell's: {farewells:?}",
@@ -322,7 +326,7 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
         );
         ensure!(
             matches!(farewells[..], [row] if row.clean_close && row.duration_ms < HELD_MS),
-            "want one clean close with 8 bytes up and 7 down, before its client left; \
+            "want one clean close with 14 bytes up and 7 down, before its client left; \
              got {farewells:?}"
         );
         Ok(())

@@ -5,8 +5,8 @@
 // run:
 //   question  ends its sending half, then waits for the answer that comes only after
 //             that end
-//   farewell  the destination answers and closes first; the client then stays open for
-//             another 8 s
+//   farewell  the destination answers, and closes first once the client has confirmed
+//             the answer; the client then stays open for another 8 s
 //   download  clients leave in the middle of a download, with bytes unread
 //   linger    one such client, which stands still for 5 s first
 //   upload    the destination reads nothing. One tunnel measures how much the whole
@@ -59,7 +59,10 @@ async function question() {
 async function farewell() {
   const socket = await open({ allowHalfOpen: true });
   let got = "";
-  socket.on("data", (chunk) => (got += chunk));
+  socket.on("data", (chunk) => {
+    got += chunk;
+    if (got === "so long") socket.write("got it");
+  });
   const ended = new Promise((resolve) => socket.on("end", () => resolve(got)));
   socket.write("farewell");
   const late = sleep(15000).then(() => "none in 15 s");
