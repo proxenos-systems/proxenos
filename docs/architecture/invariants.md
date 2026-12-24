@@ -6724,9 +6724,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 45 registered
-  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
-  never writes), not the incomplete original seven-reason sample: 54.0
+  5,544 populated pair rows/s. The conservative bound uses all 46 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes and
+  `future/0284`'s `target_service_unverified`, none of which this door
+  writes), not the incomplete original seven-reason sample: 55.2
   budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture

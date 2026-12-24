@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-ssh-port-owner-6 | 2026-12-23 | Operator: the bound on the SSH agent's refusal rows in the invariants counts 46 reasons, so 55.2 rows/s. [§](#rr-ssh-port-owner-6--the-refusal-bound-counts-the-new-reason) |
 | rr-ssh-port-owner-5 | 2026-12-23 | Operator: on Windows a proxd that runs without a signed-in user refuses every mesh SSH connection, and warns of it at its start. [§](#rr-ssh-port-owner-5--a-proxd-without-a-signed-in-user-refuses-mesh-ssh) |
 | rr-ssh-port-owner-3 | 2026-12-23 | Operator: the texts of the Windows SSH port check in the invariants, and the SSH agent's relay gate accepts 37 reasons. [§](#rr-ssh-port-owner-3--the-texts-of-the-check-and-the-agents-relay-gate) |
 | rr-ssh-port-owner-2 | 2026-12-23 | Operator: a seat that cannot confirm who holds the SSH port refuses with the permanent reason `target_service_unverified` and an approved sentence. [§](#rr-ssh-port-owner-2--the-refusal-when-the-ssh-ports-holder-is-not-confirmed) |
 | rr-ssh-port-owner-1 | 2026-12-23 | Operator: on Windows the SSH bridge trusts only the service named `sshd` to hold its port; macOS and high ports are an item of their own. [§](#rr-ssh-port-owner-1--who-may-hold-the-ssh-bridges-port-on-windows) |
+
+### rr-ssh-port-owner-6 — the refusal bound counts the new reason
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The reason of rr-ssh-port-owner-2 is the 46th registered one. One passage of the invariants computes the bound on the SSH agent's refusal rows from all registered reasons and still said 45 and 54.0 rows/s; the texts of rr-ssh-port-owner-3 had missed it. Does it change?
+- **Decision:** Yes, in the approved words: 46 reasons, 55.2 rows/s across nine members, and the new reason is named as one that the agent's door never writes.
+- **Why:** The operator gave no reason. What was shown: both numbers follow from the new reason; no limit and no behaviour changes.
+- **Supersedes:** none
 
 ### rr-ssh-port-owner-5 — a proxd without a signed-in user refuses mesh SSH
 
