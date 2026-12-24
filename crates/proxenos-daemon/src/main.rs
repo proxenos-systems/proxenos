@@ -72,6 +72,13 @@ mod node;
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
 mod ssh;
+// future/0284: who holds the loopback port that the bridge connects to.
+#[cfg(feature = "mesh")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridge asks it from the next commit on")
+)]
+mod ssh_listener;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
 mod wildcard_egress;
 

@@ -68,6 +68,9 @@ mod rename_new;
 // doctor, which has no `unsafe` and must not depend on `proxenos-hcs`.
 #[cfg(windows)]
 mod system_dir;
+// Which process owns each TCP socket (`docs/future/0284`): the rows on every
+// platform, their Windows read beside the crate's other Win32 FFI.
+mod tcp_table;
 // Windows-only (gortyn/phase-8 review W3): whether this process's token holds
 // a group, enabled — the network-logon read behind the serve_ssh_agent refusal.
 #[cfg(windows)]
@@ -146,6 +149,9 @@ pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 pub use rename_new::rename_new;
 #[cfg(windows)]
 pub use system_dir::system_dir;
+pub use tcp_table::TcpRow;
+#[cfg(windows)]
+pub use tcp_table::{tcp_rows_v4, tcp_rows_v6};
 #[cfg(windows)]
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]

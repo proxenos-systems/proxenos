@@ -1,0 +1,502 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Who holds the loopback port that the SSH bridge connects an admitted stream
+//! to (`docs/future/0284`): on Windows any local user can take `127.0.0.1:22`,
+//! while sshd is stopped and beside a running one.
+//!
+//! The trusted holder is the process of the running service named `sshd`, under
+//! whatever account its administrator chose. Only an administrator can create a
+//! service or change its program. An account's name would be weaker (another
+//! process of that account passes) and is not readable: a daemon without
+//! elevation may not open another account's process.
+//!
+//! Two questions, each judged by one function over plain rows, so their tests run
+//! on every lane:
+//! - [`listeners_verified`]: before anything is spent, does sshd own EVERY
+//!   listener that could take the connection? With two on one address Windows
+//!   does not say which one gets it.
+//! - [`connection_verified`]: does sshd own the other end of the connection just
+//!   made? Somebody can bind between the first look and the connect.
+//!
+//! Both take the service's process id from before and from after the table was
+//! read. Unless the two agree, sshd ended in between, and the id may be another
+//! process's by now.
+//!
+//! macOS and Linux have no such service to ask; they are not checked here.
+
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use proxenos_ipc::TcpRow;
+#[cfg(windows)]
+use windows_service::{
+    service::ServiceAccess,
+    service_manager::{ServiceManager, ServiceManagerAccess},
+};
+
+/// Why the holder of the port is not known to be sshd. For this seat's own log:
+/// a peer is never told which process was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unverified {
+    /// The service does not run.
+    NotRunning,
+    /// The service's process changed while the table was read.
+    Restarted,
+    /// Nothing listens on the port over IPv4.
+    NoListener,
+    /// The connection's other end is not in the table (yet).
+    NoConnection,
+    /// Another process owns a socket that must be sshd's.
+    OtherOwner { found: u32, sshd: u32 },
+    /// Windows did not answer: the service manager or the table.
+    Unreadable(String),
+}
+
+impl fmt::Display for Unverified {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotRunning => write!(f, "the sshd service is not running"),
+            Self::Restarted => write!(f, "the sshd service restarted during the check"),
+            Self::NoListener => write!(f, "nothing listens on the port over IPv4"),
+            Self::NoConnection => write!(f, "the connection's other end was not found"),
+            Self::OtherOwner { found, sshd } => write!(
+                f,
+                "process {found} holds the port, and the sshd service is process {sshd}"
+            ),
+            Self::Unreadable(why) => write!(f, "the check could not be made: {why}"),
+        }
+    }
+}
+
+/// The service's process id, from the answers before and after the table was read.
+fn one_process(before: Option<u32>, after: Option<u32>) -> Result<u32, Unverified> {
+    match (before, after) {
+        // Process 0 is nobody's: the table gives it for a connection without an owner.
+        (Some(0) | None, _) | (_, Some(0) | None) => Err(Unverified::NotRunning),
+        (Some(before), Some(after)) if before == after => Ok(before),
+        _ => Err(Unverified::Restarted),
+    }
+}
+
+/// Whether a listener on `ip` could take a connection to `127.0.0.1`. `[::]` could:
+/// its row does not say whether the socket takes IPv4 too.
+fn takes_ipv4_loopback(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    ip.is_unspecified() || ip == Ipv4Addr::LOCALHOST
+}
+
+/// Whether sshd owns every listener that could take a connection to
+/// `127.0.0.1:port`, and at least one of them is in the IPv4 table.
+pub(crate) fn listeners_verified(
+    port: u16,
+    before: Option<u32>,
+    v4: &[TcpRow],
+    v6: &[TcpRow],
+    after: Option<u32>,
+) -> Result<(), Unverified> {
+    let sshd = one_process(before, after)?;
+    let could_take = |row: &&TcpRow| {
+        row.remote.is_none() && row.local.port() == port && takes_ipv4_loopback(row.local.ip())
+    };
+    if let Some(other) = v4
+        .iter()
+        .chain(v6)
+        .filter(could_take)
+        .find(|row| row.owner_pid != sshd)
+    {
+        return Err(Unverified::OtherOwner {
+            found: other.owner_pid,
+            sshd,
+        });
+    }
+    if !v4.iter().any(|row| could_take(&row)) {
+        return Err(Unverified::NoListener);
+    }
+    Ok(())
+}
+
+/// Whether sshd owns the other end of the connection from `ours` to
+/// `destination`. That end's row has the two addresses the other way round.
+pub(crate) fn connection_verified(
+    destination: SocketAddr,
+    ours: SocketAddr,
+    before: Option<u32>,
+    v4: &[TcpRow],
+    after: Option<u32>,
+) -> Result<(), Unverified> {
+    let sshd = one_process(before, after)?;
+    let mut found = false;
+    for row in v4 {
+        if row.local == destination && row.remote == Some(ours) {
+            if row.owner_pid != sshd {
+                return Err(Unverified::OtherOwner {
+                    found: row.owner_pid,
+                    sshd,
+                });
+            }
+            found = true;
+        }
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(Unverified::NoConnection)
+    }
+}
+
+/// The first question, asked of this machine as it is now: are the listeners on
+/// `port` those of `service`? Blocking: a few system calls.
+#[cfg(windows)]
+pub(crate) fn listeners_of(service: &str, port: u16) -> Result<(), Unverified> {
+    let before = service_process(service)?;
+    let v4 = proxenos_ipc::tcp_rows_v4().map_err(table_unreadable)?;
+    let v6 = proxenos_ipc::tcp_rows_v6().map_err(table_unreadable)?;
+    listeners_verified(port, before, &v4, &v6, service_process(service)?)
+}
+
+/// The second question, asked of the connection just made. Blocking, as the first.
+#[cfg(windows)]
+pub(crate) fn connection_of(
+    service: &str,
+    destination: SocketAddr,
+    ours: SocketAddr,
+) -> Result<(), Unverified> {
+    let before = service_process(service)?;
+    let v4 = proxenos_ipc::tcp_rows_v4().map_err(table_unreadable)?;
+    connection_verified(destination, ours, before, &v4, service_process(service)?)
+}
+
+/// The process id of `service`, if it runs. An unknown name is an error.
+#[cfg(windows)]
+fn service_process(service: &str) -> Result<Option<u32>, Unverified> {
+    let ask = || {
+        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?
+            .open_service(service, ServiceAccess::QUERY_STATUS)?
+            .query_status()
+    };
+    // The crate gives the id for a running service only.
+    ask()
+        .map(|status| status.process_id)
+        .map_err(|e| Unverified::Unreadable(format!("the service {service}: {e:?}")))
+}
+
+#[cfg(windows)]
+fn table_unreadable(e: std::io::Error) -> Unverified {
+    Unverified::Unreadable(format!("the TCP table: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const SSHD: u32 = 5184;
+    const STRANGER: u32 = 16616;
+    const RUNS: Option<u32> = Some(SSHD);
+
+    fn listens(at: &str, owner_pid: u32) -> TcpRow {
+        TcpRow {
+            local: at.parse().unwrap(),
+            remote: None,
+            owner_pid,
+        }
+    }
+
+    fn connected(local: &str, remote: &str, owner_pid: u32) -> TcpRow {
+        TcpRow {
+            remote: Some(remote.parse().unwrap()),
+            ..listens(local, owner_pid)
+        }
+    }
+
+    fn other(found: u32) -> Result<(), Unverified> {
+        Err(Unverified::OtherOwner { found, sshd: SSHD })
+    }
+
+    /// Every listener that could take the connection must be sshd's, in both
+    /// tables, and one must be in the IPv4 table.
+    #[test]
+    fn the_first_look_table() {
+        let v4_any = listens("0.0.0.0:22", SSHD);
+        let v6_any = listens("[::]:22", SSHD);
+        type Case<'a> = (&'a str, Vec<TcpRow>, Vec<TcpRow>, Result<(), Unverified>);
+        let cases: Vec<Case<'_>> = vec![
+            ("sshd alone", vec![v4_any], vec![v6_any], Ok(())),
+            ("sshd on IPv4 only", vec![v4_any], vec![], Ok(())),
+            (
+                "sshd on 127.0.0.1 only",
+                vec![listens("127.0.0.1:22", SSHD)],
+                vec![],
+                Ok(()),
+            ),
+            (
+                "a stranger on 127.0.0.1 beside it",
+                vec![v4_any, listens("127.0.0.1:22", STRANGER)],
+                vec![v6_any],
+                other(STRANGER),
+            ),
+            (
+                "a stranger on the same address, listed last",
+                vec![v4_any, listens("0.0.0.0:22", STRANGER)],
+                vec![v6_any],
+                other(STRANGER),
+            ),
+            (
+                "a stranger on [::], in the IPv6 table only",
+                vec![v4_any],
+                vec![v6_any, listens("[::]:22", STRANGER)],
+                other(STRANGER),
+            ),
+            (
+                "a stranger on 127.0.0.1 written as IPv6",
+                vec![v4_any],
+                vec![listens("[::ffff:127.0.0.1]:22", STRANGER)],
+                other(STRANGER),
+            ),
+            (
+                "a stranger alone",
+                vec![listens("127.0.0.1:22", STRANGER)],
+                vec![],
+                other(STRANGER),
+            ),
+            ("nobody", vec![], vec![], Err(Unverified::NoListener)),
+            (
+                "sshd in the IPv6 table only",
+                vec![],
+                vec![v6_any],
+                Err(Unverified::NoListener),
+            ),
+            (
+                "strangers that cannot take it",
+                vec![
+                    v4_any,
+                    listens("127.0.0.1:2222", STRANGER),
+                    listens("192.0.2.7:22", STRANGER),
+                    connected("127.0.0.1:22", "127.0.0.1:50000", STRANGER),
+                ],
+                vec![
+                    listens("[::1]:22", STRANGER),
+                    listens("[::]:2222", STRANGER),
+                ],
+                Ok(()),
+            ),
+            (
+                "a connection is not a listener",
+                vec![connected("127.0.0.1:22", "127.0.0.1:50000", SSHD)],
+                vec![],
+                Err(Unverified::NoListener),
+            ),
+        ];
+        for (case, v4, v6, expected) in cases {
+            assert_eq!(
+                listeners_verified(22, RUNS, &v4, &v6, RUNS),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// The accepted end of this very connection must be there, and sshd's.
+    #[test]
+    fn the_second_look_table() {
+        let (destination, ours) = ("127.0.0.1:22", "127.0.0.1:50000");
+        let our_end = connected(ours, destination, 77);
+        let cases = [
+            (
+                "sshd took it",
+                vec![our_end, connected(destination, ours, SSHD)],
+                Ok(()),
+            ),
+            (
+                "a stranger took it, sshd listens",
+                vec![
+                    listens("0.0.0.0:22", SSHD),
+                    our_end,
+                    connected(destination, ours, STRANGER),
+                ],
+                other(STRANGER),
+            ),
+            (
+                "two rows for it, one a stranger's",
+                vec![
+                    connected(destination, ours, SSHD),
+                    connected(destination, ours, STRANGER),
+                ],
+                other(STRANGER),
+            ),
+            (
+                "no process holds it any more",
+                vec![connected(destination, ours, 0)],
+                other(0),
+            ),
+            (
+                "only our own end is there",
+                vec![our_end, listens("0.0.0.0:22", SSHD)],
+                Err(Unverified::NoConnection),
+            ),
+            (
+                "sshd holds another client's connection",
+                vec![our_end, connected(destination, "127.0.0.1:50001", SSHD)],
+                Err(Unverified::NoConnection),
+            ),
+        ];
+        for (case, rows, expected) in cases {
+            assert_eq!(
+                connection_verified(
+                    destination.parse().unwrap(),
+                    ours.parse().unwrap(),
+                    RUNS,
+                    &rows,
+                    RUNS
+                ),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    /// Both looks need one running process, the same before and after the table
+    /// was read. The rows are good for either process here.
+    #[test]
+    fn a_service_that_stopped_or_restarted_during_a_look_refuses() {
+        use Unverified::{NotRunning, Restarted};
+        let cases = [
+            (RUNS, RUNS, Ok(())),
+            (None, None, Err(NotRunning)),
+            (None, RUNS, Err(NotRunning)),
+            (RUNS, None, Err(NotRunning)),
+            (Some(0), Some(0), Err(NotRunning)),
+            (RUNS, Some(STRANGER), Err(Restarted)),
+        ];
+        let (destination, ours) = ("127.0.0.1:22", "127.0.0.1:50000");
+        for (before, after, expected) in cases {
+            for owner in [before, after].into_iter().flatten() {
+                let v4 = [
+                    listens("0.0.0.0:22", owner),
+                    connected(destination, ours, owner),
+                ];
+                assert_eq!(
+                    listeners_verified(22, before, &v4, &[], after),
+                    expected.clone(),
+                    "listeners: {before:?} then {after:?}"
+                );
+                assert_eq!(
+                    connection_verified(
+                        destination.parse().unwrap(),
+                        ours.parse().unwrap(),
+                        before,
+                        &v4,
+                        after
+                    ),
+                    expected.clone(),
+                    "connection: {before:?} then {after:?}"
+                );
+            }
+        }
+        assert_eq!(
+            listeners_verified(22, None, &[], &[], None),
+            Err(NotRunning)
+        );
+    }
+
+    /// What the seat's log says for each.
+    #[test]
+    fn each_reason_reads_as_a_sentence() {
+        use Unverified::*;
+        let cases = [
+            (NotRunning, "the sshd service is not running"),
+            (Restarted, "the sshd service restarted during the check"),
+            (NoListener, "nothing listens on the port over IPv4"),
+            (NoConnection, "the connection's other end was not found"),
+            (
+                OtherOwner { found: 7, sshd: 9 },
+                "process 7 holds the port, and the sshd service is process 9",
+            ),
+            (
+                Unreadable("the TCP table: no".to_owned()),
+                "the check could not be made: the TCP table: no",
+            ),
+        ];
+        for (why, text) in cases {
+            assert_eq!(why.to_string(), text);
+        }
+    }
+
+    /// Listeners on the addresses and ports that matter, and near misses.
+    fn rows(addresses: &'static [&'static str]) -> impl Strategy<Value = Vec<TcpRow>> {
+        let row = (
+            proptest::sample::select(addresses),
+            prop_oneof![3 => Just(22u16), 1 => Just(2222u16)],
+            prop_oneof![3 => Just(SSHD), 1 => Just(STRANGER)],
+        )
+            .prop_map(|(ip, port, owner)| listens(&format!("{ip}:{port}"), owner));
+        proptest::collection::vec(row, 0..5)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
+
+        /// The twin of `the_first_look_table`: it passes exactly when an IPv4 row
+        /// could take the connection and every row that could is sshd's.
+        #[test]
+        fn the_first_look_passes_exactly_when_every_row_that_counts_is_sshds(
+            v4 in rows(&["0.0.0.0", "127.0.0.1", "192.0.2.7"]),
+            v6 in rows(&["[::]", "[::1]"]),
+        ) {
+            let counts = |row: &&TcpRow| {
+                ["0.0.0.0:22", "127.0.0.1:22", "[::]:22"].contains(&row.local.to_string().as_str())
+            };
+            let first: Vec<u32> = v4.iter().filter(counts).map(|r| r.owner_pid).collect();
+            let second: Vec<u32> = v6.iter().filter(counts).map(|r| r.owner_pid).collect();
+            let expected = !first.is_empty() && first.iter().chain(&second).all(|&p| p == SSHD);
+            prop_assert_eq!(listeners_verified(22, RUNS, &v4, &v6, RUNS).is_ok(), expected);
+        }
+    }
+
+    /// The real calls, against a service that every Windows runs (the RPC service)
+    /// in the place of sshd: this process's own sockets are not that service's.
+    #[cfg(windows)]
+    mod on_windows {
+        use super::super::*;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        const A_RUNNING_SERVICE: &str = "RpcSs";
+
+        #[test]
+        fn a_running_service_has_a_process_and_an_unknown_one_is_refused() {
+            let running = service_process(A_RUNNING_SERVICE).unwrap();
+            assert!(running.is_some_and(|pid| pid != 0), "{running:?}");
+            let unknown = service_process("proxenos-no-such-service");
+            assert!(
+                matches!(unknown, Err(Unverified::Unreadable(_))),
+                "{unknown:?}"
+            );
+        }
+
+        #[test]
+        fn another_process_on_the_port_is_refused_by_both_looks() {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = listener.local_addr().unwrap();
+            let refused = Err(Unverified::OtherOwner {
+                found: std::process::id(),
+                sshd: service_process(A_RUNNING_SERVICE).unwrap().unwrap(),
+            });
+            assert_eq!(listeners_of(A_RUNNING_SERVICE, at.port()), refused);
+
+            let client = TcpStream::connect(at).unwrap();
+            let ours = client.local_addr().unwrap();
+            let started = Instant::now();
+            let second = loop {
+                let answer = connection_of(A_RUNNING_SERVICE, at, ours);
+                if answer != Err(Unverified::NoConnection)
+                    || started.elapsed() > Duration::from_secs(10)
+                {
+                    break answer;
+                }
+            };
+            assert_eq!(second, refused);
+        }
+    }
+}

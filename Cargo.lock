@@ -5836,6 +5836,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows-service",
  "wiremock",
  "zeroize",
 ]
