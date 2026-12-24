@@ -246,14 +246,10 @@ pub fn write_cached_voucher(mesh_dir: &Path, token: &str) -> std::io::Result<()>
     written
 }
 
-/// Remove the temporary file if there is one; a WARN if that fails. The second
-/// look is for a Linux file system that went read-only: there the removal of a
-/// file that does not exist fails with that error, not with `NotFound`.
+/// Remove the temporary file if there is one; a WARN if that fails.
 fn remove_temp(mesh_dir: &Path) {
     let path = mesh_dir.join(VOUCHER_TEMP_FILE);
-    if let Err(e) = remove_if_there(&path)
-        && !matches!(path.symlink_metadata(), Err(gone) if gone.kind() == std::io::ErrorKind::NotFound)
-    {
+    if let Err(e) = remove_if_there(&path) {
         tracing::warn!(
             target: "mesh",
             path = %path.display(),
@@ -289,9 +285,20 @@ pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
     remove_if_there(&mesh_dir.join(VOUCHER_CACHE_FILE))
 }
 
+/// The second look is for a Linux file system that went read-only: there the
+/// removal of a file that does not exist fails with that error, not with
+/// `NotFound`, and each refusal would WARN of a cache that is not there.
 fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind::NotFound;
     match std::fs::remove_file(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == NotFound => Ok(()),
+        Err(_)
+            if path
+                .symlink_metadata()
+                .is_err_and(|gone| gone.kind() == NotFound) =>
+        {
+            Ok(())
+        }
         other => other,
     }
 }

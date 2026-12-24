@@ -1229,7 +1229,7 @@ None of these is decided here.
 **Seat (`proxenos-mesh`, `proxenos-daemon`)**
 
 18. **Per-tier tokens on disjoint suffixes** (`supervisor.rs:232`,
-    `endpoint.rs:178`, and the default at `entitlement.rs:48`). Refusing
+    `endpoint.rs:178`, and the default at `entitlement.rs:53`). Refusing
     nested suffixes in seat config is open finding #12.
 19. **The free connect token,** built from the FREE voucher and the seat's own
     DeviceCert.
