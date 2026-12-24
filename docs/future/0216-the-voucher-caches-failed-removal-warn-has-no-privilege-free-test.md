@@ -13,8 +13,8 @@
 > branch `fix/windows-voucher-cache`: `a_withheld_cache_that_cannot_be_removed_is_named`
 > holds the cache open without `FILE_SHARE_DELETE` and reads the WARN. It runs on
 > Windows only. With the WARN taken out it failed there (run
-> `20261223-231050Z-2856-000000`); without a splice it passed (run
-> `20261223-230825Z-10252-000000`).
+> `20261224-002935Z-11360-000000`); without a splice it passed (run
+> `20261224-002659Z-15628-000000`).
 > **Trigger:** a test-seam or platform helper that makes a readable file
 > unremovable without privileges (for example a Windows share-mode handle
 > without `FILE_SHARE_DELETE`, or a read-only parent directory on a non-root

@@ -94,39 +94,47 @@ directory.
   the file: the check looks at the entries, whatever right they give. Its field
   `found` names what was there. That includes the case where the owner and the
   entries could not be read at all.
-- **A cache that could not be checked** (another program has it open, say)
-  causes a WARN of its own, and the next start checks again. No test shows this
-  WARN: the other program would have to open the file between two reads.
+- **A cache that could not be checked** causes a WARN of its own, and the next
+  start checks again. One that cannot be opened at all (another program holds
+  it, say) is not used at that start either. A file that is empty or no text
+  counts as no cache, and nothing is logged.
 - **A temporary file that a stopped write left behind** holds a voucher too. On
   Windows a start removes it, with a cache or without one. That is silent when
   it works, and a WARN when it does not. On macOS and Linux it stays until the
   next write; other accounts cannot enter the state directory there.
-- **A write that fails** removes its own temporary file, on every platform. This
-  is the one change for macOS and Linux.
+- **A write that fails** removes its own temporary file, on every platform, and a
+  WARN names one that it cannot remove. This is the one change for macOS and
+  Linux.
 - **On Windows the new file is synced** before the rename, so that a power cut
   leaves no empty cache. No test can show that.
+- **A seat whose config has no `[mesh]` table** does not look at the file. It gets
+  no new voucher either, and one that is still there runs out within 7 days.
 
-Eight tests in `crates/proxenos-daemon/src/entitlement.rs`
+Ten tests in `crates/proxenos-daemon/src/entitlement.rs`
 (`tests::windows_custody`) and one for all platforms (`tests`) ran on a Windows
 seat without administrator rights at
-`1b83281e8f9c1db62bc3bfee9c6f6ea0391c7fa4`. Each passed there without a splice.
-Eight of the nine were then shown to fail with one part of the fix taken out,
+`a09c89074e1739f808d1871f42662794ec7e2c8f`. Each passed there without a splice.
+Ten of the eleven were then shown to fail with one part of the fix taken out,
 one test run each:
 
 | What was taken out | Test that failed | Run |
 |---|---|---|
-| the check at the start | `a_cache_others_can_read_is_replaced_and_still_used` | `20261223-230828Z-30940-000000` |
-| the WARN | the same | `20261223-230841Z-31048-000000` |
-| the new file's own entries | `a_cache_written_into_an_open_folder_is_closed` | `20261223-230904Z-2348-000000` |
-| a new temporary file at each write | `a_left_over_temp_file_opens_no_cache` | `20261223-230928Z-11012-000000` |
-| the delete when the file cannot be replaced | `a_cache_that_cannot_be_replaced_is_deleted_and_still_used` | `20261223-230950Z-30732-000000` |
-| the removal at the start | `a_left_over_temp_file_is_gone_after_a_start` | `20261223-231015Z-24408-000000` |
-| the removal after a failed write | `a_cache_that_is_held_open_is_still_used_and_named` | `20261223-231028Z-13288-000000` |
-| the WARN of `future/0216` | `a_withheld_cache_that_cannot_be_removed_is_named` | `20261223-231050Z-2856-000000` |
-| the removal after a failed write | `a_failed_write_leaves_no_temp_file` | `20261223-231112Z-11556-000000` |
+| the check at the start | `a_cache_others_can_read_is_replaced_and_still_used` | `20261224-002705Z-9208-000000` |
+| the WARN | the same | `20261224-002719Z-17704-000000` |
+| the new file's own entries | `a_cache_written_into_an_open_folder_is_closed` | `20261224-002741Z-18556-000000` |
+| a new temporary file at each write | `a_left_over_temp_file_opens_no_cache` | `20261224-002805Z-23692-000000` |
+| the delete when the file cannot be replaced | `a_cache_that_cannot_be_replaced_is_deleted_and_still_used` | `20261224-002827Z-26744-000000` |
+| the removal at the start | `a_left_over_temp_file_is_gone_after_a_start` | `20261224-002851Z-18056-000000` |
+| the removal after a failed write | `a_cache_that_is_held_open_is_still_used_and_named` | `20261224-002913Z-27452-000000` |
+| the WARN of `future/0216` | `a_withheld_cache_that_cannot_be_removed_is_named` | `20261224-002935Z-11360-000000` |
+| the removal after a failed write | `a_failed_write_leaves_no_temp_file` | `20261224-002957Z-19020-000000` |
+| the WARN for a cache that cannot be opened | `a_cache_that_cannot_be_opened_is_named` | `20261224-003019Z-26756-000000` |
+| the WARN after a failed write | `a_failed_write_names_a_temp_file_it_cannot_remove` | `20261224-003040Z-16132-000000` |
 
-The ninth, `a_closed_cache_is_left_alone`, has only passed: no part of the fix
+The eleventh, `a_closed_cache_is_left_alone`, has only passed: no part of the fix
 was taken out for it.
 
-Not shown: another account reading the file (the tests read its entries), and a
-running proxd (they call the daemon's own config path).
+Not shown: another account reading the file (the tests read its entries); a
+running proxd (they call the daemon's own config path); the WARN for a cache
+that opens for the first read and not for the check; and that nothing is logged
+for a file that is no text.
