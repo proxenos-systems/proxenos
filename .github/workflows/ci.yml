@@ -2744,11 +2744,11 @@ jobs:
           if-no-files-found: error
 
   guest-image-macos-again:
-    # Builds the AVF guest a second time and compares the archives, so that a recipe
-    # that stops being reproducible is seen (owed/release-readiness/t9/02). A hosted
-    # runner has an empty layer cache, so this is a cold build like the first. No
-    # bundle waits for it. A dispatch on `main` only, and no preflight, as for
-    # guest-image-macos.
+    # Builds the AVF guest a second time and compares what is in the two archives, so
+    # that a recipe that stops being reproducible is seen (owed/release-readiness/t9/02).
+    # Not the compressed bytes: the two runners may have two versions of zstd. A hosted
+    # runner has an empty layer cache, so this is a cold build like the first. No bundle
+    # waits for it. A dispatch on `main` only, and no preflight, as for guest-image-macos.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: guest-image-macos
     runs-on: ubuntu-latest
@@ -2791,8 +2791,11 @@ jobs:
             echo "::warning::the package lists differ (the mirror moved between the two builds?), so the archives are not compared"
             exit 0
           fi
-          cmp "$a/proxenos-macos-guest.tar.zst" "$b/proxenos-macos-guest.tar.zst" || {
-            echo "::error::two cold builds of one commit with equal packages give two archives (owed/release-readiness/t9/02)"
+          first="$(zstd -dc --long=27 "$a/proxenos-macos-guest.tar.zst" | sha256sum)"
+          second="$(zstd -dc --long=27 "$b/proxenos-macos-guest.tar.zst" | sha256sum)"
+          echo "decompressed: first ${first%% *}, second ${second%% *}"
+          [ "$first" = "$second" ] || {
+            echo "::error::two cold builds of one commit with equal packages give two guests (owed/release-readiness/t9/02)"
             exit 1
           }
 
