@@ -98,7 +98,7 @@ Being pure, the resolution is unit-tested exhaustively in
 
 `MountRealization` is computed from the platform the CALLER passes — which is
 why `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane.
-This crate's `launch_realization(linux, windows, kind, role, path_supplied)`
+This crate's `launch_realization(linux, windows, kind, role, path_supplied, writable_axis)`
 decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
 amended); the kernel's launch and the desktop app's launch plan both call it,
 so the dialog cannot promise a different realization (#642). Only
@@ -110,13 +110,13 @@ launches there (below).
 |---|---|---|---|---|
 | Linux or Windows × `NativeVm` | workspace | yes | `HostBind` | 9p share (Firecracker, byzantion/9.3) / vp9fs share (HCS, 9.7) |
 | Linux or Windows × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
-| Linux or Windows × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux or Windows × `NativeVm` | harness | none (a supplied path is refused) | `GuestImage` | the recipe's harness image; guest tmpfs without `allow_writable_binds` |
 | Linux × `Native` | workspace | required | `HostBind` | OCI bind mount |
 | Linux × `Native` | harness | optional | `HostBind` | OCI bind mount; omitted ⇒ the managed harness folder |
 | macOS × any | workspace | required | `HostBind` | virtio-fs share |
 | macOS × any | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
 | Windows × `Native` | workspace | required | `HostBind` | vp9fs share |
-| Windows × `Native` | harness | optional | `HostBind` | vp9fs share; omitted ⇒ the managed harness folder |
+| Windows × `Native` | harness | none (a supplied path is refused) | `GuestImage` | as for `NativeVm` |
 
 So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
@@ -145,13 +145,11 @@ could install into. As of ADR 0027 that forcing constraint is gone: the
 vendored `p9` server creates symlinks under a target-containment policy, so a
 package install onto a share now succeeds (proven live in
 `live_fc_share_link_semantics_and_installers` — the same test that once
-recorded the failure). The harness role stays guest tmpfs anyway, now as
-POLICY rather than necessity: VM-tier harness state is per-launch by design and
-`future/0015` §1 (a pre-baked harness layer) removes the ~3 s reinstall cost
-entirely when it matters; making `/harness` a share is a separate product
-decision, deliberately not taken with ADR 0027 (whose scope is the workspace
-role). A supplied `--harness` path is refused rather than dropped, because a
-dropped path means the operator's directory silently fails to appear.
+recorded the failure). The harness role still is no share: since 2026-10-20
+it is the recipe's harness image, a disk that the guest mounts and that stays
+for later launches (ADR 0026, decision 6 as amended). A supplied
+`--harness` path is refused rather than dropped, because a dropped path means
+the operator's directory silently fails to appear.
 
 **The shared workspace, post-ADR-0027.** A project's own `npm install` in a
 shared `/workspace` now works (proven live on Odin): the vendored server admits

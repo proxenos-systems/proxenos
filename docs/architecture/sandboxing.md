@@ -14,16 +14,23 @@ A sandbox is a unit of isolated execution with a host-OS-native implementation,
 composed behind the [`SandboxRegistry`](capabilities.md) trait
 ([`registry_impl.rs`](../../crates/proxenos-sandbox/src/registry_impl.rs)):
 
-- **Linux / WSL** — a `libcontainer`-managed container: cgroup v2 resource
-  limits, an allow-list seccomp profile, landlock RO/RW path partitioning, and
-  a user namespace that maps the container's `uid 0` to the daemon's host UID
+- **Linux / WSL** — by default a Firecracker micro-VM, reached over hybrid
+  vsock ([ADR 0023](../decisions/0023-linux-microvm-firecracker-backend.md)).
+  Only when the owner opts in
+  ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)), a
+  `libcontainer`-managed container: cgroup v2 resource limits, an allow-list
+  seccomp profile, landlock RO/RW path partitioning, and a user namespace that
+  maps the container's `uid 0` to the daemon's host UID
   ("root inside, daemon outside").
 - **macOS** — an Apple Virtualization Framework VM (`proxenos-avf`), reached over
   a per-VM virtio-vsock listener.
+- **Windows** — a Linux virtual machine of the Host Compute Service, reached
+  over HvSocket.
 - **WASM** — a Wasmtime instance (deferred to milestone 4.6).
 
-The two native backends are `cfg`-mutually-exclusive; the registry holds the
-single host-OS backend behind a per-target type alias.
+The native backends are `cfg`-mutually-exclusive; the registry holds the
+host-OS backend behind a per-target type alias, and on Linux the micro-VM
+backend beside it.
 
 ### Filesystem mounts
 
@@ -99,8 +106,10 @@ such as `/run/proxenos-data` is outside this reservation. The declared-path
 check does not resolve arbitrary symlinks in guest shares or consult the host filesystem.
 
 On the read-only-root VM tiers (FC + HCS) the recipe ROLE mounts split per
-`launch_realization` (byzantion/9.5/9.10): harness → writable guest tmpfs
-ALWAYS; workspace → share iff a host path is supplied, guest tmpfs otherwise.
+`launch_realization` (byzantion/9.5/9.10; the harness image since
+2026-10-20): harness → the recipe's harness image, kept for later launches, or
+guest tmpfs when the launch's lifecycle does not admit `allow_writable_binds`;
+workspace → share iff a host path is supplied, guest tmpfs otherwise.
 
 **AVF enforces read-only at the mount/device layer, not in-guest.** A write to
 the RO rootdisk or a RO virtio-fs share is denied with `EROFS`, where the Linux
