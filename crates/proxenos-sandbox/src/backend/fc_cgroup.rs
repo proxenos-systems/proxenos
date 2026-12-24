@@ -118,11 +118,17 @@ fn vmm_scope(sandbox_id: SandboxId, pid: u32, memory_bytes: u64) -> Scope {
 }
 
 /// Why this proxd places no VMM at all, if it does not.
-fn no_placement(root: bool, booted: bool) -> Option<&'static str> {
+fn no_placement(root: bool, booted: bool, cgroup_v2: bool) -> Option<&'static str> {
     if root {
         Some("proxd runs as root, which is unsupported: the VMM gets no memory ceiling")
     } else if !booted {
         Some("systemd is not booted; no user manager for the VMM scope")
+    } else if !cgroup_v2 {
+        // systemd would take the request, and its scope would have none of the
+        // files that say whether the limits hold.
+        Some(
+            "the host does not run the unified cgroup v2 hierarchy: the VMM gets no memory ceiling",
+        )
     } else {
         None
     }
@@ -132,6 +138,7 @@ fn no_placement_here() -> Option<&'static str> {
     no_placement(
         rustix::process::geteuid().is_root(),
         systemd_scope::booted(),
+        super::host_posture::probe::cgroup_v2(),
     )
 }
 
@@ -456,15 +463,21 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_root_proxd_places_no_vmm_and_says_so() {
-        for (root, booted, why) in [
-            (false, true, None),
-            (false, false, Some("systemd is not booted")),
-            (true, true, Some("proxd runs as root")),
-            (true, false, Some("proxd runs as root")),
+    fn a_proxd_that_cannot_place_a_vmm_says_why() {
+        for (root, booted, cgroup_v2, why) in [
+            (false, true, true, None),
+            (
+                false,
+                true,
+                false,
+                Some("the host does not run the unified"),
+            ),
+            (false, false, true, Some("systemd is not booted")),
+            (true, true, true, Some("proxd runs as root")),
+            (true, false, false, Some("proxd runs as root")),
         ] {
-            let got = no_placement(root, booted);
-            assert_eq!(got.is_some(), why.is_some(), "{root} {booted}");
+            let got = no_placement(root, booted, cgroup_v2);
+            assert_eq!(got.is_some(), why.is_some(), "{root} {booted} {cgroup_v2}");
             assert!(got.unwrap_or("").starts_with(why.unwrap_or("")), "{got:?}");
         }
     }
@@ -539,7 +552,7 @@ pub(super) mod tests {
     /// lane). The odin runs are the recorded proof (commit body).
     pub(in crate::backend) fn rootless_gate_skips() -> bool {
         if no_placement_here().is_some() {
-            eprintln!("skipped: needs a rootless, systemd-booted host");
+            eprintln!("skipped: needs a rootless, systemd-booted host with cgroup v2");
             return true;
         }
         let has_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
