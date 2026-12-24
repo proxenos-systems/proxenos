@@ -6,7 +6,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-gate-1
 - **Question:** The security posture page's row for t9/168 names two things that can run in place of one of Windows' own: a DLL and a program
   that lie beside ours. `proxd` and `proxenos-doctor` now start Windows' own programs by their full path, so the second is fixed. May the
   row name the DLLs alone, in the words shown?

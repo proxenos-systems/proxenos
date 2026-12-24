@@ -2255,7 +2255,7 @@ Field meanings:
 
 - **Date:** 2026-12-12
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-gate-1
 - **Question:** The SRC-2 sweep of `main` at `9f12269152ee` found items outside denial of service and address disclosure with no pick: four filed since the last sweep, one reclassed, one the arbiter classed as security, five open dependency alerts, and two items the follow-ups list asks to be named. Fix each before the source gate, or accept and name it?
 - **Decision:** `owed/release-readiness/t13/111`, `t9/110`, `t9/41` (beside `future/0131`) and `t13/154` are accepted and named; `t13/121` is accepted at the source gate and still blocks the next release build; `t9/111` joins the Windows items fixed before the first signed Windows binary; the `cookie` advisory is fixed before the source gate by a lockfile bump; the `rsa` advisory's acceptance of 2026-10-12, recorded in `deny.toml` and the follow-ups advisory table, covers all four of its alerts and is named once; R23's durable half is accepted and named, and N6 is named as a governance gap. The Windows items' Blocking line is approved as worded: "**The first signed Windows binary** (rr-sweep-picks-1): fixed before it ships; accepted at the source gate (PRD SRC-2) and named in `docs/security-posture.md`." `t9/111`'s line cites this ruling in place of rr-sweep-picks-1, as the ruling that made its pick. Two repository surfaces the sweep could not read are checked by the operator before the flip.
 - **Why:** The picks follow rr-sweep-picks-1's picks for items of the same class.
@@ -4171,7 +4171,7 @@ Field meanings:
 
 - **Date:** 2026-11-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-gate-1
 - **Question:** The security sweep of `main` at `8943b618235b` found 80 open items whose worst effect is outside denial of service and address disclosure, grouped in five tiers by gravity. Fix each before the source gate, or accept and name it in the security posture statement?
 - **Decision:** Nine are fixed before the source gate. Eight Windows items are accepted at the source gate and fixed before the first signed Windows binary. The other 63 are accepted and named in the security posture statement.
 - **Why:** The picks took the sweep's recommendation tier by tier. The ground on which each accepted item is accepted is its row in `docs/security-posture.md`.

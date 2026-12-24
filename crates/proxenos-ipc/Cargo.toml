@@ -86,8 +86,11 @@ vsock.workspace = true
 # (Win32_System_SystemInformation). `load_dlls_from_system_dir_only` (owed
 # release-readiness/t9/156): `SetDefaultDllDirectories`
 # (Win32_System_LibraryLoader).
+# `tcp_table` (docs/future/0284): `GetExtendedTcpTable` and its row types
+# (Win32_NetworkManagement_IpHelper).
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

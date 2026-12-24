@@ -143,7 +143,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   field rather than three kinds — the verdict is the event, the point is where
   it happened; `grant.denied`'s `reason` is exactly the
   `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
-  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
+  gortyn/phase-6 appended its four local-only approval outcomes; seventeen
+  since `future/0284` appended `target_service_unverified`), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -3940,8 +3941,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   kickoff's "one wire change" phrasing predated it). The tier adds NO audit
   kind (stays 51), no new IPC RPC tag, no migration, and NO new `unsafe`
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
-  (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
-  libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
+  (guest-entrypoint-only, x86_64) and `dbus` (default-features off — the
+  requests to the user's systemd that place the VMM; it links the system libdbus,
+  as `keyring` already does on Linux).
   The VMM binary is an external process and version-pinned (`v1.16.x`, floor
   `v1.16.2`: GHSA-48ww-rqpp-2mgm);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
@@ -3998,6 +4000,22 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   check bounds on the true maximum, `max_mux_port_is_the_true_maximum`). Control rides the shared `control_host.rs`
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
   time).
+
+- **A Firecracker guest sends a client's end as data.** Firecracker passes a
+  one-sided vsock shutdown on to nobody, so on the data ports (52001, 52002,
+  52007) the guest's relays send their bytes to proxd in pieces: a 2-byte
+  big-endian length, at most 16384, and that many bytes. The first piece is the
+  greeting `proxenos-pieces/1`; an empty piece is the end. Bytes to the guest are
+  plain. The guest does this only when its kernel command line carries
+  `proxenos.data_pieces=1`, which the Firecracker shape alone emits. proxd passes
+  nothing on from a connection that does not open with the greeting. A connection
+  that closes between two pieces has ended, as on the other tiers; one that closes
+  inside a piece has failed, unless proxd ended its own direction first, since
+  Firecracker then closes both. Guest image and proxd ship together, so the format
+  is not a cross-release promise: a change changes both sides and raises the
+  number in the token and the greeting. (`crates/proxenos-sandbox/src/pieces.rs`,
+  its tests; live `a_firecracker_clients_end_reaches_its_destination`;
+  `owed/release-readiness/t13/218`.)
 
 - **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
   ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
@@ -4124,20 +4142,24 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
-  a per-VM cgroup scope (rootless: the systemd user transient
+  a per-VM cgroup scope (the systemd user transient
   `proxenos-vm-<hex>.scope` INSIDE its own per-VM slice
   `proxenos-vm-<hex>.slice` — `<hex>` the UUID's 32-hex simple form, since
-  libcgroups nests slices on hyphens; root: cgroupfs `/proxenos-vm/<id>`)
-  whose ceiling is `memory_bytes` + the fixed VMM overhead headroom — no
+  systemd nests slices on hyphens; as root, which is unsupported, no VMM is
+  placed, and each create WARNs) whose ceiling is `memory_bytes` + the fixed
+  VMM overhead headroom — no
   in-guest workload can trip the host kill by design; the supervisor
   classifies the guest kernel's own ceiling kill as `memory_limit_exceeded`
-  from `memory.events`. Failures BEFORE `add_task` is attempted DEGRADE
-  (WARN): rootless systemd not booted, slice-manager construction,
-  cgroup-manager construction, or placement-lock acquisition. Lock failure
-  returns without attempting placement; it never proceeds unlocked. Once
-  `add_task` is attempted, every failure is fatal, including an error returned
-  after creating a unit. Create kills/reaps the VMM, removes the retained
-  scope/slice, clears pre-start registrations, and emits `sandbox.create_failed`
+  from `memory.events`. Failures BEFORE systemd is asked for the scope DEGRADE
+  (WARN): proxd is root, systemd not booted, no unified cgroup v2, no session
+  bus that answers or no systemd on it, or placement-lock acquisition. Lock
+  failure returns without attempting placement; it never proceeds unlocked. Once
+  systemd is asked, every failure is fatal, a timeout included, and so is a scope
+  that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
+  and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
+  proxd only reads these files and writes none. Create kills/reaps the VMM, stops
+  the scope and the slice, clears pre-start registrations, and emits
+  `sandbox.create_failed`
   with the existing `fc_spawn` reason. No sandbox row is inserted. Removal is
   best-effort; a failed slice stop WARNs and the next startup sweep can reclaim
   it. **The evidence is the SLICE, not the scope**
@@ -4164,15 +4186,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   from the slice. (`ECHILD` needs a competing reaper, which the daemon does
   not install; `failed_child_wait_is_backend_error` pins every
   evidence/hint combination and its observed-status control.) The daemon stops
-  the slice on every exit path (the supervisor task, after the sample, via a second libcgroups manager whose `remove()` is `StopUnit`
-  on the slice); at startup reconcile stops the slice of every surviving
+  the slice on every exit path (the supervisor task, after the sample, by
+  `StopUnit`); at startup reconcile stops the slice of every surviving
   row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
   never reached its stop (a shutdown or crash between the VMM's exit and the stop;
   a test runtime dropped under a live supervisor). Never a non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
-  `add_task` and across the sweep's scan plus stops. The slice-before-scope
+  the placement and across the sweep's scan plus stops. The slice-before-scope
   placement interval therefore cannot be mistaken for a leftover empty slice.
   The lock file is retained, never unlinked. A later placement uses a fresh
   sandbox UUID, so it cannot reuse a slice with a queued stop; no stop-job wait
@@ -4187,6 +4209,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `slice_lifecycle_lock_serializes_placement_and_sweep`,
   `placement_error_after_add_task_rolls_back_the_created_unit`,
   `placement_unavailable_still_reaches_vm_configuration`,
+  `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`,
+  `a_vmm_is_placed_only_once_its_limits_hold`, `a_vmm_that_died_ends_the_wait`,
   `destroy_hint_with_unavailable_oom_evidence_warns_and_stays_killed`,
   `failed_child_wait_is_backend_error`, `classify_exit_matrix`,
   `memory_events_parser_is_defensive`, and the live tier's
@@ -5082,6 +5106,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   so teardown and task abort report like a normal EOF (the sweep's kill must
   not lose the flow record; the discriminating test aborts a live splice and
   still receives the record).
+  On Windows an admitted stream reaches only the process of the running
+  `sshd` service (`future/0284`): the owner of every listener that could take
+  the connection is checked before the counted use is spent, and the owner of
+  the connection itself before any byte is copied. If the first check fails,
+  the stream is refused; if the second fails, the connection is dropped unused.
+  An unreadable answer counts as a failure. This holds at every grant posture.
+  On macOS and Linux nothing is checked.
   THREE guards keep its `sweep` clause from applying ssh admission policy to
   every connection kind, and **only one of them is checkable** — a
   distinction the staged text got backwards and the splices corrected. The
@@ -5312,7 +5343,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
-  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  twelve and `target_service_unverified`. After that one alone the door adds
+  this seat's own sentence for it, never the target's words. The four
+  local-only approval outcomes (`LOCAL_ONLY_REASONS`,
   gortyn/phase-6) are refused like any peer-authored string: an
   `ssh-admission` verdict never asks a human, so a target answering
   `approval_declined` is lying or skewed. Any such string is
@@ -6278,10 +6311,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   because a sweep that closed an advisory-admitted connection would make
   `audit` HARSHER than `on` at the connection level — `on` refuses only the
   uncovered stream and the connection stands. Audit observes and never
-  enforces, the sweep included; membership teardown is unaffected. **The one
-  exception is a PEER requester** — see the key-holding seat below: there the
-  collapse is skipped as a property of the requester TYPE, never of a posture
-  read.
+  enforces, the sweep included; membership teardown is unaffected. **There
+  are two exceptions.** A PEER requester — see the key-holding seat below: there
+  the collapse is skipped as a property of the requester TYPE, never of a
+  posture read. And the Windows check of who holds the SSH port
+  (`future/0284`): it judges this machine, not a grant, so it refuses under
+  `audit` too, and its row is not advisory.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
@@ -6538,8 +6573,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   four approval outcomes only a local ask can author (`approval_timeout`,
   `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
   never prompts, so a remote one is a forgery of a human's decision). Anything
-  else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 45 registered: the broker crate's 38 less those four, plus the two
+  else becomes that fixed fallback string. The accepted set is therefore 37
+  of the 46 registered: the broker crate's 39 less those four, plus the two
   only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
@@ -6610,7 +6645,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   and a verdict a LOCAL sandbox's request drew carries that sandbox in
   `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
   `future/0150`). `GRANT_DENIAL_REASONS`
-  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  (17 strings: gortyn/1.1's twelve, `future/0284`'s
+  `target_service_unverified`, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
@@ -6713,9 +6749,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 45 registered
-  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
-  never writes), not the incomplete original seven-reason sample: 54.0
+  5,544 populated pair rows/s. The conservative bound uses all 46 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes and
+  `future/0284`'s `target_service_unverified`, none of which this door
+  writes), not the incomplete original seven-reason sample: 55.2
   budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture

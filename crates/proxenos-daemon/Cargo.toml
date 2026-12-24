@@ -166,8 +166,12 @@ sha2.workspace = true
 
 # Phase 12 (M12.5b): the per-user daemon delegates the elevated HCS lifecycle to
 # the privileged helper via its client (the privilege split). Windows-only.
+# `windows-service` (docs/future/0284): the state and process id of the sshd service,
+# for the check of who holds the SSH bridge's port. Already in this binary's graph
+# through the helper; only the direct edge is new.
 [target.'cfg(windows)'.dependencies]
 proxenos-hcs-helper.workspace = true
+windows-service.workspace = true
 
 [dev-dependencies]
 proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }

@@ -5845,6 +5845,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows-service",
  "wiremock",
  "zeroize",
 ]
@@ -6216,13 +6217,13 @@ version = "0.31.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "dbus",
  "getrandom 0.4.2",
  "hmac 0.12.1",
  "landlock",
  "libc",
  "libcgroups",
  "libcontainer",
- "nix 0.29.0",
  "oci-spec",
  "p9",
  "proptest",

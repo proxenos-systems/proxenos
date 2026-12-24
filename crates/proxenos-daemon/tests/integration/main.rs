@@ -97,6 +97,9 @@ mod windows_daemon_e2e;
 mod windows_dlls;
 // The two calls that see to it, read in `main.rs`. Every platform.
 mod main_dll_order;
+// future/0284: the SSH bridge against a Windows machine's real sshd service. Its
+// own inner `#![cfg(windows)]` + the `PROXENOS_LIVE_SSHD_TEST` opt-in.
+mod sshd_service_live_e2e;
 
 // Live suites — each gated by its own inner `#![cfg(target_os = ...)]`, so the
 // non-matching platform's module compiles to empty. The Linux halves are the

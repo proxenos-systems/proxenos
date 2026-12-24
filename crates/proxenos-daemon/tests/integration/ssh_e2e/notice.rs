@@ -39,13 +39,13 @@
 
 use super::g1::{G1Rig, Posture, Tier, pub_line_blob, rows_of};
 use super::rig::emit_evidence;
-use crate::common::{destroy_live_vms, sandbox_destroy};
+use crate::common::{LiveDaemon, destroy_live_vms, sandbox_destroy};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditLog as _, AuditQuery};
 use proxenos_proto::audit as audit_proto;
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -66,9 +66,14 @@ const SSH_AGENTC_SIGN_REQUEST: u8 = 13;
 /// One sample, run by `bash` in the sandbox. It reads what the notice holds,
 /// asks for the refused signature, then polls the notice until it changes.
 /// Every timestamp is the guest's `$EPOCHREALTIME` in microseconds, with the
-/// decimal separator stripped, whatever the locale.
+/// decimal separator stripped, whatever the locale. The step line on stderr is
+/// for a sample that never ends (owed/release-readiness/t13/217): with it and no
+/// NOTICE-SAMPLE line, the script had started, and either `ssh-keygen` did not
+/// end in time or the script itself did not get on (the poll loop has its own
+/// cap). It is printed before `t0`, so it is in no measured time.
 const SAMPLE_SH: &str = r#"f=/run/proxenos/agent-refusal
 d=/harness/notice
+printf 'NOTICE-STEP asking at %s\n' "$EPOCHREALTIME" >&2
 prev=
 if [ -e "$f" ]; then IFS= read -r prev < "$f"; fi
 t0=$EPOCHREALTIME
@@ -235,13 +240,15 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
                 }
             }
             let t0_host = floor_second(OffsetDateTime::now_utc());
+            let started = Instant::now();
             let run = rig
                 .exec(&format!("bash {GUEST_DIR}/sample.sh"), 30_000)
                 .await?;
+            let took = started.elapsed();
             let after_host = floor_second(OffsetDateTime::now_utc());
             ensure!(
                 run.exit == 0,
-                "{} sample {index}: exit {}: {}{}",
+                "{} sample {index}: exit {} after {took:.1?}: {}{}",
                 tier.label(),
                 run.exit,
                 run.stdout,
@@ -395,10 +402,63 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
         Ok(())
     }
     .await;
-    if outcome.is_err() {
+    if let Err(error) = &outcome {
+        // First, as the rest can take a while: what failed.
+        eprintln!("{} failed, ending its VMs: {error:#}", tier.label());
         destroy_live_vms(&mut rig.daemon).await;
+        if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
+            eprintln!("no audit rows to show: {e:#}");
+        }
     }
     outcome
+}
+
+/// How many of the sandbox's newest audit rows a failure prints.
+const ROWS_ON_FAILURE: usize = 60;
+
+/// For a sample that never ended (owed/release-readiness/t13/217): the sandbox's
+/// newest audit rows, oldest first. A request row for that sample says that its
+/// request reached the door and was judged; a close row, how many requests its
+/// connection carried; the exec's row, whether the guest confirmed the stop.
+async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()> {
+    let (_store, audit) = daemon.shutdown_and_open_audit().await?;
+    let entries = audit.query(AuditQuery::default()).await?;
+    let mut rows: Vec<(u64, String)> = Vec::new();
+    for e in rows_of(&entries, "agent.request", sandbox_id) {
+        let r = audit_proto::AgentRequestPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} agent.request connection={} type={} outcome={} reason={} duration_us={}",
+                e.timestamp, r.connection_id, r.message_type, r.outcome, r.reason, r.duration_us
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "agent.connection_closed", sandbox_id) {
+        let r = audit_proto::AgentConnectionClosedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} agent.connection_closed connection={} reason={} requests={} duration_us={}",
+                e.timestamp, r.connection_id, r.reason, r.requests, r.duration_us
+            ),
+        ));
+    }
+    for e in rows_of(&entries, "sandbox.exec_failed", sandbox_id) {
+        let r = audit_proto::SandboxExecFailedPayload::decode(&e.payload[..])?;
+        rows.push((
+            e.sequence,
+            format!(
+                "{} sandbox.exec_failed reason={} detail={}",
+                e.timestamp, r.reason, r.detail
+            ),
+        ));
+    }
+    rows.sort_unstable();
+    for (sequence, row) in rows.iter().skip(rows.len().saturating_sub(ROWS_ON_FAILURE)) {
+        eprintln!("audit row {sequence}: {row}");
+    }
+    Ok(())
 }
 
 /// How many SIGN_REQUESTs the recording relay has forwarded to the real

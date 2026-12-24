@@ -17,6 +17,7 @@ use proxenos_endpoint::{Attribution, ChannelListener, serve_connections};
 use proxenos_pools::BackendKind;
 use proxenos_routing::PolicyPreset;
 use proxenos_types::SandboxId;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -236,6 +237,70 @@ async fn health_serves_over_the_channel() {
     // (health never audits, so the unseeded sandbox id above is fine.)
     assert!(status.contains("200"), "got: {status}");
     assert!(dechunk(&body).contains("ok"));
+
+    drop(tx);
+    server.await.unwrap().unwrap();
+}
+
+/// A client that sends one request and ends its sending half while it runs is
+/// taken for gone, and the request is dropped. It is this door's behaviour, so
+/// every sandbox tier whose relay delivers the client's end has it. (hyper does
+/// not look for the end while bytes after the request wait unread.)
+#[tokio::test]
+async fn a_client_that_ends_its_sending_half_mid_request_ends_the_request() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .mount(&mock)
+        .await;
+    let h = Harness::new().await;
+    let backend = h
+        .register_backend(
+            &format!("{}/v1", mock.uri()),
+            BackendKind::Mlx,
+            "m",
+            (0.0, 0.0),
+        )
+        .await;
+    let sandbox = h.seed_sandbox().await;
+    let (tx, rx) = mpsc::channel::<DuplexStream>(8);
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        ChannelListener::new(rx, shutdown.clone()),
+        Attribution::Sandbox(sandbox),
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+    let in_flight = async |want: u32| {
+        for _ in 0..500 {
+            if h.router_state.in_flight(&backend) == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the backend's in-flight count never reached {want}");
+    };
+
+    let (mut guest, daemon_side) = tokio::io::duplex(16 * 1024);
+    tx.send(daemon_side).await.unwrap();
+    let body = r#"{"model":"m","messages":[]}"#;
+    let request = format!(
+        "POST /v1/messages HTTP/1.1\r\nHost: proxenos-channel\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    guest.write_all(request.as_bytes()).await.unwrap();
+    in_flight(1).await;
+
+    guest.shutdown().await.unwrap();
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), guest.read_to_end(&mut answer))
+        .await
+        .expect("the door closes the connection at once")
+        .unwrap();
+    assert!(answer.is_empty(), "{:?}", String::from_utf8_lossy(&answer));
+    in_flight(0).await;
 
     drop(tx);
     server.await.unwrap().unwrap();
