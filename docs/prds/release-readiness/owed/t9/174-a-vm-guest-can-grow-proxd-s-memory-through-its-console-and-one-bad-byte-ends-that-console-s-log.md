@@ -21,9 +21,6 @@ proxd reads each VM guest's console line by line and logs it. Two things were wr
 
 - **Who can write there.** On macOS and Windows any program in the sandbox: an exec is guest root, without landlock or
   seccomp (`future/0011`). On Firecracker the kernel and PID 1; landlock gives the harness no console.
-- A bad byte inside one of proxd's start-value tokens hides that token, and a line without another whole one is logged
-  with its values. Windows did so before; Linux and macOS stopped reading there. A guest that wants to can also print a
-  value without a token (t9/172).
 - The unbounded line reaches memory only. Nothing leaks, and a restart of proxd ends it.
 - Found by reading. No guest was made to do it, and no growth was measured on a real guest.
 - Lines per second are not bounded here. A log file's size is t13/208's.
@@ -32,6 +29,6 @@ proxd reads each VM guest's console line by line and logs it. Two things were wr
 
 - **In the PR that files this item:** one line splitter for all four readers, tokio-util's `AnyDelimiterCodec` with a
   limit of 16 KiB (`crates/proxenos-sandbox/src/backend/console.rs`). A longer line is left out whole, with a notice,
-  and the next one is logged. A byte that is not UTF-8 is shown as a replacement character.
+  and the next one is logged. The same goes for a line that is not UTF-8: a bad byte could hide a start value (t9/172).
 - **Still owed: Windows.** Its test runs in CI's Windows job; that it fails without the fix is not yet shown there.
 - **Not taken:** `FramedRead`, the codec's usual partner. It ends the stream once after an error, which is this gap again.

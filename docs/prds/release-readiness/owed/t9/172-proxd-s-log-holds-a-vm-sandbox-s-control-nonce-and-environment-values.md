@@ -33,6 +33,7 @@ persisted. That held for proxd's table and its store, but not for its log: under
 - macOS rests on ten boots in four test logs with October's guest kernel. A new one could print more.
 - The error text of a failed create is t9/173. The gap was read in the code and in logs of the repository or CI.
 - A line that another writer on the same stream breaks in two: its second part has no token and is logged. Not looked for.
+- A foreign byte inside a token hides it; its line is then logged, unless it is not UTF-8 (t9/174) or has a whole token.
 - The store keeps each sandbox's spec, literal values included, in its database row. That is meant, and is no log.
 - Transcripts of our own test runs in this repository hold such lines too. Their nonces are spent, and their values are
   the recipes' defaults and a placeholder key.

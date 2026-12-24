@@ -5,9 +5,9 @@
 //!
 //! The bytes are the guest's to choose, so a line is bounded, and no byte ends
 //! the reading: a line over [`MAX_LINE_BYTES`] is left out whole with a notice,
-//! and one that is not UTF-8 is logged with a replacement character
-//! (owed/release-readiness/t9/174). Finding the lines, the bound and the
-//! skipping are tokio-util's. The codec is fed by hand because `FramedRead`
+//! and so is one that is not UTF-8, because [`loggable`] could miss a token with
+//! a bad byte in it (owed/release-readiness/t9/174). Finding the lines, the bound
+//! and the skipping are tokio-util's. The codec is fed by hand because `FramedRead`
 //! ends its stream after an error.
 
 use tokio_util::bytes::BytesMut;
@@ -21,6 +21,9 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 
 /// What proxd logs in place of a longer line.
 const TOO_LONG: &str = "(a console line over 16 KiB was left out)";
+
+/// What proxd logs in place of a line that is not UTF-8.
+const NOT_UTF8: &str = "(a console line that is not UTF-8 was left out)";
 
 /// How much a reader takes from a console at a time.
 pub(crate) const PIECE_BYTES: usize = 4096;
@@ -55,9 +58,12 @@ impl ConsoleLines {
                 self.codec.decode(&mut self.buf)
             };
             match next {
-                // The carriage returns go first: one inside a token would hide
-                // it from `loggable`.
-                Ok(Some(line)) => log(loggable(&String::from_utf8_lossy(&line).replace('\r', ""))),
+                Ok(Some(line)) => match std::str::from_utf8(&line) {
+                    // The carriage returns go first: one inside a token would
+                    // hide it from `loggable`.
+                    Ok(text) => log(loggable(&text.replace('\r', ""))),
+                    Err(_) => log(NOT_UTF8),
+                },
                 Ok(None) => return,
                 // The codec drops the rest of that line by itself.
                 Err(_) => log(TOO_LONG),
@@ -134,32 +140,42 @@ mod tests {
         );
     }
 
-    /// A byte that is not UTF-8 is replaced, and the reading goes on.
+    /// A line with a byte that is not UTF-8 is left out, and the reading goes on.
     #[test]
-    fn a_line_that_is_not_utf8_is_logged_and_so_is_the_next() {
-        assert_eq!(
-            logged(&[b"one \xff byte\nnext\n"]),
-            ["one \u{fffd} byte", "next"]
-        );
+    fn a_line_that_is_not_utf8_is_left_out_alone() {
+        assert_eq!(logged(&[b"one \xff byte\nnext\n"]), [NOT_UTF8, "next"]);
     }
 
-    /// owed/release-readiness/t9/172's rule holds for a start line in each shape
-    /// below: only a notice is logged. A bad byte inside a token is not one of them:
-    /// `loggable` then misses that token.
+    /// owed/release-readiness/t9/172's rule holds for a start line in any of these
+    /// shapes: only a notice is logged.
     #[test]
     fn a_start_line_in_any_shape_leaves_only_a_notice() {
         let left_out = loggable(START_LINE);
         assert_ne!(left_out, START_LINE);
-        let cases: [(&str, Vec<u8>, &str); 4] = [
+        let with = |token: &[u8]| {
+            let between: Vec<&[u8]> = START_LINE.split("proxenos.").map(str::as_bytes).collect();
+            between.join(token)
+        };
+        let cases: [(&str, Vec<u8>, &str); 6] = [
             ("plain", START_LINE.into(), left_out),
             (
-                "with a bad byte",
+                "with a bad byte inside each token",
+                with(b"proxenos\xff."),
+                NOT_UTF8,
+            ),
+            (
+                "with a bad byte for a letter of each token",
+                with(b"pr\xffxenos."),
+                NOT_UTF8,
+            ),
+            (
+                "with a bad byte after the values",
                 [START_LINE.as_bytes(), b" \xff"].concat(),
-                left_out,
+                NOT_UTF8,
             ),
             (
                 "with a carriage return in each token",
-                START_LINE.replace("proxenos.", "proxenos\r.").into(),
+                with(b"proxenos\r."),
                 left_out,
             ),
             (

@@ -741,10 +741,16 @@ pub(crate) mod console_rig {
                 assert!(!text.contains(value), "{value:?} is in the log:\n{text}");
             }
             assert_eq!(text.matches(super::LEFT_OUT).count(), start_lines, "{text}");
-            for line in ["one \u{fffd} byte", "over 16 KiB was left out", PLAIN_LINE] {
+            for line in [
+                "not UTF-8 was left out",
+                "over 16 KiB was left out",
+                PLAIN_LINE,
+            ] {
                 assert_eq!(text.matches(line).count(), consoles, "{line:?} in\n{text}");
             }
-            assert!(!text.contains("xxx"), "the long line is in the log");
+            for part in ["xxx", "one ", " byte"] {
+                assert!(!text.contains(part), "{part:?} is in the log:\n{text}");
+            }
         }
     }
 }
