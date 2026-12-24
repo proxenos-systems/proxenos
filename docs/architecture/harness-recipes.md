@@ -907,9 +907,10 @@ recorded run below):
   kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95; 1,917
   with a harness image, whose drive adds 35) is
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
-  measured 1,364 bytes with agent brokering on (2026-09-25, without a harness
-  image). The lines have grown since: on Firecracker the longest one of a
-  built-in recipe has 262 bytes to spare with an image (2026-12-23).
+  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
+  without a harness image). The lines have grown since, and Firecracker's are
+  longer: there the longest one of a built-in recipe has 262 bytes to spare
+  with an image (2026-12-23).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;

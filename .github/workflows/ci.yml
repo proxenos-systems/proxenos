@@ -2791,13 +2791,15 @@ jobs:
             echo "::warning::the package lists differ (the mirror moved between the two builds?), so the archives are not compared"
             exit 0
           fi
-          first="$(zstd -dc --long=27 "$a/proxenos-macos-guest.tar.zst" | sha256sum)"
-          second="$(zstd -dc --long=27 "$b/proxenos-macos-guest.tar.zst" | sha256sum)"
+          first="$(zstd -dc --long=27 "$a/proxenos-macos-guest.tar.zst" | sha256sum)" || { echo "::error::the first archive cannot be unpacked"; exit 1; }
+          second="$(zstd -dc --long=27 "$b/proxenos-macos-guest.tar.zst" | sha256sum)" || { echo "::error::the second archive cannot be unpacked"; exit 1; }
           echo "decompressed: first ${first%% *}, second ${second%% *}"
           [ "$first" = "$second" ] || {
             echo "::error::two cold builds of one commit with equal packages give two guests (owed/release-readiness/t9/02)"
             exit 1
           }
+          cmp "$a/proxenos-macos-guest.tar.zst" "$b/proxenos-macos-guest.tar.zst" ||
+            echo "::warning::the two guests are equal, but their archives are not (two versions of zstd?), so another build can miss a release's published hash"
 
   proxd-artifact-macos:
     # The macOS twin of proxd-artifact-linux: same trust tier, same gates,
