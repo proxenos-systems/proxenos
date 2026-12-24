@@ -4,8 +4,8 @@
 //! A sandbox may use its SSH agent any number of times
 //! (owed/release-readiness/t13/218). Every use is one connection to the daemon's
 //! door, which serves `AGENT_DRIVEN_LIMIT` at a time, so each must end with its
-//! program. On Firecracker that rests on the guest's relay: the VMM passes a
-//! one-sided vsock shutdown on to nobody.
+//! program. On Firecracker that rests on the format between the guest's relay and
+//! proxd: the VMM passes a one-sided vsock shutdown on to nobody.
 
 #![cfg(target_os = "linux")]
 

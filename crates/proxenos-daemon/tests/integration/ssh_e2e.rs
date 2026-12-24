@@ -79,6 +79,8 @@ mod agent_uses;
 #[cfg(feature = "mesh")]
 mod baselines;
 #[cfg(feature = "mesh")]
+mod client_end;
+#[cfg(feature = "mesh")]
 mod g1;
 #[cfg(feature = "mesh")]
 mod g1_macos;

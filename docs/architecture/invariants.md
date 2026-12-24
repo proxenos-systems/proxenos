@@ -3945,6 +3945,22 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
   time).
 
+- **A Firecracker guest sends a client's end as data.** Firecracker passes a
+  one-sided vsock shutdown on to nobody, so on the data ports (52001, 52002,
+  52007) the guest's relays send their bytes to proxd in pieces: a 2-byte
+  big-endian length, at most 16384, and that many bytes. The first piece is the
+  greeting `proxenos-pieces/1`; an empty piece is the end. Bytes to the guest are
+  plain. The guest does this only when its kernel command line carries
+  `proxenos.data_pieces=1`, which the Firecracker shape alone emits. proxd passes
+  nothing on from a connection that does not open with the greeting. A connection
+  that closes between two pieces has ended, as on the other tiers; one that closes
+  inside a piece has failed, unless proxd ended its own direction first, since
+  Firecracker then closes both. Guest image and proxd ship together, so the format
+  is not a cross-release promise: a change changes both sides and raises the
+  number in the token and the greeting. (`crates/proxenos-sandbox/src/pieces.rs`,
+  its tests; live `a_firecracker_clients_end_reaches_its_destination`;
+  `owed/release-readiness/t13/218`.)
+
 - **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
   ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
   in-daemon as a 9P2000.L share (the `p9` crate — google/rust-p9, crosvm's

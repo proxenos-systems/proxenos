@@ -1088,6 +1088,13 @@ async fn read_status_line(client: &mut UnixStream) -> String {
     text.lines().next().unwrap_or("").to_string()
 }
 
+/// One piece of what the in-guest relay sends on a data port; an empty one is
+/// the end. The greeting is the first.
+fn piece(bytes: &[u8]) -> Vec<u8> {
+    [&(bytes.len() as u16).to_be_bytes(), bytes].concat()
+}
+const GREETING: &[u8] = b"proxenos-pieces/1";
+
 /// Dial the egress mux as the in-guest relay would, send one
 /// `CONNECT host:port`, and return the stream + the status line.
 async fn connect_mux_and_request(
@@ -1097,7 +1104,10 @@ async fn connect_mux_and_request(
 ) -> (UnixStream, String) {
     let mut client = UnixStream::connect(mux).await.unwrap();
     let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
-    client.write_all(req.as_bytes()).await.unwrap();
+    client
+        .write_all(&[piece(GREETING), piece(req.as_bytes())].concat())
+        .await
+        .unwrap();
     let status = read_status_line(&mut client).await;
     (client, status)
 }
@@ -1221,8 +1231,10 @@ async fn egress_mux_serves_connect_allow_and_deny() {
         "expected 200 Connection established, got: {status:?}"
     );
     let payload = b"fc egress ping";
-    client.write_all(payload).await.unwrap();
-    client.shutdown().await.unwrap();
+    client
+        .write_all(&[piece(payload), piece(b"")].concat())
+        .await
+        .unwrap();
     let mut echoed = Vec::new();
     client.read_to_end(&mut echoed).await.unwrap();
     assert_eq!(&echoed, payload, "echo round-trip mismatch");
@@ -1385,7 +1397,10 @@ async fn inference_mux_opens_sink_and_delivers_stream() {
 
     let mux = mux_path(&fx, sandbox.id, 52002);
     let mut client = UnixStream::connect(&mux).await.unwrap();
-    client.write_all(b"pump->daemon").await.unwrap();
+    client
+        .write_all(&[piece(GREETING), piece(b"pump->daemon")].concat())
+        .await
+        .unwrap();
     let mut delivered = rx
         .recv()
         .await

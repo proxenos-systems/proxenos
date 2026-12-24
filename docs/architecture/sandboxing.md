@@ -357,13 +357,12 @@ When the daemon-to-client
 copy ends at EOF or an I/O error, the agent relay shuts down both directions
 of the guest socket, so an idle client cannot retain a worker waiting for
 client input. The TCP egress and inference relays retain write-side
-half-close. In the other direction every relay half-closes its upstream at the
-client's EOF, and closes it in both directions once the client is gone
-(`POLLHUP`; a TCP client that closed without a reset is found by keepalive,
-60 to 100 s after its exit): Firecracker passes a one-sided vsock shutdown on
-to nobody. G1 holds inside a
-booted VM on both tiers, the per-request revocation on a connection held from
-INSIDE the guest included (`results/M3.3.jsonl`).
+half-close. A Firecracker guest's relays send a client's end as data, in the
+format of `pieces.rs`, because Firecracker passes a one-sided vsock shutdown on
+to nobody. Bytes to the guest are plain, and there a destination that ends first
+ends both directions, its client still open (measured: a tunnel closed 2 ms after
+it opened). G1 holds inside a booted VM on both tiers, the per-request revocation
+on a connection held from INSIDE the guest included (`results/M3.3.jsonl`).
 Windows (HCS) refuses the directive typed at two doors — the guest half
 would be free, the host half needs an HvSocket service GUID + SDDL in the
 helper's creation document and the daemon's upstream client on a named

@@ -502,6 +502,17 @@ pub(crate) async fn run_uds_agent_listener_loop(
     handle: crate::agent::AgentChannelHandle,
     sandbox_id: SandboxId,
 ) {
+    run_agent_listener_loop(listener, handle, sandbox_id, |stream| Box::new(stream)).await;
+}
+
+/// [`run_uds_agent_listener_loop`] for a listener whose peers do not send the
+/// agent's bytes plain: `open` makes the stream that the broker reads.
+pub(crate) async fn run_agent_listener_loop(
+    listener: tokio::net::UnixListener,
+    handle: crate::agent::AgentChannelHandle,
+    sandbox_id: SandboxId,
+    open: impl Fn(tokio::net::UnixStream) -> BoxedAgentStream,
+) {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     let mut warned = false;
     loop {
@@ -512,7 +523,7 @@ pub(crate) async fn run_uds_agent_listener_loop(
                 return;
             }
         };
-        if !handle.push(Box::new(stream)) {
+        if !handle.push(open(stream)) {
             if warned {
                 tracing::debug!(
                     %sandbox_id,

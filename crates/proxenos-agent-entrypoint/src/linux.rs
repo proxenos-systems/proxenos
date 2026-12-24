@@ -1879,7 +1879,13 @@ enum Transport {
     Uds,
     /// AF_VSOCK connect to `(cid, port)`. macOS AVF VM backend
     /// (4.5d).
-    Vsock { cid: u32, port: u32 },
+    Vsock {
+        cid: u32,
+        port: u32,
+        /// Whether proxd asked for [`PIECES_GREETING`]'s format on the data ports:
+        /// the Firecracker backend does.
+        data_pieces: bool,
+    },
 }
 
 const DAEMON_UDS_PATH: &str = "/run/proxenos/daemon.sock";
@@ -1917,6 +1923,17 @@ const INFERENCE_VSOCK_PORT: u32 = 52002;
 /// `SSH_AUTH_SOCK` client. Mirrors `proxenos_sandbox::agent::AGENT_PORT`
 /// (the daemon-side half of the same constant).
 const AGENT_VSOCK_PORT: u32 = 52007;
+/// Opens a connection to a Firecracker data port (egress, inference, agent).
+/// Firecracker passes a one-sided vsock shutdown on to nobody, so there the guest
+/// sends a client's end as data (owed/release-readiness/t13/218): what goes to
+/// proxd travels in pieces, each a 2-byte big-endian length and that many bytes.
+/// The first piece is this text, an empty piece is the end. What comes back is
+/// plain. proxd asks for it with `proxenos.data_pieces=1`; a change of the format
+/// changes that number and this text on both sides (`proxenos_sandbox`'s
+/// `pieces.rs`).
+const PIECES_GREETING: &[u8] = b"proxenos-pieces/1";
+/// The most bytes in one piece; proxd refuses a longer one.
+const MAX_PIECE: usize = 16 * 1024;
 
 fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
@@ -1941,12 +1958,23 @@ fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String>
          proxenos.transport=vsock|hvsock)"
             .to_string()
     })?;
+    let data_pieces = match toks.get("proxenos.data_pieces").copied() {
+        None => false,
+        Some("1") => true,
+        Some(other) => {
+            return Err(format!(
+                "unsupported proxenos.data_pieces={other:?}: this guest image and its proxd are \
+                 not of the same build"
+            ));
+        }
+    };
     Ok(Identity {
         sandbox_id: parse_sandbox_id(sid)?,
         nonce: parse_nonce_hex(nonce)?,
         transport: Transport::Vsock {
             cid: DAEMON_VSOCK_CID,
             port: DAEMON_VSOCK_PORT,
+            data_pieces,
         },
     })
 }
@@ -2053,6 +2081,18 @@ enum DaemonStream {
     /// over the raw read(2)/write(2) syscalls; nothing about the
     /// underlying fd is filesystem-related.
     Vsock(std::fs::File),
+    /// The same on a Firecracker data port: reads are plain, and each write goes
+    /// out as one piece (see [`PIECES_GREETING`]).
+    Pieces(std::fs::File),
+}
+
+/// Send one piece, its length and its bytes in one write: two would cross the
+/// vsock as two packets.
+fn send_piece(mut vsock: &std::fs::File, bytes: &[u8]) -> io::Result<()> {
+    let mut piece = Vec::with_capacity(2 + bytes.len());
+    piece.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+    piece.extend_from_slice(bytes);
+    vsock.write_all(&piece)
 }
 
 impl DaemonStream {
@@ -2063,8 +2103,23 @@ impl DaemonStream {
                     .map_err(|e| format!("connect {DAEMON_UDS_PATH}: {e}"))?;
                 Ok(Self::Unix(s))
             }
-            Transport::Vsock { cid, port } => Ok(Self::Vsock(connect_vsock(cid, port)?)),
+            Transport::Vsock { cid, port, .. } => Ok(Self::Vsock(connect_vsock(cid, port)?)),
         }
+    }
+
+    /// A connection to one of the data ports, in the format proxd asked for.
+    fn connect_data_port(cid: u32, port: u32, data_pieces: bool) -> Result<Self, String> {
+        let vsock = connect_vsock(cid, port)?;
+        if data_pieces {
+            Self::pieces(vsock).map_err(|e| format!("greet port {port}: {e}"))
+        } else {
+            Ok(Self::Vsock(vsock))
+        }
+    }
+
+    fn pieces(vsock: std::fs::File) -> io::Result<Self> {
+        send_piece(&vsock, PIECES_GREETING)?;
+        Ok(Self::Pieces(vsock))
     }
 
     fn try_clone(&self) -> Result<Self, String> {
@@ -2077,25 +2132,26 @@ impl DaemonStream {
                 .try_clone()
                 .map(Self::Vsock)
                 .map_err(|e| format!("try_clone vsock: {e}")),
+            Self::Pieces(f) => f
+                .try_clone()
+                .map(Self::Pieces)
+                .map_err(|e| format!("try_clone vsock: {e}")),
         }
     }
 
-    /// Shut one or both directions, so the peer sees EOF. Used by the relays
-    /// after copying one direction. `UnixStream` has a native shutdown; the
-    /// vsock `File` needs `shutdown(2)` directly since `std::fs::File`
-    /// exposes none.
-    fn shutdown(&self, how: std::net::Shutdown) -> io::Result<()> {
+    /// Half-close the write direction so the peer sees EOF. Used by the
+    /// egress relay (v1.0/3.5) after copying one direction. `UnixStream`
+    /// has a native half-close; the vsock `File` needs `shutdown(2)`
+    /// directly since `std::fs::File` exposes none. On a Firecracker data port
+    /// only the empty piece reaches proxd; no write may follow it.
+    fn shutdown_write(&self) -> io::Result<()> {
         match self {
-            Self::Unix(s) => s.shutdown(how),
+            Self::Unix(s) => s.shutdown(std::net::Shutdown::Write),
+            Self::Pieces(f) => send_piece(f, &[]),
             Self::Vsock(f) => {
-                let how = match how {
-                    std::net::Shutdown::Read => libc::SHUT_RD,
-                    std::net::Shutdown::Write => libc::SHUT_WR,
-                    std::net::Shutdown::Both => libc::SHUT_RDWR,
-                };
                 // SAFETY: `f` owns a valid open vsock fd; `shutdown(2)`
                 // takes no pointers and does not transfer ownership.
-                let rc = unsafe { libc::shutdown(f.as_raw_fd(), how) };
+                let rc = unsafe { libc::shutdown(f.as_raw_fd(), libc::SHUT_WR) };
                 if rc < 0 {
                     Err(io::Error::last_os_error())
                 } else {
@@ -2110,7 +2166,7 @@ impl Read for DaemonStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Unix(s) => s.read(buf),
-            Self::Vsock(f) => f.read(buf),
+            Self::Vsock(f) | Self::Pieces(f) => f.read(buf),
         }
     }
 }
@@ -2120,12 +2176,18 @@ impl Write for DaemonStream {
         match self {
             Self::Unix(s) => s.write(buf),
             Self::Vsock(f) => f.write(buf),
+            // An empty piece is the end, so an empty write sends nothing.
+            Self::Pieces(_) if buf.is_empty() => Ok(0),
+            Self::Pieces(f) => {
+                let bytes = &buf[..buf.len().min(MAX_PIECE)];
+                send_piece(f, bytes).map(|()| bytes.len())
+            }
         }
     }
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Unix(s) => s.flush(),
-            Self::Vsock(f) => f.flush(),
+            Self::Vsock(f) | Self::Pieces(f) => f.flush(),
         }
     }
 }
@@ -3407,9 +3469,9 @@ fn connect_agent_upstream(transport: Transport) -> Result<DaemonStream, String> 
              names the bind-mounted daemon listener there)"
                 .to_string(),
         ),
-        Transport::Vsock { cid, .. } => {
-            connect_vsock(cid, AGENT_VSOCK_PORT).map(DaemonStream::Vsock)
-        }
+        Transport::Vsock {
+            cid, data_pieces, ..
+        } => DaemonStream::connect_data_port(cid, AGENT_VSOCK_PORT, data_pieces),
     }
 }
 
@@ -3455,9 +3517,9 @@ fn connect_egress_upstream(transport: Transport) -> Result<DaemonStream, String>
         Transport::Uds => UnixStream::connect(EGRESS_SOCKET_PATH)
             .map(DaemonStream::Unix)
             .map_err(|e| format!("connect {EGRESS_SOCKET_PATH}: {e}")),
-        Transport::Vsock { cid, .. } => {
-            connect_vsock(cid, EGRESS_VSOCK_PORT).map(DaemonStream::Vsock)
-        }
+        Transport::Vsock {
+            cid, data_pieces, ..
+        } => DaemonStream::connect_data_port(cid, EGRESS_VSOCK_PORT, data_pieces),
     }
 }
 
@@ -3471,9 +3533,9 @@ fn connect_inference_upstream(transport: Transport) -> Result<DaemonStream, Stri
         Transport::Uds => UnixStream::connect(INFERENCE_SOCKET_PATH)
             .map(DaemonStream::Unix)
             .map_err(|e| format!("connect {INFERENCE_SOCKET_PATH}: {e}")),
-        Transport::Vsock { cid, .. } => {
-            connect_vsock(cid, INFERENCE_VSOCK_PORT).map(DaemonStream::Vsock)
-        }
+        Transport::Vsock {
+            cid, data_pieces, ..
+        } => DaemonStream::connect_data_port(cid, INFERENCE_VSOCK_PORT, data_pieces),
     }
 }
 
@@ -3503,12 +3565,9 @@ fn relay_one(
 /// direction, and the client's completion rule when the upstream stops.
 /// TCP may keep uploading after the upstream half-closes its reply; an
 /// agent server's EOF is terminal, so its client reader must also stop.
-trait RelayClient: Read + Write + AsRawFd + Send + Sized + 'static {
+trait RelayClient: Read + Write + Send + Sized + 'static {
     fn try_clone(&self) -> io::Result<Self>;
     fn finish_upstream(&self) -> io::Result<()>;
-    /// Make the kernel report a client that is gone, once its EOF was read: a
-    /// Unix socket does so by itself.
-    fn probe_after_eof(&self) {}
 }
 
 impl RelayClient for std::net::TcpStream {
@@ -3517,69 +3576,6 @@ impl RelayClient for std::net::TcpStream {
     }
     fn finish_upstream(&self) -> io::Result<()> {
         self.shutdown(std::net::Shutdown::Write)
-    }
-    /// A TCP client that closed and one that only half-closed send the same
-    /// FIN. Keepalive tells them apart: the kernel answers for a living client,
-    /// however quiet, and for a closed one only until its orphaned socket is gone
-    /// (`tcp_fin_timeout`, 60 s); the next probe is then answered by a reset. No
-    /// limit on a living client. Best effort: without it the relay ends when
-    /// the upstream does.
-    fn probe_after_eof(&self) {
-        for (level, option, value) in [
-            (
-                libc::IPPROTO_TCP,
-                libc::TCP_KEEPIDLE,
-                CLIENT_PROBE_IDLE_SECS,
-            ),
-            (
-                libc::IPPROTO_TCP,
-                libc::TCP_KEEPINTVL,
-                CLIENT_PROBE_EVERY_SECS,
-            ),
-            (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, CLIENT_PROBE_COUNT),
-            (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
-        ] {
-            // SAFETY: `self` owns the fd; the option value is a live `c_int`
-            // whose size is passed, and `setsockopt` only reads it.
-            unsafe {
-                libc::setsockopt(
-                    self.as_raw_fd(),
-                    level,
-                    option,
-                    (&raw const value).cast(),
-                    size_of::<libc::c_int>() as libc::socklen_t,
-                );
-            }
-        }
-    }
-}
-
-/// When the first keepalive probe goes to a TCP client whose EOF was read, the
-/// time between probes, and how many may stay without any answer. The hermetic
-/// tests run the same probes, faster.
-const CLIENT_PROBE_IDLE_SECS: libc::c_int = if cfg!(test) { 1 } else { 30 };
-const CLIENT_PROBE_EVERY_SECS: libc::c_int = if cfg!(test) { 1 } else { 10 };
-const CLIENT_PROBE_COUNT: libc::c_int = 3;
-
-/// Whether the kernel reports `client` gone: closed at the far end or reset, or
-/// shut in both directions here (`finish_upstream`). A client that only
-/// half-closed is not. Waits for it without a limit, or looks once.
-fn client_is_gone(client: &impl AsRawFd, wait: bool) -> bool {
-    let mut poll = libc::pollfd {
-        fd: client.as_raw_fd(),
-        // POLLHUP and POLLERR are reported unasked, and nothing else is.
-        events: 0,
-        revents: 0,
-    };
-    loop {
-        // SAFETY: `poll` is one live, writable `pollfd`, and 1 is its count.
-        let ready = unsafe { libc::poll(&mut poll, 1, if wait { -1 } else { 0 }) };
-        if ready >= 0 {
-            return poll.revents & (libc::POLLHUP | libc::POLLERR) != 0;
-        }
-        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return false;
-        }
     }
 }
 
@@ -3597,15 +3593,13 @@ impl RelayClient for UnixStream {
 }
 
 /// Bidirectionally splice an accepted `client` and a connected
-/// `upstream`. Client EOF half-closes the upstream and drains its reply, and
-/// once the client is gone the upstream is shut in both directions: Firecracker
-/// passes a one-sided vsock shutdown on to nobody, so without the second step
-/// the daemon would hold the connection until the VM ends. Upstream EOF
-/// applies the client's completion rule before joining the other worker. Each
-/// direction owns an independent `try_clone`d fd so the two copy loops don't
-/// contend on a single handle. Factored out of [`relay_one`] so the byte-pump
-/// is unit-testable without a real egress endpoint; `label` names the arm in
-/// the failure log.
+/// `upstream`. Client EOF half-closes the upstream and drains its reply;
+/// upstream EOF applies the client's completion rule before joining the
+/// other worker. Each direction owns an independent `try_clone`d fd so
+/// the two copy loops don't contend on a single handle. Factored out of
+/// [`relay_one`] so the byte-pump is
+/// unit-testable without a real egress endpoint; `label` names the arm
+/// in the failure log.
 fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonStream) {
     let client_to_up = match client.try_clone() {
         Ok(c) => c,
@@ -3626,17 +3620,8 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
     let pump = try_spawn(label, move || {
         let mut src = client_to_up;
         let mut dst = upstream;
-        let eof = io::copy(&mut src, &mut dst).is_ok();
-        let _ = dst.shutdown(std::net::Shutdown::Write);
-        if eof {
-            src.probe_after_eof();
-        }
-        // Wait only after a clean EOF. After an error the client is gone by now
-        // or the upstream stopped reading; the upstream may have answered first,
-        // and shutting the vsock's read half would drop that answer unread.
-        if client_is_gone(&src, eof) {
-            let _ = dst.shutdown(std::net::Shutdown::Both);
-        }
+        let _ = io::copy(&mut src, &mut dst);
+        let _ = dst.shutdown_write();
     });
     let Some(pump) = pump else {
         return;
@@ -4096,7 +4081,8 @@ mod tests {
             id.transport,
             Transport::Vsock {
                 cid: DAEMON_VSOCK_CID,
-                port: DAEMON_VSOCK_PORT
+                port: DAEMON_VSOCK_PORT,
+                ..
             }
         ));
     }
@@ -4166,7 +4152,8 @@ mod tests {
             id.transport,
             Transport::Vsock {
                 cid: DAEMON_VSOCK_CID,
-                port: DAEMON_VSOCK_PORT
+                port: DAEMON_VSOCK_PORT,
+                ..
             }
         ));
     }
@@ -4250,6 +4237,7 @@ mod tests {
         let vsock = Transport::Vsock {
             cid: DAEMON_VSOCK_CID,
             port: DAEMON_VSOCK_PORT,
+            data_pieces: false,
         };
         let path = Some("/run/proxenos/agent.sock".to_string());
         assert_eq!(agent_listen_path(vsock, path.clone()), path);
@@ -4314,6 +4302,7 @@ mod tests {
         let transport = Transport::Vsock {
             cid: DAEMON_VSOCK_CID,
             port: DAEMON_VSOCK_PORT,
+            data_pieces: false,
         };
         std::thread::spawn(move || serve_agent_listener(listener, transport, dial));
 
@@ -4433,18 +4422,35 @@ mod tests {
         assert_eq!(upload, b"upload after reply EOF");
     }
 
-    /// Run [`relay_pump`] on a thread. The receiver hears when it has returned,
-    /// which is when both workers and their descriptors are gone.
-    fn spawn_pump<C: RelayClient>(
-        client: C,
-        upstream: UnixStream,
-    ) -> std::sync::mpsc::Receiver<()> {
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            relay_pump("test", client, DaemonStream::Unix(upstream));
-            let _ = done_tx.send(());
-        });
-        done_rx
+    /// owed/release-readiness/t13/218: what one client sent, in pieces, and its
+    /// end as an empty piece. The answer, which comes only after that end, goes
+    /// back plain. `end` is how the client ends its sending.
+    fn relay_sends_the_end<C: RelayClient>(mut client: C, relay_client: C, end: impl FnOnce(&C)) {
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        daemon
+            .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let upstream =
+            DaemonStream::pieces(std::fs::File::from(std::os::fd::OwnedFd::from(upstream)))
+                .unwrap();
+        let relay = std::thread::spawn(move || relay_pump("test", relay_client, upstream));
+        client.write_all(b"ask").unwrap();
+        let mut sent = [0u8; 24];
+        daemon.read_exact(&mut sent).unwrap();
+        assert_eq!(&sent, b"\0\x11proxenos-pieces/1\0\x03ask");
+        end(&client);
+        let mut rest = [0u8; 2];
+        daemon
+            .read_exact(&mut rest)
+            .expect("the client's end, as a piece");
+        assert_eq!(rest, [0, 0]);
+        daemon.write_all(b"late answer").unwrap();
+        drop(daemon);
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"late answer");
+        drop(client);
+        relay.join().unwrap();
     }
 
     fn tcp_pair() -> (std::net::TcpStream, std::net::TcpStream) {
@@ -4453,119 +4459,114 @@ mod tests {
         (client, listener.accept().unwrap().0)
     }
 
-    /// owed/release-readiness/t13/218: the client asks, reads its answer and
-    /// closes, and the daemon's side stays open, as it does on Firecracker, where
-    /// the half-close never arrives. The relay must end by itself.
-    fn relay_ends_after_its_client<C: RelayClient>(mut client: C, relay_client: C) {
-        let (upstream, mut daemon) = UnixStream::pair().unwrap();
-        let done = spawn_pump(relay_client, upstream);
-        client.write_all(b"ask").unwrap();
-        let mut got = [0u8; 6];
-        daemon.read_exact(&mut got[..3]).unwrap();
-        daemon.write_all(b"answer").unwrap();
-        client.read_exact(&mut got).unwrap();
-        assert_eq!(&got, b"answer");
-        drop(client);
-        let ended = done
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .is_ok();
-        // Frees a relay that did not end, before the assertion.
-        drop(daemon);
-        assert!(
-            ended,
-            "the relay outlives its client while the daemon's side is open"
-        );
-    }
-
     #[test]
-    fn agent_relay_ends_when_its_client_has_closed() {
+    fn agent_relay_sends_its_clients_end() {
         let (client, relay_client) = UnixStream::pair().unwrap();
-        relay_ends_after_its_client(client, relay_client);
+        relay_sends_the_end(client, relay_client, |c| {
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+        });
     }
 
     #[test]
-    fn tcp_relay_ends_when_its_client_has_closed() {
+    fn tcp_relay_sends_its_clients_end() {
         let (client, relay_client) = tcp_pair();
-        // The orphaned socket's life, `tcp_fin_timeout` (60 s) by default.
-        let linger: libc::c_int = 1;
-        // SAFETY: `client` owns the fd; the value is a live `c_int` of that size.
+        relay_sends_the_end(client, relay_client, |c| {
+            c.shutdown(std::net::Shutdown::Write).unwrap();
+        });
+    }
+
+    /// A client that reset its connection ends like one that closed: the relay
+    /// has always shut its sending half after either.
+    #[test]
+    fn tcp_relay_sends_the_end_of_a_client_that_reset() {
+        let (client, relay_client) = tcp_pair();
+        let (upstream, mut daemon) = UnixStream::pair().unwrap();
+        daemon
+            .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        let upstream =
+            DaemonStream::pieces(std::fs::File::from(std::os::fd::OwnedFd::from(upstream)))
+                .unwrap();
+        let relay = std::thread::spawn(move || relay_pump("test", relay_client, upstream));
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: `client` owns the fd; the value is a live `linger` of that size.
         let rc = unsafe {
             libc::setsockopt(
                 client.as_raw_fd(),
-                libc::IPPROTO_TCP,
-                libc::TCP_LINGER2,
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
                 (&raw const linger).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
+                size_of::<libc::linger>() as libc::socklen_t,
             )
         };
-        assert_eq!(rc, 0, "TCP_LINGER2: {}", io::Error::last_os_error());
-        relay_ends_after_its_client(client, relay_client);
-    }
-
-    /// The other side of the two tests above: a client that closed only its
-    /// sending half is alive and gets its answer, also after more than
-    /// `CLIENT_PROBE_COUNT` rounds of probes.
-    fn half_closed_client_gets_a_late_answer<C: RelayClient>(
-        mut client: C,
-        relay_client: C,
-        half_close: impl FnOnce(&C),
-    ) {
-        let (upstream, mut daemon) = UnixStream::pair().unwrap();
-        let done = spawn_pump(relay_client, upstream);
-        client.write_all(b"ask").unwrap();
-        half_close(&client);
-        let mut asked = Vec::new();
-        daemon.read_to_end(&mut asked).unwrap();
-        assert_eq!(asked, b"ask");
-        std::thread::sleep(std::time::Duration::from_secs(6));
-        let sent = daemon.write_all(b"late answer");
-        drop(daemon);
-        let mut got = Vec::new();
-        let read = client.read_to_end(&mut got);
-        sent.expect("the upstream was shut under a living client");
-        read.unwrap();
-        assert_eq!(got, b"late answer");
-        done.recv_timeout(std::time::Duration::from_secs(5))
-            .expect("the relay ends with its upstream");
-    }
-
-    #[test]
-    fn agent_relay_keeps_a_half_closed_client() {
-        let (client, relay_client) = UnixStream::pair().unwrap();
-        half_closed_client_gets_a_late_answer(client, relay_client, |c| {
-            c.shutdown(std::net::Shutdown::Write).unwrap();
-        });
-    }
-
-    #[test]
-    fn tcp_relay_keeps_a_half_closed_client() {
-        let (client, relay_client) = tcp_pair();
-        half_closed_client_gets_a_late_answer(client, relay_client, |c| {
-            c.shutdown(std::net::Shutdown::Write).unwrap();
-        });
-    }
-
-    /// An upload that ends in an error is not a client's EOF: the relay ends
-    /// at once and does not wait for a client that stays open. The client still
-    /// reads what the upstream had answered before it hung up.
-    #[test]
-    fn tcp_relay_ends_on_an_upload_error_while_its_client_stays_open() {
-        let (mut client, relay_client) = tcp_pair();
-        let (upstream, mut daemon) = UnixStream::pair().unwrap();
-        let done = spawn_pump(relay_client, upstream);
-        daemon.write_all(b"refused").unwrap();
-        drop(daemon);
-        let mut got = Vec::new();
-        client.read_to_end(&mut got).unwrap();
-        assert_eq!(got, b"refused");
-        // The relay's reader has ended; this wakes the worker, whose write fails.
-        client.write_all(b"more").unwrap();
-        let ended = done.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        assert_eq!(rc, 0, "SO_LINGER: {}", io::Error::last_os_error());
         drop(client);
+        let mut sent = [0u8; 21];
+        daemon.read_exact(&mut sent).unwrap();
+        assert_eq!(&sent, b"\0\x11proxenos-pieces/1\0\0");
+        drop(daemon);
+        relay.join().unwrap();
+    }
+
+    /// One write is one piece of at most [`MAX_PIECE`] bytes, and an empty write
+    /// is not an end.
+    #[test]
+    fn a_long_write_goes_out_as_several_pieces() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let mut stream =
+            DaemonStream::pieces(std::fs::File::from(std::os::fd::OwnedFd::from(ours))).unwrap();
+        let sent: Vec<u8> = (0..40_000u32).map(|n| n as u8).collect();
+        let expected = {
+            let mut e = b"\0\x11proxenos-pieces/1".to_vec();
+            for piece in sent.chunks(16_384) {
+                e.extend((piece.len() as u16).to_be_bytes());
+                e.extend(piece);
+            }
+            e.extend([0, 0]);
+            e
+        };
+        let writer = std::thread::spawn(move || {
+            assert_eq!(stream.write(&[]).unwrap(), 0);
+            stream.write_all(&sent).unwrap();
+            stream.shutdown_write().unwrap();
+        });
+        let mut got = Vec::new();
+        theirs.read_to_end(&mut got).unwrap();
+        writer.join().unwrap();
         assert!(
-            ended,
-            "the relay waits for its client after an upload error"
+            got == expected,
+            "{} bytes, want {}",
+            got.len(),
+            expected.len()
         );
+    }
+
+    /// The guest sends pieces only when proxd asks for exactly the format it
+    /// knows; it does not start under another.
+    #[test]
+    fn data_pieces_are_sent_on_request_only() {
+        let line = |token: &str| {
+            format!(
+                "proxenos.transport=vsock \
+                 proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                 proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                 {token}"
+            )
+        };
+        for (token, want) in [("", false), ("proxenos.data_pieces=1", true)] {
+            let line = line(token);
+            let identity = identity_from_cmdline(&parse_cmdline(&line)).unwrap();
+            assert!(
+                matches!(identity.transport, Transport::Vsock { data_pieces, .. } if data_pieces == want),
+                "{token:?}"
+            );
+        }
+        let line = line("proxenos.data_pieces=2");
+        let refused = identity_from_cmdline(&parse_cmdline(&line)).err().unwrap();
+        assert!(refused.contains("proxenos.data_pieces=\"2\""), "{refused}");
     }
 
     /// A guest with no thread left loses the connection or the exec that needed
@@ -4666,6 +4667,7 @@ mod tests {
         let transport = Transport::Vsock {
             cid: DAEMON_VSOCK_CID,
             port: DAEMON_VSOCK_PORT,
+            data_pieces: false,
         };
         let dir = scratch_dir("nothread");
         let path = dir.join("agent.sock");
@@ -4759,6 +4761,7 @@ mod tests {
         let transport = Transport::Vsock {
             cid: DAEMON_VSOCK_CID,
             port: DAEMON_VSOCK_PORT,
+            data_pieces: false,
         };
         std::thread::spawn(move || serve_agent_listener(listener, transport, dial));
 
