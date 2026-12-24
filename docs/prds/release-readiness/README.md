@@ -3049,7 +3049,20 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   `t6/06`, `t6/07` and `t6/08`.
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
   strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
-  helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves).
+  helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves). Spliced at `155e4ff6` on a Windows
+  11 box without administrator rights, predictions frozen, each MET with 1 run and 1 failed on its predicted message:
+  `a_failed_creates_unconfirmed_stop_is_asked_again_until_the_helper_confirms` when the task asks once more only
+  (`20261224-022450Z-20208-000000`);
+  `a_failed_creates_unconfirmed_stop_ends_with_proxd` when the task outlives proxd (`20261224-022556Z-10964-000000`), when an
+  unconfirmed stop deletes a new image (`20261224-022529Z-5760-000000`), and when only the task's first poll makes the
+  image safe (`20261224-022616Z-30928-000000`);
+  `a_failed_create_cut_short_in_its_first_stop_keeps_the_file` when an unconfirmed stop deletes the image
+  (`20261224-022548Z-5780-000000`), and when the image is safe only after the first stops
+  (`20261224-022640Z-25452-000000`);
+  `a_failed_creates_stop_is_asked_until_it_is_confirmed` when a confirmed stop keeps a new image
+  (`20261224-022655Z-14984-000000`). The controls, VIOLATED with 1 passed, in the order of the four tests:
+  `20261224-022128Z-12760-000000`, `20261224-022119Z-16724-000000`,
+  `20261224-022112Z-31140-000000`, `20261224-022114Z-13256-000000`.
 - **D7 — on HCS, new only when this launch created the file, and a
   never-started image is deleted (D7)** Operator (2026-10-20), and the
   operator's ruling to delete, on a create failure before the UVM starts,
@@ -3070,6 +3083,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** the first pin no longer asserts that an unconfirmed stop keeps
   the image, since the code it called is gone. Two Windows tests assert it now:
   `a_failed_creates_unconfirmed_stop_ends_with_proxd` and `a_failed_create_cut_short_in_its_first_stop_keeps_the_file`.
+  That pin has splices now, at `155e4ff6`: it fails when a new image is kept (`20261224-022714Z-28316-000000`) and when an
+  adopted one is deleted (`20261224-022722Z-24040-000000`); its control passed (`20261224-022110Z-24500-000000`).
 - **D8 — Firecracker's api.sock is unlinked after InstanceStart (D8,
   review 2's M1)** Operator (2026-10-20). Shipped in `8dcdca26`; a failed
   unlink WARNs and the create goes on. It closes owed t7/09 (below). Pin:
