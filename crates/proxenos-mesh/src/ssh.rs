@@ -372,6 +372,10 @@ pub(crate) async fn serve_ssh_conn(
     }
 }
 
+/// The largest open frame that a seat reads, without its length prefix. An
+/// honest one holds one service name.
+const SSH_OPEN_MAX_LEN: u64 = 4_096;
+
 /// One admission stream: open → decision → (splice | finish).
 async fn serve_one_ssh_stream(
     stream: Box<dyn proxenos_ipc::MeshStream>,
@@ -382,7 +386,13 @@ async fn serve_one_ssh_stream(
 ) {
     let peer = conn.peer_id();
     let (mut rd, mut wr) = tokio::io::split(stream);
-    let open: SshOpenFrame = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut rd))
+    // Every stream of a connection reads its open frame at once, so the frame
+    // has a limit far below `read_frame`'s 4 MiB. `take` holds no bytes back:
+    // what follows the frame is still in `rd` for the splice. `read_frame`
+    // still sets aside what the length prefix claims until the read ends: as a
+    // rule only address space on Linux and macOS, committed memory on Windows.
+    let mut first = tokio::io::AsyncReadExt::take(&mut rd, 4 + SSH_OPEN_MAX_LEN);
+    let open: SshOpenFrame = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut first))
         .await
     {
         Ok(Ok(f)) => f,
@@ -1696,6 +1706,92 @@ mod wire_tests {
         );
         assert!(rx.try_recv().is_err(), "no admission was recorded");
         assert!(!task.is_finished(), "the connection continues serving");
+        task.abort();
+    }
+
+    /// An open frame of `len` bytes, its length prefix in front.
+    async fn open_frame_of(len: u64) -> Vec<u8> {
+        let open = SshOpenFrame {
+            // Three bytes go to the field's tag and length.
+            target_service: "s".repeat(usize::try_from(len).unwrap() - 3),
+        };
+        assert_eq!(open.encoded_len() as u64, len);
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &open).await.unwrap();
+        wire
+    }
+
+    /// The largest open frame is served, and bytes that arrive right behind it,
+    /// in the same write, reach the destination: the limited read keeps none.
+    #[tokio::test]
+    async fn an_open_frame_at_the_limit_is_served_and_the_bytes_behind_it_are_spliced() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        let (mut theirs, _rx, _closes, _closed, task) = drive(true, destination).await;
+        let mut wire = open_frame_of(SSH_OPEN_MAX_LEN).await;
+        wire.extend_from_slice(b"right behind");
+        theirs.write_all(&wire).await.unwrap();
+
+        let decision: SshDecision = bounded(read_frame(&mut theirs)).await.unwrap();
+        assert!(
+            matches!(decision.body, Some(ssh_decision::Body::Accepted(_))),
+            "{decision:?}"
+        );
+        let (mut reached, _) = bounded(listener.accept()).await.unwrap();
+        let mut got = [0u8; 12];
+        bounded(reached.read_exact(&mut got)).await.unwrap();
+        assert_eq!(&got, b"right behind");
+        task.abort();
+    }
+
+    /// One byte more and the stream ends without a decision; a sibling is still
+    /// answered, and the connection stands.
+    #[tokio::test]
+    async fn an_open_frame_over_the_limit_ends_only_its_own_stream() {
+        let (mut large, large_ours) = tokio::io::duplex(64 * 1024);
+        let (mut sibling, sibling_ours) = tokio::io::duplex(64 * 1024);
+        let closes = Closes::default();
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(serve_ssh_conn(
+            Arc::new(DuplexConn {
+                // `accept_stream` pops: the large one comes first.
+                streams: Mutex::new(vec![
+                    Box::new(PlainMeshStream::new(sibling_ours)) as Box<dyn MeshStream>,
+                    Box::new(PlainMeshStream::new(large_ours)) as Box<dyn MeshStream>,
+                ]),
+                closes: closes.clone(),
+            }),
+            Arc::new(Recording {
+                admit: false,
+                // Refusal never consults the destination.
+                destination: ([127, 0, 0, 1], 22).into(),
+                confirm: true,
+                asked: Asked::default(),
+                closed: ClosedRecords::default(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey { peer: PEER, id: 1 },
+            tx,
+        ));
+
+        let wire = open_frame_of(SSH_OPEN_MAX_LEN + 1).await;
+        large.write_all(&wire).await.unwrap();
+        let mut answer = Vec::new();
+        bounded(large.read_to_end(&mut answer)).await.unwrap();
+        assert_eq!(answer, b"", "no decision for a frame over the limit");
+
+        let open = SshOpenFrame {
+            target_service: "ssh".into(),
+        };
+        write_frame(&mut sibling, &open).await.unwrap();
+        let decision: SshDecision = bounded(read_frame(&mut sibling)).await.unwrap();
+        assert!(
+            matches!(decision.body, Some(ssh_decision::Body::Refused(_))),
+            "{decision:?}"
+        );
+        assert!(closes.lock().unwrap().is_empty(), "the connection stands");
+        assert!(rx.try_recv().is_err(), "no admission was recorded");
+        assert!(!task.is_finished(), "and goes on serving");
         task.abort();
     }
 
