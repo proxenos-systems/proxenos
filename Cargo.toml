@@ -240,7 +240,13 @@ zstd = { version = "0.13", default-features = false }
 # version bump. The youki pair's total unique footprint measured 35 crates
 # (~9% of the Linux proxd graph) at the 2026-08-07 audit.
 libcontainer = { version = "=0.7.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
+# Our code calls libcgroups no more; this line holds libcontainer's own
+# `libcgroups = "0.7.0"` at exactly the reviewed version.
 libcgroups = { version = "=0.7.0", default-features = false, features = ["v2", "systemd"] }
+# proxd's two requests to the user's systemd for a micro-VM's scope
+# (`backend/systemd_scope.rs`). Links the system libdbus, as `keyring` already
+# does on Linux; no new package in the lock.
+dbus = { version = "0.9.11", default-features = false }
 # byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
 # declaration the PRD deps rider requires — `libcgroups`'s public
 # `CgroupManager::add_task` takes `nix::unistd::Pid` (not re-exported;
