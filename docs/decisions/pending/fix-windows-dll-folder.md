@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-operator-2693-1 | 2026-12-23 | Operator: three texts as shown: a new warning for a relay voucher that cannot be read; `proxd`, `proxenos-ssh`, `proxenos-test-client` and `proxenos-doctor` stop if Windows refuses to limit DLL loading; the invariants name all five Windows programs. [§](#rr-operator-2693-1--three-texts-for-the-windows-programs-and-the-relay-voucher) |
+| rr-t9-168-headline-1 | 2026-12-23 | Operator: the short line on DLLs in the VM-backends rules names all five Windows programs, and the file is loaded for their `main.rs` and `build.rs`. [§](#rr-t9-168-headline-1--the-rules-short-line-names-all-five-windows-programs) |
 
 ### rr-operator-2693-1 — three texts for the Windows programs and the relay voucher
 
@@ -16,4 +17,16 @@
 - **Why:** The reasons shown: for A, until now nothing was logged on macOS and Linux, and on Windows the log did not say that the voucher is not
   used. For B, no program runs without the limit while we say that it has it; against it, on a Windows that refuses, the program does not start at
   all, and by Microsoft's documentation, which we have not measured, no supported Windows does. For C, the rule for the helper does not get weaker.
+- **Supersedes:** none
+
+### rr-t9-168-headline-1 — the rule's short line names all five Windows programs
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The invariants' paragraph on DLLs now covers five programs, but its short line in `.claude/rules/vm-backends.md` named the helper alone,
+  and that file was not loaded for a change to `proxenos-ssh`, `proxenos-test-client`, `proxenos-doctor` or `proxd`'s `build.rs`. May the line name
+  all five, and may seven paths be added to the file's list, both as shown?
+- **Decision:** Yes to both, as shown.
+- **Why:** The reason shown: a session that edits one of those files saw no short line, or one that limits the rule to the helper.
 - **Supersedes:** none
