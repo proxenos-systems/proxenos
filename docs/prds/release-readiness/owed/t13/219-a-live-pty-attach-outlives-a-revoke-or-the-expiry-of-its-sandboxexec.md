@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/219 — a live PTY attach outlives a revoke or the expiry of its SandboxExec
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (operator, 2026-12-23).
 > **Filed:** 2026-12-24 — a reading of the attach door beside owed/release-readiness/t13/14's fix; number assigned by the orchestrator
+> **Fixed:** PR #1066 (2026-12-24) — shipped crates/proxenos-kernel/src/dispatch/held.rs::HeldCapability; deviation the host ssh door uses the same judge, on both doors a refusal or a stop also ends the wait to send the OK, the ssh door drops the dialed stream before its last frame, a failed re-check ends the terminal though nothing was revoked (decided by the operator), that both doors subscribe before their check is argued and not tested, the tests start no real sandbox, an attach whose start waits for room is judged only after it (owed t13/155), and one of the 20 runs, all listed in the message of the commit that closed this item, had a failure text that was not predicted: in 20261224-202439Z-88727-000000 the ssh test failed at the far end's read ("early eof") and not at the client's send ("Broken pipe"), which is read as timing and not shown; pin proxenos-kernel::a_live_attach_is_cut_when_its_exec_capability_is_revoked_from_another_session; run 20261224-202045Z-78980-000000 MET 0/6; applies when a client has a terminal open through SandboxAttach
 
 ## The gap
 
