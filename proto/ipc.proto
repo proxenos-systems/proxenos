@@ -1447,8 +1447,10 @@ message AttachResize {
   uint32 cols = 2;
 }
 
-// Daemon → client after the mode switch. `exit` is always the final frame;
-// the daemon closes the connection after sending it.
+// Daemon → client after the mode switch. `exit`, when it is sent, is the final
+// frame, and the daemon closes the connection after it. The connection can also
+// close without one: when the sandbox or the daemon stops, and when the attach's
+// SandboxExec is revoked, expires or cannot be checked again.
 message AttachServerFrame {
   oneof body {
     // PTY master bytes (the child's merged terminal output, in order).

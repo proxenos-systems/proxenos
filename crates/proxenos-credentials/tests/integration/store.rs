@@ -507,6 +507,48 @@ async fn increment_use_count_blocks_revoked_handle() {
     assert!(!ok, "increment must fail on a revoked handle");
 }
 
+/// The expiry is compared as an instant, not as its text: a use inside the second
+/// of the expiry is judged by which of the two comes first, whatever the length
+/// of their fractions. At the expiry itself the handle is gone.
+#[tokio::test]
+async fn increment_use_count_judges_the_expiry_to_the_instant() {
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let cstore = CredentialStore::new(pool.clone());
+    let (user, session) = seed_identity(&pool).await;
+    let cap = seed_capability(&pool, user, session).await;
+    let cred_id = CredentialId(Uuid::new_v4());
+    let cred = make_credential(cred_id, user, "github", "test");
+    cstore
+        .insert_credential(&cred, "memory", "ref")
+        .await
+        .unwrap();
+
+    let at = |text| OffsetDateTime::parse(text, &Rfc3339).unwrap();
+    let mut wrong = Vec::new();
+    for (expires, used, works) in [
+        ("2026-12-24T10:00:05Z", "2026-12-24T10:00:04.9Z", true),
+        ("2026-12-24T10:00:05Z", "2026-12-24T10:00:05Z", false),
+        ("2026-12-24T10:00:05Z", "2026-12-24T10:00:05.9Z", false),
+        ("2026-12-24T10:00:05.12Z", "2026-12-24T10:00:05.125Z", false),
+        ("2026-12-24T10:00:05.125Z", "2026-12-24T10:00:05.12Z", true),
+        ("2026-12-24T10:00:05.9Z", "2026-12-24T10:00:05Z", true),
+    ] {
+        let id = HandleId(Uuid::new_v4());
+        let mut handle = make_handle(id, cred_id, cap, session, None);
+        handle.expires_at = at(expires);
+        cstore.insert_handle(&handle).await.unwrap();
+        let worked = cstore
+            .increment_handle_use_count(id, at(used))
+            .await
+            .unwrap();
+        if worked != works {
+            wrong.push(format!("expires {expires}, used {used}: {worked}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[tokio::test]
 async fn increment_use_count_blocks_expired_handle() {
     let (_tmp, store) = open_store().await;
