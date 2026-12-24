@@ -52,11 +52,18 @@ const result = {
 // One dated line into holder.log after each step, which a failure prints: the
 // last one names the last step that ended. The sync is for the Firecracker
 // share (9p, `cache=mmap`): without it a line stays in the guest's page cache
-// for a second or more, and a guest that stands still never sends it. A sync
+// for a second or more, and a guest that stands still never sends it. The host
+// then syncs its own disk, which the holder waits for: each line says what the
+// sync before it took, so that a slow disk is not read as a slow guest. A sync
 // that fails must not end the holder.
+let lastSync = "";
 function step(name) {
-  console.error(`${new Date().toISOString()} ${name}`);
-  try { fs.fsyncSync(2); } catch {}
+  console.error(`${new Date().toISOString()} ${name}${lastSync}`);
+  const started = process.hrtime.bigint();
+  let failed = "";
+  try { fs.fsyncSync(2); } catch (e) { failed = `, failed: ${e.code}`; }
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  lastSync = ` (sync before: ${ms.toFixed(1)} ms${failed})`;
 }
 
 function publish(name, bytes) {
@@ -182,6 +189,7 @@ async function waitFor(name, timeoutMs) {
       max_us: sorted[sorted.length - 1],
       note: "in-guest timing through the guest relay + the vsock hop + the broker; an observation, not a criterion",
     };
+    step("timed signatures done");
   }
 
   publish("ready", "");

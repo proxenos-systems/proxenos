@@ -1167,7 +1167,7 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
         // would skip the destroy.
         let _ = writeln!(
             std::io::stderr(),
-            "{test_name} failed, ending its VMs: {error:#}"
+            "{test_name} failed, cleaning up: {error:#}"
         );
         destroy_live_vms(&mut rig.daemon).await;
         let sandbox_id = rig.launch.sandbox_id.clone();
