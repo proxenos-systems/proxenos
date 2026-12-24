@@ -1875,7 +1875,18 @@ impl FirecrackerBackend {
     /// Identity-mismatch or already-dead goes straight to orphan —
     /// never a kill at a recycled PID (the youki idiom).
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
+        self.reconcile_with(|surviving| super::fc_cgroup::stop_left_slices(&surviving))
+            .await
+    }
+
+    // Inject the stops of the slices, the one step that waits for another
+    // program: what a silent systemd must not touch stays real.
+    async fn reconcile_with(
+        &self,
+        stop_left_slices: impl FnOnce(Vec<SandboxId>) -> usize + Send + 'static,
+    ) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_linux_vm().await?;
+        let mut surviving = Vec::new();
         for record in &active {
             let Some(handle) = record.backend_handle.as_deref().and_then(FcHandle::parse) else {
                 tracing::warn!(
@@ -1893,22 +1904,13 @@ impl FirecrackerBackend {
                 );
             }
             let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
-            // future/0085: the per-VM SLICE outlives its scope
-            // by design, and the supervisor task that would have stopped
-            // it died with the daemon — stop it here. Row-scoped, never
-            // a listing of `proxenos-vm.slice` (a concurrent daemon of
-            // the same uid may be running VMs there).
-            let sandbox_id = record.sandbox.id;
-            let _ = tokio::task::spawn_blocking(move || {
-                super::fc_cgroup::stop_slice_best_effort(sandbox_id)
-            })
-            .await;
+            surviving.push(record.sandbox.id);
         }
-        // future/0085: and every EMPTY per-VM slice of this uid — the
-        // ones whose row is already terminal but whose supervisor never
-        // reached its stop (shutdown or crash in that window). Empty
-        // means no scope inside, so nothing running is touched.
-        let _ = tokio::task::spawn_blocking(super::fc_cgroup::sweep_empty_slices).await;
+        // future/0085: the per-VM SLICE outlives its scope by design, and the
+        // supervisor task that would have stopped it died with the daemon —
+        // stop them here. After every kill: this is the one step that waits for
+        // systemd, and it may end early.
+        let _ = tokio::task::spawn_blocking(move || stop_left_slices(surviving)).await;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
@@ -2719,43 +2721,7 @@ mod tests {
         );
         let weak_pidfd = Arc::downgrade(&pidfd);
         let sandbox_id = SandboxId(Uuid::new_v4());
-        use crate::spec::ResourceLimits;
-
-        backend
-            .store
-            .insert_sandbox(&SandboxRecord {
-                sandbox: Sandbox {
-                    recipe_content_hash: String::new(),
-                    id: sandbox_id,
-                    kind: SandboxKind::NativeLinuxVm,
-                    name: "teardown-test".into(),
-                    owner_user: user,
-                    owning_task: None,
-                    created_by_session: session,
-                    authorizing_capability: pass.capability_id(),
-                    created_at: OffsetDateTime::now_utc(),
-                    terminated_at: None,
-                    termination_reason: None,
-                    limits: ResourceLimits {
-                        memory_bytes: 64 * 1024 * 1024,
-                        cpu_millicores: 500,
-                        pids_max: Some(64),
-                        wall_time: std::time::Duration::from_secs(60),
-                        wasm_fuel: None,
-                        wasm_epoch_deadline_ms: None,
-                    },
-                },
-                spec_payload: vec![],
-                limits_payload: vec![],
-                wasm_module_id: None,
-                backend_handle: Some(handle.format()),
-                effective_cpu_millicores: 500,
-                label: "teardown".into(),
-                network_policy_capability_id: None,
-                network_policy_blob: None,
-            })
-            .await
-            .unwrap();
+        insert_active_row(&backend, sandbox_id, handle, user, session, &pass).await;
 
         let dir = tmp.path().join("vm");
         std::fs::create_dir(&dir).unwrap();
@@ -2814,6 +2780,53 @@ mod tests {
             dir,
             pidfd: weak_pidfd,
         }
+    }
+
+    async fn insert_active_row(
+        backend: &FirecrackerBackend,
+        sandbox_id: SandboxId,
+        handle: FcHandle,
+        user: UserId,
+        session: SessionId,
+        pass: &CapabilityCheckPass,
+    ) {
+        use crate::spec::ResourceLimits;
+
+        backend
+            .store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
+                    id: sandbox_id,
+                    kind: SandboxKind::NativeLinuxVm,
+                    name: "teardown-test".into(),
+                    owner_user: user,
+                    owning_task: None,
+                    created_by_session: session,
+                    authorizing_capability: pass.capability_id(),
+                    created_at: OffsetDateTime::now_utc(),
+                    terminated_at: None,
+                    termination_reason: None,
+                    limits: ResourceLimits {
+                        memory_bytes: 64 * 1024 * 1024,
+                        cpu_millicores: 500,
+                        pids_max: Some(64),
+                        wall_time: std::time::Duration::from_secs(60),
+                        wasm_fuel: None,
+                        wasm_epoch_deadline_ms: None,
+                    },
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: Some(handle.format()),
+                effective_cpu_millicores: 500,
+                label: "teardown".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
     }
 
     async fn check_placement_failure(partial: bool) {
@@ -2926,7 +2939,7 @@ mod tests {
             .is_ok();
             // Clean up even when a hand-spliced missing removal fails below.
             if !stopped {
-                fc_cgroup::stop_slice_best_effort(id);
+                fc_cgroup::remove_units_best_effort(id);
             }
             assert!(stopped, "partial placement must remove its scope and slice");
             assert!(
@@ -2959,6 +2972,110 @@ mod tests {
         assert_eq!(events.len(), 1);
         let payload = SandboxCreateFailedPayload::decode(events[0].payload.as_slice()).unwrap();
         assert_eq!(payload.reason, if partial { "fc_spawn" } else { "fc_api" });
+    }
+
+    /// A systemd that does not answer ends the stops of the slices, and nothing
+    /// else: every surviving VMM is killed, its folder goes, and its row and the
+    /// audit log say that it is orphaned. The stops begin only after the kills.
+    #[tokio::test]
+    async fn reconcile_ends_every_surviving_vm_whatever_systemd_answers() {
+        use super::super::fc_cgroup::tests::Answer;
+        use super::super::fc_cgroup::{slice_unit_name, stop_left_slices_with};
+        use std::os::unix::process::ExitStatusExt;
+
+        // Folders that were still there when the stops began, over all answers.
+        let too_early = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // What the bus answers (None: it does not), and the slices asked for.
+        for (answer, asked) in [
+            (Some(Answer::Stops), 3),
+            (Some(Answer::Silent), 1),
+            (None, 0),
+        ] {
+            let BackendRig {
+                backend,
+                tmp,
+                pass,
+                user,
+                session,
+            } = backend_rig().await;
+            let slices = tmp.path().join("slices");
+            let mut vms = Vec::new();
+            for _ in 0..3 {
+                let mut command = tokio::process::Command::new("sleep");
+                command.arg("30").kill_on_drop(true).process_group(0);
+                let child = command.spawn().unwrap();
+                let pid = child.id().unwrap() as i32;
+                let handle = FcHandle {
+                    pid,
+                    starttime: read_proc_starttime(pid).unwrap(),
+                };
+                let id = SandboxId(Uuid::new_v4());
+                insert_active_row(&backend, id, handle, user, session, &pass).await;
+                std::fs::create_dir_all(backend.sandbox_dir(id)).unwrap();
+                std::fs::create_dir_all(slices.join(slice_unit_name(id))).unwrap();
+                vms.push((id, child));
+            }
+
+            let stops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = stops.clone();
+            let folders: Vec<_> = vms.iter().map(|(id, _)| backend.sandbox_dir(*id)).collect();
+            let still_there = too_early.clone();
+            let report = backend
+                .reconcile_with(move |surviving| {
+                    let there = folders.iter().filter(|folder| folder.exists()).count();
+                    still_there.fetch_add(there, Ordering::SeqCst);
+                    stop_left_slices_with(
+                        &surviving,
+                        &slices,
+                        || {
+                            let answer = answer.ok_or("a silent bus")?;
+                            Ok(move |_: &str| {
+                                counted.fetch_add(1, Ordering::SeqCst);
+                                answer.result()
+                            })
+                        },
+                        tempfile::tempfile,
+                    )
+                })
+                .await
+                .unwrap();
+
+            assert_eq!(stops.load(Ordering::SeqCst), asked, "{answer:?}");
+            assert_eq!((report.probed, report.orphaned_terminated), (3, 3));
+            let audited = backend
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some("sandbox.orphan_reconciled".into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(audited.len(), 3, "{answer:?}");
+            for (id, mut child) in vms {
+                let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+                    .await
+                    .unwrap_or_else(|_| panic!("{answer:?}: a surviving VMM was not killed"))
+                    .unwrap();
+                assert_eq!(status.signal(), Some(9), "{answer:?}");
+                assert!(!backend.sandbox_dir(id).exists(), "{answer:?}");
+                let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+                assert_eq!(
+                    row.sandbox.termination_reason,
+                    Some(TerminationReason::Orphaned),
+                    "{answer:?}"
+                );
+            }
+        }
+        assert_eq!(
+            too_early.load(Ordering::SeqCst),
+            0,
+            "the stops began before every VM was ended"
+        );
     }
 
     #[tokio::test]
