@@ -7,7 +7,8 @@
 //! A body is never parsed into a `serde_json::Value`. The tree costs many times
 //! the bytes it was read from: 64 MiB of `{"a":0}` made one of 5 GiB, and its
 //! copy for the rewrite as much again. Here the values stay the text they came
-//! as, so everything but `model` also reaches the backend as it was sent.
+//! as, so each one but `model` also reaches the backend as it was sent. The top
+//! level itself is written anew: its keys sorted, and of two alike the last.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

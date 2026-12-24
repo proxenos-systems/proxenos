@@ -506,7 +506,9 @@ pub(crate) async fn serve_resolved(
         .rewrite_model(&body, &pool.model_variant_id)
         .await
         .map_err(|_| ServeError::MalformedBody)?;
-    // Not after a cold model's load: one copy waits for that, not two.
+    // Before a cold model's load: on the mesh path this is the last hold on the
+    // peer's body, so one copy waits for the load, not two. The local path keeps
+    // the client's body for a failover.
     drop(body);
 
     // RE-run the ingress strip. Idempotent on the axum path (dispatch
