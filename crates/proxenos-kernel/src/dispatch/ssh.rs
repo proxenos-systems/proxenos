@@ -45,8 +45,8 @@ pub(crate) const UNREGISTERED_REFUSAL_REASON: &str = "unregistered_refusal_reaso
 /// `SshDial` (tag 102): dial the fleet-SSH bridge to one seat and
 /// mode-switch this connection into the byte relay.
 ///
-/// Returns `Ok(true)` iff the switch happened (the caller must then exit
-/// the dispatch loop). Every refusal answers an Error frame BEFORE any
+/// Returns `Ok(true)` once the door has begun to send the OK (the caller must
+/// then exit the dispatch loop). Every refusal answers an Error frame BEFORE any
 /// switch and returns `Ok(false)` with the connection still in RPC mode —
 /// the ladder order is normative (`invariants.md` §Mesh): uuid → service →
 /// self (gortyn/5.3 P5-15) → dial seam → pin store → capability → dial →
@@ -217,18 +217,38 @@ pub(crate) async fn handle_ssh_dial(
         return Ok(false);
     }
 
-    // The mode switch: after this frame, the connection carries
-    // SshClientFrame / SshServerFrame until close.
-    conn.send(&proto::ServerFrame {
+    let refused = async { ssh_refusal_close_reason(held.refusal(revocations).await.as_ref()) };
+    switch_to_ssh_relay(conn, request_id, dialed.stream, shutdown, refused).await?;
+    Ok(true)
+}
+
+/// The mode switch, then the relay: after the OK frame, the connection carries
+/// SshClientFrame / SshServerFrame until close. The OK waits for as long as a
+/// client that does not read leaves no room for it: a refusal or a shutdown
+/// ends that wait too. The dialed stream is then dropped and the connection
+/// closes with no `closed` frame, because a part of the OK may be out.
+async fn switch_to_ssh_relay(
+    conn: &mut Connection,
+    request_id: u64,
+    stream: Box<dyn SshStream>,
+    shutdown: &CancellationToken,
+    refused: impl std::future::Future<Output = &'static str>,
+) -> Result<(), KernelError> {
+    tokio::pin!(refused);
+    let ok = proto::ServerFrame {
         request_id,
         body: Some(proto::server_frame::Body::SshDial(
             proto::SshDialResponse {},
         )),
-    })
-    .await?;
-
-    run_ssh_relay(conn, dialed.stream, shutdown, &held, revocations).await;
-    Ok(true)
+    };
+    tokio::select! {
+        biased;
+        sent = conn.send(&ok) => sent?,
+        _ = shutdown.cancelled() => return Ok(()),
+        _ = &mut refused => return Ok(()),
+    }
+    run_ssh_relay(conn, stream, shutdown, refused).await;
+    Ok(())
 }
 
 /// The close reason for a held `SshDial` that was refused
@@ -402,8 +422,7 @@ pub(crate) async fn run_ssh_relay(
     conn: &mut Connection,
     stream: Box<dyn SshStream>,
     shutdown: &CancellationToken,
-    held: &HeldCapability<'_>,
-    revocations: tokio::sync::watch::Receiver<u64>,
+    refused: impl std::future::Future<Output = &'static str>,
 ) {
     let (mut client_tx, mut client_rx) = conn.split();
     let (mut target_rx, mut target_tx) = tokio::io::split(stream);
@@ -456,12 +475,11 @@ pub(crate) async fn run_ssh_relay(
                 }
             }
         };
-        let refusal = async { ssh_refusal_close_reason(held.refusal(revocations).await.as_ref()) };
-        tokio::pin!(upstream, downstream, refusal);
+        tokio::pin!(upstream, downstream, refused);
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => Some(SSH_CLOSE_SHUTDOWN),
-            reason = &mut refusal => Some(reason),
+            reason = &mut refused => Some(reason),
             result = &mut downstream => result,
             result = &mut upstream => result,
         }
@@ -469,6 +487,11 @@ pub(crate) async fn run_ssh_relay(
     // Courtesy FIN so the target's splice reads EOF rather than a reset; a
     // no-op error on a stream that is already dead.
     let _ = target_tx.shutdown().await;
+    // The target halves drop HERE, on the connection task: the daemon's
+    // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row. Before the
+    // `closed` frame, whose send waits for as long as the client does not read.
+    drop(target_rx);
+    drop(target_tx);
     if let Some(reason) = reason {
         let frame = proto::SshServerFrame {
             body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
@@ -479,8 +502,6 @@ pub(crate) async fn run_ssh_relay(
         };
         let _ = client_tx.send(&frame).await;
     }
-    // The target halves drop HERE, on the connection task: the daemon's
-    // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row.
 }
 
 #[cfg(test)]
@@ -633,5 +654,94 @@ mod tests {
         assert!(m.contains(&format!(
             "ssh-keygen -R {TARGET}.mesh -f /var/lib/proxenos/ssh/host-pins"
         )));
+    }
+
+    /// t13/219: the dial's OK waits for a client that does not read. `end`
+    /// must end that wait: the dialed stream is dropped and the door is done.
+    #[cfg(unix)]
+    async fn ends_while_the_ok_waits(end: fn(&CancellationToken, &CancellationToken)) {
+        use std::time::Duration;
+        const DEADLINE: Duration = Duration::from_secs(5);
+
+        let (door_side, client_side) = full_client_socket();
+        let (stream, mut far) = tokio::io::duplex(64);
+        let (shutdown, refuse) = (CancellationToken::new(), CancellationToken::new());
+        let door = tokio::spawn({
+            let (shutdown, refuse) = (shutdown.clone(), refuse.clone());
+            async move {
+                let mut conn = Connection::from_uds_server(door_side).unwrap();
+                let refused = async move {
+                    refuse.cancelled().await;
+                    SSH_CLOSE_CAPABILITY_REVOKED
+                };
+                switch_to_ssh_relay(&mut conn, 1, Box::new(stream), &shutdown, refused).await
+            }
+        });
+        // Time for the door to park on the OK.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !door.is_finished(),
+            "the door did not wait on the OK: the test means nothing"
+        );
+        end(&shutdown, &refuse);
+        let ended = tokio::time::timeout(DEADLINE, door).await;
+        assert!(
+            matches!(ended, Ok(Ok(Ok(())))),
+            "the door must end while the OK waits, got {ended:?}"
+        );
+        let mut buf = [0u8; 1];
+        let read = tokio::time::timeout(DEADLINE, far.read(&mut buf)).await;
+        assert!(
+            matches!(read, Ok(Ok(0))),
+            "the target must read EOF, got {read:?}"
+        );
+        drop(client_side);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refusal_ends_a_dial_whose_ok_waits_for_the_client() {
+        ends_while_the_ok_waits(|_shutdown, refuse| refuse.cancel()).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_ends_a_dial_whose_ok_waits_for_the_client() {
+        ends_while_the_ok_waits(|shutdown, _refuse| shutdown.cancel()).await;
+    }
+
+    /// t13/219: a client that has stopped reading holds the `closed` frame
+    /// back, but not the dialed stream: that is dropped first.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_client_that_does_not_read_does_not_keep_the_dialed_stream() {
+        use std::time::Duration;
+
+        let (door_side, client_side) = full_client_socket();
+        let (stream, mut far) = tokio::io::duplex(64);
+        let relay = tokio::spawn(async move {
+            let mut conn = Connection::from_uds_server(door_side).unwrap();
+            let shutdown = CancellationToken::new();
+            let refused = std::future::ready(SSH_CLOSE_CAPABILITY_REVOKED);
+            run_ssh_relay(&mut conn, Box::new(stream), &shutdown, refused).await;
+        });
+        // The FIN alone still takes the target's bytes; a dropped stream
+        // refuses them.
+        let dropped = tokio::time::timeout(Duration::from_secs(5), async {
+            while far.write_all(b"x").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(
+            dropped.is_ok(),
+            "the dialed stream is kept while the closed frame waits"
+        );
+        assert!(
+            !relay.is_finished(),
+            "the closed frame did not wait: the test means nothing"
+        );
+        relay.abort();
+        drop(client_side);
     }
 }

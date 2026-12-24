@@ -637,8 +637,8 @@ pub(crate) async fn handle_sandbox_exec(
 /// connection downstream adds none (the client can express only
 /// terminal bytes + resizes, and never names an exec). On success the
 /// OK response is sent and the connection becomes the PTY relay until
-/// the session ends; returns `Ok(true)` iff that switch happened (the
-/// caller must then exit the dispatch loop). Every refusal answers an
+/// the session ends; returns `Ok(true)` once the door has begun to send
+/// that OK (the caller must then exit the dispatch loop). Every refusal answers an
 /// Error frame BEFORE any switch and returns `Ok(false)` with the
 /// connection still in RPC mode.
 pub(crate) async fn handle_sandbox_attach(
@@ -1321,28 +1321,11 @@ mod tests {
             Rig::start_over(relay_side, client_side, false).await
         }
 
-        /// The OK and the relay, toward a client that reads nothing and whose
-        /// socket has no room left for one more byte.
+        /// The OK and the relay, toward a client that reads nothing
+        /// ([`full_client_socket`]).
         async fn start_with_a_full_client() -> Rig {
-            use std::io::{ErrorKind, Write as _};
-            let (mut relay_side, client_side) = std::os::unix::net::UnixStream::pair().unwrap();
-            relay_side.set_nonblocking(true).unwrap();
-            client_side.set_nonblocking(true).unwrap();
-            for chunk in [&[0u8; 4096][..], &[0u8; 1][..]] {
-                loop {
-                    match relay_side.write(chunk) {
-                        Ok(_) => {}
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                        Err(e) => panic!("filling the client's socket: {e}"),
-                    }
-                }
-            }
-            Rig::start_over(
-                tokio::net::UnixStream::from_std(relay_side).unwrap(),
-                tokio::net::UnixStream::from_std(client_side).unwrap(),
-                true,
-            )
-            .await
+            let (relay_side, client_side) = full_client_socket();
+            Rig::start_over(relay_side, client_side, true).await
         }
 
         async fn start_over(
