@@ -57,8 +57,9 @@ memory ceiling.
 Since 2026-12-23 (PR #1055) the VMM's scope no longer comes through libcgroups,
 and that function is gone. Where the host accounts swap per cgroup, proxd asks
 systemd for a swap limit of 0 with the scope, and refuses the create when
-`memory.swap.max` is not 0 within 5 s. A proxd that runs as root, which is
-unsupported, asks for no scope, so its VMMs have no swap limit. Containers keep
+`memory.swap.max` is not 0 within 5 s. A VMM without a scope has no swap
+limit: when proxd runs as root, which is unsupported, or when the placement fails
+before systemd is asked and the create goes on with a warning. Containers keep
 `limit + 1`.
 
 Hosts without per-cgroup swap accounting (#625's review, a MAJOR, ruled

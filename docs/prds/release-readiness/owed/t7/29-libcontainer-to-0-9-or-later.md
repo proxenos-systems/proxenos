@@ -31,6 +31,6 @@ The refused move was read in the library's source, not run. A test hands proxd a
 
 ## Candidate fix
 
-Bump to the newest 0.9.x or later as a security review of its own.
+Bump to the newest 0.9.x or later as a security review of its own. A trial with real micro-VMs comes first (rr-t7-29-upgrade-1): run the Firecracker live suite with the new version.
 
 For the hang alone there is a smaller fix, read and not run: 0.7.0 lets proxd pass an executor of its own (`with_executor`), which can carry upstream's `setup_envs`.

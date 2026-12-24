@@ -91,12 +91,12 @@ sandboxes.
 
 ## Swap: a sandbox's memory limit is its whole memory (2026-10-13)
 
-Since release-readiness T7b, no container sandbox and no Firecracker VMM
-swaps: `memory.swap.max` reads 0 on both (future/0181). For a container it
-is set as one byte over the limit through libcgroups, which the kernel keeps
-as zero pages. For the VMM proxd asks systemd for a limit of 0 (PR #1055); a
-proxd that runs as root, which is unsupported, sets none. Two things follow,
-and they pull against each other:
+Since release-readiness T7b, no container sandbox and no placed Firecracker
+VMM swaps: `memory.swap.max` reads 0 on both (future/0181). For a container
+it is set as one byte over the limit through libcgroups, which the kernel
+keeps as zero pages. For the VMM proxd asks systemd for a limit of 0 (PR
+#1055); a VMM that runs without a scope, with a warning, has none. Two
+things follow, and they pull against each other:
 
 - **A workload that used to fit by spilling into host swap now stops at its
   limit.** It is OOM-killed and recorded `MemoryLimitExceeded` instead of
