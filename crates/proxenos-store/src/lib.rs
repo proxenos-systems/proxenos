@@ -411,6 +411,24 @@ pub fn now_rfc3339() -> Result<String, time::error::Format> {
     format_rfc3339(OffsetDateTime::now_utc())
 }
 
+/// The SQL to order or compare stored timestamps by, so that they sort as the
+/// instants they name: `sql`, a column or a bound value, without its final `Z`.
+///
+/// [`format_rfc3339`] drops trailing zeros of the fraction, so the length of its
+/// text varies, and `Z` sorts after every digit and after the point: `05Z` comes
+/// after `05.9Z`. Without the `Z` the shorter text is a prefix of the longer one,
+/// and a prefix sorts first (owed release-readiness/t13/174).
+///
+/// **Only for texts that end in `Z`,** on both sides of a comparison: a column
+/// that this process fills from its own clock, such as `created_at`, `loaded_at`,
+/// `started_at` or a credential handle's `expires_at`. [`format_rfc3339`] keeps
+/// an offset that it is given, and the `expires_at` of a capability or a
+/// credential can come from a client with one: parse those and compare them in
+/// Rust.
+pub fn time_sort_key(sql: &str) -> String {
+    format!("rtrim({sql}, 'Z')")
+}
+
 /// True iff `err` is a SQLite `UNIQUE`-constraint violation — the canonical
 /// "row already exists" signal a store maps to its own conflict error.
 pub fn is_unique_violation(err: &sqlx::Error) -> bool {

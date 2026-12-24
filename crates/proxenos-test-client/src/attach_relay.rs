@@ -232,7 +232,8 @@ pub async fn relay<W: Write>(
                 Step::Inbound(Ok(None)) => {
                     return End::Detached(
                         "the daemon closed the connection without the program's exit status \
-                         (sandbox teardown or daemon shutdown)"
+                         (the sandbox or the daemon stopped, or the SandboxExec capability \
+                         was revoked, had expired or could not be checked again)"
                             .to_string(),
                     );
                 }

@@ -4,12 +4,10 @@
 //! Wire-level exercise of the sandbox dispatch handlers (IPC tags 40–45,
 //! attach 91, network events 61) over the shared harness with the extended
 //! `FakeSandboxRegistry` — the in-crate mirror of `proxenos-daemon`'s
-//! `sandbox_e2e.rs`. The one piece this wire-level harness does not reach is
-//! `run_attach_relay`'s success body (the fake registry returns no
-//! `AttachSession`): every attach REFUSAL is covered here, and the relay
-//! itself is exercised by the unit pin
-//! `dispatch::sandbox::tests::attach_relay_reads_output_while_input_waits`
-//! over a real `LiveControlChannel` (owed/release-readiness/t13/151).
+//! `sandbox_e2e.rs`. Every attach refusal at the first check is covered here.
+//! An attach that succeeds, and what ends it, is in `sandbox_attach.rs` and in
+//! the relay's unit pins (`dispatch::sandbox::tests`), each over a real
+//! `LiveControlChannel`.
 
 #![cfg(unix)]
 
@@ -64,7 +62,12 @@ fn spec(name_hint: &str) -> SandboxSpec {
     }
 }
 
-fn create_frame(req_id: u64, lifecycle_cap: &str, np_cap: &str, name: &str) -> proto::ClientFrame {
+pub(crate) fn create_frame(
+    req_id: u64,
+    lifecycle_cap: &str,
+    np_cap: &str,
+    name: &str,
+) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::SandboxCreate(
@@ -78,7 +81,7 @@ fn create_frame(req_id: u64, lifecycle_cap: &str, np_cap: &str, name: &str) -> p
     }
 }
 
-async fn wire_issue(
+pub(crate) async fn wire_issue(
     conn: &mut proxenos_ipc::Connection,
     req_id: u64,
     grant: &CapabilityGrant,
@@ -94,14 +97,14 @@ async fn wire_issue(
     }
 }
 
-fn lifecycle_grant() -> CapabilityGrant {
+pub(crate) fn lifecycle_grant() -> CapabilityGrant {
     CapabilityGrant::SandboxLifecycle {
         allowed_tiers: vec![IsolationTier::Container],
         allow_writable_binds: true,
     }
 }
 
-fn sandbox_seams(fake: Arc<FakeSandboxRegistry>) -> HarnessSeams {
+pub(crate) fn sandbox_seams(fake: Arc<FakeSandboxRegistry>) -> HarnessSeams {
     HarnessSeams {
         sandbox_registry: Some(fake as Arc<dyn proxenos_sandbox::SandboxRegistry>),
         ..Default::default()
