@@ -289,9 +289,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still
     refuses the file WARNs and appends it.
+  - The relay voucher's cache is checked too, but never refused: a loose file
+    is replaced and a WARN says so, because the voucher opens nothing in the
+    seat. If it cannot be replaced, it is deleted, and the WARN says that
+    instead; proxd goes on using the voucher it has read.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
-    `Store::open`, and their Windows rigs.
+    `Store::open`, `proxenos-daemon` `entitlement` (the voucher's cache,
+    tests `windows_custody`), and their Windows rigs.
 - **A mesh snapshot or grant set that exists but cannot be read refuses
   startup on every OS** (the Astra round's pre-check). Only an absent file
   means "none yet". On Windows a sharing violation at boot is retried,
