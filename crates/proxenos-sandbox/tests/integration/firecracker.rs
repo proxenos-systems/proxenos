@@ -986,6 +986,161 @@ async fn create_emits_the_in_guest_mac_tokens() {
         .unwrap();
 }
 
+/// The guest's root drive is attached read-only: with a writable one, a guest
+/// could change the image that every other sandbox boots from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_attaches_the_root_drive_read_only() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    let drive = serde_json::json!({
+        "drive_id": "rootfs",
+        "path_on_host": fx.state_dir.join("rootdisk.ext4"),
+        "is_root_device": true,
+        "is_read_only": true,
+    });
+    assert!(capture.contains(&drive.to_string()), "captured:\n{capture}");
+    assert_eq!(capture.matches("PUT /drives/").count(), 1, "{capture}");
+}
+
+/// Every socket that the backend binds for a guest is the owner's only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mux_sockets_are_the_owners_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = build_agent_fixture(true).await;
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(cap)),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let modes = [52000u32, 52001, 52002, 52007].map(|port| {
+        let mode = std::fs::metadata(mux_path(&fx, sandbox.id, port))
+            .unwrap()
+            .permissions()
+            .mode();
+        (port, mode & 0o777)
+    });
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        modes,
+        [
+            (52000, 0o600),
+            (52001, 0o600),
+            (52002, 0o600),
+            (52007, 0o600)
+        ]
+    );
+}
+
+/// A credential in the request reaches neither the VMM nor the broker during
+/// create: the handle here does not exist, so a create that resolved it would
+/// fail. It waits for the handshake, and nothing about it is in what the VMM
+/// was sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_neither_resolves_a_credential_nor_shows_it_to_the_vmm() {
+    let fx = build_fixture().await;
+    let handle_id = proxenos_types::HandleId(Uuid::new_v4());
+    let mut spec = native_vm_spec();
+    spec.env.push(EnvEntry {
+        name: "API_TOKEN".into(),
+        value: EnvValue::Credential {
+            handle_id,
+            operation: proxenos_capabilities::CredentialOperation::EnvInject("API_TOKEN".into()),
+        },
+    });
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    let waits = fx
+        .backend
+        .teardown_snapshot(sandbox.id)
+        .await
+        .pending_credentials;
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert!(waits, "the credential waits for the handshake");
+    assert!(
+        capture.contains("proxenos.seccomp=allowlist"),
+        "instrument: the command line was captured"
+    );
+    assert!(!capture.contains("API_TOKEN"), "captured:\n{capture}");
+    assert!(!capture.contains(&handle_id.to_string()), "{capture}");
+}
+
+/// A micro-VM past its wall time is stopped and recorded as that, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_past_its_wall_time_is_stopped_and_recorded_so() {
+    let fx = build_fixture().await;
+    let mut spec = native_vm_spec();
+    spec.limits.wall_time = Duration::from_millis(500);
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+
+    let ended = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert_eq!(ended.len(), 1);
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::WallClockExceeded)
+    );
+    assert!(!handle.identity_matches(), "the VMM is gone");
+    assert!(
+        entries_of_kind(&fx.audit, "sandbox.destroyed")
+            .await
+            .is_empty()
+    );
+}
+
 /// A create counts the harness image's drive in the command-line budget: the
 /// ceiling its refusal names is 35 bytes lower with one. Firecracker appends a
 /// token for each device, and would refuse the VM itself where proxd did not.

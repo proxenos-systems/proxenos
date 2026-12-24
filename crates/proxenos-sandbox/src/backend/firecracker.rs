@@ -82,6 +82,7 @@ use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -905,8 +906,14 @@ impl FirecrackerBackend {
         let bind_mux = |port: u32| -> Result<UnixListener, SandboxError> {
             let path = dir.join(format!("v.sock_{port}"));
             let _ = std::fs::remove_file(&path);
-            UnixListener::bind(&path)
-                .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))
+            let listener = UnixListener::bind(&path)
+                .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))?;
+            // The owner's only, as the container tier's is: a second guard under
+            // the state folder, which proxd sets to 0700 at every start.
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(
+                |e| SandboxError::Backend(format!("restrict mux {}: {e}", path.display())),
+            )?;
+            Ok(listener)
         };
         let (control_listener, egress_listener, inference_listener) = match (
             bind_mux(Self::CONTROL_PORT),
@@ -2654,7 +2661,6 @@ mod tests {
             .await
             .unwrap();
 
-        use std::os::unix::fs::PermissionsExt;
         let (binary, guest_kernel, guest_rootdisk) = match vmm {
             Some(vmm) => {
                 let kernel = tmp.path().join("vmlinux");
@@ -2713,6 +2719,14 @@ mod tests {
     /// `egress`: the rig's backend and the supervisor share a real
     /// [`EgressProxy`] (see [`backend_rig_with`]).
     async fn destroy_fixture_with(egress: bool) -> DestroyFixture {
+        destroy_fixture_in(egress, None).await
+    }
+
+    /// `vmm_cgroup`: the cgroup that the supervisor reads when the child ends.
+    async fn destroy_fixture_in(
+        egress: bool,
+        vmm_cgroup: Option<super::super::fc_cgroup::VmmCgroup>,
+    ) -> DestroyFixture {
         let BackendRig {
             backend,
             tmp,
@@ -2763,7 +2777,7 @@ mod tests {
                 egress: backend.egress.clone(),
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),
-                vmm_cgroup: None,
+                vmm_cgroup,
                 harness_image_flush_ids: None,
             });
         backend.active_vms.write().await.insert(
@@ -2796,6 +2810,55 @@ mod tests {
             dir,
             pidfd: weak_pidfd,
         }
+    }
+
+    /// The supervisor reads the count of out-of-memory kills before it waits for
+    /// the exit gate, which a destroy can hold for as long as its own work
+    /// takes. The count is a pipe here: writing to it returns only once the
+    /// supervisor has opened it, so the test sees the read while it holds the
+    /// gate, with no guess at the time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_oom_count_is_read_before_the_exit_gate() {
+        let slice = tempfile::TempDir::new().unwrap();
+        let events = slice.path().join("memory.events");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &events,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        let cgroup = super::super::fc_cgroup::tests::placed_at(slice.path().to_path_buf());
+        let fixture = destroy_fixture_in(false, Some(cgroup)).await;
+
+        let held = fixture.gate.cleanup_in_progress.lock().await;
+        // A thread of its own: a write that nobody reads must not hold up the
+        // end of the test.
+        let (written, read) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || written.send(std::fs::write(events, "oom_kill 1\n")));
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(fixture.pid).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(5), read).await;
+        drop(held);
+
+        read.expect("the count is read while a destroy holds the gate")
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while fixture.terminal_events().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the supervisor records the exit once the gate is free");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::MemoryLimitExceeded)
+        );
     }
 
     async fn insert_active_row(

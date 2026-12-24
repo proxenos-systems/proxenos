@@ -496,6 +496,16 @@ pub(super) mod tests {
         SandboxId(uuid::Uuid::new_v4())
     }
 
+    /// A placed cgroup whose count is read under `evidence_path`. Its units do
+    /// not exist, so stopping them does nothing.
+    pub(in crate::backend) fn placed_at(evidence_path: PathBuf) -> VmmCgroup {
+        VmmCgroup {
+            sandbox_id: id(),
+            fs_path: evidence_path.join("no.scope"),
+            evidence_path,
+        }
+    }
+
     /// T7 (future/0085): the request puts the scope in a per-VM slice
     /// named with the UUID's hyphen-free form.
     #[test]
