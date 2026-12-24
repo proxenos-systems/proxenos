@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 
 mod attribution;
+mod body;
 mod channel;
 mod dispatch;
 mod down_warned;
@@ -42,6 +43,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
+pub use body::{MemberGates, ParseGate};
 pub use channel::{ChannelAddr, ChannelListener};
 pub use down_warned::DownWarned;
 // The hosted-egress authorization seam (gortyn/1.1): implemented daemon-side
@@ -154,7 +156,10 @@ where
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
     let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
-    let mut app = router(state).layer(axum::Extension(attribution));
+    // One gate for all that this listener serves: one sandbox, or the host.
+    let mut app = router(state)
+        .layer(axum::Extension(attribution))
+        .layer(axum::Extension(ParseGate::default()));
     // The host TCP listener is the one ingress a browser origin or a
     // DNS-rebinding request can physically reach (v1.0/8r, Finding A). Gate it
     // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox

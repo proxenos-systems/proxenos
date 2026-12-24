@@ -148,7 +148,9 @@ Per request (`dispatch.rs`):
    channel/listener is the authorization; the key header is
    client-must-have-a-value ceremony.
 2. **Lenient parse** — exactly `{model, stream}` is read; the body is
-   otherwise opaque.
+   otherwise opaque. It is checked as JSON whole, but only its top level is
+   kept, never a tree of it (`body.rs`), and each sandbox, the host listener
+   and each mesh member has one body read at a time.
 3. **Route** — `RouteRequest` with the path's flavor as a hard filter;
    `allow_hosted` comes **from the alias only** (no request-level widening
    surface exists over HTTP in v1, deliberately). A fresh registry snapshot
@@ -159,8 +161,9 @@ Per request (`dispatch.rs`):
 5. **The model rewrite — the only body mutation.** `model` becomes the
    selected pool's `model_variant_id`; everything else forwards verbatim. The
    body must be a JSON **object** (`[]`/`1`/`"x"`/`true`/`null` all parse and
-   are all `malformed`), and the rewrite is total — `as_object_mut()`, never
-   `IndexMut`, which panics on a non-object.
+   are all `malformed`), and the rewrite is total: a body that is
+   no object is an error, never a panic. Below the top level every byte goes out
+   as it came.
 6. **Forward**: the surviving client headers forward verbatim (live-found at
    the hosted run: Claude Code's `anthropic-beta` headers gate fields it also
    puts in the body — dropping them 400s a valid request at the real API);

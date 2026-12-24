@@ -35,8 +35,8 @@ use proxenos_pools::{
 };
 use proxenos_routing::{ApiFlavor, InFlightGuard};
 use proxenos_types::{MAX_REQUEST_BODY_BYTES, SandboxId};
-use serde_json::Value;
 
+use crate::body::ParseGate;
 use crate::state::EndpointState;
 
 /// Anthropic's required API-version header value (mirrors the phase-5 adapter).
@@ -335,7 +335,7 @@ pub async fn resolve_serve_target(
 
 /// Serve ONE resolved local target — the mesh serving seat's forwarding
 /// half. Runs the saturation fast-reject (pre-`enter`, so a parked stream
-/// on a budget-1 seat refuses), parses the body (`malformed`), then the
+/// on a budget-1 seat refuses), checks the body (`malformed`), then the
 /// shared engine (`serve_resolved`). A cold pool serves THROUGH
 /// `ensure_loaded` — residency never rejects on any path.
 ///
@@ -359,7 +359,8 @@ pub async fn serve_target(
     flavor: ApiFlavor,
     stream: bool,
     headers: &HeaderMap,
-    body: &Bytes,
+    body: Bytes,
+    gate: &ParseGate,
 ) -> Result<ServeReply, ServeError> {
     // The fast-reject reads the SAME counter the serve raises (`enter`
     // below) — mesh serves feed the serving seat's own headroom. budget == 0
@@ -371,17 +372,11 @@ pub async fn serve_target(
     if budget > 0 && state.router_state.in_flight(&target.backend.id) >= budget {
         return Err(ServeError::Saturated);
     }
-    // The gate is SEMANTIC, not just syntactic. `[]`, `1`, `"x"` and `true` are
-    // all valid JSON, and the mesh plane hands this function a peer's body
-    // VERBATIM — the local axum path 400s earlier only incidentally, because
-    // `Value::get("model")` on a non-object is `None`. Without the
-    // `is_object()` check a non-object reaches `serve_resolved`'s
-    // `out_body["model"] = ...`, whose `IndexMut<&str>` PANICS for every
-    // non-object except `Null`, unwinding the spawned `serve_inference_conn`.
-    let parsed: Value = serde_json::from_slice(body).map_err(|_| ServeError::MalformedBody)?;
-    if !parsed.is_object() {
-        return Err(ServeError::MalformedBody);
-    }
+    // The mesh plane hands this core a peer's body as it came. The local path
+    // has done this before it routed.
+    gate.check(&body)
+        .await
+        .map_err(|_| ServeError::MalformedBody)?;
     serve_resolved(
         state,
         &target.pool,
@@ -389,7 +384,8 @@ pub async fn serve_target(
         flavor,
         stream,
         headers,
-        &parsed,
+        body,
+        gate,
         // The ONE consumer of this door, and not the caller's to choose: another
         // could fire this seat's egress gate on a peer's request, name a sandbox
         // on its row and relabel `credential.resolved` (`docs/future/0150`).
@@ -453,7 +449,8 @@ pub(crate) async fn serve_resolved(
     flavor: ApiFlavor,
     stream: bool,
     headers: &HeaderMap,
-    body: &Value,
+    body: Bytes,
+    gate: &ParseGate,
     consumer: ServeConsumer,
 ) -> Result<ServeReply, ServeError> {
     // ---- The hosted-egress grant gate (gortyn/1.1, ADR 0029) ----
@@ -499,6 +496,18 @@ pub(crate) async fn serve_resolved(
             return Err(ServeError::EgressDenied(reason));
         }
     }
+
+    // The model rewrite — the ONLY body mutation; everything else verbatim.
+    // On the mesh path this is the ONE rewrite total: the requester forwarded
+    // the client body verbatim, so the serving seat's rewrite is the first
+    // and last. A peer's body that is JSON but no object is refused here, before
+    // a credential is read or a counter raised.
+    let out_body = gate
+        .rewrite_model(&body, &pool.model_variant_id)
+        .await
+        .map_err(|_| ServeError::MalformedBody)?;
+    // Not after a cold model's load: one copy waits for that, not two.
+    drop(body);
 
     // RE-run the ingress strip. Idempotent on the axum path (dispatch
     // stripped at ingress); defense-in-depth on the mesh path — a peer must
@@ -579,25 +588,6 @@ pub(crate) async fn serve_resolved(
         );
     }
 
-    // The model rewrite — the ONLY body mutation; everything else verbatim.
-    // On the mesh path this is the ONE rewrite total: the requester forwarded
-    // the client body verbatim, so the serving seat's rewrite is the first
-    // and last.
-    //
-    // TOTAL, not `IndexMut`. `serde_json::Value`'s `IndexMut<&str>` panics for
-    // every non-object except `Null` (which it silently promotes), so writing
-    // through it would make this function's safety depend on a caller-side
-    // gate. `as_object_mut()` makes the failure a typed refusal here, which
-    // holds for any future caller too.
-    let mut out_body = body.clone();
-    let Some(obj) = out_body.as_object_mut() else {
-        return Err(ServeError::MalformedBody);
-    };
-    obj.insert(
-        "model".to_string(),
-        Value::String(pool.model_variant_id.clone()),
-    );
-
     // Hold the in-flight counter raised for this attempt. The guard rides the
     // reply: it drops (decrementing) when the buffered response is read, or —
     // for a stream — when the streamed body completes or the consumer
@@ -610,7 +600,7 @@ pub(crate) async fn serve_resolved(
         backend.kind,
         key,
         &forward_headers,
-        &out_body,
+        out_body,
     );
     let resp = match req.send().await {
         // A response began (any status) → pass it through verbatim.
@@ -716,9 +706,13 @@ pub(crate) fn build_request(
     kind: BackendKind,
     key: Option<&str>,
     forward_headers: &HeaderMap,
-    body: &Value,
+    body: Bytes,
 ) -> reqwest::RequestBuilder {
-    let mut req = http.post(url).headers(forward_headers.clone()).json(body);
+    let mut req = http
+        .post(url)
+        .headers(forward_headers.clone())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body);
     if let Some(key) = key {
         req = match kind {
             BackendKind::Anthropic => {

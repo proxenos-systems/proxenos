@@ -36,8 +36,8 @@ use prost::Message as _;
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_endpoint::{
-    ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+    ApiFlavor, EndpointState, MemberGates, MeshDialError, MeshInferenceDialer,
+    MeshInferenceRequest, MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
 };
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
@@ -202,6 +202,8 @@ pub(crate) struct KernelInferenceHandler {
     /// Serialized audit appends for served streams (the chain append is
     /// already serial in SQLite; this keeps the fail-closed check simple).
     _reserved: Mutex<()>,
+    /// Each member's bodies are read one at a time.
+    gates: MemberGates,
 }
 
 impl KernelInferenceHandler {
@@ -212,6 +214,7 @@ impl KernelInferenceHandler {
             audit,
             local_endpoint_id,
             _reserved: Mutex::new(()),
+            gates: MemberGates::default(),
         }
     }
 
@@ -380,7 +383,8 @@ impl InferenceHandler for KernelInferenceHandler {
             flavor,
             true,
             &forward_headers,
-            &Bytes::from(body),
+            Bytes::from(body),
+            &self.gates.of(peer),
         )
         .await
         {
