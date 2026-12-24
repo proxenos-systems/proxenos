@@ -343,8 +343,9 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 # `Create/Open/Delete/ControlService`) goes through this crate, which wraps that
 # `unsafe` FFI in a safe API — exactly why it's used here rather than raw
 # `windows-sys` SCM calls. MIT/Apache-2.0 (deny.toml allow-list). Referenced only
-# from `proxenos-hcs-helper`'s `[target.'cfg(windows)'.dependencies]`, so the
-# macOS/Linux workspace gate never builds it.
+# from `[target.'cfg(windows)'.dependencies]` (`proxenos-hcs-helper`, and
+# `proxenos-daemon` for the sshd service's process id), so the macOS/Linux
+# workspace gate never builds it.
 windows-service = "0.8"
 # v1.0/8.3: the control-plane app shell. `tauri` is the app runtime
 # (webview + IPC bridge + window management); `tauri-build` is its
@@ -437,6 +438,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # gains the der / spki / const-oid stack too). Default features off: no PEM,
 # no builder.
 x509-cert = { version = "0.3", default-features = false }
+# Test-only: proxenos-doctor's test reads the names of the DLLs that the built
+# doctor is linked to (owed release-readiness/t9/168). Its one dependency, memchr,
+# is in the lock already.
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "pe"] }
 # Test-only: proxenos-agora's certificate check reads a served certificate of a
 # chosen lifetime from a relay spawned in-process (owed release-readiness/t8/16).
 # Already in the lock through iroh-relay's ACME and test certificates; this

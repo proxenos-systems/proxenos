@@ -25,10 +25,12 @@ import tempfile
 import textwrap
 
 WORKFLOW = Path(".github/workflows/ci.yml")
-# Dispatch-on-main only and slow (60-90 min); verify-close.sh judges them on the
-# close commit's workflow_dispatch run.
+# Dispatch-on-main only and slow (60-90 min). verify-close.sh judges the three
+# proxd-artifact jobs on the close commit's workflow_dispatch run; the others feed
+# them, so a failure there shows as a missing bundle. Not guest-image-macos-again:
+# it only compares, and no bundle or close waits for it.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
-             "guest-image-macos", "guest-image-windows"}
+             "guest-image-macos", "guest-image-macos-again", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
 # push run is also the optimized AppImage build, PRs building it unoptimized),
 # so they must succeed even when preflight skips a post-merge push.

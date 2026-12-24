@@ -1681,9 +1681,10 @@ links here rather than carrying the detail inline.
      prerequisite: ADR 0023 decision 7 left bundling to release engineering.
      The operator ruled it in, and the decision now carries an as-built note.
      - What ships: the bundles and the AppImage carry upstream's x86_64
-       v1.16.2 binary beside `proxd`, with its LICENSE, NOTICE and
-       THIRD-PARTY. `assets/firecracker-vmm/fetch.sh` fetches it against
-       sha256 pins. The jailer is not shipped.
+       binary (v1.16.2 at first, v1.19.0 since 2026-12-23) beside `proxd`,
+       with its LICENSE, NOTICE and THIRD-PARTY.
+       `assets/firecracker-vmm/fetch.sh` fetches it against sha256 pins. The
+       jailer is not shipped.
      - How it is found: env ▸ config.toml ▸ beside the executable ▸ `PATH`,
        in the daemon and the doctor alike.
      - What the seat still provides: read-write `/dev/kvm` only, which is the
@@ -1709,8 +1710,9 @@ links here rather than carrying the detail inline.
      the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
      pair). A change in the hosted runner's own tools (`tar`, `zstd`,
      podman) is unmeasured (`owed/release-readiness/t9/03`). What a release publishes for
-     rebuilding these guests must name podman and a toolchain without the
-     `rust-src` component (the condition of rr-owed-t9-03-1; not written yet).
+     rebuilding the Firecracker guest names podman and a toolchain without the
+     `rust-src` component (the condition of rr-owed-t9-03-1), in the draft's
+     text since PR #1060.
      This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the

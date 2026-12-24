@@ -165,9 +165,8 @@ pub enum FirecrackerProbeError {
     #[error(
         "firecracker version refused: `{path}` reports {found:?}; the micro-VM tier \
          requires {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
-         {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
-         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry CVE-2026-122192 / \
-         GHSA-48ww-rqpp-2mgm) ({FIRECRACKER_BINARY_REMEDY})"
+         {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this proxd supports \
+         ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -887,6 +886,7 @@ impl FirecrackerBackend {
             spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
+            opened_image.is_some(),
         )?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
@@ -2172,40 +2172,44 @@ async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'s
 /// sandbox id — the guest serial console rides stdout (the spike's
 /// free boot-diagnostics channel; ADR 0023 consequences).
 fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: SandboxId) {
-    use tokio::io::AsyncBufReadExt;
     if let Some(stdout) = child.stdout.take() {
-        tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = super::cmdline::loggable(&line);
-                tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
-            }
-        });
+        tokio::spawn(drain_console(stdout, move |line| {
+            tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
+        }));
     }
     if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = super::cmdline::loggable(&line);
-                tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
-            }
-        });
+        tokio::spawn(drain_console(stderr, move |line| {
+            tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
+        }));
     }
+}
+
+/// Hand each line of one of the VMM's streams to `log` until it ends or fails.
+async fn drain_console(mut output: impl tokio::io::AsyncRead + Unpin, mut log: impl FnMut(&str)) {
+    use tokio::io::AsyncReadExt;
+    let mut lines = super::console::ConsoleLines::new();
+    let mut piece = [0u8; super::console::PIECE_BYTES];
+    while let Ok(n @ 1..) = output.read(&mut piece).await {
+        lines.feed(&piece[..n], false, &mut log);
+    }
+    lines.feed(&[], true, log);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// owed/release-readiness/t9/172: a guest's start line, on the VMM's stdout or
-    /// its stderr, reaches proxd's log without the nonce and the env values; the
-    /// lines around it are logged.
+    /// owed/release-readiness/t9/172 and t9/174: a guest's start line, on the VMM's
+    /// stdout or its stderr, reaches proxd's log without the nonce and the env
+    /// values, and neither a bad byte nor a long line ends the reading.
     #[tokio::test]
     async fn the_vmm_output_is_logged_without_the_start_values() {
-        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        use super::super::cmdline::console_rig::{self, Log, START_LINE};
         let dir = tempfile::TempDir::new().unwrap();
         let output = dir.path().join("output");
-        std::fs::write(&output, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
+        // It ends in the middle of a line.
+        let console = [console_rig::console(), START_LINE.into()].concat();
+        std::fs::write(&output, console).unwrap();
         let (log, _guard) = Log::of_this_thread();
         let mut child = tokio::process::Command::new("sh")
             .args(["-c", "cat \"$1\"; cat \"$1\" >&2", "sh"])
@@ -2216,16 +2220,18 @@ mod tests {
             .unwrap();
         spawn_console_drainers(&mut child, SandboxId(uuid::Uuid::new_v4()));
         assert!(child.wait().await.unwrap().success());
+        let from = ["guest console: ", "firecracker stderr: "];
         for _ in 0..400 {
-            if log.text().matches(PLAIN_LINE).count() == 2 {
+            let text = log.text();
+            if from.iter().all(|from| text.matches(from).count() == 5) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        log.assert_holds(2, 2);
+        log.assert_holds(4, 2);
         let text = log.text();
-        for from in ["guest console: ", "firecracker stderr: "] {
-            assert_eq!(text.matches(from).count(), 2, "{from:?} in\n{text}");
+        for from in from {
+            assert_eq!(text.matches(from).count(), 5, "{from:?} in\n{text}");
         }
     }
 
@@ -2425,6 +2431,17 @@ mod tests {
             );
         }
         assert!(EMPTY_GUEST_IMAGE_REASON.contains("Linux proxd bundle embeds it"));
+        let refused = FirecrackerProbeError::Version {
+            path: PathBuf::from("firecracker"),
+            found: "Firecracker v1.18.0".into(),
+        }
+        .to_string();
+        assert!(
+            refused.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
+            "{refused}"
+        );
+        // v1.17 and v1.18 do not carry the fault that the old floor named.
+        assert!(!refused.contains("CVE"), "{refused}");
     }
 
     struct DestroyFixture {
@@ -4390,10 +4407,10 @@ mod tests {
         assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
         assert_eq!(version_line_matches_pin(""), Err(String::new()));
         // Only the first line counts (upstream prints more after it).
-        assert!(version_line_matches_pin("Firecracker v1.16.2\n\nmore").is_ok());
+        assert!(version_line_matches_pin("Firecracker v1.19.0\n\nmore").is_ok());
         assert_eq!(
-            version_line_matches_pin("Firecracker v1.16.1\nFirecracker v1.16.2"),
-            Err("Firecracker v1.16.1".to_string())
+            version_line_matches_pin("Firecracker v1.18.0\nFirecracker v1.19.0"),
+            Err("Firecracker v1.18.0".to_string())
         );
     }
 }

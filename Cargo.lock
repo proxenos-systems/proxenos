@@ -4702,6 +4702,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.41.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "oci-spec"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5836,6 +5845,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows-service",
  "wiremock",
  "zeroize",
 ]
@@ -5847,6 +5857,7 @@ dependencies = [
  "anyhow",
  "clap",
  "landlock",
+ "object",
  "proxenos-credentials",
  "proxenos-ipc",
  "rustix 1.1.6",

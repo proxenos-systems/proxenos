@@ -18,7 +18,7 @@ We ship no file of Microsoft's. README's "Getting started" tells Windows users t
 ## Bounds
 
 - Not measured: whether a clean Windows 11 has the file, and what a user sees there without it. Many machines have it, because other programs often install the package.
-- For the helper a copy beside the exe does not do: since `t9/156`'s fix it takes DLLs from the Windows system folder only.
+- A copy beside the exe does not do. Our Windows programs take DLLs from the Windows system folder only: the helper since `t9/156`'s fix, the others since `t9/168`'s (2026-12-23, in the code: its runs on Windows are still to come).
 - A seat that builds from source has the file, since Microsoft's build tools bring it.
 - `proxenos-doctor` is not shipped and was not looked at.
 

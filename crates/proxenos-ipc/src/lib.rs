@@ -40,6 +40,10 @@ mod connection;
 // platform-neutral decision (its tables run on every lane); the reads and
 // writes are `file_acl`'s.
 mod dir_custody;
+// Windows-only (owed release-readiness/t9/156 and t9/168): this process loads
+// DLLs from the Windows system folder only.
+#[cfg(windows)]
+mod dll_search;
 #[cfg(any(unix, windows))]
 mod listener;
 #[cfg(any(unix, windows))]
@@ -64,10 +68,13 @@ mod pipe_security;
 // name, for the join's first install record.
 #[cfg(windows)]
 mod rename_new;
-// Windows-only (owed release-readiness/t9/168): the system folder, for the
-// doctor, which has no `unsafe` and must not depend on `proxenos-hcs`.
+// Windows-only (owed release-readiness/t9/156 and t9/168): the system folder,
+// here and not in `proxenos-hcs`, which the doctor must not depend on.
 #[cfg(windows)]
 mod system_dir;
+// Which process owns each TCP socket (`docs/future/0284`): the rows on every
+// platform, their Windows read beside the crate's other Win32 FFI.
+mod tcp_table;
 // Windows-only (gortyn/phase-8 review W3): whether this process's token holds
 // a group, enabled — the network-logon read behind the serve_ssh_agent refusal.
 #[cfg(windows)]
@@ -99,6 +106,8 @@ pub use dir_custody::{
     others_who_can_change, owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read,
     state_custody, state_dir_adoptable, trusted_file_custody,
 };
+#[cfg(windows)]
+pub use dll_search::{load_dlls_from_system_dir_only, load_system_dll};
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
 // they read through.
@@ -146,6 +155,9 @@ pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 pub use rename_new::rename_new;
 #[cfg(windows)]
 pub use system_dir::system_dir;
+pub use tcp_table::TcpRow;
+#[cfg(windows)]
+pub use tcp_table::{tcp_rows_v4, tcp_rows_v6};
 #[cfg(windows)]
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]

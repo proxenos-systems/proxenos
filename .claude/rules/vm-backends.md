@@ -8,6 +8,13 @@ paths:
   - "crates/proxenos-agent-entrypoint/**"
   - "crates/proxenos-daemon/src/main.rs"
   - "crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs"
+  - "crates/proxenos-daemon/build.rs"
+  - "crates/proxenos-ssh/build.rs"
+  - "crates/proxenos-ssh/src/main.rs"
+  - "crates/proxenos-test-client/build.rs"
+  - "crates/proxenos-test-client/src/main.rs"
+  - "crates/proxenos-doctor/build.rs"
+  - "crates/proxenos-doctor/src/main.rs"
   - "assets/firecracker-guest/**"
   - "assets/windows-guest/**"
   - "third_party/p9/**"
@@ -89,9 +96,10 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
-- The Windows helper starts Windows' own programs by full path and takes DLLs
-  from the system folder only, never from beside itself. It installs no helper and
-  registers no `proxd.exe` that another account can change.
+- The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
+  `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
+  system folder only, never from beside themselves. The helper installs no helper
+  and registers no `proxd.exe` that another account can change.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
   placeholder is retired — an unreadable credential drops the client; a living

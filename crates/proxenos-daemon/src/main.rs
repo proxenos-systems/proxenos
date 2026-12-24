@@ -75,6 +75,13 @@ mod node;
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
 mod ssh;
+// future/0284: who holds the loopback port that the bridge connects to.
+#[cfg(feature = "mesh")]
+#[cfg_attr(
+    not(any(test, windows)),
+    expect(dead_code, reason = "only Windows has the service to ask")
+)]
+mod ssh_listener;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
 mod wildcard_egress;
 
@@ -111,6 +118,17 @@ use tracing_subscriber::EnvFilter;
 /// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
 /// so that its shutdown is bounded (Astra review A8-04). Every platform.
 fn main() -> anyhow::Result<()> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
+    // Second: `advapi32.dll`, which waits for its first use (`build.rs`), hands a
+    // function on to this one. Whether that load obeys the rule above is not known;
+    // a DLL that is loaded already is not looked for again. And a missing one is an
+    // error here, not in the middle of a run.
+    #[cfg(windows)]
+    proxenos_ipc::load_system_dll("cryptbase.dll")
+        .context("load cryptbase.dll from the Windows system folder")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -135,13 +153,13 @@ fn main() -> anyhow::Result<()> {
 /// shutdown drops every task still pending, so nothing reads what a blocking
 /// job still running returns. Every blocking job `proxenos-daemon`'s own code
 /// starts is a read (the agent pipe's open and owner, the pin store, the
-/// enrollment, the sheet's `known_hosts`, the grant-set poll), but one: the
-/// kept member list's write. The library crates proxd links run blocking
-/// WRITES on the same pool too — the keyring's put and delete, the container
-/// door's refusal-notice write, Firecracker's cgroup create, remove and sweep
-/// on Linux. Each write is awaited by its caller, so one is still running here
-/// only if the drain's 30 s timeout aborted that caller, and it then gets at
-/// most this bound.
+/// enrollment, the sheet's `known_hosts`, the grant-set poll, the look at who
+/// holds the SSH port), but one: the kept member list's write. The library
+/// crates proxd links run blocking WRITES on the same pool too — the keyring's
+/// put and delete, the container door's refusal-notice write, Firecracker's
+/// cgroup create, remove and sweep on Linux. Each write is awaited by its
+/// caller, so one is still running here only if the drain's 30 s timeout
+/// aborted that caller, and it then gets at most this bound.
 /// The worst a cut one leaves is an orphaned keychain item (no worse than
 /// before: its aborted caller writes no metadata row either), a stray staged
 /// notice file, the kept list's temporary file, which the next write
@@ -2019,12 +2037,18 @@ async fn daemon_main() -> anyhow::Result<()> {
         // `Settings::resolve` already refuses startup over in the other
         // direction.
         if serve_ssh {
+            let port_owner = ssh_listener::for_this_platform();
+            if let Some(owner) = &port_owner {
+                // A task of its own: the start does not wait for Windows' answer.
+                tasks.spawn(ssh_listener::warn_at_start(owner.clone(), ssh_target_port));
+            }
             cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
                 grant_plane.clone(),
                 audit.clone(),
                 ssh_flow_audit.clone(),
                 ssh_host_keys_dir,
                 ssh_target_port,
+                port_owner,
             )));
         }
         // gortyn/4.2: the key-holding seat, on the same fail-closed binding —

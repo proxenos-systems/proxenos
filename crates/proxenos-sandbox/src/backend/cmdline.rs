@@ -60,8 +60,7 @@ const LEFT_OUT: &str = "(a line that names this sandbox's start values was left 
 /// [`LEFT_OUT`] if it holds one of the two tokens. The guest kernel prints its
 /// command line, and Firecracker logs the request that carries it. The whole line
 /// goes, never only its values: a cut or an escaped one would be missed
-/// (owed/release-readiness/t9/172). Every place where a backend logs such a line
-/// calls this.
+/// (owed/release-readiness/t9/172). `super::console` calls this for every backend.
 pub(crate) fn loggable(line: &str) -> &str {
     if line.contains(NONCE_TOKEN) || line.contains(ENV_TOKEN) {
         LEFT_OUT
@@ -83,11 +82,17 @@ pub enum GuestCmdlineShape {
 
 impl GuestCmdlineShape {
     /// The longest line this backend may hand its VMM: the kernel's
-    /// [`super::KERNEL_COMMAND_LINE_BYTES`], less what the VMM appends.
-    pub fn cmdline_ceiling(self) -> usize {
+    /// [`super::KERNEL_COMMAND_LINE_BYTES`], less what the VMM appends, which
+    /// on Firecracker grows with a harness image's drive.
+    pub fn cmdline_ceiling(self, harness_image: bool) -> usize {
         match self {
             GuestCmdlineShape::Firecracker => {
-                super::KERNEL_COMMAND_LINE_BYTES - FIRECRACKER_APPENDED_CMDLINE_BYTES
+                let drive = if harness_image {
+                    FIRECRACKER_APPENDED_DRIVE_BYTES
+                } else {
+                    0
+                };
+                super::KERNEL_COMMAND_LINE_BYTES - FIRECRACKER_APPENDED_CMDLINE_BYTES - drive
             }
             GuestCmdlineShape::MacOsVm | GuestCmdlineShape::WindowsVm => {
                 super::KERNEL_COMMAND_LINE_BYTES
@@ -100,16 +105,23 @@ impl GuestCmdlineShape {
 /// set (a read-only root drive + vsock), measured 2026-09-24 on odin (x86_64,
 /// Firecracker v1.16.1) from the guest kernel's own `Command line:` print:
 /// ` pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5
-/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes.
+/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes. The same on v1.19.0,
+/// 2026-12-23.
 ///
 /// Firecracker's command-line buffer holds the same 2,047 bytes as the
-/// kernel's, and on overflow it refuses the VM (`Cmdline(TooLarge)`, exit 1)
+/// kernel's, and on overflow it refuses the VM (exit 1)
 /// rather than truncating: 1,952 bytes of `boot_args` boot, 1,953 do not.
 /// Reserving the 95 here turns that late VMM failure into the same typed
 /// create-time refusal every other backend gives. A device added to the VM
 /// (a drive, a net interface) appends another `virtio_mmio.device=` token and
-/// must grow this.
+/// must be counted: the harness image's drive is, in
+/// [`FIRECRACKER_APPENDED_DRIVE_BYTES`].
 pub(crate) const FIRECRACKER_APPENDED_CMDLINE_BYTES: usize = 95;
+
+/// What a harness image's drive adds to that, on a sandbox that has one:
+/// ` virtio_mmio.device=4K@0xc0003000:7`, 35 bytes. Measured 2026-12-23 on
+/// v1.16.2 and v1.19.0: 1,917 bytes of `boot_args` boot, 1,918 do not.
+const FIRECRACKER_APPENDED_DRIVE_BYTES: usize = 35;
 
 /// Which per-sandbox data-plane channels are wired. Each one adds env
 /// literals; a backend passes what its `create` actually wires.
@@ -551,8 +563,9 @@ pub(crate) fn macos_vm_mount_tokens(
 /// The assembled line: the shape's identity/boot tokens, then
 /// `proxenos.env.<i>=<literal>` per env literal, then the mount tokens —
 /// refused, typed, if the kernel would not keep all of it once the VMM has
-/// appended its own tokens ([`GuestCmdlineShape::cmdline_ceiling`]). The mount tokens are LAST on
-/// every shape, so they are what a truncating kernel drops first.
+/// appended its own tokens ([`GuestCmdlineShape::cmdline_ceiling`], which
+/// `harness_image` lowers: whether the VM gets that drive). The mount tokens are
+/// LAST on every shape, so they are what a truncating kernel drops first.
 ///
 /// Literal env rides as NAMESPACED `proxenos.env.<i>` tokens: a raw
 /// `NAME=value` on the cmdline is consumed by the guest's boot and never
@@ -565,6 +578,7 @@ pub(crate) fn assemble_guest_cmdline(
     pids_max: Option<u32>,
     literal_env: &[String],
     mount_tokens: &[String],
+    harness_image: bool,
 ) -> Result<String, SandboxError> {
     let mut cmdline = match shape {
         // Firecracker's serial console + the microVM boot flags the spike
@@ -619,7 +633,7 @@ pub(crate) fn assemble_guest_cmdline(
         cmdline.push(' ');
         cmdline.push_str(tok);
     }
-    super::check_kernel_cmdline_budget(&cmdline, shape.cmdline_ceiling())?;
+    super::check_kernel_cmdline_budget(&cmdline, shape.cmdline_ceiling(harness_image))?;
     Ok(cmdline)
 }
 
@@ -675,6 +689,9 @@ pub fn guest_kernel_cmdline(
         spec.limits.pids_max,
         &literal_env,
         &mount_tokens,
+        spec.mounts
+            .iter()
+            .any(|mount| matches!(mount, Mount::HarnessImage { .. })),
     )
 }
 
@@ -690,6 +707,16 @@ pub(crate) mod console_rig {
         proxenos.nonce=0000example0000 proxenos.transport=vsock \
         proxenos.env.0=EXAMPLE_NAME=example-value root=/dev/vda ro";
     pub(crate) const PLAIN_LINE: &str = "[    0.100000] Run /sbin/proxenos-init as init process";
+
+    /// A console with a start line, a line that is not UTF-8, one that is too long
+    /// to log, and a plain line after them.
+    pub(crate) fn console() -> Vec<u8> {
+        let long = "x".repeat(20_000);
+        let mut bytes = format!("{START_LINE}\r\none ").into_bytes();
+        bytes.push(0xff);
+        bytes.extend(format!(" byte\r\n{long}\r\n{PLAIN_LINE}\r\n").into_bytes());
+        bytes
+    }
 
     #[derive(Clone, Default)]
     pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
@@ -723,16 +750,25 @@ pub(crate) mod console_rig {
             String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
 
-        /// The log holds `left_out` notices and `plain` plain lines, and no
-        /// value of a start line.
+        /// The log holds `consoles` times what is to be logged of [`console`],
+        /// `start_lines` notices for start lines, and no value of one.
         #[track_caller]
-        pub(crate) fn assert_holds(&self, left_out: usize, plain: usize) {
+        pub(crate) fn assert_holds(&self, start_lines: usize, consoles: usize) {
             let text = self.text();
             for value in ["0000example0000", "example-value"] {
                 assert!(!text.contains(value), "{value:?} is in the log:\n{text}");
             }
-            assert_eq!(text.matches(super::LEFT_OUT).count(), left_out, "{text}");
-            assert_eq!(text.matches(PLAIN_LINE).count(), plain, "{text}");
+            assert_eq!(text.matches(super::LEFT_OUT).count(), start_lines, "{text}");
+            for line in [
+                "not UTF-8 was left out",
+                "over 16 KiB was left out",
+                PLAIN_LINE,
+            ] {
+                assert_eq!(text.matches(line).count(), consoles, "{line:?} in\n{text}");
+            }
+            for part in ["xxx", "one ", " byte"] {
+                assert!(!text.contains(part), "{part:?} is in the log:\n{text}");
+            }
         }
     }
 }
@@ -1054,20 +1090,54 @@ mod tests {
         assert!(!avf.contains("data_pieces"));
     }
 
-    /// Firecracker's reserve is exactly the string it was measured appending,
-    /// and its shape refuses at 1,953 bytes, where Firecracker itself would
-    /// have refused the VM; the other shapes run to the kernel's 2,047.
+    /// Firecracker's two reserves are exactly the strings it was measured
+    /// appending: without a harness image, and for the image's drive. The
+    /// ceilings they give are pinned by the next test.
     #[test]
     fn the_firecracker_ceiling_reserves_what_it_appends() {
         let appended = " pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5 \
                         virtio_mmio.device=4K@0xc0002000:6";
         assert_eq!(appended.len(), FIRECRACKER_APPENDED_CMDLINE_BYTES);
-        assert_eq!(GuestCmdlineShape::Firecracker.cmdline_ceiling(), 1952);
-        assert_eq!(GuestCmdlineShape::MacOsVm.cmdline_ceiling(), 2047);
-        assert_eq!(GuestCmdlineShape::WindowsVm.cmdline_ceiling(), 2047);
-        let ceiling = GuestCmdlineShape::Firecracker.cmdline_ceiling();
-        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1952), ceiling).is_ok());
-        assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1953), ceiling).is_err());
+        let drive = " virtio_mmio.device=4K@0xc0003000:7";
+        assert_eq!(drive.len(), FIRECRACKER_APPENDED_DRIVE_BYTES);
+    }
+
+    /// The longest line each shape takes, without and with a harness image, through
+    /// the calls that a create makes: one byte more is refused. Firecracker appends a
+    /// token for the image's drive; the other two append nothing.
+    #[test]
+    fn a_harness_images_drive_lowers_the_firecracker_ceiling() {
+        let image = Mount::HarnessImage {
+            image: "/c/rid/harness_image".into(),
+            guest: "/harness".into(),
+        };
+        for (shape, mounts, longest) in [
+            (GuestCmdlineShape::Firecracker, vec![], 1952),
+            (GuestCmdlineShape::Firecracker, vec![image.clone()], 1917),
+            (GuestCmdlineShape::MacOsVm, vec![], 2047),
+            (GuestCmdlineShape::MacOsVm, vec![image.clone()], 2047),
+            (GuestCmdlineShape::WindowsVm, vec![], 2047),
+            (GuestCmdlineShape::WindowsVm, vec![image], 2047),
+        ] {
+            let line = |padding: usize| {
+                let mut spec = spec_with_mounts(mounts.clone());
+                spec.env.push(EnvEntry {
+                    name: "PAD".into(),
+                    value: EnvValue::Literal("a".repeat(padding)),
+                });
+                guest_kernel_cmdline(shape, &spec, GuestChannels::default())
+            };
+            let padding = longest - line(0).unwrap().len();
+            assert_eq!(
+                line(padding).unwrap().len(),
+                longest,
+                "{shape:?} {mounts:?}"
+            );
+            assert!(
+                matches!(line(padding + 1), Err(SandboxError::InvalidSpec(_))),
+                "{shape:?} {mounts:?} takes more than {longest} bytes"
+            );
+        }
     }
 
     /// A spec carrying only `mounts` — no env, no networking — so the line
@@ -1190,6 +1260,7 @@ mod tests {
                         None,
                         &[],
                         &tokens,
+                        false,
                     )
                     .unwrap();
                     assert!(
@@ -1260,6 +1331,7 @@ mod tests {
                 None,
                 &[],
                 &tokens,
+                false,
             )
             .unwrap();
             assert!(
@@ -1350,6 +1422,7 @@ mod tests {
                     None,
                     std::slice::from_ref(&literal),
                     &tokens,
+                    false,
                 )
                 .unwrap();
                 let ours: Vec<&str> = line.split_whitespace().collect();
@@ -1401,7 +1474,7 @@ mod tests {
 
     /// R24 admits non-ASCII text a kernel reads whole (`José`), and every VM
     /// shape carries it. Firecracker used to refuse it, citing an ASCII-only
-    /// loader; release-readiness T7c measured the shipped v1.16.2 carrying
+    /// loader; release-readiness T7c measured v1.16.2, shipped then, carrying
     /// `José` and `日本` whole to the guest kernel (`future/0187`), and the
     /// live arm `live_fc_carries_a_non_ascii_env_literal` reads it back in an exec.
     #[test]
@@ -1458,18 +1531,18 @@ mod tests {
     }
 
     /// The bundled Firecracker release on which non-ASCII literals were
-    /// measured to ride whole (release-readiness T7c, 2026-10-15,
-    /// `future/0187`; v1.16.1 was measured too).
-    const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
+    /// measured to ride whole (2026-12-23; `future/0187`, which measured
+    /// v1.16.1 and v1.16.2).
+    const NON_ASCII_MEASURED_VMM: &str = "v1.19.0";
 
     /// `future/0187`: Firecracker carries non-ASCII literals because the
     /// bundled VMM was measured to. A re-pin of the bundled VMM fails here
     /// until someone re-runs the live arm against it and bumps the const.
     ///
     /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
-    /// override the probe admits (v1.16.2 or a later v1.16.x) is presumed to
+    /// override the probe admits (v1.19.0 or a later v1.19.x) is presumed to
     /// carry it on the same basis as every other feature of that line, and
-    /// only v1.16.1 and v1.16.2 were measured. If a VMM ever rejected the
+    /// only v1.19.0 of it was measured. If a VMM ever rejected the
     /// token, a configure call (boot-source or InstanceStart) would return
     /// non-2xx and create would fail loudly
     /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the

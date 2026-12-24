@@ -97,7 +97,7 @@ proptest! {
     /// Admitted ⇒ both readers see the same tokens, and the literal is one of
     /// them, whole. Refused ⇒ the value violates the whitespace, control,
     /// quote or kernel-space-byte rule, on every shape alike (`future/0187`:
-    /// Firecracker carries non-ASCII, measured on v1.16.2).
+    /// Firecracker carries non-ASCII, measured on v1.19.0).
     /// Controls need not split either reader.
     #[test]
     fn an_admitted_literal_is_one_token_to_both_readers(

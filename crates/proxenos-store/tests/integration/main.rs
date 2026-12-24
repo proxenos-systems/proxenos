@@ -9,3 +9,5 @@ mod fixtures;
 mod line_ending_checksum_proptest;
 mod line_ending_checksum_table;
 mod pool_transaction;
+mod time_sort_key_proptest;
+mod time_sort_key_table;

@@ -143,7 +143,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   field rather than three kinds — the verdict is the event, the point is where
   it happened; `grant.denied`'s `reason` is exactly the
   `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
-  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
+  gortyn/phase-6 appended its four local-only approval outcomes; seventeen
+  since `future/0284` appended `target_service_unverified`), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -1474,8 +1475,8 @@ See also `docs/architecture/sandboxing.md`,
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
   is user text, and other non-ASCII (`José`) reads whole to both readers, on
-  every VM tier: the shipped Firecracker VMM (v1.16.2) carries it whole too
-  (measured 2026-10-15; `future/0187`). The container tier carries
+  every VM tier: the shipped Firecracker VMM (v1.19.0) carries it whole too
+  (measured 2026-12-23; `future/0187`). The container tier carries
   literals in the OCI env vector and is unaffected. Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
@@ -3817,17 +3818,22 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   capability (vmcompute running + the HCS components present; the firmware
   signal is advisory) not edition.
 
-- **The Windows helper takes Windows' own programs and DLLs from the Windows
-  system folder only** (owed release-readiness/t9/156). An administrator runs it
-  from wherever it was downloaded, and a file that lies beside it must not run
-  with those rights. It starts a program of Windows by its full path, from
-  `proxenos_hcs::system_dir`, never by its bare name. For DLLs, `build.rs` sets
-  the linker flag and embeds the manifest, and the first call in `main` is
-  `load_dlls_from_system_dir_only`; if Windows refuses that call, the helper
-  stops. Two things are outside this: a DLL that is loaded by its full path or
+- **The Windows programs take Windows' own programs and DLLs from the Windows
+  system folder only** (owed release-readiness/t9/156 and t9/168): the helper,
+  `proxd`, `proxenos-ssh`, `proxenos-test-client` and `proxenos-doctor`. Each may
+  be run from wherever it was downloaded, the helper by an administrator, and a
+  file that lies beside it must not run with that person's rights. They start a
+  program of Windows by its full path, from `proxenos_ipc::system_dir`, never by
+  its bare name. For DLLs, each `build.rs` sets the linker flag and embeds the
+  manifest, from one shared file, and the first call in `main` is
+  `load_dlls_from_system_dir_only`; if Windows refuses that call, the program
+  stops. `proxd` is also linked to `advapi32.dll`, which hands a function on to
+  `cryptbase.dll`: it loads the first at its first use and the second by name
+  right after that call.
+  Two things are outside this: a DLL that is loaded by its full path or
   with search flags of its own, and a machine on which an administrator has
   turned `<exe>.local` or `<exe>.manifest` redirection back on. The flag and the
-  manifest come only with Microsoft's linker: a helper built for a `windows-gnu`
+  manifest come only with Microsoft's linker: a program built for a `windows-gnu`
   target has neither and is not one to install. This does not protect the helper
   exe itself: one that was swapped before it starts is another program, and cannot
   check itself. `install-service` opens the helper at its resolved path, sharing
@@ -3941,8 +3947,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (guest-entrypoint-only, x86_64) and `dbus` (default-features off — the
   requests to the user's systemd that place the VMM; it links the system libdbus,
   as `keyring` already does on Linux).
-  The VMM binary is an external process and version-pinned (`v1.16.x`, floor
-  `v1.16.2`: GHSA-48ww-rqpp-2mgm);
+  The VMM binary is an external process and version-pinned (`v1.19.x`, floor
+  `v1.19.0`);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
   upstream release beside `proxd` (ADR 0023 decision 7, as built;
   sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is
@@ -5103,6 +5109,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   so teardown and task abort report like a normal EOF (the sweep's kill must
   not lose the flow record; the discriminating test aborts a live splice and
   still receives the record).
+  On Windows an admitted stream reaches only the process of the running
+  `sshd` service (`future/0284`): the owner of every listener that could take
+  the connection is checked before the counted use is spent, and the owner of
+  the connection itself before any byte is copied. If the first check fails,
+  the stream is refused; if the second fails, the connection is dropped unused.
+  An unreadable answer counts as a failure. This holds at every grant posture.
+  On macOS and Linux nothing is checked.
   THREE guards keep its `sweep` clause from applying ssh admission policy to
   every connection kind, and **only one of them is checkable** — a
   distinction the staged text got backwards and the splices corrected. The
@@ -5333,7 +5346,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
-  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  twelve and `target_service_unverified`. After that one alone the door adds
+  this seat's own sentence for it, never the target's words. The four
+  local-only approval outcomes (`LOCAL_ONLY_REASONS`,
   gortyn/phase-6) are refused like any peer-authored string: an
   `ssh-admission` verdict never asks a human, so a target answering
   `approval_declined` is lying or skewed. Any such string is
@@ -6299,10 +6314,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   because a sweep that closed an advisory-admitted connection would make
   `audit` HARSHER than `on` at the connection level — `on` refuses only the
   uncovered stream and the connection stands. Audit observes and never
-  enforces, the sweep included; membership teardown is unaffected. **The one
-  exception is a PEER requester** — see the key-holding seat below: there the
-  collapse is skipped as a property of the requester TYPE, never of a posture
-  read.
+  enforces, the sweep included; membership teardown is unaffected. **There
+  are two exceptions.** A PEER requester — see the key-holding seat below: there
+  the collapse is skipped as a property of the requester TYPE, never of a
+  posture read. And the Windows check of who holds the SSH port
+  (`future/0284`): it judges this machine, not a grant, so it refuses under
+  `audit` too, and its row is not advisory.
 - **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
   `human_in_loop` record is spendable at runtime only at the local agent door
   of the seat holding an enrolled, user-verified factor (Touch ID at that
@@ -6559,8 +6576,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   four approval outcomes only a local ask can author (`approval_timeout`,
   `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
   never prompts, so a remote one is a forgery of a human's decision). Anything
-  else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 45 registered: the broker crate's 38 less those four, plus the two
+  else becomes that fixed fallback string. The accepted set is therefore 37
+  of the 46 registered: the broker crate's 39 less those four, plus the two
   only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
@@ -6631,7 +6648,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   and a verdict a LOCAL sandbox's request drew carries that sandbox in
   `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
   `future/0150`). `GRANT_DENIAL_REASONS`
-  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  (17 strings: gortyn/1.1's twelve, `future/0284`'s
+  `target_service_unverified`, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
@@ -6734,9 +6752,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 45 registered
-  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
-  never writes), not the incomplete original seven-reason sample: 54.0
+  5,544 populated pair rows/s. The conservative bound uses all 46 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes and
+  `future/0284`'s `target_service_unverified`, none of which this door
+  writes), not the incomplete original seven-reason sample: 55.2
   budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture

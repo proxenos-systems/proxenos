@@ -36,12 +36,18 @@ rustix.workspace = true
 # probe that uses it.
 toml.workspace = true
 
-# `system_dir`: asking Windows for its system folder takes `unsafe`, which this
-# crate may not hold (owed release-readiness/t9/168). Never `proxenos-hcs`: the
-# doctor must start on a machine without HCS, and that crate can bring a link to
-# an HCS DLL. `proxenos-ipc` is in the graph already, through proxenos-credentials.
+# `system_dir` and `load_dlls_from_system_dir_only`: each asks Windows through
+# `unsafe`, which this crate may not hold (owed release-readiness/t9/168). Never
+# `proxenos-hcs`: the doctor must start on a machine without HCS, and that crate
+# can bring a link to an HCS DLL. `proxenos-ipc` is in the graph already, through
+# proxenos-credentials.
 [target.'cfg(windows)'.dependencies]
 proxenos-ipc.workspace = true
+
+# Test-only: reads which DLLs the built doctor is linked to, for one test
+# (`the_doctor_is_not_linked_to_hcs`).
+[target.'cfg(windows)'.dev-dependencies]
+object.workspace = true
 
 [lints]
 workspace = true

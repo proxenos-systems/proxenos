@@ -51,6 +51,9 @@ pub mod control_host;
 // future/0144: the guest kernel command line every VM backend boots with,
 // assembled in ONE cfg-free place so any host can measure any backend's line.
 pub mod cmdline;
+// The one splitter behind every reader of a VM guest's console; compiled on
+// every host, so that each runs its tests.
+mod console;
 // byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
 // over the VMM's UDS) — used only by the sibling `firecracker` module.
 #[cfg(target_os = "linux")]
@@ -448,7 +451,7 @@ pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 ///
 /// A backend whose VMM appends tokens of its own refuses earlier, by that
 /// many bytes (`cmdline::GuestCmdlineShape::cmdline_ceiling`; Firecracker
-/// appends 95).
+/// appends 95, and 35 more for a harness image's drive).
 pub(crate) const KERNEL_COMMAND_LINE_BYTES: usize = 2048 - 1;
 
 const _: () = assert!(KERNEL_COMMAND_LINE_BYTES <= MAX_KERNEL_CMDLINE_BYTES);

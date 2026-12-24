@@ -52,7 +52,7 @@
 # `a_failed_build_leaves_no_console_descriptor` — the stated exception: their
 # claim IS the effect (rr-process-4's boundary)), which a sibling thread would
 # disturb (its log-level pins read the pure `refusal_level` table instead and
-# run anywhere); proxenos-hcs's `a_planted_dll_is_not_found_after_the_call`
+# run anywhere); proxenos-ipc's `a_planted_dll_is_not_found_after_the_call`
 # (Windows) limits the process's DLL search for good and moves its working
 # directory — the stated exception: its claim IS the effect. Each self-skips when
 # `NEXTEST` is unset rather than starving or misleading its siblings.
