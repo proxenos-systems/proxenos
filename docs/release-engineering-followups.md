@@ -1710,8 +1710,9 @@ links here rather than carrying the detail inline.
      the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
      pair). A change in the hosted runner's own tools (`tar`, `zstd`,
      podman) is unmeasured (`owed/release-readiness/t9/03`). What a release publishes for
-     rebuilding these guests must name podman and a toolchain without the
-     `rust-src` component (the condition of rr-owed-t9-03-1; not written yet).
+     rebuilding the Firecracker guest names podman and a toolchain without the
+     `rust-src` component (the condition of rr-owed-t9-03-1), in the draft's
+     text since PR #1060.
      This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the

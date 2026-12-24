@@ -1,11 +1,12 @@
 # owed/release-readiness/t9/164 — Nobody boots the Firecracker guest that a release or a dispatched bundle ships
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** **Gate RELEASE**: before the first release that ships a Linux bundle (operator, 2026-12-22).
 > **Filed:** 2026-12-22 — release-licences, from #1019's first review
+> **Fixed:** PR #1060 (2026-12-24) — shipped docs/build/release.md::PROXENOS_FIRECRACKER_GUEST_ROOTDISK; deviation only the first way is built, so a dispatched bundle is still not booted by any job; pin none it is a step that a person runs before a release is published; run none; applies when a release draft holds a Linux bundle
 
 ## The gap
 
@@ -40,3 +41,9 @@ That leaves the dispatched bundle. Three more ways, none needed for the gate:
   that runs what a dispatch on main made.
 - On pull requests, the two archives' sums compared, with a warning when they differ. An early sign only: it says
   nothing about a dispatched or released image.
+
+**Shipped in PR #1060:** check 5 of section 2 in `docs/build/release.md`. The bundle's own `proxd` unpacks its guest, and the live Firecracker tests run on that guest and on the bundle's own VMM. A rehearsal's draft gets the check too.
+
+**Tried once,** on 2026-12-23 on a Linux machine with KVM, with a dispatched bundle that still carried v1.16.2: 15 of 15 live tests passed. The step as written differs from that run in three things: the run set `TMPDIR`, and it gave nextest `--retries 0` and `--no-fail-fast`. No test skipped itself; the word "skipping" stood in four lines of that log, all from the guest's kernel ("skipping orphan cleanup").
+
+**Not shown:** the step on a real draft, and on a bundle with v1.19.0. The AppImage's own `proxd` is not started by it.

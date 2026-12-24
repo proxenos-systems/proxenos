@@ -111,18 +111,27 @@ tightest line is the `claude-code` seed on Firecracker, 508 bytes under its
 drive that a harness image adds (PR #701): Firecracker appends 35 bytes more for
 it, so a line of 1,918 to 1,952 bytes passed the daemon and failed at the VMM
 start. With an image the ceiling is now 1,917
-(`FIRECRACKER_APPENDED_DRIVE_BYTES`; the pin is
-`a_harness_images_drive_lowers_the_firecracker_ceiling`, which now holds the 1,952
-and 1,953 cases in place of the first pin below). The headroom test counts
+(`FIRECRACKER_APPENDED_DRIVE_BYTES`). The headroom test counts
 the image too: the tightest line is still that seed on Firecracker, 262 bytes under
 1,917. Without the image it was 355 under 1,952 on the same day, not 508: the lines
 had grown since.
 
 **Pins, each proved to discriminate:**
-- `the_firecracker_ceiling_reserves_what_it_appends` (the reserve equals the
-  measured appended string; 1,952 passes and 1,953 is refused on
-  Firecracker): dropping the reserve from the Firecracker arm fails it
-  (left 2047, right 1952).
+- `a_harness_images_drive_lowers_the_firecracker_ceiling` (on Firecracker 1,952
+  passes and 1,953 is refused; with a harness image 1,917 and 1,918). Three
+  changes fail it, 0 passed and 1 failed each: the 95 bytes dropped
+  (`20261224-074911Z-3597761-000000`), the drive's 35 dropped
+  (`20261224-074844Z-3591888-000000`), and the spec's image not seen
+  (`20261224-074852Z-3593595-000000`).
+- `create_counts_the_harness_images_drive_in_the_command_line_budget` (a create
+  names those two ceilings in its refusal; Linux only). Three changes fail it,
+  0/1 each: the 95 bytes dropped (`20261224-074920Z-3600312-000000`), the 35
+  dropped (`20261224-074852Z-3593388-000000`), and the backend not passing the
+  image on (`20261224-074901Z-3596152-000000`). The control for both pins:
+  `20261224-074817Z-3583332-000000`, 4/0.
+- `the_firecracker_ceiling_reserves_what_it_appends` (the two reserves are as long
+  as the strings that Firecracker was measured to append). Until PR #1060 it also
+  held the 1,952 and 1,953 cases, and its proof was of those.
 - `the_cmdline_ceiling_is_what_the_kernel_keeps` (2,047 passes, 2,048
   refused, the message names the count and `extra_env`): restoring the
   pre-fix 4,096 check fails it ("2048 is truncated").

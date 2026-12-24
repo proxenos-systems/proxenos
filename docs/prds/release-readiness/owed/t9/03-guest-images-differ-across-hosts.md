@@ -1,6 +1,6 @@
 # owed/release-readiness/t9/03 — The Linux-built guests differ between an Odin build and a CI build of one commit
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (REL-5), for the mirror arm: Someone who rebuilds a tagged guest on
@@ -12,6 +12,7 @@
 > do not block it on their own, as long as what the release publishes for a rebuild names podman
 > and a toolchain without `rust-src` (rr-owed-t9-03-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (step 0, the cross-host pair)
+> **Fixed:** PR #1060 (2026-12-24) — shipped .github/workflows/release.yml::archive-sha256; deviation the release publishes the hashes and pins no package source, and no script changed for rust-src or docker; pin none it is text that a release job writes at a tag, and no test runs that job; run none; applies when a release draft is made
 
 ## The gap
 
@@ -67,3 +68,10 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
   It removed the strings on a Mac; it is not tried on a Linux host.
 - The docker export: build with podman only, or restore the files it changes
   from the image's own layer. Neither is tried.
+
+**Shipped in PR #1060** (`rr-release-guest-hashes-1`). The draft's text lists the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and a draft with one of them missing is refused. Two sentences say how to rebuild the Firecracker guest and compare: with podman and a toolchain without `rust-src`, while the mirror still has the same versions; and to compare the unpacked files where another `tar` or `zstd` gives another hash.
+
+**Not shown.**
+- The step has not run at a tag. It was tried on made-up files, a missing hash included.
+- Whether another version of `tar` or `zstd` really gives another hash. With zstd 1.6.0 the number of threads made no difference (100 MB, 1, 4 and 8 threads).
+- The Linux base image and the Windows guest across two hosts. So the two sentences name the Firecracker guest alone.
