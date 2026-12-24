@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::{HeaderMap, header};
-use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
+use futures_util::{FutureExt, StreamExt};
 use proxenos_endpoint::{
     Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
-    MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ServeBody,
-    ServeError, resolve_serve_target, serve_connections, serve_target,
+    MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ParseGate,
+    ServeBody, ServeError, resolve_serve_target, serve_connections, serve_target,
 };
 use proxenos_pools::{
     Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
@@ -303,7 +303,8 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         ApiFlavor::OpenAiCompatible,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-budget1", false),
+        body_bytes("m-budget1", false),
+        &ParseGate::default(),
     )
     .await;
     assert!(matches!(got, Err(ServeError::Saturated)));
@@ -332,13 +333,80 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         ApiFlavor::OpenAiCompatible,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-budget0", false),
+        body_bytes("m-budget0", false),
+        &ParseGate::default(),
     )
     .await
     .unwrap();
     assert_eq!(reply.status, 200);
     // The serve entered + dropped its own guard: net unchanged.
     assert_eq!(h.router_state.in_flight(&b0), 1000);
+}
+
+/// The last place at the backend goes while a peer's body waits to be read: the
+/// budget is asked for again after that wait.
+#[tokio::test]
+async fn a_request_that_waited_at_the_gate_is_saturated_too() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget1",
+            (1.0, 1.0),
+            Residency::Resident,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let pool = pool_id_of(&h, &b).await;
+    let target = resolve_serve_target(&state, &pool).await.unwrap();
+    let (gate, headers) = (ParseGate::default(), HeaderMap::new());
+
+    let held = gate.hold().await;
+    let mut serve = std::pin::pin!(serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &headers,
+        body_bytes("m-budget1", false),
+        &gate,
+    ));
+    // The backend is free, so the first check lets it pass, and it waits.
+    assert!(serve.as_mut().now_or_never().is_none());
+    h.router_state.set_in_flight(b, 1);
+    drop(held);
+
+    assert!(matches!(serve.await, Err(ServeError::Saturated)));
+    assert_eq!(h.router_state.in_flight(&b), 1, "reject never increments");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// The budget is a peer's limit: this seat's own request is served above it.
+#[tokio::test]
+async fn the_seat_s_own_request_is_never_saturated() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget1",
+            (1.0, 1.0),
+            Residency::Resident,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    h.router_state.set_in_flight(b, 1);
+    let state = h.state(PolicyPreset::PreferLocal);
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-budget1").await;
+    assert_eq!(status, 200);
 }
 
 /// The `malformed` gate is SEMANTIC, not just syntactic (repo-correctness
@@ -389,7 +457,8 @@ async fn malformed_body_rejects_without_touching_the_backend() {
             ApiFlavor::OpenAiCompatible,
             false,
             &HeaderMap::new(),
-            &axum::body::Bytes::copy_from_slice(body),
+            axum::body::Bytes::copy_from_slice(body),
+            &ParseGate::default(),
         )
         .await;
         assert!(
@@ -409,10 +478,10 @@ async fn malformed_body_rejects_without_touching_the_backend() {
 
 /// The peer's twin of `dispatch_wiremock.rs`'s
 /// `a_raw_value_nesting_body_is_a_400_not_a_stack_overflow`: the mesh plane
-/// hands `serve_target` a peer's body verbatim, and its parse is the same
-/// `serde_json::Value` one. Up to serde_json 1.0.156 the advisory's body
-/// (RUSTSEC-2026-0650) overflowed the worker's stack there and aborted proxd;
-/// now it is refused as malformed before any backend contact.
+/// hands `serve_target` a peer's body verbatim, and its check is the same one.
+/// When it was a parse into a `serde_json::Value`, up to serde_json 1.0.156, the
+/// advisory's body (RUSTSEC-2026-0650) overflowed the worker's stack there and
+/// aborted proxd; now it is refused as malformed before any backend contact.
 ///
 /// `multi_thread` puts the parse on a tokio worker, as in proxd, which builds
 /// its runtime with the default worker stack.
@@ -440,7 +509,8 @@ async fn a_raw_value_nesting_peer_body_is_malformed_not_a_stack_overflow() {
             ApiFlavor::OpenAiCompatible,
             false,
             &HeaderMap::new(),
-            &axum::body::Bytes::from(body),
+            axum::body::Bytes::from(body),
+            &ParseGate::default(),
         )
         .await
     })
@@ -453,6 +523,122 @@ async fn a_raw_value_nesting_peer_body_is_malformed_not_a_stack_overflow() {
     );
     assert!(server.received_requests().await.unwrap().is_empty());
     assert_eq!(h.router_state.in_flight(&b), 0);
+}
+
+/// The bodies that a parse into a `serde_json::Value` refused and a read of the
+/// top level alone would pass on: refused as before, on the peer's path and on
+/// the local one, and the backend never sees them.
+#[tokio::test]
+async fn a_body_that_only_a_full_read_refuses_is_refused_on_both_paths() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-json",
+            (1.0, 1.0),
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let (base, shutdown, handle) = serve(state.clone()).await;
+    let client = reqwest::Client::new();
+
+    let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let half_a_pair = format!(r#""{}ud800""#, 0x5c as char);
+    // The body's own object is the first level.
+    for (junk, passes) in [
+        (nested(126), true),
+        (nested(127), false),
+        (nested(128), false),
+        (half_a_pair, false),
+        ("1e999".to_string(), false),
+    ] {
+        let before = server.received_requests().await.unwrap().len();
+        let body = format!(r#"{{"model":"m-json","junk":{junk}}}"#);
+        let peer = serve_target(
+            &state,
+            &target,
+            ApiFlavor::OpenAiCompatible,
+            false,
+            &HeaderMap::new(),
+            axum::body::Bytes::from(body.clone()),
+            &ParseGate::default(),
+        )
+        .await;
+        let local = client
+            .post(format!("{base}/v1/chat/completions"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let sent = server.received_requests().await.unwrap().len() - before;
+        if passes {
+            assert_eq!(peer.unwrap().status, 200, "{junk}");
+            assert_eq!(local.status().as_u16(), 200, "{junk}");
+            assert_eq!(sent, 2, "{junk}");
+        } else {
+            assert!(matches!(peer, Err(ServeError::MalformedBody)), "{junk}");
+            assert_eq!(local.status().as_u16(), 400, "{junk}");
+            assert_eq!(sent, 0, "{junk} reached the backend");
+        }
+        assert_eq!(h.router_state.in_flight(&b), 0);
+    }
+    shutdown.cancel();
+    handle.await.unwrap().unwrap();
+}
+
+/// Below the top level the backend reads the bytes that the client sent, on both
+/// paths: spacing, order, a key that stands twice, every digit of a number.
+#[tokio::test]
+async fn nested_values_reach_the_backend_as_they_were_sent() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-json",
+            (1.0, 1.0),
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let (base, shutdown, handle) = serve(state.clone()).await;
+
+    let nested = r#"[ {"z": 1, "a":0.12345678901234567890123, "a" : 1E2} ]"#;
+    let body = format!(r#"{{"model":"m-json", "messages": {nested}}}"#);
+    let wanted = format!(r#"{{"messages":{nested},"model":"m-json"}}"#);
+    serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        axum::body::Bytes::from(body.clone()),
+        &ParseGate::default(),
+    )
+    .await
+    .unwrap();
+    reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(seen.len(), 2);
+    for request in seen {
+        assert_eq!(String::from_utf8(request.body).unwrap(), wanted);
+        assert_eq!(request.headers[header::CONTENT_TYPE], "application/json");
+    }
+    shutdown.cancel();
+    handle.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -480,7 +666,8 @@ async fn serve_core_restrips_peer_auth_and_rewrites_model() {
         ApiFlavor::OpenAiCompatible,
         false,
         &peer_headers(),
-        &body_bytes("whatever-the-peer-sent", false),
+        body_bytes("whatever-the-peer-sent", false),
+        &ParseGate::default(),
     )
     .await
     .unwrap();
@@ -556,7 +743,8 @@ async fn consumer_discriminant_threads_to_credential_resolved() {
         ApiFlavor::OpenAiCompatible,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-mesh-keyed", false),
+        body_bytes("m-mesh-keyed", false),
+        &ParseGate::default(),
     )
     .await
     .unwrap();
@@ -665,7 +853,8 @@ async fn cold_pool_serves_through_ensure_loaded() {
         ApiFlavor::OpenAiCompatible,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-cold", false),
+        body_bytes("m-cold", false),
+        &ParseGate::default(),
     )
     .await
     .unwrap();
@@ -695,7 +884,8 @@ async fn connect_failure_is_failover_eligible_and_balances() {
         ApiFlavor::OpenAiCompatible,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-conn", false),
+        body_bytes("m-conn", false),
+        &ParseGate::default(),
     )
     .await;
     let Err(e) = got else {
@@ -723,7 +913,8 @@ async fn streamed_reply_drop_balances_the_counter() {
         ApiFlavor::OpenAiCompatible,
         true,
         &HeaderMap::new(),
-        &body_bytes("m-stream", true),
+        body_bytes("m-stream", true),
+        &ParseGate::default(),
     )
     .await
     .unwrap();
@@ -1513,7 +1704,8 @@ async fn the_egress_gate_is_endpoint_dispatch_only() {
         ApiFlavor::Anthropic,
         false,
         &HeaderMap::new(),
-        &body_bytes("m-mesh", false),
+        body_bytes("m-mesh", false),
+        &ParseGate::default(),
     )
     .await
     .expect("the mesh consumer is not gated by this seat's egress grants");

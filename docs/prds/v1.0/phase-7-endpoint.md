@@ -73,6 +73,8 @@ In-sandbox Claude Code → daemon → local oMLX is the project's founding goal:
 
 Per request: lenient parse (`{model, stream}` via `serde_json::Value` — the body is otherwise opaque), build `RouteRequest` (target = the model string; flavor from the path; `allow_hosted` from the alias only — no request-level widening surface exists over HTTP in v1, deliberately), `decide()` against a fresh snapshot, emit `route.decided` (requestor-context appended), rewrite `model`, attach the backend credential iff bound (resolver, `"endpoint_dispatch"`), forward via `reqwest`, stream/return the response. `RouterState.increment(backend)` before the forward, balanced decrement on every exit. Failover per decision 6.
 
+*Dated note (2026-12-24, the review of #1069):* a body is no longer parsed into a `serde_json::Value`. It is checked as JSON whole, and only its top level is read (`docs/architecture/invariants.md`, the bullet on the model rewrite). The text above stands as recorded.
+
 ### Streaming (7.3)
 
 `stream: true` → the backend's SSE response body is forwarded as a byte stream (`reqwest` bytes stream → `axum` body), no SSE parsing, no buffering beyond transport chunks. Client disconnect drops the axum body → the reqwest request aborts → the backend sees cancellation → decrement. The wiremock suite covers: both flavors streaming, mid-stream backend death (propagates, no retry), client cancel (backend request observed-cancelled, counter balanced).

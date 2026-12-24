@@ -10,18 +10,19 @@
 //! against CURRENT state — the contract), the cross-node admission checks
 //! (`hosted_excluded`, `saturated`), then the shared engine. The LOCAL axum
 //! path enters one layer down at `serve_resolved` with snapshot-resolved
-//! objects — no admission checks, frozen-snapshot semantics, bit-preserving
-//! the pre-4.3 behavior (the existing endpoint suites are the regression
-//! bar).
+//! objects — none of these checks applies to it, frozen-snapshot semantics,
+//! bit-preserving the pre-4.3 behavior (the existing endpoint suites are the
+//! regression bar).
 //!
-//! The engine, in order: RE-run the ingress strip (idempotent for the axum
-//! path — dispatch already stripped; defense-in-depth for the mesh path — a
-//! peer must never inject `authorization`/`x-api-key` under the serving
-//! seat's credential attach) → bind-time credential attach under the
-//! caller's consumer discriminant → advisory `ensure_loaded` → the ONE
-//! `model` rewrite (the serving seat's rewrite; a mesh requester forwards
-//! the body VERBATIM — one rewrite total across the fleet) →
-//! `RouterState::enter` → forward.
+//! The engine, in order: the hosted-egress grant gate (the axum path only) →
+//! the ONE `model` rewrite (the serving seat's rewrite; a mesh requester
+//! forwards the body VERBATIM — one rewrite total across the fleet) → the
+//! budget once more (the mesh path only) → RE-run the ingress strip
+//! (idempotent for the axum path — dispatch already stripped;
+//! defense-in-depth for the mesh path — a peer must never inject
+//! `authorization`/`x-api-key` under the serving seat's credential attach) →
+//! bind-time credential attach under the caller's consumer discriminant →
+//! advisory `ensure_loaded` → `RouterState::enter` → forward.
 
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -35,8 +36,8 @@ use proxenos_pools::{
 };
 use proxenos_routing::{ApiFlavor, InFlightGuard};
 use proxenos_types::{MAX_REQUEST_BODY_BYTES, SandboxId};
-use serde_json::Value;
 
+use crate::body::ParseGate;
 use crate::state::EndpointState;
 
 /// Anthropic's required API-version header value (mirrors the phase-5 adapter).
@@ -335,9 +336,10 @@ pub async fn resolve_serve_target(
 
 /// Serve ONE resolved local target — the mesh serving seat's forwarding
 /// half. Runs the saturation fast-reject (pre-`enter`, so a parked stream
-/// on a budget-1 seat refuses), parses the body (`malformed`), then the
-/// shared engine (`serve_resolved`). A cold pool serves THROUGH
-/// `ensure_loaded` — residency never rejects on any path.
+/// on a budget-1 seat refuses), checks the body (`malformed`), then the
+/// shared engine (`serve_resolved`), which asks for the budget once more. A
+/// cold pool serves THROUGH `ensure_loaded` — residency never rejects on any
+/// path.
 ///
 /// The door passes its own consumer, and the type is not nameable outside this
 /// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
@@ -359,29 +361,16 @@ pub async fn serve_target(
     flavor: ApiFlavor,
     stream: bool,
     headers: &HeaderMap,
-    body: &Bytes,
+    body: Bytes,
+    gate: &ParseGate,
 ) -> Result<ServeReply, ServeError> {
-    // The fast-reject reads the SAME counter the serve raises (`enter`
-    // below) — mesh serves feed the serving seat's own headroom. budget == 0
-    // is unbounded and never fast-rejects (the contract). The LOCAL axum
-    // path never runs this check (it enters `serve_resolved` directly) —
-    // saturation admission is a mesh-gate concept, not a local behavior
-    // change.
-    let budget = target.backend.concurrency_budget;
-    if budget > 0 && state.router_state.in_flight(&target.backend.id) >= budget {
-        return Err(ServeError::Saturated);
-    }
-    // The gate is SEMANTIC, not just syntactic. `[]`, `1`, `"x"` and `true` are
-    // all valid JSON, and the mesh plane hands this function a peer's body
-    // VERBATIM — the local axum path 400s earlier only incidentally, because
-    // `Value::get("model")` on a non-object is `None`. Without the
-    // `is_object()` check a non-object reaches `serve_resolved`'s
-    // `out_body["model"] = ...`, whose `IndexMut<&str>` PANICS for every
-    // non-object except `Null`, unwinding the spawned `serve_inference_conn`.
-    let parsed: Value = serde_json::from_slice(body).map_err(|_| ServeError::MalformedBody)?;
-    if !parsed.is_object() {
-        return Err(ServeError::MalformedBody);
-    }
+    // Before the body is read: a full backend costs no reading.
+    refuse_if_saturated(state, &target.backend)?;
+    // The mesh plane hands this core a peer's body as it came. The local path
+    // has done this before it routed.
+    gate.check(&body)
+        .await
+        .map_err(|_| ServeError::MalformedBody)?;
     serve_resolved(
         state,
         &target.pool,
@@ -389,13 +378,27 @@ pub async fn serve_target(
         flavor,
         stream,
         headers,
-        &parsed,
+        body,
+        gate,
         // The ONE consumer of this door, and not the caller's to choose: another
         // could fire this seat's egress gate on a peer's request, name a sandbox
         // on its row and relabel `credential.resolved` (`docs/future/0150`).
         ServeConsumer::MeshDispatch,
     )
     .await
+}
+
+/// The saturation fast-reject, for the mesh path only: saturation admission is a
+/// mesh-gate concept, and the local axum path never refuses by it. It reads the
+/// SAME counter the serve raises (`enter` in `serve_resolved`), so mesh serves
+/// feed the serving seat's own headroom. budget == 0 is unbounded and never
+/// fast-rejects (the contract).
+fn refuse_if_saturated(state: &EndpointState, backend: &BackendInstance) -> Result<(), ServeError> {
+    let budget = backend.concurrency_budget;
+    if budget > 0 && state.router_state.in_flight(&backend.id) >= budget {
+        return Err(ServeError::Saturated);
+    }
+    Ok(())
 }
 
 /// The pool's derived capability class as the grant vocabulary spells it, or
@@ -437,14 +440,14 @@ async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String> 
 }
 
 /// The shared serving engine over an already-resolved `(pool, backend)`
-/// pair. NO admission checks (no saturation, no sovereignty) — the local
-/// axum path calls this with SNAPSHOT references, bit-preserving the
-/// pre-4.3 per-candidate behavior; the mesh path arrives through
-/// [`serve_target`] which ran them.
+/// pair. The local axum path calls this with SNAPSHOT references and no
+/// admission check, bit-preserving the pre-4.3 per-candidate behavior; the
+/// mesh path arrives through [`serve_target`], which ran them. Of those only
+/// the saturation check runs here again, for the mesh path alone.
 ///
-/// The ONE exception is the gortyn/1.1 hosted-egress gate at the very top:
-/// it is not an admission check on the caller but an authorization check on
-/// the SEAT's own off-box spending, so it belongs to every path that spends.
+/// The gortyn/1.1 hosted-egress gate at the very top is not an admission check
+/// on the caller but an authorization check on the SEAT's own off-box spending,
+/// so it belongs to every path that spends.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_resolved(
     state: &EndpointState,
@@ -453,7 +456,8 @@ pub(crate) async fn serve_resolved(
     flavor: ApiFlavor,
     stream: bool,
     headers: &HeaderMap,
-    body: &Value,
+    body: Bytes,
+    gate: &ParseGate,
     consumer: ServeConsumer,
 ) -> Result<ServeReply, ServeError> {
     // ---- The hosted-egress grant gate (gortyn/1.1, ADR 0029) ----
@@ -499,6 +503,26 @@ pub(crate) async fn serve_resolved(
             return Err(ServeError::EgressDenied(reason));
         }
     }
+
+    // The model rewrite — the ONLY body mutation; everything else verbatim.
+    // On the mesh path this is the ONE rewrite total: the requester forwarded
+    // the client body verbatim, so the serving seat's rewrite is the first
+    // and last. A peer's body that is JSON but no object is refused here, before
+    // a credential is read or a counter raised.
+    let out_body = gate
+        .rewrite_model(&body, &pool.model_variant_id)
+        .await
+        .map_err(|_| ServeError::MalformedBody)?;
+    // This request may have waited at the gate while others of its member took
+    // the backend's last places. Not later than here: a peer that has waited
+    // for a cold model's load is served.
+    if matches!(consumer, ServeConsumer::MeshDispatch) {
+        refuse_if_saturated(state, backend)?;
+    }
+    // Before a cold model's load: on the mesh path this is the last hold on the
+    // peer's body, so one copy waits for the load, not two. The local path keeps
+    // the client's body for a failover.
+    drop(body);
 
     // RE-run the ingress strip. Idempotent on the axum path (dispatch
     // stripped at ingress); defense-in-depth on the mesh path — a peer must
@@ -579,25 +603,6 @@ pub(crate) async fn serve_resolved(
         );
     }
 
-    // The model rewrite — the ONLY body mutation; everything else verbatim.
-    // On the mesh path this is the ONE rewrite total: the requester forwarded
-    // the client body verbatim, so the serving seat's rewrite is the first
-    // and last.
-    //
-    // TOTAL, not `IndexMut`. `serde_json::Value`'s `IndexMut<&str>` panics for
-    // every non-object except `Null` (which it silently promotes), so writing
-    // through it would make this function's safety depend on a caller-side
-    // gate. `as_object_mut()` makes the failure a typed refusal here, which
-    // holds for any future caller too.
-    let mut out_body = body.clone();
-    let Some(obj) = out_body.as_object_mut() else {
-        return Err(ServeError::MalformedBody);
-    };
-    obj.insert(
-        "model".to_string(),
-        Value::String(pool.model_variant_id.clone()),
-    );
-
     // Hold the in-flight counter raised for this attempt. The guard rides the
     // reply: it drops (decrementing) when the buffered response is read, or —
     // for a stream — when the streamed body completes or the consumer
@@ -610,7 +615,7 @@ pub(crate) async fn serve_resolved(
         backend.kind,
         key,
         &forward_headers,
-        &out_body,
+        out_body,
     );
     let resp = match req.send().await {
         // A response began (any status) → pass it through verbatim.
@@ -716,9 +721,13 @@ pub(crate) fn build_request(
     kind: BackendKind,
     key: Option<&str>,
     forward_headers: &HeaderMap,
-    body: &Value,
+    body: Bytes,
 ) -> reqwest::RequestBuilder {
-    let mut req = http.post(url).headers(forward_headers.clone()).json(body);
+    let mut req = http
+        .post(url)
+        .headers(forward_headers.clone())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body);
     if let Some(key) = key {
         req = match kind {
             BackendKind::Anthropic => {
