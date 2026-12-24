@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-words-2688 | 2026-12-23 | Spent. Operator: `invariants.md` and the micro-VM rules say that `proxd` asks the user's systemd for the VMM's scope, which failures let the VM run on without one, and that a `proxd` that runs as root places none. |
 | rr-container-removal-6 | 2026-12-23 | Arbiter: `proxd` asks the user's systemd itself for a micro-VM's scope, and a create fails when the VMM is not in its scope under its limits. [§](#rr-container-removal-6--proxd-asks-systemd-itself-for-a-micro-vms-scope) |
 
 ### rr-container-removal-6 — proxd asks systemd itself for a micro-VM's scope

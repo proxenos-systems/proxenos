@@ -63,9 +63,10 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   `BackendError` suffix, or WARNs when a destroy hint preserves `Killed`.
   Reconcile stops surviving rows' slices; its EMPTY-leftover sweep holds
   the same per-uid flock as placement.
-- Pre-placement cgroup failures degrade; from the `add_task` attempt onward,
+- Pre-placement cgroup failures degrade; from the request to systemd onward,
   failure kills/reaps the VMM and rolls back the scope/slice before create
-  fails. Lock acquisition failure never proceeds unlocked. Failed spontaneous
+  fails, a scope without its limits included. As root nothing is placed (WARN).
+  Lock acquisition failure never proceeds unlocked. Failed spontaneous
   child waits record `BackendError`, never a fabricated successful exit.
 - The harness role is a second drive (the recipe's harness image, rw, never root,
   `Writeback`); the VMM inherits proxd's flock descriptor and is its ONLY holder,

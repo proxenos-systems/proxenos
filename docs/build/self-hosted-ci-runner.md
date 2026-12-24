@@ -1309,7 +1309,8 @@ Recorded because each cost real time or would have failed silently.
   transient scopes under the *user* manager by design: rootless podman, the
   `libcontainer` sandboxes (rootless takes the systemd cgroup driver,
   `backend/native_linux.rs`) and firecracker VMMs
-  (`user.slice:proxenos-vm:<id>`, `backend/fc_cgroup.rs`). A cgroup-scoped kill
+  (`proxenos-vm-<hex>.scope` in `proxenos-vm-<hex>.slice`,
+  `backend/fc_cgroup.rs`). A cgroup-scoped kill
   of the service never touches them; only the graceful SIGINT path reclaims them
   via ordinary test teardown. Same root cause, second consequence: the unit's
   `CPUQuota`/`MemoryHigh` guards bind the *agent*, not the containers and VMs —
