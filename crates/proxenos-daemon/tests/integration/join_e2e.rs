@@ -253,6 +253,14 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
     ensure!(std::fs::read(mesh.join("root-pub.sec1"))? == root_pub);
     ensure!(std::fs::read(mesh.join("snapshot.bin"))? == snapshot);
 
+    // proxd saves its own copy of the list just after the start.
+    let kept = mesh.join("snapshot.kept.bin");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while std::fs::read(&kept).ok().as_deref() != Some(snapshot.as_slice()) {
+        ensure!(Instant::now() < deadline, "no {} in 120 s", kept.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
     // 5. While it runs, join and leave refuse and change nothing.
     let before = files(&mesh);
     for (args, input) in [
@@ -284,7 +292,12 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
         "{}",
         text(&out)
     );
-    for name in ["root-pub.sec1", "snapshot.bin", "join-install.json"] {
+    for name in [
+        "root-pub.sec1",
+        "snapshot.bin",
+        "snapshot.kept.bin",
+        "join-install.json",
+    ] {
         ensure!(!mesh.join(name).exists(), "{name} survived leave");
     }
     ensure!(mesh.join("transport.key").exists() && mesh.join("capability.key").exists());

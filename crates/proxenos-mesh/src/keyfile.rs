@@ -468,6 +468,18 @@ fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileE
 type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
 type WriteAll<'a> = &'a dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<()>;
 
+/// Make a seat's mesh folder if it is absent. An existing one is left as it is.
+pub fn create_mesh_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    // The 0700 dir mode has no Windows twin BY DESIGN (byzantion/7.3):
+    // the key file's own DACL is the enforced boundary; the folder rides
+    // the state directory's inheritance. Don't add one.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
 /// [`create_seed_file`] with its link as a seam: the tests make it fail as a
 /// file system without hard links does.
 fn create_seed_file_with(
@@ -489,16 +501,7 @@ fn create_seed_file_seams(
     let hex = Zeroizing::new(encode_hex(seed.as_ref()));
 
     if let Some(parent) = path.parent() {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        // The 0700 dir mode has no Windows twin BY DESIGN (byzantion/7.3):
-        // the key file's own DACL is the enforced boundary; the parent dir
-        // rides profile-dir inheritance. Don't add one.
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder
-            .create(parent)
-            .map_err(|e| KeyfileError::io(parent, e))?;
+        create_mesh_dir(parent).map_err(|e| KeyfileError::io(parent, e))?;
     }
 
     // Custody at creation: `<path>.tmp` is written owner-only before the

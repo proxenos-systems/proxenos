@@ -72,6 +72,14 @@ log by nature) it needs an explicit structural guard, designed FIRST.
      written by the daemon ("boot state is deployment-injected and
      read-only to the service" holds verbatim; poll-vs-SIGHUP is intake
      cadence, not authorship). No second boot file.
+     *Amended (2026-12-23, release-readiness/t13/215):* `snapshot_path`
+     stays as stated. A seat also keeps the newest member list it
+     installed, in a file of its own
+     (`<state_dir>/mesh/snapshot.kept.bin`), and reads it at start beside
+     `snapshot_path`; of the lists the root signed, the one with the higher
+     number counts. It keeps the list as a member: nothing about a request,
+     a requester or a time is written. The standalone `proxenos-agora`
+     keeps nothing.
 2. **Crate shape: the serving half LIFTS into `proxenos-mesh`
    (`coord_server.rs`).** Forced, not taste: the one-gate design (item 3)
    shares the supervisor's own Arcs, impossible from any crate that
@@ -166,6 +174,11 @@ log by nature) it needs an explicit structural guard, designed FIRST.
   drift between them is structurally impossible rather than
   test-enforced, and the install-gate parity suite pins the disposition
   equivalence that remains host-owned.
+  *Amended (2026-12-23, release-readiness/t13/215):* on a seat, one
+  received thing is kept: the member list the seat installed itself. The
+  directory and everything else received stay in RAM. `proxenos-agora` is
+  unchanged. The kept list reaches neither `proxenos-store` nor
+  `proxenos-audit`, so the reopening trigger below is not met.
 - **The reopening trigger recorded (as 0043 §7 demanded):** if
   implementation finds the guard broken — any path by which served
   traffic or received state reaches `proxenos-store`/`proxenos-audit`,

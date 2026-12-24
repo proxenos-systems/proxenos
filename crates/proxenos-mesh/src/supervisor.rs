@@ -40,10 +40,11 @@ use proxenos_ipc::{
     PathMetrics, Registrar,
 };
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
-    SignedSnapshot, SnapshotPayload, VerifierPolicy, mint_envelope,
+    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
+    CertPayload, SignedSnapshot, SnapshotPayload, VerifierPolicy, mint_envelope,
+    verify_snapshot_root_signature,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -138,6 +139,8 @@ pub(crate) enum SnapshotSource {
     File,
     Coordinator,
     Publish,
+    /// The seat's own kept list ([`KeptList`]), offered once, at start.
+    Kept,
 }
 
 /// The `snapshot_installed` source string of the ceiling heal
@@ -176,6 +179,7 @@ impl SnapshotSource {
             Self::File => "file",
             Self::Coordinator => "coordinator",
             Self::Publish => "publish",
+            Self::Kept => "kept",
         }
     }
 }
@@ -197,15 +201,16 @@ pub enum MeshEvent {
         members: usize,
         /// The pinned SEC1 anchor it verified against.
         authority_key_sec1: Vec<u8>,
-        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"`
-        /// (append-only; `"reevaluate"` = the same-epoch ceiling heal).
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"`
+        /// (append-only; `"reevaluate"` = the same-epoch ceiling heal,
+        /// `"kept"` = the seat's own kept list, at start).
         source: &'static str,
     },
     /// A candidate was refused (verification failure or rollback).
     SnapshotRejected {
         /// Operational text ("decode: …", "verify: …", "rollback_refused: …").
         reason: String,
-        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"`
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"`
         /// (append-only; `"reevaluate"` = a refused same-epoch ceiling heal,
         /// at most one per epoch, with a `decode: …` / `verify: …` reason).
         source: &'static str,
@@ -226,14 +231,31 @@ pub enum MeshEvent {
     },
 }
 
+/// The member list a seat keeps of its own (release-readiness t13/215):
+/// without it, a list that came over the mesh is gone at a restart, and a
+/// machine it removed is a member again. This crate reads the file at start
+/// and sends each installed list; it writes no file, because the standalone
+/// agora shares it and keeps nothing (ADR 0020).
+pub struct KeptList {
+    /// The kept file, read at start beside `snapshot_path`.
+    pub path: PathBuf,
+    /// Each installed list, byte for byte. One place, the newest wins: an
+    /// install never waits for the disk.
+    pub installs: watch::Sender<Option<Vec<u8>>>,
+}
+
 /// Everything the supervisor needs to start. The daemon builds this from the
 /// `[mesh]` config table; tests build it directly with ms-scale knobs.
 pub struct MeshConfig {
     /// The pinned SEC1 root public key — REQUIRED readable at startup.
     pub root_pub_path: PathBuf,
-    /// The membership snapshot file. May be absent: the supervisor boots
-    /// deny-all (empty set, epoch 0) and keeps polling.
+    /// The membership snapshot file. May be absent: the supervisor starts on
+    /// [`Self::kept_list`]'s list, and without a usable one deny-all (empty
+    /// set, epoch 0), and keeps polling.
     pub snapshot_path: PathBuf,
+    /// The seat's own kept list ([`KeptList`]). Only the daemon sets it;
+    /// `None` reads and keeps nothing.
+    pub kept_list: Option<KeptList>,
     /// The transport secret (created 0600 on first startup — see `keyfile`).
     pub transport_key_path: PathBuf,
     /// The seat's OPTIONAL capability signing key (byzantion/3.1 — the
@@ -402,6 +424,23 @@ pub enum MeshStartError {
     Snapshot {
         /// The configured `snapshot_path`.
         path: String,
+        /// The read's error.
+        source: std::io::Error,
+    },
+    /// The seat's own kept list is there but cannot be read, on the same
+    /// terms as the snapshot. Starting without it could go back to an older
+    /// list, so the text says what to do before the file is removed.
+    #[error(
+        "{path}, proxd's own copy of the newest member list, cannot be read ({source}), so \
+         proxd does not start. Do not only delete it: this machine could then go back to an \
+         older list and accept a removed machine. First put the newest signed member list at \
+         {snapshot_path}, then remove this file and start again."
+    )]
+    KeptList {
+        /// The kept file.
+        path: String,
+        /// The configured `snapshot_path`.
+        snapshot_path: String,
         /// The read's error.
         source: std::io::Error,
     },
@@ -1466,6 +1505,10 @@ pub(crate) struct SupervisorCore {
     /// [`InstallGate::reevaluate_refused`]. The core's own: only a
     /// re-evaluate reads or writes it, and the boot install only offers.
     reevaluate_refused: Mutex<Option<u64>>,
+    /// [`InstallGate::floor`], set once, at start.
+    snapshot_floor: u64,
+    /// [`KeptList::installs`]; `None` keeps nothing.
+    keep_installs: Option<watch::Sender<Option<Vec<u8>>>>,
     /// The R27 emission bound on `snapshot_rejected` audit rows. Loop-owned;
     /// the `Mutex` is the shape [`InstallGate`] wants (uncontended in
     /// practice — every install runs on the supervisor task).
@@ -1577,6 +1620,7 @@ struct RejectionThrottle {
     file: SourceBudget,
     coordinator: SourceBudget,
     publish: SourceBudget,
+    kept: SourceBudget,
 }
 
 impl RejectionThrottle {
@@ -1585,6 +1629,7 @@ impl RejectionThrottle {
             SnapshotSource::File => &mut self.file,
             SnapshotSource::Coordinator => &mut self.coordinator,
             SnapshotSource::Publish => &mut self.publish,
+            SnapshotSource::Kept => &mut self.kept,
         }
     }
 
@@ -1618,7 +1663,12 @@ impl RejectionThrottle {
     /// `suppressed` tallies deliberately survive: they belong to the next
     /// emitted row, whenever that is.
     fn refill(&mut self) {
-        for slot in [&mut self.file, &mut self.coordinator, &mut self.publish] {
+        for slot in [
+            &mut self.file,
+            &mut self.coordinator,
+            &mut self.publish,
+            &mut self.kept,
+        ] {
             slot.remaining = REJECTION_ROWS_PER_SOURCE_PER_TICK;
         }
     }
@@ -1642,6 +1692,76 @@ struct InstallGate<'a> {
     /// The installed epoch whose re-evaluate refused: never retried until a
     /// newer install, so a refusal costs one WARN, not one per tick.
     reevaluate_refused: &'a Mutex<Option<u64>>,
+    /// The epoch of the newest list the root signed that the start found
+    /// ([`BootLists`]). An offer below it is a rollback from every source,
+    /// also while no set is installed: a seat whose newest list was refused
+    /// must not take an older one. `0` = nothing found.
+    floor: u64,
+    /// Where an installed offer's bytes go to be kept ([`KeptList`]).
+    keep: Option<&'a watch::Sender<Option<Vec<u8>>>>,
+}
+
+/// What a start does with `snapshot_path`'s bytes and the kept list's.
+struct BootLists<'a> {
+    /// The lists the root did not sign. The gate refuses each with its WARN
+    /// and its row, as it always has, so neither file fails in silence.
+    unsigned: Vec<(&'a [u8], SnapshotSource)>,
+    /// The ONE newest list the root signed, with its epoch: the only signed
+    /// one offered, and the run's [`InstallGate::floor`].
+    newest: Option<(&'a [u8], SnapshotSource, u64)>,
+    /// The epoch of the file's list, when the kept one is used instead: older,
+    /// or the same with other bytes.
+    passed_over: Option<u64>,
+    /// Whether this start's install from `snapshot_path` replaces the kept
+    /// file. A kept file the root did not sign stands, so its WARN returns at
+    /// every start until a newer list arrives; except one that names another
+    /// root (a re-root), which is of no more use.
+    keep_file_install: bool,
+}
+
+impl<'a> BootLists<'a> {
+    /// Signature first, epoch second: an old root's list never wins, whatever
+    /// its epoch. No clock and no policy is read here, so a list the gate then
+    /// refuses still counts as the newest.
+    fn choose(file: Option<&'a [u8]>, kept: Option<&'a [u8]>, root_pub: &[u8]) -> Self {
+        let signed = |bytes: &'a [u8]| {
+            let epoch = SignedSnapshot::decode(bytes)
+                .map_err(|_| CertError::BadPayload)
+                .and_then(|s| verify_snapshot_root_signature(&s, root_pub))
+                .map(|payload| payload.epoch);
+            (bytes, epoch)
+        };
+        let mut lists = Self {
+            unsigned: Vec::new(),
+            newest: None,
+            passed_over: None,
+            keep_file_install: true,
+        };
+        match file.map(signed) {
+            Some((bytes, Ok(epoch))) => lists.newest = Some((bytes, SnapshotSource::File, epoch)),
+            Some((bytes, Err(_))) => lists.unsigned.push((bytes, SnapshotSource::File)),
+            None => {}
+        }
+        match kept.map(signed) {
+            Some((bytes, Ok(epoch))) => match lists.newest {
+                // The same bytes are the file's, and are kept already.
+                Some((from_file, ..)) if from_file == bytes => lists.keep_file_install = false,
+                Some((_, _, from_file)) if from_file > epoch => {}
+                // Other bytes at the same epoch are the kept list's: the
+                // running gate refuses such a file too.
+                from_file => {
+                    lists.passed_over = from_file.map(|(.., e)| e);
+                    lists.newest = Some((bytes, SnapshotSource::Kept, epoch));
+                }
+            },
+            Some((bytes, Err(e))) => {
+                lists.unsigned.push((bytes, SnapshotSource::Kept));
+                lists.keep_file_install = e == CertError::SnapshotAuthorityMismatch;
+            }
+            None => {}
+        }
+        lists
+    }
 }
 
 /// Route one refusal through the R27 throttle and onto the event feed.
@@ -1843,8 +1963,8 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
             .authorized
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        if candidate.epoch() <= cur.epoch() {
-            let (current, cand) = (cur.epoch(), candidate.epoch());
+        if candidate.epoch() <= cur.epoch() || candidate.epoch() < gate.floor {
+            let (current, cand) = (cur.epoch().max(gate.floor), candidate.epoch());
             drop(cur);
             // Steady-state sources don't spam this: the file path
             // dedups unchanged bytes, and a coordinator only sends when
@@ -1864,6 +1984,10 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
         }
         commit_candidate(&gate, cur, candidate, &bytes, source.as_str())
     };
+    // Offers only: a re-evaluate installs bytes that were kept already.
+    if let Some(keep) = gate.keep {
+        keep.send_replace(Some(bytes.to_vec()));
+    }
     InstallDisposition::Installed { epoch }
 }
 
@@ -2267,6 +2391,8 @@ impl SupervisorCore {
             events: self.events.as_ref(),
             throttle: &self.rejection_throttle,
             reevaluate_refused: &self.reevaluate_refused,
+            floor: self.snapshot_floor,
+            keep: self.keep_installs.as_ref(),
         }
     }
 
@@ -5186,10 +5312,12 @@ impl MeshSupervisor {
     /// 1. load/create the transport key (0600 custody — see `keyfile`);
     /// 2. read the pinned root public key (REQUIRED), and keep the cached
     ///    relay voucher only if it names that root;
-    /// 3. attempt the initial snapshot install — BEFORE bind since
+    /// 3. attempt the initial snapshot install, of the newest list the root
+    ///    signed in `snapshot_path` and the seat's kept file (`BootLists`) —
+    ///    BEFORE bind since
     ///    byzantion/5.3, so the bind posture derives from the installed
-    ///    ceiling (absent/invalid file = the deny-all empty-set boot posture
-    ///    — logged, NOT fatal; the poll loop keeps watching);
+    ///    ceiling (no usable list in either = the deny-all empty-set boot
+    ///    posture — logged, NOT fatal; the poll loop keeps watching);
     /// 4. build the relay posture: installed ⇒ the effective ceiling
     ///    (authorized ∩ selected; empty ⇒ `Disabled` — the signed LAN-only
     ///    posture) with config `relay_urls` IGNORED (out-of-ceiling entries
@@ -5332,10 +5460,30 @@ impl MeshSupervisor {
                     });
                 }
             };
+        // The seat's own kept list, on the snapshot's terms: only an absent
+        // file is none.
+        let kept_list = cfg.kept_list.take();
+        let kept_bytes = match &kept_list {
+            None => None,
+            Some(kept) => match proxenos_ipc::read_trusted_file_and_dir_at_boot(&kept.path).await {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    return Err(MeshStartError::KeptList {
+                        path: kept.path.display().to_string(),
+                        snapshot_path: cfg.snapshot_path.display().to_string(),
+                        source: e,
+                    });
+                }
+            },
+        };
+        let (kept_path, keep_installs) = kept_list.map(|kept| (kept.path, kept.installs)).unzip();
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
-        if let Some(bytes) = &boot_bytes {
+        let lists = BootLists::choose(boot_bytes.as_deref(), kept_bytes.as_deref(), &root_pub);
+        let snapshot_floor = lists.newest.map_or(0, |(.., epoch)| epoch);
+        let offer = |bytes: &[u8], source: SnapshotSource| {
             install_snapshot(
                 InstallGate {
                     authorized: &authorized,
@@ -5349,13 +5497,63 @@ impl MeshSupervisor {
                     // An offer never touches the latch; the core owns the
                     // real one.
                     reevaluate_refused: &Mutex::new(None),
+                    floor: snapshot_floor,
+                    keep: keep_installs
+                        .as_ref()
+                        .filter(|_| source == SnapshotSource::File && lists.keep_file_install),
                 },
-                Intake::Offer {
-                    bytes,
-                    source: SnapshotSource::File,
-                },
+                Intake::Offer { bytes, source },
                 now_unix(),
-            );
+            )
+        };
+        for (bytes, source) in &lists.unsigned {
+            offer(bytes, *source);
+            if let (SnapshotSource::Kept, Some(kept)) = (source, &kept_path) {
+                // Another root's is replaced by the next list that installs.
+                let way_out = if lists.keep_file_install {
+                    String::new()
+                } else {
+                    format!(
+                        ". A newer list from the mesh replaces it. To replace it by hand, stop \
+                         proxd, put the newest signed member list at {} and delete the kept file",
+                        cfg.snapshot_path.display()
+                    )
+                };
+                tracing::warn!(
+                    target: "mesh",
+                    "the member list this machine kept is not signed by its mesh root and is \
+                     ignored: {}; the list in use may be older than the one it had{way_out}",
+                    kept.display()
+                );
+            }
+        }
+        if let Some((bytes, source, number)) = lists.newest {
+            let snapshot_path = cfg.snapshot_path.display();
+            match lists.passed_over {
+                Some(older) if older < number => tracing::info!(
+                    target: "mesh",
+                    "the kept member list (number {number}) is newer than {snapshot_path} \
+                     (number {older}) and is used"
+                ),
+                // Two different lists the root signed with one number: only a
+                // newer one says which of them it meant.
+                Some(_) => tracing::warn!(
+                    target: "mesh",
+                    "{snapshot_path} holds another member list with the same number ({number}) \
+                     as the kept one; the kept one is used. Sign a newer list to settle it"
+                ),
+                None => {}
+            }
+            // Refused by the clock or by a binding, not by the root: an older
+            // list would bring back what this one removed, so none is offered.
+            if let InstallDisposition::Invalid { reason } = offer(bytes, source) {
+                tracing::warn!(
+                    target: "mesh",
+                    "the newest member list (number {number}) was refused: {reason}. This \
+                     machine starts with no members and does not use an older list. Put a newer \
+                     signed member list at {snapshot_path}"
+                );
+            }
         }
 
         // The bind posture (byzantion/5.3): installed ⇒ the effective set,
@@ -5503,8 +5701,12 @@ impl MeshSupervisor {
             // The boot install already consumed these bytes (remembered
             // verdict-independently, exactly as on_tick records them) — the
             // first tick dedups instead of re-installing.
+            // The FILE's bytes, whichever list was installed: an older
+            // `snapshot_path` the start passed over is not offered at a tick.
             last_snapshot_bytes: boot_bytes.clone(),
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor,
+            keep_installs,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -6166,6 +6368,7 @@ mod tests {
         MeshConfig {
             root_pub_path: paths.root_pub.clone(),
             snapshot_path: paths.snapshot.clone(),
+            kept_list: None,
             transport_key_path: paths.key.clone(),
             capability_key_path: paths.key.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -7633,6 +7836,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1.clone()),
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -7771,6 +7976,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9057,6 +9264,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9203,6 +9412,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap),
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -9457,6 +9668,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1),
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -10194,6 +10407,449 @@ mod tests {
         );
     }
 
+    const KEPT: &str = "mesh/snapshot.kept.bin";
+
+    /// Whether a seat on list `file` takes the machine R back. `kept` = the
+    /// seat also kept epoch 2, which removes R. No coordinator is configured,
+    /// so nothing can tell it about epoch 2 again. The daemon's half, a real
+    /// restart through its writer, is `kept_list_tests` there.
+    ///
+    /// Answers the epoch and R's membership after the start, and whether a
+    /// connection to R was registered.
+    async fn start_and_watch(file: u64, kept: bool) -> (u64, bool, bool) {
+        const DEV_S: &str = "00000000-0000-4000-8000-0000000000e5";
+        const DEV_R: &str = "00000000-0000-4000-8000-0000000000e6";
+        let dir = custody_tempdir();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_r = random_secret();
+        let id_r = *sk_r.public().as_bytes();
+        let root = MeshRoot::generate();
+        let with_r = snapshot_bytes(&root, 1, &[(id_s, DEV_S), (id_r, DEV_R)], &[]);
+        let without_r = snapshot_bytes(&root, 2, &[(id_s, DEV_S)], &[DEV_R]);
+
+        // R keeps running on the list that still names it, as a removed
+        // machine would.
+        let r = Arc::new(
+            IrohTransport::bind_local(
+                sk_r,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(Arc::new(RwLock::new(set_from(
+                    &with_r,
+                    &root.root_public_sec1(),
+                )))),
+            )
+            .await
+            .unwrap()
+            .0,
+        );
+        let _causes = spawn_close_reporter(r.clone());
+
+        let on_disk = if file == 1 { &with_r } else { &without_r };
+        let paths = write_paths(dir.path(), &root, on_disk);
+        if kept {
+            std::fs::write(dir.path().join(KEPT), &without_r).unwrap();
+        }
+        let mut cfg = config(
+            &paths,
+            inert_keepalive(),
+            vec![StaticPeer {
+                id: id_r,
+                relay_url: None,
+                hints: r.bound_sockets(),
+            }],
+        );
+        cfg.kept_list = Some(KeptList {
+            path: dir.path().join(KEPT),
+            installs: watch::channel(None).0,
+        });
+        let (mut tap, sup) = start_tapped(cfg).await;
+        let (epoch, member) = {
+            let set = sup.core.authorized.read().unwrap();
+            (set.epoch(), set.contains(&id_r))
+        };
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        let registered = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match tap.recv().await {
+                    Some(TapEvent::Registered { peer, .. }) if peer == id_r => return,
+                    Some(_) => {}
+                    None => std::future::pending::<()>().await,
+                }
+            }
+        })
+        .await
+        .is_ok();
+        token.cancel();
+        run.await.unwrap();
+        (epoch, member, registered)
+    }
+
+    /// A machine that the kept list removed stays out, though the file still
+    /// names it. The first two cases hold the rig honest: R is reachable and is
+    /// taken when nothing removed it, and a removal in the file holds.
+    #[tokio::test]
+    async fn a_machine_the_kept_list_removed_stays_out_at_a_start() {
+        assert_eq!(
+            start_and_watch(1, false).await,
+            (1, true, true),
+            "INSTRUMENT: with no removal R is a member and is connected"
+        );
+        assert_eq!(
+            start_and_watch(2, false).await,
+            (2, false, false),
+            "CONTROL: a removal in the seat's own file holds"
+        );
+        assert_eq!(
+            start_and_watch(1, true).await,
+            (2, false, false),
+            "(epoch, R is a member, R was connected) after the start"
+        );
+    }
+
+    /// A seat started on `file` and `kept`: its supervisor, the events of the
+    /// start, and what it sent to be kept.
+    struct ListRig {
+        dir: tempfile::TempDir,
+        sup: MeshSupervisor,
+        events: mpsc::UnboundedReceiver<MeshEvent>,
+        installs: watch::Receiver<Option<Vec<u8>>>,
+    }
+
+    impl ListRig {
+        async fn start(root: &MeshRoot, file: Option<&[u8]>, kept: Option<&[u8]>) -> Self {
+            let dir = custody_tempdir();
+            let paths = write_paths(dir.path(), root, file.unwrap_or_default());
+            if file.is_none() {
+                std::fs::remove_file(&paths.snapshot).unwrap();
+            }
+            crate::create_mesh_dir(&dir.path().join("mesh")).unwrap();
+            if let Some(kept) = kept {
+                std::fs::write(dir.path().join(KEPT), kept).unwrap();
+            }
+            let (events_tx, events) = mpsc::unbounded_channel();
+            let (tx, installs) = watch::channel(None);
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.events = Some(events_tx);
+            cfg.kept_list = Some(KeptList {
+                path: dir.path().join(KEPT),
+                installs: tx,
+            });
+            let sup = MeshSupervisor::start(cfg).await.unwrap();
+            Self {
+                dir,
+                sup,
+                events,
+                installs,
+            }
+        }
+
+        fn epoch(&self) -> u64 {
+            self.sup.core.authorized.read().unwrap().epoch()
+        }
+
+        /// The rows so far: `(kind, source)`, with a refusal's reason.
+        fn rows(&mut self) -> Vec<(String, &'static str)> {
+            drain_events(&mut self.events)
+                .into_iter()
+                .filter_map(|ev| match ev {
+                    MeshEvent::SnapshotInstalled { epoch, source, .. } => {
+                        Some((format!("installed {epoch}"), source))
+                    }
+                    MeshEvent::SnapshotRejected { reason, source, .. } => Some((reason, source)),
+                    MeshEvent::PeerRemoved { .. } => None,
+                })
+                .collect()
+        }
+
+        fn sent(&mut self) -> Option<Vec<u8>> {
+            self.installs.borrow_and_update().clone()
+        }
+    }
+
+    /// One list per call, with a member no other call names, so two lists of
+    /// one epoch differ.
+    fn list(root: &MeshRoot, epoch: u64) -> Vec<u8> {
+        snapshot_bytes(
+            root,
+            epoch,
+            &[(
+                *random_secret().public().as_bytes(),
+                "00000000-0000-4000-8000-0000000000e7",
+            )],
+            &[],
+        )
+    }
+
+    /// The start's table (release-readiness t13/215): what counts, whose list
+    /// it is, what is written to the audit feed, and whether the kept file is
+    /// replaced.
+    #[tokio::test]
+    async fn a_start_takes_the_newest_list_the_root_signed() {
+        let (root, other) = (MeshRoot::generate(), MeshRoot::generate());
+        let (one, two, two_again) = (list(&root, 1), list(&root, 2), list(&root, 2));
+        // An old root's list, its epoch far higher: signature before number.
+        let foreign = list(&other, 9);
+        let damaged = &two[..two.len() / 2];
+        // What a person reads, but for the paths.
+        const NEWER: &str = "is newer than";
+        const UNSIGNED: &str = "the member list this machine kept is not signed by its mesh root";
+        const SAME_NUMBER: &str = "holds another member list with the same number (2) as the kept \
+                                   one; the kept one is used. Sign a newer list to settle it";
+        // (case, file, kept, epoch, installed from, refused from, replaced, said)
+        type Case<'a> = (
+            &'a str,
+            Option<&'a [u8]>,
+            Option<&'a [u8]>,
+            u64,
+            Option<&'a str>,
+            &'a [&'a str],
+            bool,
+            Option<&'a str>,
+        );
+        #[rustfmt::skip]
+        let cases: [Case<'_>; 13] = [
+            ("no kept list", Some(&one), None, 1, Some("file"), &[], true, None),
+            ("neither", None, None, 0, None, &[], false, None),
+            ("kept newer", Some(&one), Some(&two), 2, Some("kept"), &[], false, Some(NEWER)),
+            ("kept older", Some(&two), Some(&one), 2, Some("file"), &[], true, None),
+            ("the same bytes", Some(&two), Some(&two), 2, Some("file"), &[], false, None),
+            ("one number, two lists", Some(&two_again), Some(&two), 2, Some("kept"), &[], false, Some(SAME_NUMBER)),
+            ("no file", None, Some(&two), 2, Some("kept"), &[], false, None),
+            ("kept of an old root", Some(&one), Some(&foreign), 1, Some("file"), &["kept"], true, Some(UNSIGNED)),
+            ("kept damaged", Some(&one), Some(damaged), 1, Some("file"), &["kept"], false, Some(UNSIGNED)),
+            ("kept empty", Some(&one), Some(&[]), 1, Some("file"), &["kept"], false, Some(UNSIGNED)),
+            ("file of another root", Some(&foreign), Some(&two), 2, Some("kept"), &["file"], false, None),
+            ("file damaged", Some(damaged), Some(&one), 1, Some("kept"), &["file"], false, None),
+            ("neither signed", Some(damaged), Some(&foreign), 0, None, &["file", "kept"], false, Some(UNSIGNED)),
+        ];
+        for (case, file, kept, epoch, installed, refused, replaced, said) in cases {
+            let logged = crate::carrier::testing::Warns::default();
+            let mut rig = {
+                let _guard = tracing::subscriber::set_default(logged.clone());
+                ListRig::start(&root, file, kept).await
+            };
+            assert_eq!(rig.epoch(), epoch, "{case}: the list that counts");
+            let rows = rig.rows();
+            let of = |installs: bool| {
+                rows.iter()
+                    .filter(|(what, _)| what.starts_with("installed") == installs)
+                    .map(|(_, source)| *source)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(of(true), Vec::from_iter(installed), "{case}: {rows:?}");
+            assert_eq!(of(false), refused, "{case}: {rows:?}");
+            assert_eq!(rig.sent().is_some(), replaced, "{case}: the kept file");
+            // Exactly the one line expected, and in every other case none.
+            let lines: Vec<_> = logged.said();
+            let about: Vec<_> = lines.iter().filter(|l| l.contains("member list")).collect();
+            assert_eq!(
+                about.len(),
+                usize::from(said.is_some()),
+                "{case}: {about:?}"
+            );
+            assert!(
+                about
+                    .iter()
+                    .all(|line| line.contains(said.unwrap_or_default())),
+                "{case}: {about:?}"
+            );
+            // The file by name; the way out only where that file stands.
+            if said == Some(UNSIGNED) {
+                let kept_file = rig.dir.path().join(KEPT).display().to_string();
+                assert!(about[0].contains(&kept_file), "{case}: {about:?}");
+                assert_eq!(
+                    about[0].contains("stop proxd, put the newest signed member list at"),
+                    kept != Some(&foreign[..]),
+                    "{case}: {about:?}"
+                );
+            }
+        }
+    }
+
+    /// An older `snapshot_path` the start passed over is not offered at the
+    /// first poll either: a normal restart writes no refusal row. A file the
+    /// root did not sign still writes its one.
+    #[tokio::test]
+    async fn an_older_file_beside_a_newer_kept_list_is_never_refused_aloud() {
+        let root = MeshRoot::generate();
+        let (one, two) = (list(&root, 1), list(&root, 2));
+        let mut rig = ListRig::start(&root, Some(&one), Some(&two)).await;
+        for _ in 0..3 {
+            rig.sup.core.on_tick(Some(one.clone()), now_unix());
+        }
+        assert_eq!(rig.rows(), [("installed 2".into(), "kept")]);
+
+        let bad = b"not a list".to_vec();
+        let mut rig = ListRig::start(&root, Some(&bad), Some(&two)).await;
+        for _ in 0..3 {
+            rig.sup.core.on_tick(Some(bad.clone()), now_unix());
+        }
+        let rows = rig.rows();
+        assert_eq!(rows.len(), 2, "one refusal, one install: {rows:?}");
+        assert_eq!((rows[0].1, rows[1].1), ("file", "kept"));
+    }
+
+    /// The newest signed list is refused by the gate (two members share an
+    /// endpoint until one certificate ends): the seat starts with no members,
+    /// and no older list gets in from any source for the whole run. The same
+    /// list installs once the clock admits it.
+    #[tokio::test]
+    async fn a_refused_newest_list_never_lets_an_older_one_in() {
+        let root = MeshRoot::generate();
+        let now = now_unix();
+        let shared = *random_secret().public().as_bytes();
+        let two = root
+            .sign_snapshot(
+                2,
+                &[
+                    cert_expiring(
+                        &root,
+                        shared,
+                        "00000000-0000-4000-8000-0000000000e8",
+                        now + 86_400,
+                    ),
+                    cert_expiring(
+                        &root,
+                        shared,
+                        "00000000-0000-4000-8000-0000000000e9",
+                        now + 600,
+                    ),
+                ],
+                &[],
+            )
+            .unwrap()
+            .encode_to_vec();
+        let one = list(&root, 1);
+        for (case, file, kept) in [
+            ("the kept list", Some(&one[..]), Some(&two[..])),
+            ("the file", Some(&two[..]), Some(&one[..])),
+        ] {
+            let logged = crate::carrier::testing::Warns::default();
+            let mut rig = {
+                let _guard = tracing::subscriber::set_default(logged.clone());
+                ListRig::start(&root, file, kept).await
+            };
+            let said = logged.said();
+            assert!(
+                said.iter().any(|line| line
+                    .starts_with("the newest member list (number 2) was refused: verify: ")
+                    && line.contains("starts with no members and does not use an older list")),
+                "{case}: {said:?}"
+            );
+            assert_eq!(rig.epoch(), 0, "{case}: no members, not the older list");
+            assert!(rig.sup.core.authorized.read().unwrap().is_empty(), "{case}");
+            assert_eq!(rig.sent(), None, "{case}: the kept file stands");
+            rig.rows();
+
+            let older = InstallDisposition::RollbackRefused {
+                current: 2,
+                candidate: 1,
+            };
+            assert_eq!(
+                rig.sup
+                    .core
+                    .try_install(&one, SnapshotSource::Coordinator, now),
+                older,
+                "{case}: from a coordinator that is behind"
+            );
+            let (reply, mut answer) = oneshot::channel();
+            rig.sup.core.on_event(Event::InboundPublish {
+                bytes: one.clone(),
+                reply,
+            });
+            assert_eq!(answer.try_recv().unwrap(), older, "{case}: published");
+            // Other bytes, or the poll would take them as already seen.
+            rig.sup.core.on_tick(Some(list(&root, 1)), now);
+            assert_eq!(rig.epoch(), 0, "{case}: a rewritten snapshot_path");
+            let refused = "rollback_refused: current=2 candidate=1";
+            assert_eq!(
+                rig.rows(),
+                [
+                    (refused.into(), "coordinator"),
+                    (refused.into(), "publish"),
+                    (refused.into(), "file"),
+                ],
+                "{case}"
+            );
+
+            assert!(
+                rig.sup
+                    .core
+                    .try_install(&two, SnapshotSource::Coordinator, now + 3600)
+                    .installed(),
+                "{case}: the same list, once one certificate has ended"
+            );
+            assert_eq!((rig.epoch(), rig.sent()), (2, Some(two.clone())), "{case}");
+        }
+    }
+
+    /// Every list the seat installs is sent to be kept, whatever way it came,
+    /// and a refused one is not.
+    #[tokio::test]
+    async fn every_installed_list_is_kept_whatever_way_it_came() {
+        let root = MeshRoot::generate();
+        let lists: Vec<_> = (1..=4).map(|epoch| list(&root, epoch)).collect();
+        let mut rig = ListRig::start(&root, Some(&lists[0]), None).await;
+        assert_eq!(rig.sent().as_ref(), Some(&lists[0]), "the file, at start");
+        let now = now_unix();
+        rig.sup.core.on_tick(Some(lists[1].clone()), now);
+        assert_eq!(rig.sent().as_ref(), Some(&lists[1]), "the file, at a poll");
+        rig.sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: lists[2].clone(),
+        });
+        assert_eq!(rig.sent().as_ref(), Some(&lists[2]), "a coordinator");
+        let (reply, _answer) = oneshot::channel();
+        rig.sup.core.on_event(Event::InboundPublish {
+            bytes: lists[3].clone(),
+            reply,
+        });
+        assert_eq!(rig.sent().as_ref(), Some(&lists[3]), "a publish");
+        rig.sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: lists[0].clone(),
+        });
+        assert_eq!(rig.sent().as_ref(), Some(&lists[3]), "a refused one is not");
+    }
+
+    /// A kept file that is there but cannot be read refuses the start: going
+    /// on without it could bring a removed machine back. The text names the
+    /// safe way out before the file is removed.
+    #[tokio::test]
+    async fn an_unreadable_kept_list_refuses_the_start_and_says_what_to_do() {
+        let root = MeshRoot::generate();
+        let rig = ListRig::start(&root, Some(&list(&root, 1)), None).await;
+        let kept = rig.dir.path().join(KEPT);
+        // A folder at the name cannot be read as a file on any system.
+        std::fs::create_dir(&kept).unwrap();
+        let paths = Paths {
+            root_pub: rig.dir.path().join("root-pub.sec1"),
+            snapshot: rig.dir.path().join("snapshot.bin"),
+            key: rig.dir.path().join("mesh/transport.key"),
+        };
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.kept_list = Some(KeptList {
+            path: kept.clone(),
+            installs: watch::channel(None).0,
+        });
+        let Err(refused) = MeshSupervisor::start(cfg).await else {
+            panic!("started without the list it could not read");
+        };
+        assert!(
+            matches!(refused, MeshStartError::KeptList { .. }),
+            "{refused}"
+        );
+        let said = refused.to_string();
+        assert!(said.starts_with(&kept.display().to_string()), "{said}");
+        let safe_way = format!(
+            "First put the newest signed member list at {}, then remove this file and start \
+             again.",
+            paths.snapshot.display()
+        );
+        assert!(said.ends_with(&safe_way), "{said}");
+    }
+
     /// The one-gate arbitration table: exact sequences, exact outcomes,
     /// exact source attribution — asserted on the MeshEvent feed exactly as
     /// the daemon's audit pump consumes it (the proptest sibling below
@@ -10568,6 +11224,8 @@ mod tests {
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
+            snapshot_floor: 0,
+            keep_installs: None,
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
@@ -18076,8 +18734,8 @@ mod tests {
     }
 
     /// Every read of the trust chain in production goes through the custody
-    /// reader: the root and the boot snapshot in `start`, the snapshot at
-    /// each tick; no plain `fs::read` remains to bypass it.
+    /// reader: the root, the boot snapshot and the kept list in `start`, the
+    /// snapshot at each tick; no plain `fs::read` remains to bypass it.
     #[test]
     fn the_supervisor_reads_the_trust_chain_only_through_the_custody_reader() {
         let code = production_code();
@@ -18086,8 +18744,8 @@ mod tests {
         let boot = concat!("proxenos_ipc::read_trusted_file", "_and_dir_at_boot(");
         assert_eq!(
             code.matches(boot).count(),
-            2,
-            "the root and the snapshot, retried"
+            3,
+            "the root, the snapshot and the kept list, retried"
         );
         assert!(!code.contains("fs::read("), "no plain read remains");
         // Whitespace-blind: rustfmt decides where the `let` wraps.
@@ -18264,7 +18922,7 @@ mod tests {
         );
     }
 
-    /// Astra review A8-02, the Windows glue: a root or snapshot file that
+    /// Astra review A8-02, the Windows glue: a root, snapshot or kept file that
     /// grants another principal, or a directory holding them that does,
     /// refuses the start, naming the object. In custody, the same layout
     /// starts.
@@ -18290,26 +18948,36 @@ mod tests {
             )],
             &[],
         );
-        // (case, the file given Everyone's entry or the directory, expect a
-        // Snapshot refusal)
-        for (case, target, snapshot) in [
-            ("the root", Some("root-pub.sec1"), false),
-            ("the snapshot", Some("snapshot.bin"), true),
-            ("the directory holding them", None, false),
+        // (case, the file given Everyone's entry or the directory, whose
+        // refusal it is)
+        for (case, target, refuses) in [
+            ("the root", Some("root-pub.sec1"), "root"),
+            ("the snapshot", Some("snapshot.bin"), "snapshot"),
+            ("the kept list", Some("snapshot.kept.bin"), "kept"),
+            ("the directory holding them", None, "root"),
         ] {
             let tmp = custody_tempdir();
             let dir = tmp.path().join("mesh");
             std::fs::create_dir(&dir).unwrap();
             let paths = write_paths(&dir, &root, &snap);
+            std::fs::write(dir.join("snapshot.kept.bin"), &snap).unwrap();
+            let cfg = || {
+                let mut cfg = config(&paths, inert_keepalive(), vec![]);
+                cfg.kept_list = Some(KeptList {
+                    path: dir.join("snapshot.kept.bin"),
+                    installs: watch::channel(None).0,
+                });
+                cfg
+            };
             let granted = target.map_or_else(|| dir.clone(), |name| dir.join(name));
             icacls(&granted, &["/grant", "*S-1-1-0:(W)"]);
-            let refusal =
-                match MeshSupervisor::start(config(&paths, inert_keepalive(), vec![])).await {
-                    Err(MeshStartError::RootPub { source, .. }) if !snapshot => source,
-                    Err(MeshStartError::Snapshot { source, .. }) if snapshot => source,
-                    Err(other) => panic!("{case}: {other}"),
-                    Ok(_) => panic!("{case}: started"),
-                };
+            let refusal = match MeshSupervisor::start(cfg()).await {
+                Err(MeshStartError::RootPub { source, .. }) if refuses == "root" => source,
+                Err(MeshStartError::Snapshot { source, .. }) if refuses == "snapshot" => source,
+                Err(MeshStartError::KeptList { source, .. }) if refuses == "kept" => source,
+                Err(other) => panic!("{case}: {other}"),
+                Ok(_) => panic!("{case}: started"),
+            };
             let refusal = proxenos_ipc::custody_refusal(&refusal)
                 .unwrap_or_else(|| panic!("{case}: not a custody refusal: {refusal}"));
             assert_eq!(refusal.path, granted, "{case}");
@@ -18319,7 +18987,7 @@ mod tests {
                 refusal.found
             );
             icacls(&granted, &["/remove:g", "*S-1-1-0"]);
-            let sup = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
+            let sup = MeshSupervisor::start(cfg())
                 .await
                 .unwrap_or_else(|e| panic!("{case}: in custody it starts: {e}"));
             drop(sup);
@@ -18441,6 +19109,8 @@ mod tests {
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
                 reevaluate_refused: Mutex::new(None),
+                snapshot_floor: 0,
+                keep_installs: None,
                 next_conn_id: 1,
                 tx,
                 tasks: JoinSet::new(),
