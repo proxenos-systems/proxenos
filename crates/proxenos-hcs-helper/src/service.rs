@@ -518,7 +518,7 @@ fn vmcompute_autostart_command() -> anyhow::Result<Command> {
 /// this exe's own folder first, and whoever can write there would choose what an
 /// administrator runs (owed release-readiness/t9/156).
 fn windows_program(name: &str) -> anyhow::Result<Command> {
-    let folder = proxenos_hcs::system_dir().context("find the Windows system folder")?;
+    let folder = proxenos_ipc::system_dir().context("find the Windows system folder")?;
     Ok(Command::new(folder.join(name)))
 }
 
@@ -1207,7 +1207,7 @@ mod tests {
     /// beside this exe first.
     #[test]
     fn windows_programs_are_started_from_the_system_folder() {
-        let system = proxenos_hcs::system_dir().unwrap();
+        let system = proxenos_ipc::system_dir().unwrap();
         for (command, exe) in [
             (vmcompute_autostart_command(), "sc.exe"),
             (
@@ -1284,7 +1284,7 @@ mod tests {
     /// the temp folder's access list is the machine's.
     #[test]
     fn a_program_that_only_windows_can_change_gets_a_logon_task() {
-        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let program = proxenos_ipc::system_dir().unwrap().join("schtasks.exe");
         let (registered, command) = daemon_task(program.to_str(), &account()).unwrap();
         assert_eq!(registered, resolve_program(&program).unwrap());
         let quoted = format!("\"{}\"", registered.display());
@@ -1344,7 +1344,7 @@ mod tests {
     #[test]
     fn a_program_that_a_link_leads_to_is_refused() {
         let root = Folder::new("proxenos-t9-156-followed");
-        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let program = proxenos_ipc::system_dir().unwrap().join("schtasks.exe");
         let link = root.0.join("link");
         mklink_junction(&link, program.parent().unwrap());
         let given = link.join("schtasks.exe");

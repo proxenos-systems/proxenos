@@ -83,7 +83,7 @@ fn starts_beside(case: &str, plant: impl FnOnce(&Path)) {
 /// no command runs here.
 #[test]
 fn a_dll_planted_beside_the_helper_is_not_loaded() {
-    let names: Vec<OsString> = std::fs::read_dir(proxenos_hcs::system_dir().unwrap())
+    let names: Vec<OsString> = std::fs::read_dir(proxenos_ipc::system_dir().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .filter(|name| {
