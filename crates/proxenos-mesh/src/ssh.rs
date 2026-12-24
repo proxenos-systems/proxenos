@@ -263,7 +263,7 @@ pub trait SshHandler: Send + Sync {
     /// Admitting a stream is a NEW operation, so the daemon's implementor
     /// evaluates `ClassOperation::SshAdmission` through the grant plane's
     /// `verify_against` — the path that spends the counted budget and enforces
-    /// set staleness. It must NOT use `covered_against`: see
+    /// set staleness. It must NOT admit by `covered_against`: see
     /// [`Self::retains`].
     ///
     /// The handler owns all auditing.

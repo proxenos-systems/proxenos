@@ -32,6 +32,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use proxenos_ipc::TcpRow;
+use tokio::sync::Semaphore;
+use tokio::time::timeout_at;
 #[cfg(windows)]
 use windows_service::{
     service::ServiceAccess,
@@ -42,10 +44,13 @@ use windows_service::{
 #[cfg(windows)]
 const SSHD_SERVICE: &str = "sshd";
 
-/// How long one look may take before it counts as unreadable. A look is a few
-/// system calls; this bounds a service manager that does not answer, so that a
-/// dial ends inside its peer's 30 s.
+/// How long one look may take, the wait for its place included, before it counts
+/// as unreadable. A look is a few system calls; this bounds a service manager that
+/// does not answer, so that a dial ends inside its peer's 30 s.
 const LOOK_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How many looks the seat makes at once.
+const LOOKS_AT_ONCE: usize = 4;
 
 /// How long the other end of a new connection may take to appear in the table,
 /// and the pause between two looks for it.
@@ -63,35 +68,89 @@ pub(crate) trait PortOwner: Send + Sync {
     fn connection(&self, destination: SocketAddr, ours: SocketAddr) -> Result<(), Unverified>;
 }
 
+/// A [`PortOwner`] and the seat's places to ask it. A clone shares the places.
+#[derive(Clone)]
+pub(crate) struct PortCheck {
+    owner: Arc<dyn PortOwner>,
+    places: Arc<Semaphore>,
+    deadline: Duration,
+}
+
+impl PortCheck {
+    pub(crate) fn new(owner: Arc<dyn PortOwner>) -> Self {
+        Self {
+            owner,
+            places: Arc::new(Semaphore::new(LOOKS_AT_ONCE)),
+            deadline: LOOK_DEADLINE,
+        }
+    }
+
+    /// One look, off the async threads. No answer in time is no answer.
+    ///
+    /// The deadline ends the wait and not the blocking job, which keeps its thread
+    /// until Windows answers. So the job holds the place: a service manager that
+    /// hangs costs the pool, which the whole daemon shares, no more threads than
+    /// there are places, however many streams the peers open.
+    async fn look(
+        &self,
+        ask: impl FnOnce() -> Result<(), Unverified> + Send + 'static,
+    ) -> Result<(), Unverified> {
+        let until = tokio::time::Instant::now() + self.deadline;
+        let place = match timeout_at(until, self.places.clone().acquire_owned()).await {
+            Ok(Ok(place)) => place,
+            _ => {
+                return Err(Unverified::Unreadable(format!(
+                    "{LOOKS_AT_ONCE} earlier checks had no answer yet after {:?}",
+                    self.deadline
+                )));
+            }
+        };
+        let job = tokio::task::spawn_blocking(move || {
+            let _place = place;
+            ask()
+        });
+        match timeout_at(until, job).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(e)) => Err(Unverified::Unreadable(format!(
+                "the check ended early: {e}"
+            ))),
+            Err(_) => Err(Unverified::Unreadable(format!(
+                "no answer within {:?}",
+                self.deadline
+            ))),
+        }
+    }
+}
+
 /// The check this platform has: Windows' sshd service, and none elsewhere.
-pub(crate) fn for_this_platform() -> Option<Arc<dyn PortOwner>> {
+pub(crate) fn for_this_platform() -> Option<PortCheck> {
     #[cfg(windows)]
-    return Some(Arc::new(SshdService));
+    return Some(PortCheck::new(Arc::new(SshdService)));
     #[cfg(not(windows))]
     None
 }
 
 /// The first look.
-pub(crate) async fn check_listeners(
-    owner: &Arc<dyn PortOwner>,
-    port: u16,
-) -> Result<(), Unverified> {
-    let owner = owner.clone();
-    look(move || owner.listeners(port)).await
+pub(crate) async fn check_listeners(check: &PortCheck, port: u16) -> Result<(), Unverified> {
+    let owner = check.owner.clone();
+    check.look(move || owner.listeners(port)).await
 }
 
 /// The second look. The connection's other end may be in the table a moment after
 /// the connect returned, so its absence alone is looked at again, up to
 /// [`ROW_WAIT`].
 pub(crate) async fn check_connection(
-    owner: &Arc<dyn PortOwner>,
+    check: &PortCheck,
     destination: SocketAddr,
     ours: SocketAddr,
 ) -> Result<(), Unverified> {
     let give_up = tokio::time::Instant::now() + ROW_WAIT;
     loop {
-        let asked = owner.clone();
-        match look(move || asked.connection(destination, ours)).await {
+        let owner = check.owner.clone();
+        match check
+            .look(move || owner.connection(destination, ours))
+            .await
+        {
             Err(Unverified::NoConnection) if tokio::time::Instant::now() < give_up => {
                 tokio::time::sleep(ROW_PAUSE).await;
             }
@@ -102,8 +161,8 @@ pub(crate) async fn check_connection(
 
 /// Asked once as proxd starts serving SSH, so that a person learns of it before the
 /// first dial fails: may this proxd ask about the service at all?
-pub(crate) async fn warn_at_start(owner: Arc<dyn PortOwner>, port: u16) {
-    if let Some(warning) = start_warning(&check_listeners(&owner, port).await) {
+pub(crate) async fn warn_at_start(check: PortCheck, port: u16) {
+    if let Some(warning) = start_warning(&check_listeners(&check, port).await) {
         tracing::warn!(target: "grants", "{warning}");
     }
 }
@@ -120,22 +179,6 @@ fn start_warning(answer: &Result<(), Unverified>) -> Option<&'static str> {
              from a signed-in session, for example with a task that runs at logon.",
         ),
         _ => None,
-    }
-}
-
-/// One look, off the async threads. No answer in time is no answer.
-async fn look(
-    ask: impl FnOnce() -> Result<(), Unverified> + Send + 'static,
-) -> Result<(), Unverified> {
-    match tokio::time::timeout(LOOK_DEADLINE, tokio::task::spawn_blocking(ask)).await {
-        Ok(Ok(answer)) => answer,
-        Ok(Err(e)) => Err(Unverified::Unreadable(format!(
-            "the check ended early: {e}"
-        ))),
-        Err(_) => Err(Unverified::Unreadable(format!(
-            "no answer within {} s",
-            LOOK_DEADLINE.as_secs()
-        ))),
     }
 }
 
@@ -653,16 +696,79 @@ mod tests {
         ];
         let at = |port| SocketAddr::from(([127, 0, 0, 1], port));
         for (case, answers, expected, least, most) in cases {
-            let owner: Arc<dyn PortOwner> = Arc::new(Scripted(std::sync::Mutex::new(answers)));
+            let check = PortCheck::new(Arc::new(Scripted(std::sync::Mutex::new(answers))));
             let started = tokio::time::Instant::now();
             assert_eq!(
-                check_connection(&owner, at(22), at(50000)).await,
+                check_connection(&check, at(22), at(50000)).await,
                 expected,
                 "{case}"
             );
             let took = started.elapsed().as_millis();
             assert!((least..=most).contains(&took), "{case}: {took} ms");
         }
+    }
+
+    /// An owner that does not answer until the test drops the other end of `until`
+    /// (a failed assertion drops it too). It counts how often it was asked.
+    struct Stuck {
+        until: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl PortOwner for Stuck {
+        fn listeners(&self, _: u16) -> Result<(), Unverified> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = self.until.lock().unwrap().recv();
+            Ok(())
+        }
+
+        fn connection(&self, _: SocketAddr, _: SocketAddr) -> Result<(), Unverified> {
+            unreachable!("only the first look is asked here")
+        }
+    }
+
+    /// Looks that Windows does not answer keep their places after their dials gave
+    /// up, so one more dial is refused within its deadline and starts no job; when
+    /// Windows answers, the places are free again. On the real clock: a paused one
+    /// stands still while a blocking job runs.
+    #[tokio::test]
+    async fn looks_without_an_answer_keep_their_places_and_the_next_dial_is_refused_in_time() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let times_asked = || asked.load(std::sync::atomic::Ordering::SeqCst);
+        let (answers, until) = std::sync::mpsc::channel();
+        let patient = PortCheck::new(Arc::new(Stuck {
+            until: std::sync::Mutex::new(until),
+            asked: asked.clone(),
+        }));
+        let hasty = PortCheck {
+            deadline: Duration::from_millis(200),
+            ..patient.clone()
+        };
+        let refused = |answer: Result<(), Unverified>, words: &str| {
+            assert!(
+                matches!(&answer, Err(Unverified::Unreadable(why)) if why.contains(words)),
+                "{words}: {answer:?}"
+            );
+        };
+
+        for _ in 0..4 {
+            refused(check_listeners(&hasty, 22).await, "no answer within 200ms");
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while times_asked() < 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("four jobs are asking");
+        let fifth = tokio::time::timeout(Duration::from_secs(10), check_listeners(&hasty, 22))
+            .await
+            .expect("the wait for a place is inside the deadline");
+        refused(fifth, "4 earlier checks had no answer yet after 200ms");
+
+        drop(answers);
+        assert_eq!(check_listeners(&patient, 22).await, Ok(()));
+        assert_eq!(times_asked(), 5, "the refused dial never asked");
     }
 
     /// Listeners on the addresses and ports that matter, and near misses.

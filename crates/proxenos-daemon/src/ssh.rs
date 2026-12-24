@@ -46,7 +46,9 @@
 //! authorization, and asking `verify` there would tear down the very stream a
 //! count-of-1 grant just admitted, spending a use per sweep tick to do it.
 //! Swapping them is a fail-open in one direction and a torn-down live stream
-//! in the other. Retention writes NO audit row: a sweep is not an operation,
+//! in the other. (After a failed look at the SSH port, admission asks
+//! `covered_against` too, but only to choose the reason of a refusal: it never
+//! admits by it.) Retention writes NO audit row: a sweep is not an operation,
 //! and one row per live ssh connection per tick would drown the chain.
 
 use std::net::SocketAddr;
@@ -64,7 +66,7 @@ use proxenos_proto::audit as audit_proto;
 #[cfg(test)]
 use crate::grants::signing::{SigningDecision, SigningRequest, SigningVerdict, signing_verdict};
 use crate::mesh::hex;
-use crate::ssh_listener::{PortOwner, Unverified, check_connection, check_listeners};
+use crate::ssh_listener::{PortCheck, Unverified, check_connection, check_listeners};
 #[cfg(test)]
 use proxenos_grants::{Requester, SignKind};
 
@@ -107,7 +109,7 @@ pub(crate) struct KernelSshHandler {
     /// Who holds that port (`docs/future/0284`): Windows' sshd service, asked
     /// before the spend and again on the connection. `None` where the platform
     /// has no such service to ask, and nothing is checked.
-    port_owner: Option<Arc<dyn PortOwner>>,
+    port_owner: Option<PortCheck>,
 }
 
 impl KernelSshHandler {
@@ -117,7 +119,7 @@ impl KernelSshHandler {
         flow_audit: FlowAuditSink,
         host_keys_dir: PathBuf,
         target_port: u16,
-        port_owner: Option<Arc<dyn PortOwner>>,
+        port_owner: Option<PortCheck>,
     ) -> Self {
         Self {
             plane,
@@ -259,6 +261,9 @@ impl SshHandler for KernelSshHandler {
             }
             _ => None,
         };
+        // One instant for the coverage question and the verdict: a grant whose
+        // window opens between two clock reads would be spent on a refusal.
+        let now = now_unix();
         if let Some(why) = &unverified
             && (advisory
                 || self.plane.covered_against(
@@ -267,7 +272,7 @@ impl SshHandler for KernelSshHandler {
                         target_service: &open.target_service,
                     },
                     &set,
-                    now_unix(),
+                    now,
                 ))
         {
             self.warn_unverified(&peer, why, "refusing the stream; no use is spent");
@@ -293,7 +298,6 @@ impl SshHandler for KernelSshHandler {
         let handler = self.clone();
         let target_service = open.target_service.clone();
         let dialer_owned = dialer.clone();
-        let now = now_unix();
         match tokio::spawn(async move {
             let (verdict, spent) = handler
                 .plane
@@ -408,9 +412,10 @@ impl SshHandler for KernelSshHandler {
     }
 }
 
-/// A verdict after a failed look at the port. A grant set that lands between the
-/// coverage question and the verdict can turn it into an Allow; the stream is
-/// refused all the same, and only that ordering spends a use on it.
+/// A verdict after a failed look at the port. A grant set (or the seat's first
+/// owner) that lands between the coverage question and the verdict can turn it
+/// into an Allow; the stream is refused all the same, and only that ordering
+/// spends a use on it.
 fn never_allowed(verdict: Verdict) -> Verdict {
     match verdict {
         Verdict::Allow { .. } => Verdict::Deny(DenyReason::TargetServiceUnverified),
@@ -1016,6 +1021,7 @@ impl Drop for DialedStreamGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ssh_listener::PortOwner;
     use proxenos_audit::{AuditEntry, AuditError, AuditEvent, AuditQuery, ChainVerification};
     use proxenos_grants::binding::{
         SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, SshAdmissionBindingV1, SshSigningBindingV1,
@@ -1368,7 +1374,7 @@ mod tests {
                 wrong: Mutex::new(wrong),
                 ..Default::default()
             });
-            self.handler.port_owner = Some(port.clone());
+            self.handler.port_owner = Some(PortCheck::new(port.clone()));
             port
         }
 

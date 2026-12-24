@@ -142,13 +142,13 @@ fn main() -> anyhow::Result<()> {
 /// shutdown drops every task still pending, so nothing reads what a blocking
 /// job still running returns. Every blocking job `proxenos-daemon`'s own code
 /// starts is a read (the agent pipe's open and owner, the pin store, the
-/// enrollment, the sheet's `known_hosts`, the grant-set poll), but one: the
-/// kept member list's write. The library crates proxd links run blocking
-/// WRITES on the same pool too — the keyring's put and delete, the container
-/// door's refusal-notice write, Firecracker's cgroup create, remove and sweep
-/// on Linux. Each write is awaited by its caller, so one is still running here
-/// only if the drain's 30 s timeout aborted that caller, and it then gets at
-/// most this bound.
+/// enrollment, the sheet's `known_hosts`, the grant-set poll, the look at who
+/// holds the SSH port), but one: the kept member list's write. The library
+/// crates proxd links run blocking WRITES on the same pool too — the keyring's
+/// put and delete, the container door's refusal-notice write, Firecracker's
+/// cgroup create, remove and sweep on Linux. Each write is awaited by its
+/// caller, so one is still running here only if the drain's 30 s timeout
+/// aborted that caller, and it then gets at most this bound.
 /// The worst a cut one leaves is an orphaned keychain item (no worse than
 /// before: its aborted caller writes no metadata row either), a stray staged
 /// notice file, the kept list's temporary file, which the next write
