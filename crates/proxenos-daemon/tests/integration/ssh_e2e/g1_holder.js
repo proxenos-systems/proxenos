@@ -50,9 +50,13 @@ const result = {
 };
 
 // One dated line into holder.log after each step, which a failure prints: the
-// last one names the last step that ended.
+// last one names the last step that ended. The sync is for the Firecracker
+// share (9p, `cache=mmap`): without it a line stays in the guest's page cache
+// for a second or more, and a guest that stands still never sends it. A sync
+// that fails must not end the holder.
 function step(name) {
   console.error(`${new Date().toISOString()} ${name}`);
+  try { fs.fsyncSync(2); } catch {}
 }
 
 function publish(name, bytes) {
@@ -180,15 +184,17 @@ async function waitFor(name, timeoutMs) {
     };
   }
 
-  step("ready");
   publish("ready", "");
+  step("ready");
   if (!(await waitFor("go", GO_TIMEOUT_MS))) {
     result.error = "timed out waiting for go";
     return finish(3);
   }
+  step("go arrived");
 
   // The same bytes after the revoke: FAILURE, then the broker drops us.
   result.sign_kind_after = await client.exchange(sign);
+  step("the second sign answered");
   result.eof = await client.eof(EOF_TIMEOUT_MS);
   finish(0);
 })().catch((e) => {

@@ -1161,8 +1161,14 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
     // before propagating.
     let outcome = g1_steps(&mut rig, tier).await;
     if let Err(error) = &outcome {
-        // First, as the rest can take a while: what failed.
-        eprintln!("{test_name} failed, ending its VMs: {error:#}");
+        use std::io::Write as _;
+        // First, as the rest can take a while: what failed. By `writeln!`, as
+        // `eprintln!` panics when stderr cannot be written, and a panic here
+        // would skip the destroy.
+        let _ = writeln!(
+            std::io::stderr(),
+            "{test_name} failed, ending its VMs: {error:#}"
+        );
         destroy_live_vms(&mut rig.daemon).await;
         let sandbox_id = rig.launch.sandbox_id.clone();
         if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {

@@ -403,8 +403,14 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
     }
     .await;
     if let Err(error) = &outcome {
-        // First, as the rest can take a while: what failed.
-        eprintln!("{} failed, ending its VMs: {error:#}", tier.label());
+        use std::io::Write as _;
+        // First, as the rest can take a while: what failed. By `writeln!`, as
+        // in `run_g1`.
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} failed, ending its VMs: {error:#}",
+            tier.label()
+        );
         destroy_live_vms(&mut rig.daemon).await;
         if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
             eprintln!("no audit rows to show: {e:#}");
