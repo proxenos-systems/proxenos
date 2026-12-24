@@ -1749,7 +1749,8 @@ each run failed exactly the tests it selected. The splices are scripted in
   one-sided vsock shutdown on. Since #1054 the guest's relay sends the end as
   data (`owed/release-readiness/t13/218`). The three tests above run without a
   VM and could not show it; a live test now does, against a plain TCP
-  destination, not a seat.
+  destination, not a seat. One limit stays there: a destination that ends first
+  ends both directions, so what its client still sends is lost.
 - **P5-14 — the revoked-authority WARN.** Shipped (`63843317`): at rows 6
   and 6a, a `capability_revoked` refusal WARNs once per sandbox — any
   egress, not only `.mesh` — naming the sandbox, the capability and the

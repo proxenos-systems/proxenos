@@ -5907,15 +5907,14 @@ mod tests {
         assert_eq!(worker.join().unwrap(), Ok(()));
     }
 
-    /// The entry goes on an unwind too (a reader thread that cannot be
-    /// created panics inside `handle_exec_request`).
+    /// The entry goes on an unwind too, whatever panics while it is held.
     #[test]
     fn an_exec_group_entry_is_removed_when_its_holder_unwinds() {
         let groups: ExecGroups = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _entry = ExecGroupEntry::insert(&groups, 4, 12345);
             assert_eq!(lock_exec_groups(&groups).get(&4), Some(&12345));
-            panic!("test: a reader thread that cannot be created");
+            panic!("test: a panic while the entry is held");
         }));
         assert!(unwound.is_err());
         assert!(lock_exec_groups(&groups).is_empty());

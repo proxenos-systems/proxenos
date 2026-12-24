@@ -361,8 +361,11 @@ half-close. A Firecracker guest's relays send a client's end as data, in the
 format of `pieces.rs`, because Firecracker passes a one-sided vsock shutdown on
 to nobody. Bytes to the guest are plain, and there a destination that ends first
 ends both directions, its client still open (measured: a tunnel closed 2 ms after
-it opened). G1 holds inside a booted VM on both tiers, the per-request revocation
-on a connection held from INSIDE the guest included (`results/M3.3.jsonl`).
+it opened). On every tier the inference door takes the end of a client's bytes in
+the middle of a request for the client leaving, and drops the request; an egress
+tunnel whose client has left keeps its permit until the destination ends. G1
+holds inside a booted VM on both tiers, the per-request revocation on a
+connection held from INSIDE the guest included (`results/M3.3.jsonl`).
 Windows (HCS) refuses the directive typed at two doors — the guest half
 would be free, the host half needs an HvSocket service GUID + SDDL in the
 helper's creation document and the daemon's upstream client on a named

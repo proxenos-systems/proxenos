@@ -38,7 +38,9 @@ const MAX_PIECE: usize = 16 * 1024;
 const LENGTH_BYTES: usize = 2;
 
 /// One sandbox's data ports. The first refused greeting is a WARN, later ones log
-/// at debug: a sandbox can send them at will.
+/// at debug: a sandbox can send them at will. That bounds this line only: the
+/// egress proxy logs a WARN of its own for every CONNECT head it cannot read, on
+/// every tier.
 #[derive(Debug)]
 pub(crate) struct DataPorts {
     sandbox_id: SandboxId,
