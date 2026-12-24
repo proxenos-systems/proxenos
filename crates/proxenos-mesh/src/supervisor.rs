@@ -5312,7 +5312,7 @@ impl MeshSupervisor {
     /// 2. read the pinned root public key (REQUIRED), and keep the cached
     ///    relay voucher only if it names that root;
     /// 3. attempt the initial snapshot install, of the newest list the root
-    ///    signed in `snapshot_path` and the seat's kept file ([`BootLists`]) —
+    ///    signed in `snapshot_path` and the seat's kept file (`BootLists`) —
     ///    BEFORE bind since
     ///    byzantion/5.3, so the bind posture derives from the installed
     ///    ceiling (absent/invalid file = the deny-all empty-set boot posture
