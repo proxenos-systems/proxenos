@@ -299,9 +299,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still
     refuses the file WARNs and appends it.
+  - The relay voucher's cache is checked too, but never refused: a loose file
+    is replaced and a WARN says so, because the voucher opens nothing in the
+    seat. If it cannot be replaced, it is deleted, and the WARN says that
+    instead; proxd goes on using the voucher it has read.
   - Enforced by: `proxenos-ipc` `dir_custody` (the rule, platform-neutral
     tables), `file_acl` (the Windows readers), `proxenos-store`
-    `Store::open`, and their Windows rigs.
+    `Store::open`, `proxenos-daemon` `entitlement` (the voucher's cache,
+    tests `windows_custody`), and their Windows rigs.
 - **A mesh snapshot or grant set that exists but cannot be read refuses
   startup on every OS** (the Astra round's pre-check). Only an absent file
   means "none yet". On Windows a sharing violation at boot is retried,
@@ -1207,6 +1212,16 @@ See also `docs/architecture/sandboxing.md`,
   reattach in v1.0 (`docs/future/0019`). Attach audits through the existing
   `sandbox.exec_*` kinds with the append-only `tty` payload field (the phase-7
   structural-attribution precedent); kinds stay at their registered total.
+- **What an exec captures is limited, and a cut is never silent.** `exec_in` keeps
+  at most `MAX_FRAME_BYTES` less 64 KiB of stdout and stderr together, so the
+  answer always fits its frame. Over the limit, the longer stream loses its oldest
+  bytes: the end of each stream stays, and one of up to half the limit is always
+  whole. proxd goes on reading, so the command never blocks on it. A setup
+  command's finished report is cut in the same way to 48 KiB, before it is answered
+  or kept, because `job_list` sends every job a session keeps (256 at most) with
+  its result in one frame. `stdout_left_out_bytes` and `stderr_left_out_bytes` in
+  the report say how much is missing; absent means not captured, or a proxd that is
+  too old to say.
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
@@ -3802,7 +3817,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   turned `<exe>.local` or `<exe>.manifest` redirection back on. The flag and the
   manifest come only with Microsoft's linker: a helper built for a `windows-gnu`
   target has neither and is not one to install. This does not protect the helper
-  exe itself.
+  exe itself: one that was swapped before it starts is another program, and cannot
+  check itself. `install-service` opens the helper at its resolved path, sharing
+  reads only, and refuses it when an account other than the caller's, SYSTEM,
+  Administrators and TrustedInstaller can change it, its folder or a folder above
+  it; what it then copies is that open file. `install-daemon-task` registers a
+  `proxd.exe` by its resolved path, and only when no account but the caller's,
+  SYSTEM, Administrators and TrustedInstaller can change it, its folder or a folder
+  above it. Both refuse a program whose path as given holds a symbolic link, a
+  junction or a mounted volume.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel

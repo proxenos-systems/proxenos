@@ -158,7 +158,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   removes only proven join-owned files.
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
-  handle) are judged (owner + DACL) before use; only NotFound is absent.
+  handle) are judged (owner + DACL) before use; only NotFound is absent; a
+  loose relay voucher cache is replaced or deleted, never refused.
 - Only the account proxd runs as creates an empty store's owner; a proxd that
   runs as LocalSystem creates none, and any other peer is only looked up
   (`future/0301`).
@@ -233,6 +234,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
   BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
+- A captured exec keeps at most one IPC frame of output (less 64 KiB), a setup
+  command's report 48 KiB: the end of each stream stays, the longer one gives
+  way first, and the report says how many bytes were left out.
 - Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
   reach its listeners (the dir, an ancestor, or a listener socket; read-only
   included) WARN at create (N12), never refuse; lexical, no symlink

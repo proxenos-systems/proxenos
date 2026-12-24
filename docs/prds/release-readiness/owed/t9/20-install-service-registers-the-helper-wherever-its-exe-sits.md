@@ -13,6 +13,8 @@
 > **Filed:** 2026-10-22 — gortyn/8.5, split from `t9/19` (the #733 review's question on `t9/05`'s Defender exclusions); filed by the release-readiness arbiter's ruling the same day
 > **Fixed:** PR #1010 (2026-12-22) — shipped crates/proxenos-hcs-helper/src/service.rs::place_helper; deviation the copy goes to Program Files and not ProgramData, where ordinary users may create folders, no access list is set or read because the new folder and the new copy take what Program Files hands down, the guard of fix 2 was not built and the folder that install-service is run from is still unchecked (owed t9/156), an install folder that is already there is refused and an administrator deletes it by hand before each later install, an older install keeps its old path until it is installed again, and the pin runs without admin rights in a test folder, so the real install is shown only by the elevated test, run once by hand; pin proxenos-hcs-helper::the_service_runs_a_new_copy_in_a_new_folder; run 20261222-082313Z-30848-000000 MET 0/1; applies when an administrator runs install-service on Windows
 
+Since 2026-12-23 `install-service` looks at the folder it is run from, and refuses when another account can change the helper, that folder or one above it (`owed/release-readiness/t9/156`).
+
 The sections below describe the code before PR #1010.
 
 ## The gap

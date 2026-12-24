@@ -107,7 +107,8 @@ Removal is by identity with the token judged: a cache rewritten since start is
 left in place for the next start to judge. A cache file that is empty,
 whitespace-only or not UTF-8 reads as no voucher at all: nothing is presented
 and settling leaves the file in place (a later mint overwrites it). A failed
-removal warns and presents nothing (that WARN has no privilege-free test:
+removal warns and presents nothing (that WARN has a test on Windows only,
+`a_withheld_cache_that_cannot_be_removed_is_named`:
 [`0216`](0216-the-voucher-caches-failed-removal-warn-has-no-privilege-free-test.md));
 every start judges again. An unreadable pinned root still fails startup with
 `MeshStartError::RootPub`. An overridden `root_pub_path` is the one path
