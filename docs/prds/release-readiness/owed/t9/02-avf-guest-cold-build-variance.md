@@ -1,15 +1,14 @@
 # owed/release-readiness/t9/02 — The macOS AVF guest differs between two cold builds
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5): the recipe is fixed (PR #990): cold builds on one Mac give
-> one archive. One thing is left: the job that would notice if the builds began to differ again
-> has not run yet (rr-owed-gates-1117-1; reason updated 2026-12-24).
+> **Blocking:** Gate RELEASE (REL-5), until 2026-12-24 (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
+> **Fixed:** PR #990 (2026-12-21) — shipped assets/macos-guest/Containerfile::SOURCE_DATE_EPOCH; deviation `/etc/machine-id` is removed, where the item says emptied, and a build on a Mac still differs from CI's in the entrypoint; pin none two cold builds of a guest are no test's work, a CI job compares them on a dispatch; run none; applies when CI builds the macOS guest twice from one commit while the package mirror holds the same versions
 
-## Shipped so far (2026-12-21, PR #990)
+## What shipped (2026-12-21, PR #990)
 
 The macOS guest's apt install runs with `SOURCE_DATE_EPOCH=1` (`assets/macos-guest/Containerfile`),
 and `assets/macos-guest/build.sh` takes `/etc/machine-id` out of the staged rootfs (c059d1e9). Two
@@ -29,9 +28,12 @@ guest a second time on a runner of its own, with an empty layer cache, and compa
 two runners can have two versions of zstd. When only the archives themselves differ, it warns and stays green.
 If the package lists differ, it warns and compares nothing.
 
-**Left, and what closes this item:** a dispatch run whose log shows that the unpacked contents of the two archives
-were compared and are equal. A green job alone does not show it. No two emulated builds of the fixed recipe have been
-compared yet; the pair of 2026-08-21, before the fix, differed.
+**What closed this item (2026-12-24).** Dispatch run 51673918832 on `main`, at
+0bb3ffb3219033c67217f2fecb54ccfbf0bbc28d. The log of its job `guest-image-macos-again` (159744163123) shows that the
+two package lists are equal and that the unpacked contents of the two archives were compared and are equal:
+`ba21c8a0b7e33487c48df235b42b34eee81828e0de939c173ab6c23095064e36`, twice. The archives are equal too:
+`023ff3765ec3245c268da9e5fee421013422562223aea01f5f3226c4c1a8db11`. These are two emulated builds with an empty layer
+cache, on two hosted runners of one run. That is one pair, on one day.
 
 ## The gap
 
@@ -90,7 +92,7 @@ the platform's effect is shown on two arm64 hosts, not on CI's x86_64.
 Mac cannot be compared by one hash. Compare their files, and expect the
 entrypoint to differ.
 
-Not shown: that two emulated builds agree (CI built one), the own times of
+Not shown by that comparison: that two emulated builds agree (shown on 2026-12-24, above), the own times of
 1,835 symlinks, extended attributes, hard links, special files and the ext4
 layout.
 

@@ -6,7 +6,7 @@
 
 **[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
 
-**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Owed · defect · low · later-phase.
+**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped assets/macos-guest/Containerfile::SOURCE_DATE_EPOCH; deviation `/etc/machine-id` is removed, where the item says emptied, and a build on a Mac still differs from CI's in the entrypoint; pin none two cold builds of a guest are no test's work, a CI job compares them on a dispatch; run none; applies when CI builds the macOS guest twice from one commit while the package mirror holds the same versions
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
