@@ -415,7 +415,7 @@
 
 **[206](./206-the-approval-form-s-layout-test-takes-9-to-20-minutes-on-github-s-macs.md)** the approval form's layout test takes 9 to 20 minutes on GitHub's Macs — Fixed · defect · moderate · fix-optimization. Fixed: PR #1018 (2026-12-22) — shipped ios/ProxenosRoot/ProxenosRootTests/ApprovalScreenGlyphs.swift::LayoutCounting; deviation none; pin none the change is to how long a test takes, not to what it judges, so a test of it would have to time that test; run none; applies when the iOS test suite runs on a GitHub-hosted Mac
 
-**[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Owed · defect · low · second-opinion.
+**[207](./207-the-ssh-stream-and-agent-connection-close-durations-leave-out-host-sleep-on-linux-and-macos.md)** The ssh stream and agent connection close durations leave out host sleep on Linux and macOS — Fixed · defect · low · second-opinion. Fixed: PR #1053 (2026-12-23) — shipped crates/proxenos-mesh/src/ssh.rs::wall_ms; deviation none; pin proxenos-mesh::a_served_close_counts_wall_time_the_process_did_not_see; run 20261224-013813Z-92683-000000 MET 0/1; applies when always
 
 **[208](./208-on-a-mac-proxd-s-log-grows-without-a-limit-under-selfhost-and-is-not-kept-at-all-under-the-app.md)** on a Mac, proxd's log grows without a limit under selfhost and is not kept at all under the app — Owed · defect · low · cost.
 
