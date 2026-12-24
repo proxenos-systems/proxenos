@@ -95,10 +95,11 @@ impl GuestCmdlineShape {
 /// set (a read-only root drive + vsock), measured 2026-09-24 on odin (x86_64,
 /// Firecracker v1.16.1) from the guest kernel's own `Command line:` print:
 /// ` pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5
-/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes.
+/// virtio_mmio.device=4K@0xc0002000:6` — 95 bytes. The same on v1.19.0,
+/// 2026-12-23.
 ///
 /// Firecracker's command-line buffer holds the same 2,047 bytes as the
-/// kernel's, and on overflow it refuses the VM (`Cmdline(TooLarge)`, exit 1)
+/// kernel's, and on overflow it refuses the VM (exit 1)
 /// rather than truncating: 1,952 bytes of `boot_args` boot, 1,953 do not.
 /// Reserving the 95 here turns that late VMM failure into the same typed
 /// create-time refusal every other backend gives. A device added to the VM
@@ -1392,7 +1393,7 @@ mod tests {
 
     /// R24 admits non-ASCII text a kernel reads whole (`José`), and every VM
     /// shape carries it. Firecracker used to refuse it, citing an ASCII-only
-    /// loader; release-readiness T7c measured the shipped v1.16.2 carrying
+    /// loader; release-readiness T7c measured v1.16.2, shipped then, carrying
     /// `José` and `日本` whole to the guest kernel (`future/0187`), and the
     /// live arm `live_fc_carries_a_non_ascii_env_literal` reads it back in an exec.
     #[test]
@@ -1449,18 +1450,18 @@ mod tests {
     }
 
     /// The bundled Firecracker release on which non-ASCII literals were
-    /// measured to ride whole (release-readiness T7c, 2026-10-15,
-    /// `future/0187`; v1.16.1 was measured too).
-    const NON_ASCII_MEASURED_VMM: &str = "v1.16.2";
+    /// measured to ride whole (2026-12-23; `future/0187`, which measured
+    /// v1.16.1 and v1.16.2).
+    const NON_ASCII_MEASURED_VMM: &str = "v1.19.0";
 
     /// `future/0187`: Firecracker carries non-ASCII literals because the
     /// bundled VMM was measured to. A re-pin of the bundled VMM fails here
     /// until someone re-runs the live arm against it and bumps the const.
     ///
     /// This pins the BUNDLE, not every VMM the daemon accepts: an operator
-    /// override the probe admits (v1.16.2 or a later v1.16.x) is presumed to
+    /// override the probe admits (v1.19.0 or a later v1.19.x) is presumed to
     /// carry it on the same basis as every other feature of that line, and
-    /// only v1.16.1 and v1.16.2 were measured. If a VMM ever rejected the
+    /// only v1.19.0 of it was measured. If a VMM ever rejected the
     /// token, a configure call (boot-source or InstanceStart) would return
     /// non-2xx and create would fail loudly
     /// (the VMM killed, `sandbox.create_failed` audited, `internal` on the

@@ -252,12 +252,12 @@ offered only when the startup probe also passes:
 
 - `/dev/kvm` opens read-write for the daemon's user (Fedora-family ships it
   0666; elsewhere add the user to the `kvm` group);
-- the pinned `firecracker` VMM (`v1.16.2` or a later `v1.16.x`) resolves. The
+- the pinned `firecracker` VMM (`v1.19.0` or a later `v1.19.x`) resolves. The
   daemon looks in this order: `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml
   `firecracker_binary` ▸ the `firecracker` beside the running `proxd` ▸
   `PATH`. **A Linux bundle ships it beside `proxd`** (since 2026-10-01; ADR
   0023 decision 7, as built): `assets/firecracker-vmm/fetch.sh` fetches
-  upstream's x86_64 release (v1.16.2 today), checks the tarball and the
+  upstream's x86_64 release (v1.19.0 today), checks the tarball and the
   binary against sha256 pins, and never extracts the jailer. selfhost stages
   it as `bin/builds/<sha>/firecracker`, beside that build's `proxd` (a flat
   install from before the build directories kept `bin/firecracker-<sha>`

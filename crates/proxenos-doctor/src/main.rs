@@ -330,7 +330,7 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     }
 }
 
-/// The Firecracker version rule (the pinned line, its v1.16.2 floor and the
+/// The Firecracker version rule (the pinned line, its patch floor and the
 /// pure check), compiled in from the daemon's own source via `#[path]` so
 /// the doctor and the startup probe run ONE function (rr-fc-version-floor-6,
 /// the `sandbox.rs` / `host_posture.rs` precedent; this binary stays
@@ -342,6 +342,18 @@ mod firecracker_version;
 use firecracker_version::{
     FIRECRACKER_MIN_PATCH, FIRECRACKER_PINNED_VERSION_LINE, version_line_matches_pin,
 };
+
+/// The refusal of a `firecracker` whose `--version` line is `first`.
+#[cfg(target_os = "linux")]
+fn version_refusal(binary: &std::path::Path, first: &str) -> String {
+    format!(
+        "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
+         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+         {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this \
+         build supports — {FIRECRACKER_BINARY_REMEDY}",
+        binary.display()
+    )
+}
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
 /// `proxenos_sandbox::backend::firecracker::FIRECRACKER_BINARY_REMEDY`, the
@@ -521,14 +533,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                     "  firecracker `{}`: {first:?} (version refused)",
                     binary.display()
                 );
-                failures.push(format!(
-                    "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
-                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
-                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry \
-                     CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) — {FIRECRACKER_BINARY_REMEDY}",
-                    binary.display()
-                ));
+                failures.push(version_refusal(&binary, &first));
             }
         }
         Err(e) => {
@@ -1023,6 +1028,20 @@ mod tests {
         }
         assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
         assert!(version_line_matches_pin("").is_err());
+    }
+
+    /// The refusal names the one line this build takes, and no fault that
+    /// v1.17 and v1.18 do not carry.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_version_refusal_names_the_supported_line() {
+        let text = version_refusal("firecracker".as_ref(), "Firecracker v1.18.0");
+        assert!(
+            text.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
+            "{text}"
+        );
+        assert!(!text.contains("CVE"), "{text}");
+        assert!(text.contains(FIRECRACKER_BINARY_REMEDY), "{text}");
     }
 
     /// Lockstep with the daemon's test of the same name: the bundled VMM's

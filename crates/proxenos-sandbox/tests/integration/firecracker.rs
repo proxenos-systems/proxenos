@@ -3640,7 +3640,7 @@ async fn live_fc_landlock_refuses_a_device_ioctl_outside_the_list() {
 /// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
 /// command line whole and reaches an exec's environment, as on AVF and HCS.
 /// The refusal this replaced cited an ASCII-only loader that the shipped VMM
-/// (v1.16.2) does not have. The handshake and exec failures come back as
+/// (then v1.16.2) does not have. The handshake and exec failures come back as
 /// values and the VM is destroyed before the assertion, so a red run leaks no
 /// VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

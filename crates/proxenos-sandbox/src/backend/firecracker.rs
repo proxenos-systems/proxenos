@@ -164,9 +164,8 @@ pub enum FirecrackerProbeError {
     #[error(
         "firecracker version refused: `{path}` reports {found:?}; the micro-VM tier \
          requires {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
-         {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
-         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry CVE-2026-122192 / \
-         GHSA-48ww-rqpp-2mgm) ({FIRECRACKER_BINARY_REMEDY})"
+         {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this proxd supports \
+         ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -2430,6 +2429,17 @@ mod tests {
             );
         }
         assert!(EMPTY_GUEST_IMAGE_REASON.contains("Linux proxd bundle embeds it"));
+        let refused = FirecrackerProbeError::Version {
+            path: PathBuf::from("firecracker"),
+            found: "Firecracker v1.18.0".into(),
+        }
+        .to_string();
+        assert!(
+            refused.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
+            "{refused}"
+        );
+        // v1.17 and v1.18 do not carry the fault that the old floor named.
+        assert!(!refused.contains("CVE"), "{refused}");
     }
 
     struct DestroyFixture {
@@ -4265,10 +4275,10 @@ mod tests {
         assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
         assert_eq!(version_line_matches_pin(""), Err(String::new()));
         // Only the first line counts (upstream prints more after it).
-        assert!(version_line_matches_pin("Firecracker v1.16.2\n\nmore").is_ok());
+        assert!(version_line_matches_pin("Firecracker v1.19.0\n\nmore").is_ok());
         assert_eq!(
-            version_line_matches_pin("Firecracker v1.16.1\nFirecracker v1.16.2"),
-            Err("Firecracker v1.16.1".to_string())
+            version_line_matches_pin("Firecracker v1.18.0\nFirecracker v1.19.0"),
+            Err("Firecracker v1.18.0".to_string())
         );
     }
 }
