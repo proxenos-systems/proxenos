@@ -350,7 +350,7 @@
 
 **[173](./173-the-error-text-of-a-failed-vm-create-is-passed-on-unread.md)** the error text of a failed VM create is passed on unread — Owed · hardening · minor · cost.
 
-<!-- owed/release-readiness/t9/174: unfiled -->
+**[174](./174-a-vm-guest-can-grow-proxd-s-memory-through-its-console-and-one-bad-byte-ends-that-console-s-log.md)** a VM guest can grow proxd's memory through its console, and one bad byte ends that console's log — Owed · defect · moderate · cost.
 
 **[175](./175-the-advisory-scan-does-not-report-every-unsound-advisory-in-the-root-and-ee-locks.md)** The advisory scan does not report every unsound advisory in the root and ee/ locks — Owed · hardening · low · cost.
 

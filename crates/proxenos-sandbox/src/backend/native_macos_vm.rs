@@ -2105,17 +2105,9 @@ impl PeerAttribution for NativeMacOsVmBackend {
 
 /// Log the guest's console line by line until it reaches EOF.
 fn log_console(file: std::fs::File, sandbox_id: SandboxId) {
-    use std::io::BufRead;
-    for line in std::io::BufReader::new(file).lines() {
-        match line {
-            Ok(l) => tracing::info!(
-                sandbox_id = %sandbox_id,
-                "guest console: {}",
-                super::cmdline::loggable(&l)
-            ),
-            Err(_) => break,
-        }
-    }
+    super::console::read_console(file, |line| {
+        tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
+    });
 }
 
 /// Per-VM `VZVirtioSocketListener` accept loop. The macOS
@@ -2434,14 +2426,15 @@ mod tests {
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
 
-    /// owed/release-readiness/t9/172: a guest's start line reaches proxd's log
-    /// without the nonce and the env values; the lines around it are logged.
+    /// owed/release-readiness/t9/172 and t9/174: a guest's start line reaches proxd's
+    /// log without the nonce and the env values, and neither a bad byte nor a long
+    /// line ends the reading.
     #[test]
     fn the_console_is_logged_without_the_start_values() {
-        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        use super::super::cmdline::console_rig::{self, Log};
         let dir = TempDir::new().unwrap();
         let console = dir.path().join("console");
-        std::fs::write(&console, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
+        std::fs::write(&console, console_rig::console()).unwrap();
         let (log, _guard) = Log::of_this_thread();
         log_console(
             std::fs::File::open(&console).unwrap(),

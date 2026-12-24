@@ -51,6 +51,9 @@ pub mod control_host;
 // future/0144: the guest kernel command line every VM backend boots with,
 // assembled in ONE cfg-free place so any host can measure any backend's line.
 pub mod cmdline;
+// The one splitter behind every reader of a VM guest's console; cfg-free, so
+// that every host runs its tests.
+mod console;
 // byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
 // over the VMM's UDS) — used only by the sibling `firecracker` module.
 #[cfg(target_os = "linux")]
