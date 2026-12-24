@@ -52,11 +52,12 @@
 //!   `ERROR_SHARING_VIOLATION`. The create path avoids this by construction —
 //!   [`create_owner_only_file`] does everything through its own handle.
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::{BOOL, ERROR_SUCCESS, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
@@ -72,7 +73,10 @@ use windows_sys::Win32::Security::{
     SECURITY_DESCRIPTOR_CONTROL, SECURITY_MAX_SID_SIZE, SID_NAME_USE, WELL_KNOWN_SID_TYPE,
     WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, GetFinalPathNameByHandleW, READ_CONTROL,
+};
 
 use crate::dir_custody::{DaclEntry, ObjectSecurity, owner_only_dir_sddl};
 
@@ -666,8 +670,9 @@ impl SecurityRead {
 
 /// `path`'s owner and DACL in [`crate::state_custody`]'s terms, read by name
 /// (gortyn/phase-8 review W44): the owner's SID, whether the DACL is protected
-/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string
-/// and ACE flags (the directory rule reads `OI` / `CI`), a deny entry typed
+/// (`SE_DACL_PROTECTED`), and each entry — an allow entry with its SID string,
+/// ACE flags (the directory rule reads `OI` / `CI`) and access mask
+/// ([`crate::others_who_can_change`] reads it), a deny entry typed
 /// only, any other ACE type by number (its SID is not located — the same
 /// fail-closed reading as [`acl_grants_beyond_owner`]). A NULL DACL reads as
 /// `dacl: None`. No account name is looked up here (see [`SecurityRead`]).
@@ -699,6 +704,49 @@ pub fn read_object_security(path: &Path) -> io::Result<SecurityRead> {
     // SAFETY: the call succeeded, so `sd` is the descriptor it allocated and
     // `owner` and `dacl` point into it (`dacl` null for a NULL DACL).
     unsafe { security_read(sd, owner, dacl) }
+}
+
+/// [`read_object_security`] for a `path` that must not be a link itself: a
+/// symbolic link or a junction there is an error. A read by name follows a link
+/// and tells of its target, not of who can point the link elsewhere. The look and
+/// the read share one handle, so nothing can change between them. A link ABOVE
+/// `path` is still followed: a caller that walks a path asks for each step.
+pub fn read_object_security_no_link(path: &Path) -> io::Result<SecurityRead> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let object = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        // The first opens a directory, the second a link instead of its target.
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    // True for a junction too: std asks whether the reparse tag stands for
+    // another name, so a cloud file's placeholder is none.
+    if object.metadata()?.file_type().is_symlink() {
+        return Err(io::Error::other("it is a link"));
+    }
+    read_handle_security(&object)
+}
+
+/// Where the open `file` lies: its full path with links followed, in
+/// `std::fs::canonicalize`'s form, asked of the handle and not of a name.
+pub fn opened_path(file: &File) -> io::Result<PathBuf> {
+    // The longest path that Windows has is shorter than this.
+    let mut path = vec![0u16; 32_768];
+    // SAFETY: `file` owns the live handle for the call, and `path` is writable
+    // for the length that is passed. Flags 0: the normalized name, with a drive
+    // letter.
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle() as HANDLE,
+            path.as_mut_ptr(),
+            path.len() as u32,
+            0,
+        )
+    } as usize;
+    match path.get(..len) {
+        Some([]) => Err(io::Error::last_os_error()),
+        Some(units) => Ok(PathBuf::from(OsString::from_wide(units))),
+        None => Err(io::Error::other(format!("the path takes {len} units"))),
+    }
 }
 
 /// The owner and DACL of the object `file` opened, read off that handle
@@ -817,11 +865,15 @@ unsafe fn security_read(
                 // read in place inside `guard`'s descriptor.
                 let sid =
                     unsafe { &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart } as PSID;
+                // SAFETY: as above; `Mask` is the fixed-size u32 between the
+                // header and the SID.
+                let mask = unsafe { (*(ace as *const ACCESS_ALLOWED_ACE)).Mask };
                 let sid_str = sid_string(sid)?;
                 sids.push((sid_str.clone(), sid));
                 DaclEntry::Allow {
                     sid: sid_str,
                     flags: header.AceFlags,
+                    mask,
                 }
             }
             ACCESS_DENIED_ACE_TYPE
@@ -1214,7 +1266,7 @@ mod tests {
             .iter()
             .flatten()
             .filter_map(|entry| match entry {
-                DaclEntry::Allow { sid, flags } => Some((sid.as_str(), *flags)),
+                DaclEntry::Allow { sid, flags, .. } => Some((sid.as_str(), *flags)),
                 _ => None,
             })
             .collect();
@@ -1236,6 +1288,39 @@ mod tests {
         assert_eq!(
             create_owner_only_dir(&dir, &sid).unwrap_err().kind(),
             std::io::ErrorKind::AlreadyExists
+        );
+    }
+
+    /// Owed release-readiness/t9/156: each entry's own rights come back, not
+    /// another's and not a fixed value.
+    #[test]
+    fn an_entrys_rights_are_read_as_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("proxd.exe");
+        std::fs::write(&path, b"x").unwrap();
+        let owner = file_owner_sid_string(&path).unwrap();
+        apply_sddl(
+            &path,
+            &format!("D:P(A;;FA;;;{owner})(A;;0x1200a9;;;BU)(A;;0x4;;;AU)"),
+        );
+        let read = read_object_security(&path).unwrap();
+        let rights: Vec<(&str, u32)> = read
+            .security()
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                DaclEntry::Allow { sid, mask, .. } => Some((sid.as_str(), *mask)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rights,
+            [
+                (owner.as_str(), 0x001f_01ff),
+                ("S-1-5-32-545", 0x0012_00a9),
+                ("S-1-5-11", 0x4),
+            ]
         );
     }
 

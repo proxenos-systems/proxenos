@@ -12,7 +12,7 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
-## Accepted until the first signed Windows binary (7)
+## Accepted until the first signed Windows binary (6)
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
 signed Windows binary ships.
@@ -24,12 +24,11 @@ signed Windows binary ships.
 | `future/0306` | Another account can read the seat's relay voucher, a bearer credential, when the cached file carries that account's read entry | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it can get administrator or SYSTEM rights when an administrator runs the command there; a standard user who can change the `proxd.exe` that `install-daemon-task` registers, its folder or a folder above it, before or after the command, has their program run at each logon of the person who ran it, with that person's rights (read from the code and Windows' documentation, unmeasured) | For `install-service`, this was part of t9/20, accepted at the source gate (PRD SRC-2). The logon task starts its program without administrator rights. The README says for both to make sure that no other user can change the program, its folder or a folder above it. Fixed before the first signed Windows binary. | rr-posture-install-source-1, rr-posture-rows-6 |
 | `owed/release-readiness/t9/168` | On Windows, a DLL that lies beside `proxd`, `proxenos-ssh`, `proxenos-test-client` or `proxenos-doctor` can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first signed Windows binary. | rr-posture-rows-4, rr-posture-rows-6, rr-posture-rows-12 |
 
 ## Accepted and named
 
-### Someone outside the trust given to them crosses a boundary (10)
+### Someone outside the trust given to them crosses a boundary (11)
 
 Each needs a configuration the product warns about or does not support, or a precondition that
 the row states. `owed/release-readiness/t13/44` is a set of questions not yet measured.
@@ -46,6 +45,7 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 | `future/0049` | Host-side tools can follow a link a guest planted on a share after a later rename | The residual is stated in ADR 0027; the share server itself follows no link out of its root. | rr-sweep-picks-1 |
 | `owed/release-readiness/t7/01` | On the opt-in Linux container tier, creating a sandbox can leave an empty file or directory in the base image that all sandboxes share, so its path name shows to later sandboxes | Only the name shows, never content. Whoever creates the sandbox chooses the path, never code inside one, and the tier is off unless the owner opts in. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/44` | Eight questions about the macOS VM layer are unmeasured. A wrong answer to either of two would be a finding: a race on a VM connection's descriptor, or a process the daemon starts inheriting one | No wrong answer is known. Each question is a short live probe, due before the first release. | rr-src2-delta-picks-1 |
+| `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it, before an administrator runs the command there, can get administrator or SYSTEM rights (read from the code and Windows' documentation, unmeasured). Somebody who changed the `proxd.exe` before `install-daemon-task` looks at it, or who opened it for writing before then and still has it open, has their program run at each logon of the person who ran the command, with that person's rights, even if they can no longer change it by then. A task that was registered before is not looked at until the command runs again. | A program that was swapped before it starts cannot check itself. The README says to make sure that no other user can change the helper, its folder or a folder above it. The command sees who can change a `proxd.exe`, not whether somebody has changed it or still has it open; the README says to keep that file in a folder of your own. | rr-t9-156-plan-2, rr-t9-156-round-1, rr-posture-rows-13, rr-operator-2659-1 |
 
 ### Reach through the mesh or a relay (15)
 

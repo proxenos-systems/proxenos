@@ -63,7 +63,7 @@ proptest! {
         let file = ObjectSecurity {
             owner_sid: owner.clone(),
             protected: false,
-            dacl: Some(vec![DaclEntry::Allow { sid: daemon.clone(), flags: 0 }]),
+            dacl: Some(vec![DaclEntry::Allow { sid: daemon.clone(), flags: 0, mask: 0x001f_01ff }]),
         };
         prop_assert_eq!(
             state_custody(&file, &daemon, StateObject::File).is_ok(),

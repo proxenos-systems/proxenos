@@ -2696,6 +2696,9 @@ fn execution_report_to_json(r: &sbx::ExecutionReportProto) -> Value {
         "stderr_base64": if r.has_stderr { Value::String(B64.encode(&r.stderr)) } else { Value::Null },
         "wall_time_elapsed_ms": r.wall_time_elapsed_ms,
         "peak_memory_bytes": r.peak_memory_bytes,
+        // null: not captured, or a daemon too old to say.
+        "stdout_left_out_bytes": r.stdout_left_out_bytes,
+        "stderr_left_out_bytes": r.stderr_left_out_bytes,
     })
 }
 
@@ -4279,7 +4282,9 @@ fn exec_step_argv(step: &str) -> Vec<String> {
 
 /// One step's record: the argv as run, the report (or the error that
 /// replaced it) and the host-side bracket, in Unix ns. stdout/stderr stay
-/// base64 — `sandbox exec`'s contract, and lossless for stream-json.
+/// base64, `sandbox exec`'s contract: no byte of the report is changed. Of a
+/// very long output the report holds the end, and the two `left_out` keys say
+/// how much is missing before it.
 fn exec_step_to_json(
     argv: &[String],
     outcome: Result<&sbx::ExecutionReportProto, &String>,
@@ -4295,6 +4300,8 @@ fn exec_step_to_json(
             "stderr_base64": Value::Null,
             "wall_time_elapsed_ms": Value::Null,
             "peak_memory_bytes": Value::Null,
+            "stdout_left_out_bytes": Value::Null,
+            "stderr_left_out_bytes": Value::Null,
         }),
     };
     record["argv"] = json!(argv);
@@ -5572,17 +5579,28 @@ mod exec_driver_tests {
             stderr: vec![],
             wall_time_elapsed_ms: 12,
             peak_memory_bytes: 4096,
+            stdout_left_out_bytes: Some(7),
+            stderr_left_out_bytes: None,
         };
         let v = exec_step_to_json(&argv, Ok(&report), 1_000, 2_000);
         assert_eq!(v["argv"], json!(["/bin/sh", "-c", "printf two; exit 3"]));
         assert_eq!(v["exit_code"], 3);
         assert_eq!(v["stdout_base64"], B64.encode(b"two"));
+        assert_eq!(v.get("stdout_left_out_bytes"), Some(&json!(7)));
+        assert_eq!(v.get("stderr_left_out_bytes"), Some(&Value::Null));
         assert_eq!(v["started_ns"], 1_000);
         assert_eq!(v["ended_ns"], 2_000);
         assert!(v["error"].is_null(), "{v}");
 
         let err = "daemon error: code=not_found message=gone".to_string();
-        let v = exec_step_to_json(&argv, Err(&err), 5, 9);
+        let failed = exec_step_to_json(&argv, Err(&err), 5, 9);
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(
+            keys(&failed),
+            keys(&v),
+            "a failed step's record has every key"
+        );
+        let v = failed;
         assert!(v["exit_code"].is_null(), "{v}");
         assert!(v["stdout_base64"].is_null(), "{v}");
         assert_eq!(v["error"], err);

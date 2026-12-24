@@ -265,7 +265,9 @@ pub struct ExecutionReport {
     pub exit_code: Option<i32>,
     pub termination: Option<TerminationReason>,
     pub stdout: Option<Vec<u8>>,
+    pub stdout_left_out: Option<u64>,       // bytes left out before stdout; None: not captured or not known
     pub stderr: Option<Vec<u8>>,
+    pub stderr_left_out: Option<u64>,
     pub wall_time_elapsed: std::time::Duration,
     pub peak_memory_bytes: u64,
 }
