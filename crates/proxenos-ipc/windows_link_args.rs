@@ -29,3 +29,19 @@ pub fn take_linked_dlls_from_system_dir_only() {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='asInvoker' uiAccess='false'");
 }
+
+/// For a program that is linked to `SystemFunction036` of `advapi32.dll`, as
+/// `getrandom` 0.2 is. That DLL hands the function on to `cryptbase.dll` (`dumpbin
+/// /EXPORTS` shows it), so Windows loads this one before `main` too, and took it
+/// from `proxd`'s own folder although `proxd` has the flag. So `advapi32.dll` waits
+/// for its first use, after `main` has set the rule. Others of the programs have
+/// `getrandom` 0.2 in their tree too, but the linker leaves the function out; their
+/// tests with planted DLLs watch that.
+#[allow(dead_code)] // Only one of the programs that share this file needs it.
+pub fn load_advapi32_at_first_use() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:advapi32.dll");
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+}

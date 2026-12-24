@@ -24,6 +24,7 @@ mod windows_link_args;
 
 fn main() {
     windows_link_args::take_linked_dlls_from_system_dir_only();
+    windows_link_args::load_advapi32_at_first_use();
     println!("cargo:rerun-if-changed=proxd.entitlements");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

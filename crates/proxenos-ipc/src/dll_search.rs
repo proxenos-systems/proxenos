@@ -7,7 +7,7 @@
 use std::io;
 
 use windows_sys::Win32::System::LibraryLoader::{
-    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW, SetDefaultDllDirectories,
 };
 
 /// From this call on, a DLL that is loaded by its name alone comes from the
@@ -22,6 +22,25 @@ use windows_sys::Win32::System::LibraryLoader::{
 pub fn load_dlls_from_system_dir_only() -> io::Result<()> {
     // SAFETY: takes one flag by value; no memory of ours is involved.
     if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Load a DLL of Windows from its system folder now and keep it. For one that would
+/// else be loaded in the middle of a run: a missing one is an error here.
+pub fn load_system_dll(name: &str) -> io::Result<()> {
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; the
+    // second argument is reserved and null.
+    let module = unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
+    if module.is_null() {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -42,6 +61,13 @@ mod tests {
         let error = io::Error::last_os_error();
         assert!(module.is_null(), "{name} was loaded");
         error.raw_os_error().unwrap() as u32
+    }
+
+    #[test]
+    fn a_missing_system_dll_is_an_error() {
+        load_system_dll("cryptbase.dll").unwrap();
+        let missing = load_system_dll("proxenos-no-such-t9-168.dll").unwrap_err();
+        assert_eq!(missing.raw_os_error(), Some(ERROR_MOD_NOT_FOUND as i32));
     }
 
     /// A planted file in the working directory is found by its name before the

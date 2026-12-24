@@ -115,6 +115,13 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     proxenos_ipc::load_dlls_from_system_dir_only()
         .context("limit DLL loading to the Windows system folder")?;
+    // Second: `advapi32.dll`, which waits for its first use (`build.rs`), hands a
+    // function on to this one. Whether that load obeys the rule above is not known;
+    // a DLL that is loaded already is not looked for again. And a missing one is an
+    // error here, not in the middle of a run.
+    #[cfg(windows)]
+    proxenos_ipc::load_system_dll("cryptbase.dll")
+        .context("load cryptbase.dll from the Windows system folder")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

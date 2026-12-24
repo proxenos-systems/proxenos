@@ -104,7 +104,7 @@ pub use dir_custody::{
     state_custody, state_dir_adoptable, trusted_file_custody,
 };
 #[cfg(windows)]
-pub use dll_search::load_dlls_from_system_dir_only;
+pub use dll_search::{load_dlls_from_system_dir_only, load_system_dll};
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
 // they read through.
