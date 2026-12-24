@@ -68,6 +68,7 @@ use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
 use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
+use crate::pieces::DataPorts;
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
 use crate::spec::{Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
@@ -1378,10 +1379,15 @@ impl FirecrackerBackend {
         // the inference mux the daemon's endpoint dispatch. An unwired
         // dep, or a sandbox outside the gate, keeps the 8.2 drop loop —
         // fail-closed, never a silent bypass.
+        // What the guest's relays send on these three ports comes in pieces.
+        let data_ports = DataPorts::new(sandbox_id);
         let egress_task = Some(match (egress_wired, self.egress.clone()) {
-            (true, Some(egress)) => {
-                tokio::spawn(run_egress_accept_loop(egress_listener, egress, sandbox_id))
-            }
+            (true, Some(egress)) => tokio::spawn(run_egress_accept_loop(
+                egress_listener,
+                egress,
+                sandbox_id,
+                Arc::clone(&data_ports),
+            )),
             _ => tokio::spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
         });
         let inference_task = Some(match &self.inference {
@@ -1391,6 +1397,7 @@ impl FirecrackerBackend {
                     inference_listener,
                     handle,
                     sandbox_id,
+                    Arc::clone(&data_ports),
                 ))
             }
             _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
@@ -1416,7 +1423,10 @@ impl FirecrackerBackend {
                     notice,
                 );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
-                    listener, handle, sandbox_id,
+                    listener,
+                    handle,
+                    sandbox_id,
+                    move |stream| Box::new(data_ports.wrap(stream)),
                 )))
             }
             _ => None,
@@ -2066,7 +2076,8 @@ async fn run_control_accept_loop(
 /// [`EgressProxy`], which parses the `CONNECT`, matches the policy,
 /// re-checks the capability, audits, and (on allow) splices the tunnel
 /// — the proxy code is shared with the UDS/AVF/HCS paths and
-/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7).
+/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7). [`DataPorts::wrap`]
+/// takes the guest's framing off before that.
 ///
 /// The originating sandbox is this listener's own `sandbox_id` — the
 /// listener is per-VM, so no per-connection attribution lookup and no
@@ -2076,6 +2087,7 @@ async fn run_egress_accept_loop(
     listener: UnixListener,
     egress: Arc<EgressProxy>,
     sandbox_id: SandboxId,
+    data_ports: Arc<DataPorts>,
 ) {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
@@ -2095,9 +2107,10 @@ async fn run_egress_accept_loop(
             continue;
         };
         let egress = Arc::clone(&egress);
+        let data_ports = Arc::clone(&data_ports);
         tokio::spawn(async move {
             egress
-                .serve_vsock_connection(sandbox_id, stream, permit)
+                .serve_vsock_connection(sandbox_id, data_ports.wrap(stream), permit)
                 .await;
         });
     }
@@ -2120,6 +2133,7 @@ async fn run_inference_accept_loop(
     listener: UnixListener,
     handle: InferenceChannelHandle,
     sandbox_id: SandboxId,
+    data_ports: Arc<DataPorts>,
 ) {
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
     loop {
@@ -2134,7 +2148,7 @@ async fn run_inference_accept_loop(
                 break;
             }
         };
-        if !handle.push(Box::new(stream)) {
+        if !handle.push(Box::new(data_ports.wrap(stream))) {
             tracing::debug!(
                 sandbox_id = %sandbox_id,
                 "inference channel server gone; dropping connection"
@@ -3834,6 +3848,7 @@ mod tests {
             listener,
             handle,
             SandboxId(uuid::Uuid::new_v4()),
+            DataPorts::new(SandboxId(uuid::Uuid::new_v4())),
         ));
         tokio::task::yield_now().await;
 
@@ -3871,7 +3886,10 @@ mod tests {
             .await
             .unwrap()
             .expect("fresh connection accepted after recovery");
-        fresh.write_all(b"f").await.unwrap();
+        fresh
+            .write_all(b"\0\x11proxenos-pieces/1\0\x01f")
+            .await
+            .unwrap();
         let mut byte = [0u8; 1];
         timeout(Duration::from_secs(5), fresh_server.read_exact(&mut byte))
             .await
@@ -3976,7 +3994,8 @@ mod tests {
         let handle = InferenceChannelHandle::new(sender);
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let task = tokio::spawn(
-            run_inference_accept_loop(listener, handle, sandbox_id).with_subscriber(events.clone()),
+            run_inference_accept_loop(listener, handle, sandbox_id, DataPorts::new(sandbox_id))
+                .with_subscriber(events.clone()),
         );
         peer.write_all(b"x").unwrap();
         tokio::time::timeout(Duration::from_secs(5), task)

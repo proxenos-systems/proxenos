@@ -435,9 +435,9 @@
 
 **[216](./216-the-re-root-kit-s-restore-does-not-put-back-a-seat-s-kept-member-list.md)** the re-root kit's restore does not put back a seat's kept member list — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/217: unfiled -->
+**[217](./217-a-working-firecracker-guest-lets-one-command-hang-for-its-whole-time-limit.md)** a working Firecracker guest lets one command hang for its whole time limit — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t13/218: unfiled -->
+**[218](./218-in-a-firecracker-sandbox-the-ssh-agent-stopped-answering-after-32-uses.md)** in a Firecracker sandbox the SSH agent stopped answering after 32 uses — Fixed · defect · medium · later-phase. Fixed: PR #1054 (2026-12-23) — shipped crates/proxenos-sandbox/src/pieces.rs::PieceStream; deviation a destination that ends first still ends both directions; pin crates/proxenos-daemon/tests/integration/ssh_e2e/agent_uses.rs::a_firecracker_sandbox_uses_its_agent_more_often_than_the_door_serves_at_once; run 20261224-072854Z-3418842-000000 MET 0/1; applies when always
 
 <!-- owed/release-readiness/t13/219: unfiled -->
 

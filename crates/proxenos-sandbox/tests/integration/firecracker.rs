@@ -1088,6 +1088,13 @@ async fn read_status_line(client: &mut UnixStream) -> String {
     text.lines().next().unwrap_or("").to_string()
 }
 
+/// One piece of what the in-guest relay sends on a data port; an empty one is
+/// the end. The greeting is the first.
+fn piece(bytes: &[u8]) -> Vec<u8> {
+    [&(bytes.len() as u16).to_be_bytes(), bytes].concat()
+}
+const GREETING: &[u8] = b"proxenos-pieces/1";
+
 /// Dial the egress mux as the in-guest relay would, send one
 /// `CONNECT host:port`, and return the stream + the status line.
 async fn connect_mux_and_request(
@@ -1097,7 +1104,10 @@ async fn connect_mux_and_request(
 ) -> (UnixStream, String) {
     let mut client = UnixStream::connect(mux).await.unwrap();
     let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
-    client.write_all(req.as_bytes()).await.unwrap();
+    client
+        .write_all(&[piece(GREETING), piece(req.as_bytes())].concat())
+        .await
+        .unwrap();
     let status = read_status_line(&mut client).await;
     (client, status)
 }
@@ -1221,8 +1231,10 @@ async fn egress_mux_serves_connect_allow_and_deny() {
         "expected 200 Connection established, got: {status:?}"
     );
     let payload = b"fc egress ping";
-    client.write_all(payload).await.unwrap();
-    client.shutdown().await.unwrap();
+    client
+        .write_all(&[piece(payload), piece(b"")].concat())
+        .await
+        .unwrap();
     let mut echoed = Vec::new();
     client.read_to_end(&mut echoed).await.unwrap();
     assert_eq!(&echoed, payload, "echo round-trip mismatch");
@@ -1385,7 +1397,10 @@ async fn inference_mux_opens_sink_and_delivers_stream() {
 
     let mux = mux_path(&fx, sandbox.id, 52002);
     let mut client = UnixStream::connect(&mux).await.unwrap();
-    client.write_all(b"pump->daemon").await.unwrap();
+    client
+        .write_all(&[piece(GREETING), piece(b"pump->daemon")].concat())
+        .await
+        .unwrap();
     let mut delivered = rx
         .recv()
         .await
@@ -3116,15 +3131,19 @@ fn captured(argv: &[&str], env: Vec<EnvEntry>, wall_time: Duration) -> ExecComma
     }
 }
 
-/// Panics when the exec fails or runs into the host's cap, once the VM is
-/// destroyed.
+/// Panics when the exec or the capability check before it fails, or the exec
+/// runs into the host's cap, once the VM is destroyed.
 async fn exec_or_destroy(
     fx: &Fixture,
     id: SandboxId,
     command: ExecCommand,
     host_cap: Duration,
 ) -> ExecutionReport {
-    match print_exec(fx, fx.mint_pass().await, id, command, host_cap).await {
+    let outcome = match fx.try_mint_pass().await {
+        Ok(pass) => print_exec(fx, pass, id, command, host_cap).await,
+        Err(e) => Err(format!("the capability check before the exec: {e}")),
+    };
+    match outcome {
         Ok(report) => report,
         Err(e) => destroy_and_panic(fx, id, e).await,
     }
@@ -3145,8 +3164,8 @@ async fn print_exec(
     exec.result
 }
 
-/// An exec's report or error and, when the guest did not answer in time or the
-/// report has no exit code, the machine's own figures from its start and its end
+/// An exec's report or error and, for an error, no answer in time or a report
+/// without an exit code, the machine's own figures from its start and its end
 /// (owed/release-readiness/t13/201): they tell a guest that ran all the time
 /// from one that waited.
 struct CappedExec {
@@ -3169,23 +3188,15 @@ async fn exec_within(
     let fut = fx.backend.exec_in(pass, id, command);
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
-    let (result, silent) = match tokio::time::timeout(host_cap, fut).await {
-        Err(_) => (
-            Err(format!(
-                "exec_in({argv_dbg:?}) timed out after {host_cap:?} (guest not responding)"
-            )),
-            true,
-        ),
-        Ok(Err(e)) => (
-            Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
-            false,
-        ),
-        Ok(Ok(report)) => {
-            let no_exit_code = report.exit_code.is_none();
-            (Ok(report), no_exit_code)
-        }
+    let result = match tokio::time::timeout(host_cap, fut).await {
+        Err(_) => Err(format!(
+            "exec_in({argv_dbg:?}) timed out after {host_cap:?} (guest not responding)"
+        )),
+        Ok(Err(e)) => Err(format!("exec_in({argv_dbg:?}) in the live guest: {e:?}")),
+        Ok(Ok(report)) => Ok(report),
     };
-    let machine = silent.then(|| {
+    let exited = matches!(&result, Ok(report) if report.exit_code.is_some());
+    let machine = (!exited).then(|| {
         format!(
             "exec_in({argv_dbg:?}) on {id} gave no exit code\n== before it (read in {read_in:?})\n{before}== after it\n{}",
             machine_state(&vmm)
