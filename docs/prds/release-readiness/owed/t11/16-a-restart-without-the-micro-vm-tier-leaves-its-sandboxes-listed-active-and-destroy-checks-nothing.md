@@ -19,13 +19,18 @@ no supervisor and so no time limit, and `destroy` of such a row returns `Ok(())`
 `invariants.md` says "The VMM is reaped, never leaked", on every exit path, a daemon restart included. An ordinary VM
 keeps to it only because its guest ends itself (Bounds).
 
+Texts that say the opposite, corrected by the fix's PR and not before it (why they are wrong: Bounds):
+- Normative or closed, so in the operator's words: `invariants.md` (its bullets on reconcile and on "never leaked"),
+  `CLAUDE.md`'s line on `reconcile_at_startup`, ADR 0023, and two byzantion PRDs: phase-8 (decision 8, rule 7,
+  deviation 3 and arm (d) of 8.5) and phase-9 (its note on aborted runs).
+
 ## Bounds
 
 - Measured 2026-12-24 at main `e23d3aac`, Firecracker 1.19.0: an idle guest's VM ended itself about a second after
   proxd, after a kill and after a clean stop (6 of 6), and its row stayed open. A VM whose guest was stuck in a write
   to a terminal did not: it still ran after 60 s (3 of 3). The comment on `control_loop` in the guest's entrypoint
   names that wait: the loop stalls when a program stops reading a full terminal.
-- Not shown: a restart without the tier, and `destroy`'s `Ok` there. Both are only read.
+- Only read, not run: a restart without the tier, `destroy`'s `Ok` there, a busy guest, a hang in a guest's last sync.
 - A survivor has lost the sockets that the old proxd served: network, inference, SSH agent, shared folders, control.
   It keeps its own harness image. The next start that offers the tier kills it and closes the row.
 - Only a writable bind over proxd's state folder or a folder of its programs lets a sandbox make a startup check fail;
@@ -42,6 +47,9 @@ keeps to it only because its guest ends itself (Bounds).
 - Pins: a start with an ACTIVE `native_linux_vm` row and no tier kills a live process and closes the row; a `destroy`
   without the tier does not return `Ok` on an ACTIVE row. The live test shows survival by the VMM's identity, not by
   the reason.
+- Correct the texts named in The gap, and the comments and guides that say the same: `firecracker.rs`,
+  `fc_supervisor_task.rs` and `control_host.rs`, the live tests (above all the one that takes the reason as proof),
+  `self-hosted-ci-runner.md`, the run script in `tools/m96`. Records stay: `M8.5.jsonl`, transcripts, ADR 0023's evidence.
 
 Related: `owed/release-readiness/t11/02`, `owed/release-readiness/t11/08` (the same end on the container tier),
 `future/0238`.

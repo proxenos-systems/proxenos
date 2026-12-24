@@ -5,9 +5,9 @@
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** after 1.0: After a shutdown that aborts a request still running past the 30 s
-> drain, the audit log shows a session that never closed and grants never revoked. A
-> session-bound grant left this way cannot be used after the restart, except through a credential
-> handle that has not expired (owed/release-readiness/t13/183). A user-bound
+> drain, or a connection whose client does not read, the audit log shows a session that never
+> closed and grants never revoked. A session-bound grant left this way cannot be used after the
+> restart, except through a credential handle that has not expired (owed/release-readiness/t13/183). A user-bound
 > grant whose mint the abort interrupted can be, by the owner who asked for it, until it expires or
 > is revoked, and the audit log never shows it being issued (rr-t13-10-gate-1).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the adversarial plan read for t13/03, finding 3; the coordinator routed it here as its own item the same day)
@@ -31,7 +31,9 @@ sync `LaunchRecipe`'s setup command) are covered since PR #699
 (`owed/release-readiness/t13/03`): they watch the shutdown token while the
 exec runs, stop it, and let the teardown run inside the drain. Every other
 request is not, and neither is a sync launch whose sandbox create alone
-outlasts the drain (the create is not interrupted).
+outlasts the drain (the create is not interrupted). A connection with no
+request in flight hits it too when its client does not read: the last send
+to it has no time limit (Bounds).
 
 No startup path repairs it: nothing closes sessions left open by a previous
 run, and nothing revokes their session-bound grants.
@@ -102,9 +104,11 @@ active, as its own finding and not as that destroy.
 
 - Almost no authority is reachable through the left-over SESSION-BOUND grants after the restart:
   a session id is only ever held by its live connection, and the sandboxes
-  that could present the grants do not survive the daemon (Linux reconcile
-  orphans every survivor; Windows reconcile shuts helper-owned UVMs down; an
-  AVF VM dies with proxd, `docs/future/0201`). There are two exceptions: a
+  that could present the grants do not outlive the daemon with a way to
+  reach it (Linux reconcile orphans every survivor; without the micro-VM tier
+  no reconcile of its VMs runs, but one that runs on has lost its channel to
+  proxd, `owed/release-readiness/t11/16`; Windows reconcile shuts helper-owned
+  UVMs down; an AVF VM dies with proxd, `docs/future/0201`). There are two exceptions: a
   user-bound grant whose mint the abort interrupted, above, and a credential
   handle that has not expired, which its owner can still name in a new
   sandbox (`owed/release-readiness/t13/183`).
@@ -132,5 +136,6 @@ active, as its own finding and not as that destroy.
   supervisor sees no exit of its own (`owed/release-readiness/t7/16`): write down who asked and why
   before the stop goes out. That is a new audit event or a stored field, and needs a ruling first.
 
-The item closes only when all three are fixed: the session's teardown, the audit row of a grant
-whose mint the abort interrupts, and the destroy's record.
+The item closes only when all three are fixed: the session's teardown (for a long request, and by a
+time limit on the last send for a client that does not read), the audit row of a grant whose mint
+the abort interrupts, and the destroy's record.
