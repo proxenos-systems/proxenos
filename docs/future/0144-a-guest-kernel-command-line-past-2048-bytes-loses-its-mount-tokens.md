@@ -112,8 +112,8 @@ drive that a harness image adds (PR #701): Firecracker appends 35 bytes more for
 it, so a line of 1,918 to 1,952 bytes passed the daemon and failed at the VMM
 start. With an image the ceiling is now 1,917
 (`FIRECRACKER_APPENDED_DRIVE_BYTES`; the pin is
-`a_harness_images_drive_lowers_the_firecracker_ceiling`, which now also holds the
-1,952 and 1,953 cases of the first pin below). The headroom test counts
+`a_harness_images_drive_lowers_the_firecracker_ceiling`, which now holds the 1,952
+and 1,953 cases in place of the first pin below). The headroom test counts
 the image too: the tightest line is still that seed on Firecracker, 262 bytes under
 1,917. Without the image it was 355 under 1,952 on the same day, not 508: the lines
 had grown since.
