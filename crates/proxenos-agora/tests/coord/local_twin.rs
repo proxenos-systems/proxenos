@@ -644,6 +644,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         root_pub_path,
         // Deliberately absent — see the doc comment.
         snapshot_path: dir.path().join("sup/snapshot.bin"),
+        kept_list: None,
         transport_key_path: dir.path().join("sup/transport.key"),
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -901,6 +902,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         root_pub_path,
         // Absent on purpose: the bootstrap window (see the module doc).
         snapshot_path: dir.path().join("sup/snapshot.bin"),
+        kept_list: None,
         transport_key_path: dir.path().join("sup/transport.key"),
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1003,6 +1005,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path: dir.path().join("wire/snapshot.bin"),
+        kept_list: None,
         transport_key_path: dir.path().join("wire/transport.key"),
         capability_key_path: dir.path().join("wire/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1202,6 +1205,7 @@ fn switch_seat_config(
     proxenos_mesh::MeshConfig {
         root_pub_path,
         snapshot_path: dir.join(name).join("snapshot.bin"),
+        kept_list: None,
         transport_key_path: dir.join(name).join("transport.key"),
         capability_key_path: dir.join(name).join("capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

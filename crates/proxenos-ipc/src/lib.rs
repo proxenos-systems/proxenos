@@ -94,10 +94,10 @@ pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use dir_custody::{
     BOOT_READ_ATTEMPTS, BOOT_READ_RETRY_PAUSE, BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE,
     CustodyRefusal, CustodyViolation, DaclEntry, ERROR_SHARING_VIOLATION, FileStamp,
-    OBJECT_INHERIT_ACE, ObjectSecurity, RefusalLatch, StateObject, TrustedObject,
+    OBJECT_INHERIT_ACE, ObjectSecurity, ProgramStep, RefusalLatch, StateObject, TrustedObject,
     absent_file_custody, custody_refusal, file_owner_admitted, file_stamp, is_sharing_violation,
-    owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read, state_custody,
-    state_dir_adoptable, trusted_file_custody,
+    others_who_can_change, owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read,
+    state_custody, state_dir_adoptable, trusted_file_custody,
 };
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
@@ -106,8 +106,8 @@ pub use dir_custody::{
 pub use dir_custody::{read_trusted_file, read_trusted_file_and_dir};
 #[cfg(windows)]
 pub use file_acl::{
-    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, read_object_security,
-    read_trusted_file, read_trusted_file_and_dir,
+    SecurityRead, adopt_owner_only_dir, create_owner_only_dir, opened_path, read_object_security,
+    read_object_security_no_link, read_trusted_file, read_trusted_file_and_dir,
 };
 #[cfg(windows)]
 pub use file_acl::{
@@ -138,7 +138,7 @@ pub use macos_acl::has_extended_allow_entry;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
-pub use peer::{PeerInfo, client_pid_i32};
+pub use peer::{PeerInfo, client_pid_i32, current_process_identity};
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};

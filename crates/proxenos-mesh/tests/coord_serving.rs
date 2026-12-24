@@ -194,6 +194,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
+        kept_list: None,
         transport_key_path: dir.join("mesh/transport.key"),
         capability_key_path: dir.join("mesh/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -706,8 +707,10 @@ async fn served_traffic_emits_no_events_and_byte_identical_republish_is_silent()
 /// `state_dir_is_byte_unchanged_after_ingest_traffic` twin): after served
 /// traffic INCLUDING an installing publish and a refused rollback, every
 /// file under the seat's state dir is byte-identical and no file appeared —
-/// received coordinator state never touches durable storage (the mesh layer
-/// owns no store/audit; the install is RAM + the event channel).
+/// received coordinator state never touches durable storage from here (the mesh
+/// layer owns no store/audit and writes no file; the install is RAM + the event
+/// channel). What the seat keeps of it, its own list, the daemon writes, through
+/// `kept_list`, which is unset in this file's rig.
 #[tokio::test]
 async fn state_dir_is_byte_unchanged_after_served_traffic() {
     let dir = tempfile::tempdir().unwrap();

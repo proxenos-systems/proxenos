@@ -6,6 +6,7 @@
 //! calls plus the [`Signal`] enum used by
 //! [`SandboxRegistry::signal`](crate::registry::SandboxRegistry::signal).
 
+use crate::backend::kept_output::{KeptOutput, OutputStream};
 use crate::spec::EnvEntry;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -133,16 +134,52 @@ pub struct ExecutionReport {
     /// the child exited under its own control with `exit_code`
     /// populated.
     pub termination: Option<crate::sandbox::TerminationReason>,
-    /// Captured stdout if `ExecCommand::capture_stdout` was set.
+    /// Captured stdout if `ExecCommand::capture_stdout` was set: its end, when
+    /// the output was over proxd's limit.
     pub stdout: Option<Vec<u8>>,
-    /// Captured stderr if `ExecCommand::capture_stderr` was set.
+    /// Bytes of stdout that proxd left out before `stdout`; `Some(0)` when nothing
+    /// is missing there, `None` when it was not captured or the sender cannot say.
+    pub stdout_left_out: Option<u64>,
+    /// Captured stderr if `ExecCommand::capture_stderr` was set, as `stdout`.
     pub stderr: Option<Vec<u8>>,
+    /// Bytes of stderr that proxd left out before `stderr`, as `stdout_left_out`.
+    pub stderr_left_out: Option<u64>,
     /// Wall-clock time the exec actually ran for.
     pub wall_time_elapsed: Duration,
     /// Peak resident set size observed across the exec's lifetime,
     /// in bytes. Reported when the backend can supply it; otherwise
     /// `0`.
     pub peak_memory_bytes: u64,
+}
+
+impl ExecutionReport {
+    /// Keep at most `budget` bytes of the captured output, the way the capture
+    /// itself does ([`KeptOutput`]), and add what goes to the counts. A count
+    /// the sender did not give stays unknown.
+    pub fn keep_output_within(&mut self, budget: usize) {
+        let mut kept = KeptOutput::new(budget);
+        kept.push(
+            OutputStream::Stdout,
+            self.stdout.as_deref().unwrap_or_default(),
+        );
+        kept.push(
+            OutputStream::Stderr,
+            self.stderr.as_deref().unwrap_or_default(),
+        );
+        let kept = kept.finish();
+        if let Some(stdout) = &mut self.stdout {
+            *stdout = kept.stdout;
+            if let Some(count) = &mut self.stdout_left_out {
+                *count += kept.stdout_left_out;
+            }
+        }
+        if let Some(stderr) = &mut self.stderr {
+            *stderr = kept.stderr;
+            if let Some(count) = &mut self.stderr_left_out {
+                *count += kept.stderr_left_out;
+            }
+        }
+    }
 }
 
 /// Signals the supervisor sends to a native sandbox via
@@ -182,6 +219,58 @@ mod tests {
         ];
         for (cause, reason) in table {
             assert_eq!(cause.reason_str(), reason, "{cause:?}");
+        }
+    }
+
+    /// A report that the capture has already cut adds the second cut to its
+    /// count; a stream that was not captured stays absent.
+    #[test]
+    fn a_second_cut_adds_to_the_counts() {
+        let mut report = ExecutionReport {
+            exit_code: Some(0),
+            termination: None,
+            stdout: Some(b"abcdef".to_vec()),
+            stdout_left_out: Some(100),
+            stderr: None,
+            stderr_left_out: None,
+            wall_time_elapsed: Duration::ZERO,
+            peak_memory_bytes: 0,
+        };
+        report.keep_output_within(4);
+        assert_eq!(report.stdout.as_deref(), Some(&b"cdef"[..]));
+        assert_eq!(report.stdout_left_out, Some(102));
+        assert_eq!((report.stderr, report.stderr_left_out), (None, None));
+    }
+
+    /// An older proxd's report has output and no count. A second cut does not
+    /// make one up: 0 would say that nothing is missing.
+    #[test]
+    fn a_second_cut_leaves_an_unknown_count_unknown() {
+        for (budget, want) in [(100, &b"abcdef"[..]), (4, &b"cdef"[..])] {
+            for is_stdout in [true, false] {
+                let output = Some(b"abcdef".to_vec());
+                let mut report = ExecutionReport {
+                    exit_code: Some(0),
+                    termination: None,
+                    stdout: output.clone().filter(|_| is_stdout),
+                    stdout_left_out: None,
+                    stderr: output.filter(|_| !is_stdout),
+                    stderr_left_out: None,
+                    wall_time_elapsed: Duration::ZERO,
+                    peak_memory_bytes: 0,
+                };
+                report.keep_output_within(budget);
+                assert_eq!(
+                    (report.stdout_left_out, report.stderr_left_out),
+                    (None, None)
+                );
+                let kept = if is_stdout {
+                    report.stdout
+                } else {
+                    report.stderr
+                };
+                assert_eq!(kept.as_deref(), Some(want));
+            }
         }
     }
 }

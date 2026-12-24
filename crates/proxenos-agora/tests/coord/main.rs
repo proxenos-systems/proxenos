@@ -1098,6 +1098,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
+        kept_list: None,
         transport_key_path: sup_key_path,
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1300,6 +1301,7 @@ async fn install_gate_parity_across_personas() {
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path,
+        kept_list: None,
         transport_key_path: sup_key,
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1979,6 +1981,7 @@ mod hosted_multitenant {
         let sup = MeshSupervisor::start(MeshConfig {
             root_pub_path,
             snapshot_path,
+            kept_list: None,
             transport_key_path: sup_key_path,
             capability_key_path: dir.path().join("seat/capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -2297,6 +2300,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
     let sup = MeshSupervisor::start(MeshConfig {
         root_pub_path,
         snapshot_path,
+        kept_list: None,
         transport_key_path: sup_key_path,
         capability_key_path: dir.path().join("seat/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

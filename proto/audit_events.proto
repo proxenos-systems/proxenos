@@ -596,15 +596,16 @@ message RouteDecidedPayload {
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
 // discriminant set is append-only: "file" | "coordinator" | "publish" |
-// "reevaluate" ("publish" = byzantion/5.4's inbound coord publish;
+// "reevaluate" | "kept" ("publish" = byzantion/5.4's inbound coord publish;
 // "reevaluate" = release-readiness T8.3's ceiling heal, installed rows only:
 // the seat re-verified its OWN installed bytes at the same epoch once its
-// clock admitted a cert it had dropped for the member-cert ceiling).
+// clock admitted a cert it had dropped for the member-cert ceiling;
+// "kept" = release-readiness t13/215's kept member list, offered at start).
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator | publish | reevaluate (append-only)
+  string source = 4;             // file | coordinator | publish | reevaluate | kept (append-only)
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -625,7 +626,7 @@ message MeshSnapshotInstalledPayload {
 // byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish | reevaluate (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate | kept (append-only)
   uint32 suppressed = 3;
 }
 
@@ -1075,6 +1076,11 @@ message GrantSetAgingPayload {
 // with the local session in the actor columns (a real local session drives a
 // dial, unlike the all-None grant.* kinds), peer_device_uuid then naming the
 // target seat.
+// `duration_ms` is wall-clock time from the admission (on the serving seat)
+// or from the opened stream (on the dialing seat) to the close: it counts
+// time the host slept, on every platform, and a step of the wall clock in
+// between moves it (never below 0). Rows written by 0.31.1 or earlier leave
+// host sleep out on Linux and macOS.
 message SshStreamClosedPayload {
   string peer_device_uuid = 1;  // the OTHER end's device uuid; "" when unresolvable
   string direction = 2;         // "dialed" | "served" (closed two-string vocabulary)
@@ -1157,6 +1163,12 @@ message AgentRequestPayload {
 }
 
 // AUDITED: kind = "agent.connection_closed"
+// `duration_us` is wall-clock time from when the seat that writes the row
+// starts to serve the connection to its close: it counts time the host
+// slept, on every platform, and a step of the wall clock in between moves
+// it (never below 0). A wait for a free place before that is not counted.
+// Rows written by 0.31.1 or earlier leave host sleep out on Linux and
+// macOS.
 message AgentConnectionClosedPayload {
   string sandbox_id = 1;
   string connection_id = 2;

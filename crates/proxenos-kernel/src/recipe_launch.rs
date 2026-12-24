@@ -92,6 +92,12 @@ const SETUP_COMMAND_WALL_TIME: Duration = Duration::from_secs(600);
 /// [`RecipeLaunchError::SetupCommandFailed`].
 const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 
+/// What a finished setup command's report keeps of its output, stdout and
+/// stderr together. Not a guess about setups: `job_list` sends every job the
+/// session keeps ([`SESSION_JOB_CAP`](crate::jobs::SESSION_JOB_CAP), 256) with
+/// its result in ONE frame, so 256 of these are 12 MiB of the 16.
+const SETUP_REPORT_OUTPUT_LIMIT: usize = 48 * 1024;
+
 /// How long the setup exec waits for the in-sandbox entrypoint's control
 /// handshake (`exec_in` reports `NotFound` until it lands — a VM boot on
 /// AVF takes ~5-7s). Bounded so a sandbox destroyed mid-boot cannot wedge
@@ -554,7 +560,7 @@ pub async fn recipe_launch_until(
         // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
         // instantly, which is why 4.3 never saw it.)
         let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
-        let report = loop {
+        let mut report = loop {
             match registry
                 .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
                 .await
@@ -589,6 +595,7 @@ pub async fn recipe_launch_until(
                 stderr_tail: stderr_tail(&report),
             });
         }
+        report.keep_output_within(SETUP_REPORT_OUTPUT_LIMIT);
         setup_report = Some(report);
     }
 

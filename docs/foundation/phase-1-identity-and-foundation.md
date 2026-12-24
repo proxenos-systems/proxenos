@@ -106,6 +106,8 @@ After this, all client requests on the connection carry the session ID implicitl
 The first connection to a store whose `users` table is empty creates the owner. The daemon takes the verified peer's identity (UID + username on Unix; SID + username on Windows), creates a user row with that handle, binds the `LocalOs` auth method, and assigns the `owner` role binding. The create-or-refuse decision runs under the store's write lock, so two first connections cannot both become owner. This is the only auto-creation path. A later connection by a different identity is refused (`AutoCreateRefused`, answered `unauthenticated`); it never creates a second user.
 
 > **As-built recast (2026-10-07).** This section originally said the daemon creates the owner "on first daemon startup" from "the running OS user". The implementation has always created it from the first connection's verified peer. Resolving the daemon's own identity at startup would let a root-run daemon claim the single-user slot (see `IdentityStore::seat_user`). Recast to the as-built at the operator's direction (PR #541); `docs/architecture/identity.md` has the detail.
+>
+> **As-built note (2026-12-23).** Only the first connection from the daemon's own account creates the owner. The dispatch door compares the two identities; any other peer is only looked up, through `IdentityStore::local_user`, a method added since the trait below was written.
 
 ## Data model
 

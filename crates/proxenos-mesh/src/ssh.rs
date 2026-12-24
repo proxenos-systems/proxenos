@@ -81,7 +81,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use prost::Message;
 use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
@@ -449,7 +449,7 @@ async fn serve_one_ssh_stream(
                 peer_device_uuid,
                 bytes_up: Arc::new(AtomicU64::new(0)),
                 bytes_down: Arc::new(AtomicU64::new(0)),
-                started: std::time::Instant::now(),
+                started_at: SystemTime::now(),
                 clean: false,
             };
             // Queue the admission BEFORE splicing. A full channel backpressures
@@ -476,6 +476,16 @@ async fn serve_one_ssh_stream(
     }
 }
 
+/// Milliseconds on the wall clock since `started_at`: what `duration_ms` of
+/// `ssh.stream_closed` means at both ends. Not `Instant`, which leaves out the
+/// time the host slept on Linux and macOS and counts it on Windows
+/// (owed/release-readiness/t13/207). A clock set back past the start gives 0.
+pub fn wall_ms(started_at: SystemTime) -> u64 {
+    started_at
+        .elapsed()
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// The exactly-once close report: fires on `Drop`, which covers the normal
 /// return, every error path, AND the serve loop aborting the stream task at
 /// connection teardown — the sweep's kill must not lose the flow record.
@@ -486,7 +496,7 @@ struct CloseGuard {
     peer_device_uuid: String,
     bytes_up: Arc<AtomicU64>,
     bytes_down: Arc<AtomicU64>,
-    started: std::time::Instant,
+    started_at: SystemTime,
     /// The one-shot open-time `conn.path()` read (its close-time twin
     /// happens in `Drop`).
     path_open: proxenos_ipc::PathKind,
@@ -503,7 +513,7 @@ impl Drop for CloseGuard {
             peer_device_uuid: std::mem::take(&mut self.peer_device_uuid),
             bytes_up: self.bytes_up.load(Ordering::Relaxed),
             bytes_down: self.bytes_down.load(Ordering::Relaxed),
-            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            duration_ms: wall_ms(self.started_at),
             path_kind: combine_path(self.path_open, path_close),
             clean: self.clean,
         };
@@ -1785,6 +1795,49 @@ mod wire_tests {
             "a dead LOCAL destination is a stream fault, never a connection close"
         );
         task.abort();
+    }
+
+    /// `duration_ms` of a close report for a stream admitted at `started_at`.
+    fn reported_ms(started_at: SystemTime) -> u64 {
+        let closed = ClosedRecords::default();
+        let handler: Arc<dyn SshHandler> = Arc::new(Recording {
+            admit: true,
+            destination: ([127, 0, 0, 1], 22).into(),
+            closed: closed.clone(),
+        });
+        let set = Arc::new(RwLock::new(AuthorizedSet::default()));
+        drop(CloseGuard {
+            handler: crate::carrier::Served::new(handler)
+                .behind(crate::carrier::CarrierGate::new(PEER, set)),
+            conn: Arc::new(DuplexConn {
+                streams: Mutex::default(),
+                closes: Closes::default(),
+            }),
+            target_service: "ssh".into(),
+            peer_device_uuid: String::new(),
+            bytes_up: Arc::default(),
+            bytes_down: Arc::default(),
+            started_at,
+            path_open: PathMetrics::default().path_kind,
+            clean: false,
+        });
+        let records = closed.lock().unwrap();
+        assert_eq!(records.len(), 1, "exactly one report");
+        records[0].1.duration_ms
+    }
+
+    /// A start an hour back that this process did not live through stands for
+    /// an hour of host sleep (owed/release-readiness/t13/207).
+    #[test]
+    fn a_served_close_counts_wall_time_the_process_did_not_see() {
+        let hour = Duration::from_secs(3600);
+        let recorded = Duration::from_millis(reported_ms(SystemTime::now() - hour));
+        assert!(
+            (hour..hour + Duration::from_secs(60)).contains(&recorded),
+            "{recorded:?}"
+        );
+        // The clock was set back while the stream was open.
+        assert_eq!(reported_ms(SystemTime::now() + hour), 0);
     }
 
     /// Acceptance makes the stream reportable even while admission
