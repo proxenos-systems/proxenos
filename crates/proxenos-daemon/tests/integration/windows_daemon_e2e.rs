@@ -917,7 +917,7 @@ fn minimal_limits() -> sbx::ResourceLimitsProto {
 // IPC helpers (named-pipe twin of sandbox_e2e's UDS helpers)
 // =============================================================================
 
-async fn connect_with_retry(name: &str, timeout: Duration) -> Result<Connection> {
+pub(crate) async fn connect_with_retry(name: &str, timeout: Duration) -> Result<Connection> {
     let deadline = Instant::now() + timeout;
     loop {
         match Connection::connect_pipe(name).await {
@@ -932,7 +932,7 @@ async fn connect_with_retry(name: &str, timeout: Duration) -> Result<Connection>
     }
 }
 
-async fn round_trip(
+pub(crate) async fn round_trip(
     conn: &mut Connection,
     body: proto::client_frame::Body,
 ) -> Result<proto::server_frame::Body> {
@@ -963,7 +963,7 @@ fn find_cap(resp: &proto::ListCapabilitiesResponse, grant_kind: &str) -> Result<
         .ok_or_else(|| anyhow!("session caps missing {grant_kind}: {resp:?}"))
 }
 
-async fn send_open_session(conn: &mut Connection) -> Result<proto::OpenSessionResponse> {
+pub(crate) async fn send_open_session(conn: &mut Connection) -> Result<proto::OpenSessionResponse> {
     let body = round_trip(
         conn,
         proto::client_frame::Body::OpenSession(proto::OpenSessionRequest {
@@ -1140,7 +1140,7 @@ async fn send_launch_recipe(
     }
 }
 
-async fn send_query_audit(
+pub(crate) async fn send_query_audit(
     conn: &mut Connection,
     event_kind: &str,
 ) -> Result<proto::QueryAuditLogResponse> {

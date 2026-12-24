@@ -14353,6 +14353,9 @@ mod tests {
             ) -> bool {
                 !self.losing.lock().unwrap().contains(&peer)
             }
+            async fn destination_confirmed(&self, _: MeshId, _: SocketAddr, _: SocketAddr) -> bool {
+                true
+            }
             fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
         }
 
@@ -14595,6 +14598,9 @@ mod tests {
             ) -> bool {
                 self.asked.lock().unwrap().push(now);
                 self.retain.load(std::sync::atomic::Ordering::SeqCst)
+            }
+            async fn destination_confirmed(&self, _: MeshId, _: SocketAddr, _: SocketAddr) -> bool {
+                true
             }
             fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
         }
@@ -15782,6 +15788,9 @@ mod tests {
             self.retain
         }
 
+        async fn destination_confirmed(&self, _: MeshId, _: SocketAddr, _: SocketAddr) -> bool {
+            true
+        }
         fn stream_closed(&self, _peer: MeshId, _info: crate::ssh::SshStreamClosed) {}
     }
 
@@ -21265,6 +21274,9 @@ mod tests {
                 }
             }
             fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _: u64) -> bool {
+                true
+            }
+            async fn destination_confirmed(&self, _: MeshId, _: SocketAddr, _: SocketAddr) -> bool {
                 true
             }
             fn stream_closed(&self, _: MeshId, _: SshStreamClosed) {}
