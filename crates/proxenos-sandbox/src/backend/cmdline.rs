@@ -1063,9 +1063,9 @@ mod tests {
         assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
     }
 
-    /// Firecracker's reserve is exactly the string it was measured appending,
-    /// and its shape refuses at 1,953 bytes, where Firecracker itself would
-    /// have refused the VM; the other shapes run to the kernel's 2,047.
+    /// Firecracker's two reserves are exactly the strings it was measured
+    /// appending: without a harness image, and for the image's drive. The
+    /// ceilings they give are pinned by the next test.
     #[test]
     fn the_firecracker_ceiling_reserves_what_it_appends() {
         let appended = " pci=off root=/dev/vda ro virtio_mmio.device=4K@0xc0001000:5 \
