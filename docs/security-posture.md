@@ -12,7 +12,7 @@ Each row gives the tracker item, what can go wrong (what, never how; no more tha
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
 tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
-## Accepted until the first signed Windows binary (6)
+## Accepted until the first signed Windows binary (7)
 
 These Windows items do not block the source gate (PRD SRC-2). Each is fixed before the first
 signed Windows binary ships.
@@ -21,6 +21,7 @@ signed Windows binary ships.
 |---|---|---|---|
 | `future/0262` | Another local account can take the IPC or agent-door pipe name, receive the owner's agent requests, or become owner of an empty store | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0301` | Any non-SYSTEM principal that reaches an empty store first becomes its owner | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
+| `future/0306` | Another account can read the seat's relay voucher, a bearer credential, when the cached file carries that account's read entry | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `future/0284` | A local impostor on a Windows target's loopback ssh port, while sshd does not hold it, receives admitted ssh streams and spends a counted use; a harness that loosens its own host-key check reaches it | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t6/03` | A guest may write host folders its user cannot, through a helper share (unmeasured) | Accepted at the source gate (PRD SRC-2); fixed before the first signed Windows binary. | rr-sweep-picks-1 |
 | `owed/release-readiness/t9/156` | A standard user who can change the folder that `install-service` or `uninstall-service` is run from, the helper in it or a folder above it can get administrator or SYSTEM rights when an administrator runs the command there; a standard user who can change the `proxd.exe` that `install-daemon-task` registers, its folder or a folder above it, before or after the command, has their program run at each logon of the person who ran it, with that person's rights (read from the code and Windows' documentation, unmeasured) | For `install-service`, this was part of t9/20, accepted at the source gate (PRD SRC-2). The logon task starts its program without administrator rights. The README says for both to make sure that no other user can change the program, its folder or a folder above it. Fixed before the first signed Windows binary. | rr-posture-install-source-1, rr-posture-rows-6 |

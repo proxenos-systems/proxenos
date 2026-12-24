@@ -136,5 +136,7 @@ was taken out for it.
 
 Not shown: another account reading the file (the tests read its entries); a
 running proxd (they call the daemon's own config path); the WARN for a cache
-that opens for the first read and not for the check; and that nothing is logged
-for a file that is no text.
+that opens for the first read and not for the check; that nothing is logged for a
+file that is no text; the WARN after a failed write on macOS and Linux (its test
+runs on Windows only); and that this WARN stays silent for a file that is not
+there on a Linux file system that went read-only.
