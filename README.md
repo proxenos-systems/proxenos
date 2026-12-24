@@ -386,7 +386,7 @@ so install a [Z3 release](https://github.com/Z3Prover/z3/releases) there; on Win
 `cargo nextest run -p proxenos-prover --features smt`.
 
 One Linux *runtime* prerequisite is separate from the build: the virtualized
-(micro-VM) tier runs an external `firecracker` binary (v1.16.2 or a later v1.16.x —
+(micro-VM) tier runs an external `firecracker` binary (v1.19.0 or a later v1.19.x —
 version-checked at daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
 `PATH`). Recipes and the CLI request this virtualized tier by default; without the

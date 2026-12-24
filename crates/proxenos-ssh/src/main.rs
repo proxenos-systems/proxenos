@@ -28,8 +28,21 @@ use anyhow::Context as _;
 use clap::Parser as _;
 use proxenos_ipc::Connection;
 
+/// Not `#[tokio::main]` itself: that builds the runtime before `main`'s first line.
+fn main() {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    if let Err(e) = proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")
+    {
+        eprintln!("proxenos-ssh: {}", render_chain(&e));
+        std::process::exit(dial::EXIT_FAILURE);
+    }
+    run_and_exit();
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() {
+async fn run_and_exit() {
     let args = cli::Args::parse();
     let code = match run(args).await {
         Ok(code) => code,

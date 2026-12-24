@@ -93,6 +93,10 @@ mod join_e2e;
 // `#![cfg(windows)]` + the `PROXENOS_RUN_WINDOWS_DAEMON_E2E` opt-in, so it
 // compiles to empty off-Windows and self-skips on hosted CI.
 mod windows_daemon_e2e;
+// Where the built `proxd` takes its DLLs from. Hermetic; empty off Windows.
+mod windows_dlls;
+// The two calls that see to it, read in `main.rs`. Every platform.
+mod main_dll_order;
 // future/0284: the SSH bridge against a Windows machine's real sshd service. Its
 // own inner `#![cfg(windows)]` + the `PROXENOS_LIVE_SSHD_TEST` opt-in.
 mod sshd_service_live_e2e;

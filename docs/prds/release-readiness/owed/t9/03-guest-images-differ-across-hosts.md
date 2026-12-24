@@ -3,14 +3,12 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
-> **Blocking:** Gate RELEASE (REL-5), for the mirror arm: Someone who rebuilds a tagged guest on
-> another host gets different bytes and cannot confirm the published image; function is
-> unaffected. The mirror arm is ruled as part of REL-5's tag procedure (the item's Q1 paraphrase;
-> `README.md` Close texts, the REL-5 entry's operator ruling of 2026-10-18; lines 2289-2292 at
-> 6926b8cf). The linker and `/etc/hosts` arms, which could ship in 1.0 with the same-host
-> claim (rr-owed-gates-1117-1), are fixed (PR #1005). The two causes found since (below)
-> do not block it on their own, as long as what the release publishes for a rebuild names podman
-> and a toolchain without `rust-src` (rr-owed-t9-03-1).
+> **Blocking:** None (the arbiter's default, rr-owed-t9-03-1; the operator may set it). The
+> mirror arm, which blocked Gate RELEASE (REL-5), shipped in PR #1060: a release draft lists the
+> hashes of the guests it ships (no Windows guest) and says how to rebuild the Firecracker guest,
+> with podman and a toolchain without `rust-src`. What is left shows only to someone who rebuilds
+> a guest in another way, or rebuilds the Linux base image or the Windows guest on another host.
+> Function is unaffected.
 > **Filed:** 2026-10-18 — release-readiness/T9 (step 0, the cross-host pair)
 
 ## The gap
@@ -43,7 +41,7 @@ commit that run checked out are byte-identical, archive included
 Odin's build packed a copy of a CI kernel, so it shows nothing new about the
 kernel. The Linux rootfs and the Windows guest are not compared across hosts.
 
-What is left is the mirror (above), and two causes found with that fix:
+What was left then is the mirror (above), and two causes found with that fix:
 - **The `rust-src` component.** A toolchain that has it puts std source paths
   into the entrypoint as `/rustc-sysroot/…` instead of `/rustc/<commit>/…`: 20
   such strings on a Mac, none in Odin's or CI's binary, whose toolchains lack
@@ -61,9 +59,19 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
 
 ## Candidate fixes
 
-- The mirror, as ruled (Q1): the tag's build pins `snapshot.debian.org`,
-  or the release procedure builds once and publishes the shas.
 - `rust-src`: one more `--remap-path-prefix`, for the component's std sources.
   It removed the strings on a Mac; it is not tried on a Linux host.
 - The docker export: build with podman only, or restore the files it changes
   from the image's own layer. Neither is tried.
+
+**Shipped so far: the mirror, in PR #1060** (`rr-release-guest-hashes-1`). The release builds once and publishes the hashes. The draft's text lists the sha256 of the archives of the macOS guest, the Firecracker guest and the Linux base image, and the sha256 of the Firecracker guest's two unpacked files, and a draft with one of these five missing is refused. Two sentences say how to rebuild the Firecracker guest and compare: with podman and a toolchain without `rust-src`, while the mirror still has the same versions; and to compare the unpacked files where another `tar` or `zstd` gives another hash.
+
+**Not shown.**
+- The step has not run at a tag. It was tried on made-up files, a missing hash included.
+- Whether another version of `tar` or `zstd` really gives another hash. With zstd 1.6.0 the number of threads made no difference (100 MB, 1, 4 and 8 threads).
+
+**What is left.**
+- The `rust-src` component still changes the entrypoint; no script remaps its paths.
+- A docker export still differs from podman's.
+- The Linux base image was never compared across two hosts.
+- Nor was the Windows guest. So the draft's two sentences name the Firecracker guest alone.

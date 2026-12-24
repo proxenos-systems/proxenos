@@ -118,6 +118,17 @@ use tracing_subscriber::EnvFilter;
 /// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
 /// so that its shutdown is bounded (Astra review A8-04). Every platform.
 fn main() -> anyhow::Result<()> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
+    // Second: `advapi32.dll`, which waits for its first use (`build.rs`), hands a
+    // function on to this one. Whether that load obeys the rule above is not known;
+    // a DLL that is loaded already is not looked for again. And a missing one is an
+    // error here, not in the middle of a run.
+    #[cfg(windows)]
+    proxenos_ipc::load_system_dll("cryptbase.dll")
+        .context("load cryptbase.dll from the Windows system folder")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

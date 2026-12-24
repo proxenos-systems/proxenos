@@ -16,8 +16,15 @@
 //! Skipped on non-macOS targets and on debug builds — dev iteration
 //! over UDS doesn't need the entitlement (the vsock bind WARN is
 //! benign on an unsigned daemon).
+//!
+//! On Windows it also sets where the DLLs come from that `proxd` is linked to.
+
+#[path = "../proxenos-ipc/windows_link_args.rs"]
+mod windows_link_args;
 
 fn main() {
+    windows_link_args::take_linked_dlls_from_system_dir_only();
+    windows_link_args::load_advapi32_at_first_use();
     println!("cargo:rerun-if-changed=proxd.entitlements");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

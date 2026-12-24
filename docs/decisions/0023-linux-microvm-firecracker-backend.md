@@ -210,6 +210,12 @@ the best-effort ratchet *code* remaining 0007's own independent item.
 > keep the bundled pin inside it. The guest kernel half is unchanged, except
 > that CI now builds it per commit (`guest-image-firecracker`). This
 > decision's text is unchanged.
+>
+> ⚠ **As built (2026-12-23): the line is v1.19.** Upstream ended v1.16 on
+> 2026-12-03, and the operator chose v1.19 (`rr-fc-version-line-1`). Bundles
+> carry v1.19.0, the probe's line is `v1.19.` with no patch floor above 0, and
+> a v1.16 binary that a user installed is refused. v1.19's own host seccomp
+> filter, wider than v1.16.2's, is accepted as upstream ships it.
 
 ## Consequences
 

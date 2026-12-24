@@ -5,8 +5,8 @@
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (REL-5): the recipe is fixed (PR #990): cold builds on one Mac give
-> one archive. One thing is left: nothing in CI would notice if the builds began to differ again
-> (rr-owed-gates-1117-1; reason updated 2026-12-22).
+> one archive. One thing is left: the job that would notice if the builds began to differ again
+> has not run yet (rr-owed-gates-1117-1; reason updated 2026-12-24).
 > **Filed:** 2026-10-18 — release-readiness/T9 (the AVF `--no-cache` control)
 
 ## Shipped so far (2026-12-21, PR #990)
@@ -24,8 +24,14 @@ none, as in the Firecracker guest, and not an empty ID. The comparison of an emu
 a native one ran on 2026-12-22 (the note in the Bounds). A second Mac, and a build after the package
 mirror has moved, are not measured.
 
-Still owed: a check that builds this guest twice with `--no-cache` and compares the two archives (owed
-t9/01 asks the same for the Firecracker guest).
+**The check (2026-12-24, PR #1060).** On a dispatch on `main`, `guest-image-macos-again` in `ci.yml` builds the
+guest a second time on a runner of its own, with an empty layer cache, and compares the two archives unpacked:
+two runners can have two versions of zstd. When only the archives themselves differ, it warns and stays green.
+If the package lists differ, it warns and compares nothing.
+
+**Left, and what closes this item:** a dispatch run whose log shows that the unpacked contents of the two archives
+were compared and are equal. A green job alone does not show it. No two emulated builds of the fixed recipe have been
+compared yet; the pair of 2026-08-21, before the fix, differed.
 
 ## The gap
 

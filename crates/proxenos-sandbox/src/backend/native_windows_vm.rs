@@ -722,6 +722,7 @@ impl NativeWindowsVmBackend {
             spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
+            image_format.is_some(),
         )?;
 
         // Build the SchemaVersion-2.1 compute-system document. The control service
