@@ -3226,13 +3226,19 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   owns its own validation). **The body must be a JSON OBJECT, and that gate is
   semantic rather than syntactic** (repo-correctness hardening, R6): `[]`, `1`,
   `"x"`, `true` and `null` all parse, and `serve_target` refuses each as
-  `malformed`. The rewrite itself is TOTAL — `as_object_mut()`, never
-  `IndexMut<&str>`, which panics on every non-object except `Null` (and
-  silently promotes that one) — so the property does not rest on a caller-side
-  gate. The mesh serving plane hands the core a peer's collected body verbatim,
-  so a caller-side gate is exactly what cannot be relied on; the local axum
-  path refused these bodies only incidentally, because `Value::get("model")` on
-  a non-object is `None`. Client request headers forward verbatim minus the
+  `malformed`. The rewrite itself is TOTAL: it reads the body as an object and
+  answers anything else with an error, never a panic, so the property does not
+  rest on a caller-side gate. A body is never parsed into a tree. It is checked
+  as JSON whole, by serde_json's own parser, and only its top level is kept;
+  below that every byte goes out as it came. Each sandbox, the host listener and
+  each mesh member has one body read at a time. Pinned by
+  `a_body_that_only_a_full_read_refuses_is_refused_on_both_paths`,
+  `nested_values_reach_the_backend_as_they_were_sent`,
+  `one_source_reads_one_body_at_a_time` and
+  `a_member_has_one_gate_and_not_another_members`. The mesh serving plane hands
+  the core a peer's collected body verbatim, so a caller-side gate is exactly
+  what cannot be relied on; the local path refuses these bodies earlier, because
+  they have no `model`. Client request headers forward verbatim minus the
   ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
   `anthropic-beta` 400s a body the client validly beta-gated);
   `anthropic-version` defaults only when the client sent none. The upstream
