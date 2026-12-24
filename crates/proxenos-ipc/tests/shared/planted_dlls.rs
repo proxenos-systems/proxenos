@@ -75,18 +75,24 @@ impl Program {
         (ended, stderr)
     }
 
-    /// The program starts beside the files that `plant` puts there. `plant` gets the
-    /// folder and the path of the program in it.
-    #[track_caller]
-    fn starts_beside(&self, case: &str, plant: impl FnOnce(&Path, &Path)) {
+    /// Whether the program starts beside the files that `plant` puts there, or how it
+    /// ended. `plant` gets the folder and the path of the program in it.
+    fn help_beside(&self, case: &str, plant: impl FnOnce(&Path, &Path)) -> Result<(), String> {
         let (ended, stderr) = self.run_beside(case, |folder, program| {
             plant(folder, Path::new(program.get_program()));
             program.arg("--help");
         });
-        assert!(
-            matches!(&ended, Ok(Some(status)) if status.success()),
-            "the program did not start: {ended:?}: {stderr}"
-        );
+        match ended {
+            Ok(Some(status)) if status.success() => Ok(()),
+            ended => Err(format!("the program did not start: {ended:?}: {stderr}")),
+        }
+    }
+
+    #[track_caller]
+    fn starts_beside(&self, case: &str, plant: impl FnOnce(&Path, &Path)) {
+        if let Err(why) = self.help_beside(case, plant) {
+            panic!("{why}");
+        }
     }
 
     /// The checks that plant one DLL say nothing if the program is not linked to it.
@@ -127,11 +133,59 @@ impl Program {
             self.linked_to
         );
         self.assert_linked();
-        self.starts_beside("dll", |folder, _| {
-            for name in &names {
+        if let Err(why) = self.help_beside_dlls(0, &names) {
+            panic!("{why}\n{}", self.name_the_dlls(names));
+        }
+    }
+
+    fn help_beside_dlls(&self, run: usize, names: &[OsString]) -> Result<(), String> {
+        self.help_beside(&format!("dll-{run}"), |folder, _| {
+            for name in names {
                 std::fs::write(folder.join(name), NOT_A_DLL).unwrap();
             }
-        });
+        })
+    }
+
+    /// For the failure's text: which of the planted files the program takes. It halves
+    /// them until one is left, puts that one aside and begins again. It stops well
+    /// before the test runner would end the test, and says what it has by then.
+    fn name_the_dlls(&self, mut names: Vec<OsString>) -> String {
+        let deadline = Instant::now() + Duration::from_secs(200);
+        let mut run = 0;
+        let mut starts = |names: &[OsString]| {
+            run += 1;
+            self.help_beside_dlls(run, names).is_ok()
+        };
+        let mut taken = Vec::new();
+        loop {
+            let mut part = names.clone();
+            while part.len() > 1 {
+                if Instant::now() > deadline {
+                    return format!(
+                        "out of time: it takes {taken:?} and one or more of the {} from {:?} to {:?}",
+                        part.len(),
+                        part[0],
+                        part[part.len() - 1]
+                    );
+                }
+                let second = part.split_off(part.len() / 2);
+                if starts(&part) {
+                    if starts(&second) {
+                        return format!(
+                            "it takes {taken:?}, and with {} more planted it does not start, but \
+                             with either half of them it does",
+                            part.len() + second.len()
+                        );
+                    }
+                    part = second;
+                }
+            }
+            names.retain(|name| *name != part[0]);
+            taken.append(&mut part);
+            if starts(&names) {
+                return format!("it takes {taken:?}");
+            }
+        }
     }
 
     /// An empty `<exe>.local` file sends every DLL name to the exe's folder first.
