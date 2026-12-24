@@ -338,7 +338,7 @@
 
 **[167](./167-the-windows-binaries-may-not-start-on-a-clean-windows-the-c-runtime-is-not-shipped.md)** the Windows binaries may not start on a clean Windows: the C runtime is not shipped — Owed · defect · medium · later-phase.
 
-**[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Owed · hardening · low · later-phase.
+**[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Fixed · hardening · low · later-phase. Fixed: PR #1059 (2026-12-24) — shipped crates/proxenos-ipc/windows_link_args.rs::take_linked_dlls_from_system_dir_only; deviation Windows' own programs are started by their full path since PR #1038, proxd alone also loads advapi32.dll late and cryptbase.dll by name because the linker flag does not cover a function that one of Windows' own DLLs hands on to another, a program built for a windows-gnu target has neither the flag nor the manifest, and no test covers the stop when Windows refuses the limit; pin proxenos-daemon::a_dll_planted_beside_proxd_is_not_loaded; run 20261224-085239Z-3772-000000 MET 0/1; applies when proxd, proxenos-ssh, proxenos-test-client, proxenos-doctor or the helper starts on Windows
 
 **[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that Bun's pinned commit is the one of its version — Owed · hardening · low · cost.
 

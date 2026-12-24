@@ -3827,7 +3827,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   its bare name. For DLLs, each `build.rs` sets the linker flag and embeds the
   manifest, from one shared file, and the first call in `main` is
   `load_dlls_from_system_dir_only`; if Windows refuses that call, the program
-  stops. Two things are outside this: a DLL that is loaded by its full path or
+  stops. `proxd` is also linked to `advapi32.dll`, which hands a function on to
+  `cryptbase.dll`: it loads the first at its first use and the second by name
+  right after that call.
+  Two things are outside this: a DLL that is loaded by its full path or
   with search flags of its own, and a machine on which an administrator has
   turned `<exe>.local` or `<exe>.manifest` redirection back on. The flag and the
   manifest come only with Microsoft's linker: a program built for a `windows-gnu`
