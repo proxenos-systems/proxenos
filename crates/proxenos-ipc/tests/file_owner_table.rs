@@ -22,6 +22,7 @@ fn security(owner: &str, sid: &str) -> ObjectSecurity {
         dacl: Some(vec![DaclEntry::Allow {
             sid: sid.to_string(),
             flags: 0,
+            mask: 0x001f_01ff, // FILE_ALL_ACCESS
         }]),
     }
 }

@@ -424,7 +424,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor; `owed/release-readiness/t6/01` (a least-privilege HCS helper account, no gate, filed 2026-10-20) |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batches d and e, 0278, and `owed/release-readiness/t7/05`; 0118's macOS and Windows arms done 2026-10-21); the rest by track | 5 batches, plus 0278 | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization; 0277; 0278; `owed/release-readiness/t7/05` (the per-exec wall time is not enforced, filed 2026-10-19) |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
-| T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172 (after 1.0 since 2026-12-23, rr-recheck-gates-2), 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE only, filed 2026-10-20) |
+| T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172 (after 1.0 since 2026-12-23, rr-recheck-gates-2), 0183, 0184; the follow-ups items; `owed/release-readiness/t9/05` (Windows signing, RELEASE; the helper in any published build; filed 2026-10-20) |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
@@ -2077,7 +2077,13 @@ items above keep their own shape.)*
   exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
-  get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
+  get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
+  the daily lane now also checks `ios/mesh-cert-ffi` and
+  `macos/proxenos-factor-ffi`, outside this record; `future/0240` is
+  resolved. The root and `ee/` results above leave out an unsound crate that
+  comes in through another crate, because neither `deny.toml` asks for it: two
+  such advisories in each lock on that day, `owed/release-readiness/t9/175`.)
+  REL-4 itself stays open:
   its CLA clause is not closed here.
 
 *Close texts (2026-10-13, release-readiness/T4b — the referenced form, as
