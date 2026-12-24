@@ -7,7 +7,7 @@
 //! resolver. After the proxy's own rungs (row 5's whole-request check, the
 //! `NetworkPolicy` re-check, the `SshDial` re-check) it hands the seat to
 //! this seam: a LOCAL pre-check that makes no mesh contact (rows 6c and 6d),
-//! then — after the per-sandbox stream cap (6e) and the `allowed` row — the
+//! then — after the two stream caps (6e) and the `allowed` row — the
 //! dial itself, over the same dialer and pin store the host's tag-102 door
 //! uses (step 8).
 //!

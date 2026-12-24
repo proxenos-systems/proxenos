@@ -102,11 +102,23 @@ pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {
     ///
     /// After `reset` the stream is unusable; reads and writes fail.
     fn reset(&mut self);
+
+    /// Resolves once the peer has told us to stop sending: nobody there reads this
+    /// stream any more. It does not resolve because our own direction ended, and
+    /// never on a transport without such a signal. Owned, so that it is taken
+    /// before the stream is split.
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(std::future::pending())
+    }
 }
 
 impl MeshStream for Box<dyn MeshStream> {
     fn reset(&mut self) {
         (**self).reset();
+    }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        (**self).stopped_by_peer()
     }
 }
 
@@ -231,6 +243,17 @@ impl MeshStream for IrohBiStream {
         let code = iroh::endpoint::VarInt::from_u32(STREAM_RESET_PROTOCOL_ERROR);
         let _ = self.inner.writer_mut().reset(code);
         let _ = self.inner.reader_mut().stop(code);
+    }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let stopped = self.inner.writer().stopped();
+        Box::pin(async move {
+            // `None` is our own end, finished and acknowledged; an error is the
+            // connection's end, which the stream's reads and writes report.
+            let Ok(Some(_)) = stopped.await else {
+                return std::future::pending().await;
+            };
+        })
     }
 }
 
@@ -1234,8 +1257,8 @@ pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 /// more than 28 MiB stays unread, the others use up what room is left and then
 /// stand still, until enough is read or closed: 23 full streams leave them
 /// running, 24 do not. A suspended ssh client holds one such stream. Sandboxes
-/// together hold at most 16 to one target (`MESH_TARGET_STREAM_LIMIT`), so they
-/// alone cannot.
+/// together hold at most 16 to one target (`MESH_TARGET_STREAM_LIMIT`), so the
+/// ones they hold cannot do it alone.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
 /// The QUIC limits of every mesh endpoint but the snapshot door's, for the

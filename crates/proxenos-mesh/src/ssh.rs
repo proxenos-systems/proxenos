@@ -385,6 +385,7 @@ async fn serve_one_ssh_stream(
     tx: mpsc::Sender<Event>,
 ) {
     let peer = conn.peer_id();
+    let dialer_gone = stream.stopped_by_peer();
     let (mut rd, mut wr) = tokio::io::split(stream);
     // Every stream of a connection reads its open frame at once, so the frame
     // has a limit far below `read_frame`'s 4 MiB. `take` holds no bytes back:
@@ -497,7 +498,7 @@ async fn serve_one_ssh_stream(
             }
             // From here the stream is RAW — the decision frame above was the
             // last framed byte in either direction.
-            splice(rd, wr, destination, guard).await;
+            splice(rd, wr, dialer_gone, destination, guard).await;
         }
     }
 }
@@ -569,9 +570,15 @@ const SPLICE_BUF_BYTES: usize = 32_768;
 /// stdin while output is still draining. A direction ending in an ERROR stops
 /// the whole splice: the peer or the destination is gone, and dropping both
 /// halves propagates the reset. `clean` is "both directions reached EOF".
+///
+/// `dialer_gone` ends it too. A destination that neither reads nor writes keeps
+/// both pumps waiting, and what it has not read stays in the window that all
+/// streams of this connection share (`future/0165`). A dialer whose own direction
+/// had ended before it was cut has only this signal left to send.
 async fn splice(
     rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>,
     wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    mut dialer_gone: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
     destination: std::net::SocketAddr,
     mut guard: CloseGuard,
 ) {
@@ -631,6 +638,7 @@ async fn splice(
                     break false;
                 }
             }
+            () = &mut dialer_gone, if !(up_done && down_done) => break false,
             else => break true,
         }
     };
@@ -1360,8 +1368,10 @@ mod wire_tests {
     use std::time::Duration;
 
     use proxenos_ipc::{
-        CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics, PlainMeshStream,
+        AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshStream,
+        PathMetrics, PlainMeshStream,
     };
+    use proxenos_mesh_cert::MeshRoot;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::mpsc;
 
@@ -1546,7 +1556,10 @@ mod wire_tests {
     }
 
     /// Open a stream, be admitted, and return the decision's host keys.
-    async fn open_admitted(theirs: &mut tokio::io::DuplexStream) -> Vec<String> {
+    async fn open_admitted<S>(theirs: &mut S) -> Vec<String>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
         write_frame(
             theirs,
             &SshOpenFrame {
@@ -2147,6 +2160,174 @@ mod wire_tests {
         assert!(!info.clean, "an aborted splice is not a clean close");
         assert_eq!(closed.lock().unwrap().len(), 1, "exactly one report");
     }
+
+    /// A dialer's connection to a target that serves it through `serve_ssh_conn`,
+    /// over two real endpoints: an in-memory stream has no stop to send.
+    struct OverQuic {
+        dialer: Box<dyn MeshConn>,
+        closed: ClosedRecords,
+        _served: tokio::task::JoinHandle<()>,
+        _events: mpsc::Receiver<Event>,
+        _endpoints: [IrohTransport; 2],
+    }
+
+    impl OverQuic {
+        async fn start(destination: SocketAddr) -> Self {
+            let (ours, theirs) = (dial_tests::random_secret(), dial_tests::random_secret());
+            let (id_ours, id_theirs) = (*ours.public().as_bytes(), *theirs.public().as_bytes());
+            let set = dial_tests::two_member_set(&MeshRoot::generate(), id_ours, id_theirs);
+            let set = Arc::new(RwLock::new(set));
+            let bind = |secret| {
+                IrohTransport::bind_local(
+                    secret,
+                    vec![SSH_ALPN.to_vec()],
+                    AdmissionHook::new(set.clone()),
+                )
+            };
+            let (ours, _) = bind(ours).await.unwrap();
+            let (theirs, registrar) = bind(theirs).await.unwrap();
+            let hints = theirs.bound_sockets();
+            let (dialer, candidate) = bounded(async {
+                tokio::join!(ours.dial(id_theirs, &hints, SSH_ALPN), theirs.accept())
+            })
+            .await;
+            let served = registrar.promote(&candidate.unwrap()).unwrap();
+            let closed = ClosedRecords::default();
+            let (tx, events) = mpsc::channel(64);
+            let _served = tokio::spawn(serve_ssh_conn(
+                served,
+                Arc::new(Recording {
+                    admit: true,
+                    destination,
+                    confirm: true,
+                    asked: Asked::default(),
+                    closed: closed.clone(),
+                }),
+                set,
+                ConnKey {
+                    peer: id_ours,
+                    id: 1,
+                },
+                tx,
+            ));
+            Self {
+                dialer: dialer.unwrap(),
+                closed,
+                _served,
+                _events: events,
+                _endpoints: [ours, theirs],
+            }
+        }
+
+        /// An admitted stream, and the destination's end of its splice.
+        async fn open(
+            &self,
+            listener: &tokio::net::TcpListener,
+        ) -> (Box<dyn MeshStream>, tokio::net::TcpStream) {
+            let mut stream = bounded(self.dialer.open_stream()).await.unwrap();
+            bounded(open_admitted(&mut stream)).await;
+            let (reached, _) = bounded(listener.accept()).await.unwrap();
+            (stream, reached)
+        }
+    }
+
+    /// `future/0165`: 32 streams whose destination reads nothing fill the window that
+    /// the connection's other streams share, and one more stands still. Each has ended
+    /// its own direction before it is cut, so no reset can reach the target any more:
+    /// its splice ends because the dialer stops reading, and the other one goes on.
+    /// 24 would be enough if each held all that a stream may; here each may miss the
+    /// last eighth, the step in which noq announces a stream's new room.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_target_lets_go_of_a_stream_whose_dialer_is_gone() {
+        const FULL: usize = 32;
+        const ASK: usize = 8 * 1024 * 1024;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let (mut cut, mut unread) = (vec![], vec![]);
+        for _ in 0..FULL {
+            let (stream, reached) = quic.open(&listener).await;
+            cut.push(stream);
+            unread.push(reached);
+        }
+        let (mut other, mut reached) = quic.open(&listener).await;
+
+        // Until nothing more goes: the sockets' buffers first, then the window.
+        let filled = cut.into_iter().map(|mut stream| {
+            tokio::spawn(async move {
+                let piece = vec![7u8; 64 * 1024];
+                let stall = Duration::from_secs(1);
+                while let Ok(written) = tokio::time::timeout(stall, stream.write_all(&piece)).await
+                {
+                    written.unwrap();
+                }
+                stream.shutdown().await.unwrap();
+                stream
+            })
+        });
+        let filled: Vec<_> = filled.collect();
+        let mut cut = vec![];
+        for stream in filled {
+            cut.push(stream.await.unwrap());
+        }
+
+        let asked = tokio::spawn(async move {
+            other.write_all(&vec![5u8; ASK]).await.unwrap();
+            other
+        });
+        let mut got = vec![0u8; ASK];
+        let read = reached.read_exact(&mut got);
+        tokio::pin!(read);
+        let still = tokio::time::timeout(Duration::from_secs(2), &mut read).await;
+        assert!(
+            still.is_err(),
+            "the other stream went on beside the full ones"
+        );
+
+        for mut stream in cut {
+            stream.reset();
+        }
+        tokio::time::timeout(Duration::from_secs(30), read)
+            .await
+            .expect("the target holds on to streams whose dialer is gone")
+            .unwrap();
+        let _other = asked.await.unwrap();
+        assert!(got.iter().all(|byte| *byte == 5), "the bytes changed");
+        // Every one of them, and not only as many as the other stream needed.
+        bounded(async {
+            while quic.closed.lock().unwrap().len() < FULL {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let closed = quic.closed.lock().unwrap();
+        assert_eq!(closed.len(), FULL, "the other stream runs on");
+        assert!(closed.iter().all(|(_, info)| !info.clean));
+        drop(unread);
+    }
+
+    /// The other side of it: a target whose own direction has ended, with all of it
+    /// acknowledged, still delivers what the dialer sends after that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_ends_first_still_gets_the_rest() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let (mut stream, mut reached) = quic.open(&listener).await;
+        reached.write_all(b"xyz").await.unwrap();
+        reached.shutdown().await.unwrap();
+        let mut answer = Vec::new();
+        bounded(stream.read_to_end(&mut answer)).await.unwrap();
+        assert_eq!(answer, b"xyz");
+        // Time for the acknowledgement to reach the target.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        stream.write_all(b"the rest").await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        bounded(reached.read_to_end(&mut got)).await.unwrap();
+        assert_eq!(got, b"the rest");
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.bytes_down, info.clean), (8, 3, true));
+    }
 }
 
 #[cfg(test)]
@@ -2174,7 +2355,7 @@ mod dial_tests {
     /// The supervisor tests' `CloseRecord` shape, restated locally.
     type Closes = Arc<Mutex<Vec<(u32, Vec<u8>)>>>;
 
-    fn random_secret() -> iroh::SecretKey {
+    pub(super) fn random_secret() -> iroh::SecretKey {
         let mut seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
         iroh::SecretKey::from_bytes(&seed)
@@ -2204,7 +2385,7 @@ mod dial_tests {
 
     /// A two-member set over one dev root (the dial-side membership gate
     /// applies symmetrically, so BOTH transports' hooks verify it).
-    fn two_member_set(root: &MeshRoot, a: MeshId, b: MeshId) -> AuthorizedSet {
+    pub(super) fn two_member_set(root: &MeshRoot, a: MeshId, b: MeshId) -> AuthorizedSet {
         let certs = vec![
             root.mint(member_payload(a, "00000000-0000-4000-8000-0000000000aa"))
                 .unwrap(),

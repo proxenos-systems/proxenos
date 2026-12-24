@@ -1014,8 +1014,10 @@ impl Drop for DialedStreamGuard {
         // A sandbox's stream that ends before both directions did is aborted. A
         // plain drop would end it with a FIN, and what the target has not read
         // would stay in the window that the host's own SSH to it shares, with
-        // this stream's slot free again (`future/0165`). Before the fields
-        // drop, so before the slot does.
+        // this stream's slot free again (`future/0165`). Once the target's QUIC has
+        // acknowledged our FIN and all bytes before it, only the stop for the other
+        // direction still goes out, and the target's splice ends on that. Before
+        // the fields drop, so before the slot does.
         if self.actor.sandbox.is_some() && !(clean && self.finished) {
             self.inner.reset();
         }

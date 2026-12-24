@@ -300,10 +300,10 @@ pub(super) async fn serve<S>(
 
     // 6b–6e. gortyn/5.3 P5-2c, P5-7: the `.mesh` branch's LOCAL rungs — the
     //     seam unset, the seat's own device, an unpinned seat (or a pin-store
-    //     fault), and the per-sandbox stream cap. Each is decidable from this
-    //     seat's own state, so each is refused BEFORE step 7 with no mesh
-    //     contact: the audit never reads `allowed` for a local refusal (the
-    //     2026-09-27 design review's F3).
+    //     fault), and the stream caps, per sandbox and per target. Each is
+    //     decidable from this seat's own state, so each is refused BEFORE
+    //     step 7 with no mesh contact: the audit never reads `allowed` for a
+    //     local refusal (the 2026-09-27 design review's F3).
     let mesh_leg = match &seat {
         None => None,
         Some(seat) => match mesh_local_rungs(proxy, sandbox_id, &reg, seat) {
@@ -942,7 +942,7 @@ async fn splice<C, U>(
         }
     };
     // The physical end comes first: neither side waits on the audit writes
-    // below (a cut's FIN reaches the seat before its close row is written).
+    // below (a cut reaches the seat before its close row is written).
     drop(client);
     drop(upstream);
     let (uploaded, downloaded, clean) = match &ending {
