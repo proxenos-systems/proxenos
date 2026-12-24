@@ -62,7 +62,7 @@ than a read.
   the door sees when a guest client leaves depends on the relay forwarding
   that close, so the watch needs a rule per tier or a relay-level signal. Since
   owed/release-readiness/t13/218 the relay closes its vsock in both directions
-  once an agent client is gone, on every VM tier.
+  once an agent client is gone, on both VM tiers.
 - The cancellation must keep P4-25: a use already spent at the verdict
   stays spent, and no terminal `agent.request` row is written for the
   cancelled request.

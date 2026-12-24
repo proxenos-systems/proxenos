@@ -3337,7 +3337,7 @@ fn serve_agent_listener(
 }
 
 /// Start a relay's thread. A guest with no thread left loses this one
-/// connection: `work` is dropped, and with it both sockets it holds.
+/// connection: `work` is dropped, and with it every socket it holds.
 /// `std::thread::spawn` would panic instead, and in an accept loop that ends the
 /// relay for as long as the sandbox lives.
 fn spawn_relay_thread(
