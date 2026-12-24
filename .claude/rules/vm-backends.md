@@ -56,6 +56,10 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
 - The per-VM mux accept loops (control/egress/inference/drop/9p) share the
   IPC listener's fault classification (`proxenos_ipc::UnixAcceptSupport`);
   only a fatal `accept(2)` ends one, and never silently (WARN).
+- A Firecracker guest's relays send their bytes in length-marked pieces, greeting
+  first, an empty piece as the end (Firecracker swallows a half-close); proxd
+  refuses a data connection without the greeting; both sides change together
+  (`pieces.rs`).
 - VM-OOM evidence is the per-VM SLICE's `memory.events`, never the scope's
   (systemd GCs the scope ~10 ms after exit and the kernel's notify throttle
   drops the `oom_kill` wake — no watcher works); the supervisor samples the
