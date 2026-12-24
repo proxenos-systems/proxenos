@@ -46,7 +46,7 @@ fn main() {
     if args.iter().any(|a| a == "--version") {
         // Must pass the probe's check: the pinned line at or above its
         // floor (a `-fake` suffix AT the floor would read as a pre-release).
-        println!("Firecracker v1.16.2 (fc-fake-vmm)");
+        println!("Firecracker v1.19.0 (fc-fake-vmm)");
         return;
     }
 

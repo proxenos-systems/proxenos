@@ -60,6 +60,11 @@ is killed, `sandbox.create_failed` is audited, and the wire says `internal`
 (`crates/proxenos-sandbox/src/backend/firecracker.rs:1116-1134`, the
 configure step). It would not pass silently.
 
+**2026-12-23, v1.19.0.** The bundle's VMM and the line that the daemon accepts moved
+to v1.19. `live_fc_carries_a_non_ascii_env_literal` passed on v1.19.0: an exec in the
+guest read `José` and `日本` back whole. So the carry is measured on v1.19.0 and
+presumed for the rest of the `v1.19.` line.
+
 By operator ruling (2026-10-15, after the measurement), the Firecracker-only
 refusal is removed. Every VM shape now carries what R24 admits, and R24's own
 refusals are unchanged. The scope ruled at the session's start, a more legible

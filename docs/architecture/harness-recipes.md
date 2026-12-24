@@ -904,9 +904,13 @@ recorded run below):
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
   optional traffic). Keep `extra_env` short: every entry rides the kernel
   command line on the VM tiers, and a launch whose line passes the guest
-  kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95) is
+  kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95; 1,917
+  with a harness image, whose drive adds 35) is
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
-  measured 1,364 bytes with agent brokering on.
+  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
+  without a harness image). The lines have grown since, and Firecracker's are
+  longer: there the longest one of a built-in recipe has 239 bytes to spare
+  with an image (2026-12-24).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;

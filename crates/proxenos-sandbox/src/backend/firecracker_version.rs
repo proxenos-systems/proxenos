@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The Firecracker VMM version rule: the pinned release line, its patch
-//! floor (CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) and the pure check of a
-//! `--version` line against them (ADR 0023 decision 7).
+//! floor and the pure check of a `--version` line against them (ADR 0023
+//! decision 7).
 //!
 //! **One source, two binaries.** `proxenos-doctor` compiles THIS file via
 //! `#[path]` (it is backend-crate-free by design, the `host_posture.rs`
@@ -16,27 +16,22 @@
 /// The pinned Firecracker release line the doctor and the startup
 /// probe verify against (`--version`'s first line must carry this
 /// substring, followed by a patch number at or above
-/// [`FIRECRACKER_MIN_PATCH`]; ADR 0023 decision 7 — the spike validated
-/// v1.16.1). Bumping it is a flagged external-dependency decision, not a
-/// routine edit.
-pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+/// [`FIRECRACKER_MIN_PATCH`]; ADR 0023 decision 7). Bumping it is a flagged
+/// external-dependency decision, not a routine edit. Upstream supports a line
+/// for six months at least: v1.19 until 2027-06-16 or later.
+pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.19.";
 
 /// The lowest patch of [`FIRECRACKER_PINNED_VERSION_LINE`] the probe
-/// accepts: v1.16.0 and v1.16.1 carry CVE-2026-122192 /
-/// GHSA-48ww-rqpp-2mgm, fixed in v1.16.2. That escape needs a VM restored
-/// from a snapshot with the File memory backend AND a balloon or virtio-mem
-/// device; this backend configures none of them (machine-config,
-/// boot-source, drives, vsock and pmem only), so the floor is hardening
-/// against a host-supplied VMM, not a fix. Any work that adds snapshot
-/// restore, a balloon or virtio-mem re-opens that advisory before it lands.
-/// A pre-release AT the floor (`v1.16.2-dev`) is refused: it sorts before
-/// v1.16.2 and may predate the fix. The rows both binaries run:
+/// accepts: 0, the whole line, until a fault fixed in a later patch gives a
+/// reason to raise it. The refusals of the daemon and the doctor then say
+/// which. A pre-release AT the floor (`v1.19.0-dev`) is refused: it sorts
+/// before v1.19.0. The rows both binaries run:
 /// `assets/firecracker-vmm/version-floor-cases.txt`.
-pub const FIRECRACKER_MIN_PATCH: u32 = 2;
+pub const FIRECRACKER_MIN_PATCH: u32 = 0;
 
 /// Pure half of the version check: `--version`'s first line must carry
 /// the pinned line followed by a patch at or above the floor (e.g.
-/// `Firecracker v1.16.2`). Returns the offending first line on refusal.
+/// `Firecracker v1.19.0`). Returns the offending first line on refusal.
 /// Public so the daemon's bundled-pin test and `proxenos-doctor` run it.
 pub fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
     let first = stdout.lines().next().unwrap_or_default();
@@ -50,10 +45,10 @@ pub fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
 /// A substring match cannot express a floor, so the patch is parsed: the
 /// ASCII digits right after the first [`FIRECRACKER_PINNED_VERSION_LINE`],
 /// ended by the line's end, whitespace, or a `-` pre-release suffix. A
-/// suffix passes only above the floor (SemVer puts `v1.16.2-dev` before
-/// `v1.16.2`). Anything else — no digits, an overflowing patch, `v1.16.2x`,
-/// `v1.16.2.1` — refuses, and so do a leading zero (`v1.16.02`) and SemVer
-/// build metadata (`v1.16.2+build`) (rr-fc-version-floor-4).
+/// suffix passes only above the floor (SemVer puts `v1.19.0-dev` before
+/// `v1.19.0`). Anything else — no digits, an overflowing patch, `v1.19.0x`,
+/// `v1.19.0.1` — refuses, and so do a leading zero (`v1.19.00`) and SemVer
+/// build metadata (`v1.19.0+build`) (rr-fc-version-floor-4).
 fn version_meets_floor(first: &str) -> bool {
     let Some(at) = first.find(FIRECRACKER_PINNED_VERSION_LINE) else {
         return false;
@@ -68,9 +63,11 @@ fn version_meets_floor(first: &str) -> bool {
     let Ok(patch) = rest[..digits].parse::<u32>() else {
         return false;
     };
+    // `>=` against a floor of 0 is always true for a u32, and clippy denies it.
+    let at_floor = patch.cmp(&FIRECRACKER_MIN_PATCH).is_ge();
     match rest[digits..].chars().next() {
-        None => patch >= FIRECRACKER_MIN_PATCH,
-        Some(c) if c.is_whitespace() => patch >= FIRECRACKER_MIN_PATCH,
+        None => at_floor,
+        Some(c) if c.is_whitespace() => at_floor,
         Some('-') => patch > FIRECRACKER_MIN_PATCH,
         Some(_) => false,
     }

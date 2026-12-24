@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/166 — the Firecracker line we ship gets no more fixes since 2026-12-03
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** **Before the first release with a Linux bundle** (operator ruling rr-fc-version-line-1, 2026-12-22)
 > **Filed:** 2026-12-22 — the guest-rebuild builder, from the plan that keeps the guests' inputs current; number assigned by the orchestrator
+> **Fixed:** PR #1060 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker_version.rs::FIRECRACKER_PINNED_VERSION_LINE; deviation none; pin proxenos-sandbox::version_pin_accepts_the_line_and_refuses_others; run 20261224-074818Z-3583681-000000 MET 0/1; applies when the Linux micro-VM tier starts
 
 ## The gap
 
@@ -28,14 +29,13 @@ Nothing told us. No text in the repository says who reads that table, or when.
 
 ## Candidate fix
 
-- **Decided by the operator on 2026-12-22** (ADR 0023, decision 7): the move to v1.19. The Linux test machine may be
-  upgraded for it; a restart of that machine only after the operator has been told.
-- **The accepted version,** `firecracker_version.rs`: the line becomes `v1.19.` and the floor 0, or the newest patch
-  then. `version-floor-cases.txt` follows: v1.16 to v1.18 are refused as other lines. With a floor of 0 only
-  a pre-release of v1.19.0 itself is below it.
-- **Two messages become untrue with a new number alone:** the daemon's and the doctor's refusals say that releases
-  before the floor carry CVE-2026-122192. v1.17 and v1.18 do not. They need new words.
-- **Also:** the three pins and the licence texts beside `fetch.sh`, `NON_ASCII_MEASURED_VMM`, `fc_fake_vmm.rs`, two
-  sentences in `invariants.md`, and the version in `NOTICE`, `README.md` and `docs/build/base-image.md`.
-- **The proof:** the whole Firecracker live tier, the non-ASCII arm included; v1.17 changed the vsock device, which
-  carries all our traffic. Read v1.19's full changelog first: only the three lines' release notes were read.
+**Decided by the operator on 2026-12-22** (ADR 0023, decision 7): the move to v1.19, with new words for the two refusals, which named a CVE that v1.17 and v1.18 do not carry. The proof: the whole Firecracker live tier, the non-ASCII test included, because v1.17 changed the vsock device, which carries all our traffic.
+
+**Shipped in PR #1060.** The line is `v1.19.` with a floor of 0, and the bundles carry v1.19.0. Both refusals name the one line that the build supports, and no CVE.
+
+- **Pins.** With the old line back, or a floor of 1, the shared table is red in the daemon's crate (`20261224-074818Z-3583681-000000`, `20261224-074827Z-3585740-000000`) and in the doctor (`20261224-074826Z-3585171-000000`, `20261224-074834Z-3588220-000000`). With the old CVE back in a refusal, that refusal's test is red (`20261224-074835Z-3588789-000000`, `20261224-074843Z-3590326-000000`). Controls: `20261224-074817Z-3583332-000000` (4/0), `20261224-074818Z-3583501-000000` (2/0).
+- **The proof** ran on 2026-12-23 on one Linux machine, with one tree, guest and test program (measured, not a cited run). The 16 live tests of the sandbox crate pass on v1.16.2 and on v1.19.0, and 6 of the daemon's on v1.19.0. Boot time, memory and throughput moved by 1% at most.
+- **The vsock change** helps us. When the host took no connections, v1.16.2 also held up the guest's disk, for 5.5 s in the test, until the host went on. On v1.19.0 the same read took 2 ms.
+- **Who reads the table now:** a release PR (`docs/build/release.md`). A line that ends within three months gets an owed item.
+- **Accepted by the operator** (`rr-fc-version-line-2`): v1.19's own host seccomp filter, which allows more system calls than v1.16.2's.
+- Its row in `docs/security-posture.md` leaves with the next docs PR.

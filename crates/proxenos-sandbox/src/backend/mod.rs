@@ -448,7 +448,7 @@ pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 ///
 /// A backend whose VMM appends tokens of its own refuses earlier, by that
 /// many bytes (`cmdline::GuestCmdlineShape::cmdline_ceiling`; Firecracker
-/// appends 95).
+/// appends 95, and 35 more for a harness image's drive).
 pub(crate) const KERNEL_COMMAND_LINE_BYTES: usize = 2048 - 1;
 
 const _: () = assert!(KERNEL_COMMAND_LINE_BYTES <= MAX_KERNEL_CMDLINE_BYTES);

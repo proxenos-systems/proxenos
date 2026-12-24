@@ -1412,12 +1412,15 @@ mod tests {
         recipes.extend(brokered);
 
         // (Workspace, Harness) realization: AVF binds both; Firecracker and
-        // HCS keep the harness VM-private and bind the workspace only when
-        // a path is supplied (byzantion/9.5).
+        // HCS bind the workspace only when a path is supplied (byzantion/9.5),
+        // and give the harness the recipe's image, or a tmpfs without
+        // `allow_writable_binds`. The image also lowers Firecracker's ceiling.
         let realizations = [
             (MountRealization::HostBind, MountRealization::HostBind),
             (MountRealization::HostBind, MountRealization::GuestTmpfs),
             (MountRealization::GuestTmpfs, MountRealization::GuestTmpfs),
+            (MountRealization::HostBind, MountRealization::GuestImage),
+            (MountRealization::GuestTmpfs, MountRealization::GuestImage),
         ];
         let mut tightest: Option<(usize, String)> = None;
         for recipe in &recipes {
@@ -1433,7 +1436,7 @@ mod tests {
                     recipe,
                     &LaunchParams {
                         host_paths,
-                        harness_image: None,
+                        harness_image: Some(abs("/c/rid/harness_image")),
                     },
                     |role| match role {
                         MountRole::Workspace => ws,
@@ -1464,7 +1467,8 @@ mod tests {
                             recipe.name
                         )
                     });
-                    let headroom = shape.cmdline_ceiling() - line.len();
+                    let image = harness == MountRealization::GuestImage;
+                    let headroom = shape.cmdline_ceiling(image) - line.len();
                     if tightest.as_ref().is_none_or(|(h, _)| headroom < *h) {
                         tightest = Some((
                             headroom,

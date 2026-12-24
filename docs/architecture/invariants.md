@@ -1475,8 +1475,8 @@ See also `docs/architecture/sandboxing.md`,
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
   is user text, and other non-ASCII (`José`) reads whole to both readers, on
-  every VM tier: the shipped Firecracker VMM (v1.16.2) carries it whole too
-  (measured 2026-10-15; `future/0187`). The container tier carries
+  every VM tier: the shipped Firecracker VMM (v1.19.0) carries it whole too
+  (measured 2026-12-23; `future/0187`). The container tier carries
   literals in the OCI env vector and is unaffected. Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
@@ -3942,8 +3942,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (guest-entrypoint-only, x86_64) and `dbus` (default-features off — the
   requests to the user's systemd that place the VMM; it links the system libdbus,
   as `keyring` already does on Linux).
-  The VMM binary is an external process and version-pinned (`v1.16.x`, floor
-  `v1.16.2`: GHSA-48ww-rqpp-2mgm);
+  The VMM binary is an external process and version-pinned (`v1.19.x`, floor
+  `v1.19.0`);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
   upstream release beside `proxd` (ADR 0023 decision 7, as built;
   sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is

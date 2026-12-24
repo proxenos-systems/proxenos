@@ -330,11 +330,11 @@
 
 <!-- owed/release-readiness/t9/163: unfiled -->
 
-**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
+**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Fixed · hardening · low · cost. Fixed: PR #1060 (2026-12-24) — shipped docs/build/release.md::PROXENOS_FIRECRACKER_GUEST_ROOTDISK; deviation only the first way is built, so a dispatched bundle is still not booted by any job; pin none it is a step that a person runs before a release is published; run none; applies when a release draft holds a Linux bundle
 
 **[165](./165-the-two-guest-kernels-we-compile-are-79-stable-releases-old-and-nobody-is-told-to-update-them.md)** the two guest kernels we compile are 79 stable releases old, and nobody is told to update them — Fixed · hardening · cost. Fixed: PR #1033 (2026-12-23) — shipped assets/windows-guest/build-kernel.sh::KERNEL_VERSION; deviation both kernels moved to 6.18.70 and not inside the 6.6 line (operator ruling rr-guest-kernel-618-1), and before the change that makes a release's guest images rebuildable, not after it; pin none a kernel's version is a build input, so a test could only repeat the pin, and whether it is current is read at kernel.org by a person; run none; applies when always
 
-**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
+**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Fixed · hardening · cost. Fixed: PR #1060 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker_version.rs::FIRECRACKER_PINNED_VERSION_LINE; deviation none; pin proxenos-sandbox::version_pin_accepts_the_line_and_refuses_others; run 20261224-074818Z-3583681-000000 MET 0/1; applies when the Linux micro-VM tier starts
 
 **[167](./167-the-windows-binaries-may-not-start-on-a-clean-windows-the-c-runtime-is-not-shipped.md)** the Windows binaries may not start on a clean Windows: the C runtime is not shipped — Owed · defect · medium · later-phase.
 

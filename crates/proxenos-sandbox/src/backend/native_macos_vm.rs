@@ -1008,6 +1008,7 @@ impl NativeMacOsVmBackend {
             spec.limits.pids_max,
             &plan.literal_env,
             &plan.mount_tokens,
+            opened_image.is_some(),
         )?;
 
         // R5: release the pre-check's lock before the framework can open the
