@@ -10,7 +10,8 @@
 > `127.0.0.1:<target port>`. Another local account that holds the port there
 > receives the stream, sees the client's banner and key exchange, and costs the
 > dialer one use of a counted grant. The dialer's ssh client still checks the
-> host key against its pins, and stops before it logs in.
+> host key against its pins, and stops before it logs in. Accepted for now and
+> named in `docs/security-posture.md` (rr-ssh-port-owner-4).
 > **Trigger:** a macOS or Linux seat with `serve_ssh = true` that other local
 > accounts use, or any seat of that kind with an `ssh_target_port` of 1024 or
 > more.

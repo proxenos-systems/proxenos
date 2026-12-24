@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-ssh-port-owner-6 | 2026-12-23 | Operator: the bound on the SSH agent's refusal rows in the invariants counts 46 reasons, so 55.2 rows/s. [§](#rr-ssh-port-owner-6--the-refusal-bound-counts-the-new-reason) |
 | rr-ssh-port-owner-5 | 2026-12-23 | Operator: on Windows a proxd that runs without a signed-in user refuses every mesh SSH connection, and warns of it at its start. [§](#rr-ssh-port-owner-5--a-proxd-without-a-signed-in-user-refuses-mesh-ssh) |
+| rr-ssh-port-owner-4 | 2026-12-23 | Operator: the open gap on macOS and at high ports is accepted for now and named on the security posture page. [§](#rr-ssh-port-owner-4--the-gap-that-stays-on-macos-and-at-high-ports) |
 | rr-ssh-port-owner-3 | 2026-12-23 | Operator: the texts of the Windows SSH port check in the invariants, and the SSH agent's relay gate accepts 37 reasons. [§](#rr-ssh-port-owner-3--the-texts-of-the-check-and-the-agents-relay-gate) |
 | rr-ssh-port-owner-2 | 2026-12-23 | Operator: a seat that cannot confirm who holds the SSH port refuses with the permanent reason `target_service_unverified` and an approved sentence. [§](#rr-ssh-port-owner-2--the-refusal-when-the-ssh-ports-holder-is-not-confirmed) |
 | rr-ssh-port-owner-1 | 2026-12-23 | Operator: on Windows the SSH bridge trusts only the service named `sshd` to hold its port; macOS and high ports are an item of their own. [§](#rr-ssh-port-owner-1--who-may-hold-the-ssh-bridges-port-on-windows) |
@@ -24,6 +25,16 @@
 - **Question:** Windows tells the state of the `sshd` service only to administrators, services and accounts with an interactive logon. So a proxd that runs without a signed-in user, such as a background task, cannot make the check of rr-ssh-port-owner-1 and refuses every SSH connection from the mesh. Today such a seat serves them. Is that accepted?
 - **Decision:** Yes. The check stays as it is. proxd logs a warning at its start, and the changelog names the limit; the words of both were approved.
 - **Why:** The operator gave no reason. What was shown: letting such a seat connect unchecked would leave the gap open there; no other question to Windows is known that an ordinary account may ask and an attacker cannot fake; and the task that Proxenos installs runs at logon, in a signed-in session. The access rights were read on one machine.
+- **Supersedes:** none
+
+### rr-ssh-port-owner-4 — the gap that stays on macOS and at high ports
+
+- **Date:** 2026-12-23
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On macOS, and on Linux with an SSH target port of 1024 or more, a target seat still does not ask who holds its SSH port (future/0331). Is that accepted for now, and with which words does the security posture page name it?
+- **Decision:** Accepted for now. The page's row for future/0331 was approved word for word, and the row for future/0284 leaves the page in the same commit.
+- **Why:** The operator gave no reason. What was shown: the gap is there today; the dialer's ssh client checks the pinned host key and stops before the login; and waiting for a check on macOS and at high ports would hold up the Windows fix.
 - **Supersedes:** none
 
 ### rr-ssh-port-owner-3 — the texts of the check, and the agent's relay gate
