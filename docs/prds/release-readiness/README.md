@@ -902,7 +902,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    the IPC listener removes and rebinds a socket on `AddrInUse`
    (`crates/proxenos-ipc/src/listener.rs:423-433`), so a second instance
    would hijack the live seat. The rehearsal exercises R4's new-root composer
-   path and the two-signing re-root. This answers `future/0067`.
+   path and the two-signing re-root. This answers `future/0067`, but for an
+   older program version on a seat and the relay's rollback.
 5. OP + AGENT: purchase → active beta row → voucher 200 under the beta
    `issuer_key_id` → agora-beta admits; the same voucher against production
    fsn1 is refused. If H6 or Paid Apps is pending, `comp add` the test root

@@ -12,7 +12,8 @@
 > coordinator.
 > **Owner:** founder
 > **Related:** `future/0141` (the ruled name-keyed harness folder, contract
-> B), `future/0142` (every save mints a new recipe id; its open option 4),
+> B), `future/0142` (its option 4, a stable recipe id, shipped with this item's
+> build of 2026-10-19),
 > `future/0250`, `future/0251`, `docs/prds/release-readiness/ux.md` D6,
 > `docs/architecture/harness-recipes.md`.
 
@@ -51,6 +52,7 @@ re-registered. No migration, no dual-read.
 The folder is name-keyed on purpose. Every save is remove-then-register and
 mints a new `RecipeId` (`future/0142`), so a folder keyed by id would be
 orphaned by each save, losing the harness's sign-in and settings.
+*Since the build of 2026-10-19 a save keeps the recipe's id.*
 
 ## Scope added 2026-10-18 (operator, via the release-readiness coordinator)
 
