@@ -43,7 +43,9 @@ impl HelperClient {
     }
 
     /// The same client with another deadline for a stop, for a test that waits
-    /// it out.
+    /// it out. Never in a production build: nothing here holds the value above
+    /// the helper's own waits, as the assertion on [`STOP_DEADLINE`] does.
+    #[cfg(any(test, feature = "test-seams"))]
     #[must_use]
     pub fn with_stop_deadline(mut self, stop_deadline: Duration) -> Self {
         self.stop_deadline = stop_deadline;
@@ -139,22 +141,27 @@ mod tests {
     const DEADLINE: Duration = Duration::from_millis(300);
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    /// A helper that never answers: its pipe is bound and nothing accepts. The
-    /// first client connects and waits, and with that one instance taken the next
-    /// one cannot even connect. A stop ends as an error either way; a create and
-    /// a start go on waiting.
+    /// A helper that never answers: its pipe is bound and nothing accepts. A
+    /// client connects and waits for the answer, or, with the one instance taken,
+    /// cannot even connect. A stop ends as an error either way; a create and a
+    /// start go on waiting. Each call has a pipe of its own, since the first
+    /// client uses up the only instance.
     #[tokio::test]
     async fn only_a_stop_gives_up_on_a_helper_that_never_answers() {
         let vm = Guid::from_bytes([0x5a; 16]);
         for (case, instance_taken) in [("connected", false), ("no free instance", true)] {
-            let name = format!(
-                r"\\.\pipe\proxenos-hcs-helper-test-mute-{}-{instance_taken}",
-                std::process::id()
-            );
-            let _listener = Listener::bind_pipe(name.clone()).expect("bind");
-            let _taken = instance_taken.then(|| ClientOptions::new().open(&name).expect("open"));
-            let client = HelperClient::new(name).with_stop_deadline(DEADLINE);
+            let mute = |call: &str| {
+                let name = format!(
+                    r"\\.\pipe\proxenos-hcs-helper-test-mute-{}-{call}-{instance_taken}",
+                    std::process::id()
+                );
+                let listener = Listener::bind_pipe(name.clone()).expect("bind");
+                let taken = instance_taken.then(|| ClientOptions::new().open(&name).expect("open"));
+                let client = HelperClient::new(name).with_stop_deadline(DEADLINE);
+                (client, listener, taken)
+            };
 
+            let (client, _listener, _taken) = mute("stop");
             let error = tokio::time::timeout(PATIENCE, client.shutdown_uvm(vm))
                 .await
                 .unwrap_or_else(|_| panic!("{case}: the stop waited past its deadline"))
@@ -164,22 +171,20 @@ mod tests {
                 "{case}: {error:#}"
             );
 
-            for (call, waits) in [
-                (
-                    "create",
-                    tokio::time::timeout(DEADLINE * 3, client.create_uvm("s", vm, String::new()))
-                        .await
-                        .is_err(),
-                ),
-                (
-                    "start",
-                    tokio::time::timeout(DEADLINE * 3, client.start_uvm(vm))
-                        .await
-                        .is_err(),
-                ),
-            ] {
-                assert!(waits, "{case}: a {call} has no deadline");
-            }
+            let (client, _listener, _taken) = mute("create");
+            let create = client.create_uvm("s", vm, String::new());
+            assert!(
+                tokio::time::timeout(DEADLINE * 3, create).await.is_err(),
+                "{case}: a create has no deadline"
+            );
+
+            let (client, _listener, _taken) = mute("start");
+            assert!(
+                tokio::time::timeout(DEADLINE * 3, client.start_uvm(vm))
+                    .await
+                    .is_err(),
+                "{case}: a start has no deadline"
+            );
         }
     }
 }
