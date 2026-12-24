@@ -420,7 +420,7 @@ const ROWS_ON_FAILURE: usize = 60;
 /// newest audit rows, oldest first. A request row for that sample says that its
 /// request reached the door and was judged; a close row, how many requests its
 /// connection carried; the exec's row, whether the guest confirmed the stop.
-async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()> {
+pub(super) async fn print_last_rows(daemon: &mut LiveDaemon, sandbox_id: &str) -> Result<()> {
     let (_store, audit) = daemon.shutdown_and_open_audit().await?;
     let entries = audit.query(AuditQuery::default()).await?;
     let mut rows: Vec<(u64, String)> = Vec::new();

@@ -55,6 +55,7 @@
 
 #[cfg(target_os = "linux")]
 use super::baselines::{knob, stats};
+use super::notice::print_last_rows;
 #[cfg(target_os = "linux")]
 use super::rig::G3_SIGNING_GRANT_ID;
 use super::rig::{
@@ -1159,8 +1160,14 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
     // running, and its VMM outlives the daemon: destroy what is left
     // before propagating.
     let outcome = g1_steps(&mut rig, tier).await;
-    if outcome.is_err() {
+    if let Err(error) = &outcome {
+        // First, as the rest can take a while: what failed.
+        eprintln!("{test_name} failed, ending its VMs: {error:#}");
         destroy_live_vms(&mut rig.daemon).await;
+        let sandbox_id = rig.launch.sandbox_id.clone();
+        if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
+            eprintln!("no audit rows to show: {e:#}");
+        }
     }
     outcome
 }

@@ -49,6 +49,12 @@ const result = {
   error: null,
 };
 
+// One dated line into holder.log after each step, which a failure prints: the
+// last one names the last step that ended.
+function step(name) {
+  console.error(`${new Date().toISOString()} ${name}`);
+}
+
 function publish(name, bytes) {
   const tmp = path.join(dir, `.${name}.tmp`);
   fs.writeFileSync(tmp, bytes);
@@ -135,13 +141,18 @@ async function waitFor(name, timeoutMs) {
 }
 
 (async () => {
+  step("node runs");
   const sign = fs.readFileSync(path.join(dir, "sign.bin"));
+  step("the shared folder answered");
   const identities = Buffer.from([0, 0, 0, 1, SSH_AGENTC_REQUEST_IDENTITIES]);
   const client = await connect();
+  step("connected to the relay");
 
   // The positive controls on the held connection.
   result.identities_kind = await client.exchange(identities);
+  step("identities answered");
   result.sign_kind_before = await client.exchange(sign);
+  step("signed");
 
   // The optional observation: the same sign N more times, timed in-guest
   // (request write → reply read across the relay + vsock + the broker).
@@ -169,6 +180,7 @@ async function waitFor(name, timeoutMs) {
     };
   }
 
+  step("ready");
   publish("ready", "");
   if (!(await waitFor("go", GO_TIMEOUT_MS))) {
     result.error = "timed out waiting for go";
