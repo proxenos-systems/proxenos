@@ -4,7 +4,7 @@
 > **Owed-because:** cost
 > **Blocking:** Gate RELEASE (REL-9; T6); and **the first published
 > Windows build, signed or not** (rr-windows-gate-1): fixed before it ships; accepted at the source gate
-> (PRD SRC-2) and named in `docs/security-posture.md`: Same helper, same sender: a writable Plan9 share's host
+> (PRD SRC-2) and named in `docs/security-posture.md`: Same helper, same sender: a Plan9 share's host
 > folder is not checked against the connecting user. A guest can read and change files
 > inside a folder shared with it that its user's own account may not open (measured).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), found by its M5 (b) builder; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: file it owed, do not build it)
@@ -25,5 +25,5 @@ the disk check's file-owner test does not apply as written.
 ## Candidate fixes (unverified)
 
 1. Done, 2026-12-23: see the Blocking line.
-2. Refuse in the helper a writable share whose folder the connecting principal cannot write (an
-   access check for that principal, not an owner test).
+2. Refuse in the helper a share whose folder the connecting principal may not open for what the
+   share allows, reading or writing (an access check for that principal, not an owner test).

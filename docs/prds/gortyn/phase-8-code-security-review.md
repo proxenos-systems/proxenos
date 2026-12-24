@@ -1003,9 +1003,9 @@ noise as `future/0313`.
 - The relay voucher cache, `mesh\voucher.b64`, stays unchecked:
   `future/0306`. It carries no authority inside the seat; the gap is a
   readable bearer token, and the fix needs a design choice (§Rulings).
-  *Update (2026-12-23, #1046): it is checked at each start now
-  (rr-0306-way-1).*
   `node-name`, a behaviour file, stays unchecked too.
+  *Update (2026-12-23, #1046): the relay voucher cache is checked at each
+  start now (rr-0306-way-1).*
 - The keyfiles keep their older check, which does not judge the owner:
   `future/0307`. The file rule is not neutral for keys that an elevated proxd
   created.
