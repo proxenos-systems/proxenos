@@ -989,14 +989,16 @@ mod tests {
             .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m")
             // The one field that moved since this boot: the run-dir tmpfs grew
             // by the egress refusal notice's two page-rounded copies
-            // (`future/0214`: 16,793,600 + 2 × 36,864 B). Spelled as a
-            // LITERAL, never the constant, so a wrong constant still fails
-            // here. A live AVF guest has booted with this token — the AVF
-            // leg's live egress-file test (`gate.sh avf`, 2026-11-04, the
-            // batch of panoptest run 20261104-235117Z-7283-000000) — but no
-            // full line has been re-captured from it; that re-capture is
-            // owed (owed/release-readiness/t13/55).
-            .replace("/run/proxenos:16793600", "/run/proxenos:16867328");
+            // (`future/0214`: 16,793,600 + 2 × 36,864 B), and by a page for
+            // each of them with the 17th refusal reason (`future/0165`: 2 ×
+            // 40,960 B). Spelled as a LITERAL, never the constant, so a wrong
+            // constant still fails here. A live AVF guest has booted with the
+            // first of the two sizes — the AVF leg's live egress-file test
+            // (`gate.sh avf`, 2026-11-04, the batch of panoptest run
+            // 20261104-235117Z-7283-000000) — but no full line has been
+            // re-captured from it; that re-capture is owed
+            // (owed/release-readiness/t13/55).
+            .replace("/run/proxenos:16793600", "/run/proxenos:16875520");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -1051,7 +1053,7 @@ mod tests {
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16867328 \
+             proxenos.tmpfs.0=/run/proxenos:16875520 \
              proxenos.tmpfs.1=/tmp:{}",
             guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
         )));

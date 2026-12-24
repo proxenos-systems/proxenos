@@ -1233,9 +1233,9 @@ pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 /// window, 4 MiB (noq-proto 1.7.0, `StreamsState::add_read_credits`). So once
 /// more than 28 MiB stays unread, the others use up what room is left and then
 /// stand still, until enough is read or closed: 23 full streams leave them
-/// running, 24 do not. A suspended ssh client holds one such stream. A sandbox
-/// that does not read holds up to four, its cap on `.mesh` streams, so six
-/// such sandboxes are enough to hold up the rest.
+/// running, 24 do not. A suspended ssh client holds one such stream. Sandboxes
+/// together hold at most 16 to one target (`MESH_TARGET_STREAM_LIMIT`), so they
+/// alone cannot.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
 /// The QUIC limits of every mesh endpoint but the snapshot door's, for the
@@ -5655,6 +5655,52 @@ mod tests {
             asked == ask && answer == ask[..answer.len()],
             "the bytes changed"
         );
+    }
+
+    /// The other side of that number: with 24 full streams that nobody reads the
+    /// next one stands still, because less is left than the step in which noq
+    /// announces new room. Once one of the 24 is read, it goes on.
+    #[tokio::test]
+    async fn a_24th_full_stream_holds_up_the_others_until_one_is_read() {
+        use tokio::io::AsyncReadExt as _;
+        let rig = UnreadRig::start(false).await;
+        let (streams, _, _answers) = rig.open(24).await;
+        let full = 24 * 1_250_000;
+        let (taken, _writers) = fill(streams, full).await;
+        assert_eq!(taken, full, "24 full streams");
+        let (mut send, _recv) = rig.member.open_bi().await.unwrap();
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let sent = ask.clone();
+        let _writer = tokio::spawn(async move {
+            send.write_all(&sent).await.unwrap();
+            send
+        });
+        let mut unread = vec![];
+        for _ in 0..24 {
+            unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
+        }
+        let read = async {
+            let mut asked = vec![0u8; ask.len()];
+            let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+            last.read_exact(&mut asked).await.unwrap();
+            asked
+        };
+        tokio::pin!(read);
+        let still = tokio::time::timeout(Duration::from_secs(5), &mut read).await;
+        assert!(
+            still.is_err(),
+            "the 25th stream went on beside 24 full ones"
+        );
+        // Its writer goes on for as long as somebody reads.
+        let mut one = unread.pop().unwrap();
+        let _reader = tokio::spawn(async move {
+            let mut piece = vec![0u8; 64 * 1024];
+            while one.read(&mut piece).await.is_ok_and(|n| n > 0) {}
+        });
+        let asked = tokio::time::timeout(Duration::from_secs(60), &mut read)
+            .await
+            .expect("the 25th stream stands still although one of the 24 is read");
+        assert!(asked == ask, "the bytes changed");
     }
 
     /// What is read makes room again: 64 MiB, twice the connection's limit, go

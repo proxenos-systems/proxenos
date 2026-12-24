@@ -17,11 +17,12 @@
 //! implementation into the late-bound [`MeshDialSlot`] once the mesh dialer
 //! exists. An empty slot is row 6b, "seam unset": mesh is off on this seat.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use proxenos_types::{SandboxId, SessionId, UserId};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Concurrent `.mesh` streams one sandbox may hold (gortyn/phase-5 decision
 /// 5): 4× the measured `remote-gate` peak of 1 — room for the gate, a shell,
@@ -29,6 +30,31 @@ use tokio::sync::OwnedSemaphorePermit;
 /// `MaxStartups` threshold of 10, so no one sandbox can trip it alone. A
 /// hypothesis until gortyn/5.4 measures the peak live.
 pub const MESH_STREAM_LIMIT: usize = 4;
+
+/// Concurrent `.mesh` streams that all sandboxes of this seat together may
+/// hold to ONE target seat. They share one connection with the host's own SSH to
+/// that target, and 24 full streams that nobody reads hold up every other one on
+/// it (`proxenos_ipc`'s `MESH_CONNECTION_WINDOW`): 16 leave the host 7.
+pub const MESH_TARGET_STREAM_LIMIT: usize = 16;
+
+/// What one `.mesh` stream holds: its place among its own sandbox's streams, and
+/// its place among all sandboxes' streams to its target. Both come back when it
+/// drops.
+#[derive(Debug)]
+pub struct MeshStreamSlot {
+    _sandbox: OwnedSemaphorePermit,
+    _target: OwnedSemaphorePermit,
+}
+
+impl MeshStreamSlot {
+    /// The two places as one.
+    pub fn new(sandbox: OwnedSemaphorePermit, target: OwnedSemaphorePermit) -> Self {
+        Self {
+            _sandbox: sandbox,
+            _target: target,
+        }
+    }
+}
 
 /// Why the seam's LOCAL pre-check refused — each decidable from this seat's
 /// own state, with no mesh contact, so the proxy refuses it BEFORE step 7
@@ -144,7 +170,7 @@ pub trait MeshDialSeam: Send + Sync {
     /// Step 8: dial `seat`'s sshd and verify its served host keys against
     /// the pins, never writing one.
     ///
-    /// `slot` is this sandbox's stream-cap permit (row 6e). It belongs to the
+    /// `slot` is the stream's place under both caps (row 6e). It belongs to the
     /// dial's WORK (the Codex review's Q1): released at once if this call is
     /// cancelled before the dial is enqueued, otherwise only when the dial
     /// fails or the returned stream — even one a cancelled caller orphaned —
@@ -153,7 +179,7 @@ pub trait MeshDialSeam: Send + Sync {
         &self,
         seat: &str,
         actor: MeshDialActor,
-        slot: OwnedSemaphorePermit,
+        slot: MeshStreamSlot,
     ) -> Result<Box<dyn MeshTunnel>, MeshDialFailure>;
 }
 
@@ -161,4 +187,48 @@ pub trait MeshDialSeam: Send + Sync {
 /// before the mesh supervisor starts, so the daemon hands every proxy one
 /// clone of this and sets it after (the `ForwarderSlot` precedent). It stays
 /// empty on a seat whose mesh never comes up: row 6b.
-pub type MeshDialSlot = Arc<OnceLock<Arc<dyn MeshDialSeam>>>;
+///
+/// The per-target count lives here because a seat can run a proxy per backend,
+/// and this is the one thing they share.
+#[derive(Clone, Default)]
+pub struct MeshDialSlot(Arc<MeshDial>);
+
+#[derive(Default)]
+struct MeshDial {
+    seam: OnceLock<Arc<dyn MeshDialSeam>>,
+    /// Grows by one for each seat that a pinned, declared CONNECT ever named.
+    targets: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+impl std::fmt::Debug for MeshDialSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeshDialSlot").finish_non_exhaustive()
+    }
+}
+
+impl MeshDialSlot {
+    /// Fill the slot. An error, with the seam, if it is filled already.
+    pub fn set(&self, seam: Arc<dyn MeshDialSeam>) -> Result<(), Arc<dyn MeshDialSeam>> {
+        self.0.seam.set(seam)
+    }
+
+    /// The seam, once it is there.
+    pub fn get(&self) -> Option<&Arc<dyn MeshDialSeam>> {
+        self.0.seam.get()
+    }
+
+    /// One of the [`MESH_TARGET_STREAM_LIMIT`] places for streams to `seat`, or
+    /// `None` when sandboxes hold them all. `seat` is the canonical uuid
+    /// (`mesh_seat_of_host`), so one seat has one count.
+    pub(super) fn target_place(&self, seat: &str) -> Option<OwnedSemaphorePermit> {
+        let mut targets = self
+            .0
+            .targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let places = targets
+            .entry(seat.to_owned())
+            .or_insert_with(|| Arc::new(Semaphore::new(MESH_TARGET_STREAM_LIMIT)));
+        Arc::clone(places).try_acquire_owned().ok()
+    }
+}

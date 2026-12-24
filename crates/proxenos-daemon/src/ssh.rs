@@ -720,7 +720,7 @@ impl proxenos_kernel::ssh::SshDialer for MeshSshDialer {
         peer_device_uuid: String,
         target_service: String,
         actor: proxenos_kernel::ssh::SshDialActor,
-        slot: Option<tokio::sync::OwnedSemaphorePermit>,
+        slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError> {
         let client = self.client.clone();
         let dial_peer = peer_device_uuid.clone();
@@ -752,7 +752,7 @@ async fn enqueue_then_guard_dial<E, R>(
     peer_device_uuid: String,
     target_service: String,
     actor: proxenos_kernel::ssh::SshDialActor,
-    slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
@@ -787,7 +787,7 @@ async fn guard_enqueued_dial_result<F>(
     peer_device_uuid: String,
     target_service: String,
     actor: proxenos_kernel::ssh::SshDialActor,
-    slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
@@ -831,6 +831,7 @@ where
             bytes_down: 0,
             started_at: std::time::SystemTime::now(),
             eof_seen: false,
+            finished: false,
             errored: false,
         };
         Ok(proxenos_kernel::ssh::SshDialed {
@@ -912,14 +913,16 @@ struct DialedStreamGuard {
     /// rides here into the row's `actor_sandbox` (gortyn/5.3 P5-4); the host
     /// door's is `None`.
     actor: proxenos_kernel::ssh::SshDialActor,
-    /// The egress branch's stream slot (gortyn/5.3 P5-7), held for the
-    /// stream's whole life and released by its `Drop`; `None` on the host
-    /// door.
-    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    /// The egress branch's stream slot (gortyn/5.3 P5-7, `future/0165`), held
+    /// for the stream's whole life and released by its `Drop`; `None` on the
+    /// host door.
+    _slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     bytes_up: u64,
     bytes_down: u64,
     started_at: std::time::SystemTime,
     eof_seen: bool,
+    /// Our own half is ended: the FIN went out.
+    finished: bool,
     errored: bool,
 }
 
@@ -996,7 +999,11 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
                 this.errored = true;
                 std::task::Poll::Ready(Err(e))
             }
-            other => other,
+            std::task::Poll::Ready(Ok(())) => {
+                this.finished = true;
+                std::task::Poll::Ready(Ok(()))
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
         }
     }
 }
@@ -1004,6 +1011,14 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
+        // A sandbox's stream that ends before both directions did is aborted. A
+        // plain drop would end it with a FIN, and what the target has not read
+        // would stay in the window that the host's own SSH to it shares, with
+        // this stream's slot free again (`future/0165`). Before the fields
+        // drop, so before the slot does.
+        if self.actor.sandbox.is_some() && !(clean && self.finished) {
+            self.inner.reset();
+        }
         let duration_ms = proxenos_mesh::wall_ms(self.started_at);
         tracing::info!(
             target: "grants",
@@ -2571,6 +2586,7 @@ mod tests {
             bytes_down: 0,
             started_at: std::time::SystemTime::now(),
             eof_seen: false,
+            finished: false,
             errored: false,
         }
     }
@@ -2756,11 +2772,20 @@ mod tests {
     /// `try_acquire` on the same semaphore while the slot is out.
     fn one_slot() -> (
         Arc<tokio::sync::Semaphore>,
-        tokio::sync::OwnedSemaphorePermit,
+        proxenos_sandbox::egress::MeshStreamSlot,
     ) {
         let cap = Arc::new(tokio::sync::Semaphore::new(1));
-        let slot = cap.clone().try_acquire_owned().expect("a fresh slot");
+        let slot = slot_of(&cap);
         (cap, slot)
+    }
+
+    /// `cap`'s one place, beside a place under a target cap of its own.
+    fn slot_of(cap: &Arc<tokio::sync::Semaphore>) -> proxenos_sandbox::egress::MeshStreamSlot {
+        let take = |cap: &Arc<tokio::sync::Semaphore>| {
+            cap.clone().try_acquire_owned().expect("a free slot")
+        };
+        let target = Arc::new(tokio::sync::Semaphore::new(1));
+        proxenos_sandbox::egress::MeshStreamSlot::new(take(cap), take(&target))
     }
 
     /// Bound a wait for the slot to come back.
@@ -2913,7 +2938,7 @@ mod tests {
         ));
         assert_eq!(cap.available_permits(), 1, "a failed dial frees its slot");
 
-        let slot = cap.clone().try_acquire_owned().expect("the freed slot");
+        let slot = slot_of(&cap);
         let (_far, near) = tokio::io::duplex(4096);
         let admitted = enqueue_then_guard_dial(
             async move {
@@ -2938,6 +2963,154 @@ mod tests {
         assert_eq!(cap.available_permits(), 0, "the live stream holds the slot");
         drop(admitted);
         assert_eq!(cap.available_permits(), 1, "the stream's drop releases it");
+    }
+
+    /// `future/0165`: when a sandbox's stream ends is what it asks of the
+    /// transport. Before both directions ended it asks for a reset; after them, and
+    /// for a stream of the host door, it does not.
+    #[tokio::test]
+    async fn only_a_sandboxs_unfinished_stream_asks_for_a_reset() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Ended {
+            Neither,
+            Ours,
+            Theirs,
+            Both,
+        }
+        for (actor, ended, reset) in [
+            (branch_actors(), Ended::Neither, true),
+            (branch_actors(), Ended::Ours, true),
+            (branch_actors(), Ended::Theirs, true),
+            (branch_actors(), Ended::Both, false),
+            (dial_actors(), Ended::Neither, false),
+        ] {
+            let (far, near) = tokio::io::duplex(64);
+            let stream = PlainMeshStream::new(near);
+            let asked = stream.reset_observer();
+            let audit = Arc::new(RecordingAudit::default());
+            let mut guard = dialed_guard(audit, Box::new(stream));
+            guard.actor = actor;
+            guard.write_all(b"up").await.unwrap();
+            if matches!(ended, Ended::Ours | Ended::Both) {
+                guard.shutdown().await.unwrap();
+            }
+            if matches!(ended, Ended::Theirs | Ended::Both) {
+                drop(far);
+                assert_eq!(guard.read(&mut [0u8; 8]).await.unwrap(), 0);
+            }
+            drop(guard);
+            assert_eq!(
+                asked.load(std::sync::atomic::Ordering::SeqCst),
+                reset,
+                "{ended:?}, sandbox: {}",
+                actor.sandbox.is_some()
+            );
+        }
+    }
+
+    /// Over two real endpoints: 24 streams of sandboxes, each holding all that one
+    /// stream may, are cut while the target has read none of it. The target gets its
+    /// window back, so the host's next stream carries 8 MiB. Ended by a FIN
+    /// instead, they would hold it for good
+    /// (`a_24th_full_stream_holds_up_the_others_until_one_is_read`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tunnel_cut_short_resets_its_mesh_stream() {
+        use proxenos_ipc::MeshTransport as _;
+        use tokio::io::AsyncWriteExt as _;
+        const FULL: usize = 1_250_000;
+        let limit = std::time::Duration::from_secs(60);
+        let key = |seed: u8| iroh::SecretKey::from_bytes(&[seed; 32]);
+        let id = |key: &iroh::SecretKey| *key.public().as_bytes();
+        let (ours, theirs) = (key(0x61), key(0x62));
+        let root = MeshRoot::generate();
+        let certs = [(id(&ours), DIALER), (id(&theirs), SEAT)].map(|(endpoint, device)| {
+            root.mint(CertPayload {
+                format_version: 0,
+                endpoint_id: endpoint.to_vec(),
+                device_uuid: device.to_owned(),
+                role: String::new(),
+                allowed_routes: vec![],
+                chain_depth: 1,
+                not_after_unix: now_unix() + 86_400,
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
+                transport_key_kind: 0,
+                not_before_unix: now_unix() - 86_400,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+                user_id: String::new(),
+            })
+            .expect("mint cert")
+        });
+        let members = AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
+            &root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("the set");
+        // The target is a raw endpoint with a seat's own limits, so that the test
+        // decides what it reads.
+        let target = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(theirs.clone())
+            .alpns(vec![proxenos_mesh::SSH_ALPN.to_vec()])
+            .relay_mode(iroh::RelayMode::Disabled)
+            .transport_config(proxenos_ipc::mesh_transport_config())
+            .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let (dialer, _registrar) = proxenos_ipc::IrohTransport::bind_local(
+            ours,
+            vec![],
+            proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(members))),
+        )
+        .await
+        .unwrap();
+        let hints = target.bound_sockets();
+        let (dialed, at_target) = tokio::time::timeout(limit, async {
+            tokio::join!(
+                dialer.dial(id(&theirs), &hints, proxenos_mesh::SSH_ALPN),
+                async { target.accept().await.unwrap().await.unwrap() }
+            )
+        })
+        .await
+        .expect("no connection in time");
+        let dialed = dialed.unwrap();
+
+        let audit = Arc::new(RecordingAudit::default());
+        let (mut cut, mut unread) = (vec![], vec![]);
+        for _ in 0..24 {
+            let stream = dialed.open_stream().await.unwrap();
+            let mut guard = dialed_guard(audit.clone(), stream);
+            guard.actor = branch_actors();
+            tokio::time::timeout(limit, guard.write_all(&vec![7u8; FULL]))
+                .await
+                .expect("one full stream fits")
+                .unwrap();
+            unread.push(at_target.accept_bi().await.unwrap());
+            cut.push(guard);
+        }
+        drop(cut);
+
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let mut host = dialed.open_stream().await.unwrap();
+        let arrived = async {
+            let (_, mut last) = at_target.accept_bi().await.unwrap();
+            let mut asked = vec![0u8; ask.len()];
+            last.read_exact(&mut asked).await.unwrap();
+            asked
+        };
+        let (sent, asked) =
+            tokio::time::timeout(limit, async { tokio::join!(host.write_all(&ask), arrived) })
+                .await
+                .expect("the host's stream stands still behind streams that are gone");
+        sent.unwrap();
+        assert!(asked == ask, "the bytes changed");
+        drop(unread);
     }
 
     /// gortyn/5.3 P5-4, the dialer's row: a dial the egress branch drives for
@@ -3014,6 +3187,7 @@ mod tests {
             bytes_down: 0,
             started_at: std::time::SystemTime::now(),
             eof_seen: false,
+            finished: false,
             errored: false,
         };
         // Model the serving loop's nested JoinSet: its handle is dropped

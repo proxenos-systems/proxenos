@@ -50,8 +50,8 @@ pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
 
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
-    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
-    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MESH_TARGET_STREAM_LIMIT, MeshDialActor,
+    MeshDialFailure, MeshDialSeam, MeshDialSlot, MeshPrecheckRefusal, MeshStreamSlot, MeshTunnel,
 };
 pub use notice::{EgressNotice, EgressNoticeSlot};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};

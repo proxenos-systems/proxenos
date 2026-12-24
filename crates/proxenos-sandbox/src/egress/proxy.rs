@@ -43,7 +43,9 @@ use uuid::Uuid;
 
 use super::EgressProxy;
 use super::connect_parser::parse_connect;
-use super::mesh::{MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal};
+use super::mesh::{
+    MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal, MeshStreamSlot,
+};
 use super::policy_registry::RegisteredPolicy;
 
 /// Upper bound on the `CONNECT` header block we will buffer before
@@ -583,7 +585,7 @@ pub(super) async fn serve<S>(
 struct MeshLeg {
     seam: Arc<dyn MeshDialSeam>,
     seat: String,
-    slot: OwnedSemaphorePermit,
+    slot: MeshStreamSlot,
 }
 
 /// Rows 6b–6e for a seat row 5 admitted, in their order; `Err` is the
@@ -593,9 +595,10 @@ struct MeshLeg {
 /// - 6c, 6d: the seam's local pre-check — the seat's own device
 ///   (`mesh_self_target`), no pin for it (`mesh_seat_unpinned`), or a
 ///   pin-store fault (`internal`, never an absent pin).
-/// - 6e: the per-sandbox stream cap (`mesh_stream_limit`), taken LAST, so a
-///   refused request never holds a slot. Never queued: over the cap is a
-///   refusal the sandbox can see.
+/// - 6e: the stream caps, taken LAST, so a refused request never holds a slot:
+///   the sandbox's own (`mesh_stream_limit`), then the one that all sandboxes
+///   share per target (`mesh_target_stream_limit`), whose refusal gives the
+///   first one back. Never queued: over a cap is a refusal the sandbox can see.
 fn mesh_local_rungs(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
@@ -614,13 +617,17 @@ fn mesh_local_rungs(
         }
         refusal.denial_reason()
     })?;
-    let slot = Arc::clone(&reg.mesh_streams)
+    let own = Arc::clone(&reg.mesh_streams)
         .try_acquire_owned()
         .map_err(|_| "mesh_stream_limit")?;
+    let target = proxy
+        .mesh_dial
+        .target_place(seat)
+        .ok_or("mesh_target_stream_limit")?;
     Ok(MeshLeg {
         seam,
         seat: seat.to_owned(),
-        slot,
+        slot: MeshStreamSlot::new(own, target),
     })
 }
 

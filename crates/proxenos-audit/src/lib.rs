@@ -662,6 +662,9 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     // to (`allow_private_addresses`).
     "destination_address_forbidden",
     "destination_address_private",
+    // future/0165: all sandboxes of this seat together already hold the cap of
+    // concurrent `.mesh` streams to that target (`MESH_TARGET_STREAM_LIMIT`).
+    "mesh_target_stream_limit",
 ];
 
 /// Append-only reason-string set for
@@ -1212,6 +1215,10 @@ pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
     (
         "destination_address_private",
         "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_target_stream_limit",
+        "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
     ),
 ];
 
@@ -1900,6 +1907,10 @@ mod tests {
                 "destination_address_private",
                 "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
             ),
+            (
+                "mesh_target_stream_limit",
+                "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
+            ),
         ] {
             assert_eq!(
                 network_denial_gloss(reason),
@@ -1909,7 +1920,7 @@ mod tests {
         }
         assert_eq!(
             NETWORK_DENIAL_GLOSSES.len(),
-            16,
+            17,
             "every reason's ruled words are pinned"
         );
     }
