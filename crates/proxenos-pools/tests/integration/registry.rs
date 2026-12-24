@@ -12,7 +12,7 @@ use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_pools::{
     Acceleration, BackendConfig, BackendInstanceId, BackendKind, BackendManagement, BatchBehavior,
     CapabilityClass, ConcurrencyProfile, CostVector, Modality, ModelFacts, NodeId, PagingPolicy,
-    PoolError, PoolFilter, PoolId, PoolRegistry, ProbedPool, Reachability, Residency,
+    Pool, PoolError, PoolFilter, PoolId, PoolRegistry, ProbedPool, Reachability, Residency,
     SovereigntyClass, SqlitePoolRegistry, ThroughputSample, TrustClassIsolation,
 };
 use proxenos_proto::audit as audit_proto;
@@ -655,6 +655,83 @@ async fn list_routable_filters_disabled_unreachable_and_honors_filter() {
         .await
         .unwrap();
     assert!(on_other.is_empty());
+}
+
+/// Backends and pools list in the order in which they were created, also inside
+/// one second, where the stored texts differ in length (owed
+/// release-readiness/t13/174).
+#[tokio::test]
+async fn backends_and_pools_list_in_the_order_of_their_time_not_of_its_text() {
+    let (_tmp, store, _audit, reg, actor) = open_registry().await;
+    // Written in the opposite order, so the order of the rows is not it.
+    let times = [
+        ("2026-12-24T10:00:05.123456Z", "third"),
+        ("2026-12-24T10:00:05.12Z", "second"),
+        ("2026-12-24T10:00:05Z", "first"),
+    ];
+    let mut backend = None;
+    for (at, name) in times {
+        let id = reg
+            .register_backend(sample_config(name), actor)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE backend_instances SET created_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id.0.to_string())
+            .execute(store.pool())
+            .await
+            .unwrap();
+        backend = Some(id);
+    }
+    let backend = backend.unwrap();
+    reg.record_backend_probe(&backend, true, None, None)
+        .await
+        .unwrap();
+    for (at, model) in times {
+        let id = reg
+            .upsert_pool_from_probe(sample_probe(backend, model, None, Residency::Resident))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pools SET created_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id.0.to_string())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+
+    let models = |pools: Vec<Pool>| -> Vec<String> {
+        pools.into_iter().map(|p| p.model_variant_id).collect()
+    };
+    let listings = [
+        (
+            "backends",
+            reg.list_backends()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|b| b.node.as_str().to_string())
+                .collect(),
+        ),
+        ("all pools", models(reg.list_pools(true).await.unwrap())),
+        (
+            "enabled pools",
+            models(reg.list_pools(false).await.unwrap()),
+        ),
+        (
+            "routable pools",
+            models(
+                reg.list_routable_pools(PoolFilter::default())
+                    .await
+                    .unwrap(),
+            ),
+        ),
+    ];
+    let wrong: Vec<_> = listings
+        .iter()
+        .filter(|(_, names)| names != &["first", "second", "third"])
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 // =============================================================================
