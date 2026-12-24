@@ -729,7 +729,16 @@ pub(super) struct LiveSshd {
     pub(super) client_key: std::path::PathBuf,
     pub(super) sftp_server: Option<std::path::PathBuf>,
     pub(super) log_path: std::path::PathBuf,
-    _child: tokio::process::Child,
+    child: tokio::process::Child,
+}
+
+impl LiveSshd {
+    /// End it, so that a test can put a server of its own on the port that the
+    /// rig's egress policy allows.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) async fn stop(&mut self) -> Result<()> {
+        self.child.kill().await.context("stop the rig's sshd")
+    }
 }
 
 pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<LiveSshd> {
@@ -806,7 +815,7 @@ pub(super) async fn spawn_live_sshd_on(
         client_key,
         sftp_server,
         log_path,
-        _child: child,
+        child,
     })
 }
 
