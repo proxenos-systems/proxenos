@@ -242,9 +242,10 @@ async fn health_serves_over_the_channel() {
     server.await.unwrap().unwrap();
 }
 
-/// A client that ends its sending half in the middle of a request is taken for
-/// gone, and the request is dropped. It is this door's behaviour, so every
-/// sandbox tier whose relay delivers the client's end has it.
+/// A client that sends one request and ends its sending half while it runs is
+/// taken for gone, and the request is dropped. It is this door's behaviour, so
+/// every sandbox tier whose relay delivers the client's end has it. (hyper does
+/// not look for the end while bytes after the request wait unread.)
 #[tokio::test]
 async fn a_client_that_ends_its_sending_half_mid_request_ends_the_request() {
     let mock = MockServer::start().await;
