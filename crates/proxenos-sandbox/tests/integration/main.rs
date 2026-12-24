@@ -19,6 +19,7 @@ mod fc_version_floor_proptest;
 mod firecracker;
 mod guest_mount_path_proptest;
 mod guest_mount_path_table;
+mod kept_output_proptest;
 mod lifecycle_parity;
 mod native_linux;
 mod native_macos_vm;

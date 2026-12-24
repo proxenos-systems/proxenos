@@ -92,6 +92,8 @@ pub(crate) struct FakeSandboxRegistry {
     pub(crate) creates: Mutex<Vec<CreateCall>>,
     pub(crate) execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
     exec_exit_code: i32,
+    /// What each exec prints on stdout and stderr.
+    pub(crate) exec_output: Mutex<(Vec<u8>, Vec<u8>)>,
     /// How many leading `exec_in` calls report `NotFound` before one
     /// succeeds — models a live backend whose control channel hasn't
     /// completed its handshake yet (a VM still booting). The launch path's
@@ -131,6 +133,7 @@ impl FakeSandboxRegistry {
             creates: Mutex::new(Vec::new()),
             execs: Mutex::new(Vec::new()),
             exec_exit_code,
+            exec_output: Mutex::new((b"setup-stdout".to_vec(), b"setup-stderr".to_vec())),
             exec_not_ready_first: Mutex::new(0),
             sandboxes: Mutex::new(Vec::new()),
             destroys: Mutex::new(Vec::new()),
@@ -322,7 +325,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
                     exit_code: Some(self.exec_exit_code),
                     termination: None,
                     stdout: Some(Vec::new()),
+                    stdout_left_out: Some(0),
                     stderr: Some(Vec::new()),
+                    stderr_left_out: Some(0),
                     wall_time_elapsed: Duration::from_millis(5),
                     peak_memory_bytes: 0,
                 });
@@ -340,11 +345,14 @@ impl SandboxRegistry for FakeSandboxRegistry {
             }
         }
         self.execs.lock().unwrap().push((sandbox_id, command));
+        let (stdout, stderr) = self.exec_output.lock().unwrap().clone();
         Ok(ExecutionReport {
             exit_code: Some(self.exec_exit_code),
             termination: None,
-            stdout: Some(b"setup-stdout".to_vec()),
-            stderr: Some(b"setup-stderr".to_vec()),
+            stdout: Some(stdout),
+            stdout_left_out: Some(0),
+            stderr: Some(stderr),
+            stderr_left_out: Some(0),
             wall_time_elapsed: Duration::from_millis(5),
             peak_memory_bytes: 0,
         })

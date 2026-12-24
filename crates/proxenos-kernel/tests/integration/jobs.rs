@@ -160,6 +160,101 @@ async fn submit_launch_jobs_complete_fail_and_list_in_order() {
     h.shutdown().await;
 }
 
+/// A full session of finished launches, each with a setup command that printed
+/// 1 MiB: `job_list` sends them all, results included, in one frame. Uncut that
+/// is 256 MiB, and the answer would be a closed connection. Each report keeps
+/// the end of the output and says how much is missing.
+#[tokio::test]
+async fn a_full_list_of_launches_with_long_setup_output_still_fits_one_frame() {
+    const KEPT: usize = 48 * 1024;
+    const PRINTED: usize = 1024 * 1024;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let mut stdout = vec![b'.'; PRINTED];
+    stdout.extend_from_slice(b"last line");
+    *fake.exec_output.lock().unwrap() = (stdout, b"a warning".to_vec());
+    let h = Harness::start_with_seams(HarnessSeams {
+        recipe_registry: true,
+        sandbox_registry: Some(fake.clone() as Arc<dyn proxenos_sandbox::SandboxRegistry>),
+        ..Default::default()
+    })
+    .await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&proto::ClientFrame {
+        request_id: 3,
+        body: Some(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id: cap.clone(),
+                recipe: Some(recipe_to_proto(&recipe("chatty-setup"))),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+
+    for index in 0..proxenos_kernel::jobs::SESSION_JOB_CAP as u64 {
+        let request_id = 1_000 * (index + 1);
+        conn.send(&proto::ClientFrame {
+            request_id,
+            body: Some(proto::client_frame::Body::SubmitLaunchRecipe(
+                proto::SubmitLaunchRecipeRequest {
+                    request: Some(proto::LaunchRecipeRequest {
+                        capability_id: cap.clone(),
+                        recipe_id: recipe_id.clone(),
+                        mounts: vec![proto::RecipeLaunchMount {
+                            role: mount_role_to_proto(MountRole::Workspace) as i32,
+                            host_path: host_proj().to_string_lossy().into_owned(),
+                        }],
+                    }),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        let job_id = match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::SubmitLaunchRecipe(r)) => r.job_id,
+            other => panic!("expected SubmitLaunchRecipe, got {other:?}"),
+        };
+        let done = wait_for_job(&mut conn, request_id + 1, &job_id).await;
+        assert_eq!(done.state, "completed", "{}", done.error_message);
+    }
+
+    conn.send(&proto::ClientFrame {
+        request_id: 900_000,
+        body: Some(proto::client_frame::Body::JobList(proto::JobListRequest {})),
+    })
+    .await
+    .unwrap();
+    let jobs = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::JobList(r)) => r.jobs,
+        other => panic!("expected JobList, got {other:?}"),
+    };
+    assert_eq!(jobs.len(), proxenos_kernel::jobs::SESSION_JOB_CAP);
+    for job in &jobs {
+        let launched = proto::LaunchRecipeResponse::decode(job.result_payload.as_slice()).unwrap();
+        let report =
+            proxenos_sandbox::codec::decode_execution_report(&launched.setup_report_payload)
+                .unwrap();
+        let (stdout, stderr) = (report.stdout.unwrap(), report.stderr.unwrap());
+        assert_eq!(stderr, b"a warning");
+        assert_eq!(report.stderr_left_out, Some(0));
+        assert_eq!(stdout.len() + stderr.len(), KEPT);
+        assert!(stdout.ends_with(b"last line"));
+        assert_eq!(
+            report.stdout_left_out,
+            Some((PRINTED + b"last line".len() - stdout.len()) as u64)
+        );
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
 /// Submit-calibrate (tag 93): the job runs the calibrate operation at
 /// execution — on a registry-less kernel it FAILS with the sync door's
 /// `unavailable` pair. Plus the two request refusals shared by the doors.
