@@ -8,13 +8,13 @@
 # anything is read or written. Every CI producer passes its helper, so only
 # this table sees the refusal fire. So is a bundle that does not name every guest
 # image its proxd embeds, or that names another one (owed release-readiness
-# t13/72). The last rows run tools/licences/stage-guest-licences.sh on made-up
-# records.
+# t13/72). The stage rows run tools/licences/stage-guest-licences.sh on made-up
+# records, and the last row packages a made-up file for its .sha256 file.
 #
 # Each call names a --from that does not exist: without the refusal the
 # script dies there instead, with another message, and each row's control
 # (the same call with the helper) proves the call reaches that point. Nothing is
-# built, and only the row on the .sha256 file packages, a made-up file.
+# built.
 # PACKAGE_UNDER_TEST overrides the script (a splice).
 # Run by ci.yml's agent-hooks job; registered in panoptest.toml.
 set -uo pipefail
@@ -25,6 +25,8 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/package-helpers-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
 unset PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES
+# The .sha256 row commits in a scratch repository, never in the caller's.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 
 # row <name> <want stderr substring> <args...>: the call must fail, saying it.
 row() {

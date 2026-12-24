@@ -325,7 +325,7 @@ impl AgentBroker {
             .await;
     }
 
-    /// [`Self::serve`], with the moment the connection started.
+    /// [`Self::serve`], with the moment that serving the connection started.
     #[cfg(unix)]
     async fn serve_since<S>(
         &self,

@@ -412,7 +412,7 @@ impl AgentDoors {
         self.serve_ask(&ask, SystemTime::now(), socket, stop).await;
     }
 
-    /// `started_at` is when the connection started, for its close row.
+    /// `started_at` is when serving the connection started, for its close row.
     pub(super) async fn serve_ask<S>(
         &self,
         ask: &Ask<'_>,
