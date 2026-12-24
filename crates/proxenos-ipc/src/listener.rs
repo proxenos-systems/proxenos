@@ -1066,8 +1066,25 @@ impl Listener {
     }
 
     /// Number of connections rejected since the listener was bound.
+    ///
+    /// On Windows a client that a cancelled accept left waiting counts too, for
+    /// as long as no later accept takes it up: read when the loop has ended, it
+    /// is a client that nobody will serve.
     pub fn rejected_count(&self) -> u64 {
-        self.rejected.load(Ordering::Relaxed)
+        let rejected = self.rejected.load(Ordering::Relaxed);
+        #[cfg(windows)]
+        let rejected = {
+            let ListenerInner::NamedPipe(state) = &self.inner;
+            let slot = state
+                .server
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let waiting = slot
+                .as_ref()
+                .is_some_and(|held| held.stage == InstanceStage::Connected);
+            rejected + u64::from(waiting)
+        };
+        rejected
     }
 
     /// Path of the bound socket (UDS), synthetic vsock URL, or named-pipe name —
@@ -2274,6 +2291,11 @@ mod pipe_refill_tests {
             "no accept while the refill fails"
         );
         let Rig { name, listener } = rig;
+        assert_eq!(
+            listener.rejected_count(),
+            1,
+            "a client left waiting when the accepts end is counted"
+        );
         drop(listener);
         let end = tokio::time::timeout(PATIENCE, client.read(&mut [0u8; 1]))
             .await

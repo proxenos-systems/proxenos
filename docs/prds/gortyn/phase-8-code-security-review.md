@@ -274,10 +274,10 @@ true for the code they name.
   `listener::next_pipe_client_tests::an_empty_slot_claims_the_name_as_a_first_instance`,
   which runs the step where the old test read its source.
 - W21, `a_failed_refill_after_a_connect_counts_the_client_it_drops`: its rule is
-  gone, since a failed create no longer drops the client (rr-pipe-name-1). One
-  case is not counted: a client still waiting for a failing create when proxd
-  shuts down is closed, and the door's closing log line leaves it out of
-  `dropped_clients`.
+  gone, since a failed create no longer drops the client (rr-pipe-name-1). A
+  client still waiting for a failing create when proxd shuts down is closed, and
+  the door's closing log line counts it in `dropped_clients`; now
+  `listener::pipe_refill_tests::a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name`.
 
 **Stated deviations** (each a pin whose discrimination is not observed, or a
 rule bent):
