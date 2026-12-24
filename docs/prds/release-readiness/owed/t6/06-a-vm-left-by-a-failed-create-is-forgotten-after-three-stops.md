@@ -33,6 +33,8 @@ helper to stop it. No row names the VM, so no `destroy()` can. What is left:
 - A client that disconnects, or a job whose session closes, does not drop a create already under way.
 - Each stop ends after 90 s if the helper does not answer. The create and start calls before the stops
   have no such limit (`future/0090`).
+- Part 4 keeps an image that this create made, perhaps never formatted, since nobody confirmed the stop. The
+  recipe's next launch adopts it, its check fails, and the message says "delete it to reset".
 
 ## Candidate fix
 

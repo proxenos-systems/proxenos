@@ -636,8 +636,9 @@ impl NativeWindowsVmBackend {
         // recipe's VHDX, lock it, check it and grant THIS VM's worker account
         // its ACE, all before any HCS call — so a held or planted image
         // refuses with no compute system to roll back, and the worker can
-        // open it at create. From here every exit either drops the hold (the
-        // UVM never existed, or its stop was confirmed) or strands it.
+        // open it at create. From here every failure either drops the hold (the
+        // UVM never existed, or its stop was confirmed) or gives it to the task
+        // that goes on asking for that stop (`stop_until_confirmed`).
         let mut image_hold: Option<HarnessImageHold> = None;
         let image_format = match spec.mounts.iter().find_map(|m| match m {
             Mount::HarnessImage { image, .. } => Some(image.clone()),
@@ -2455,8 +2456,9 @@ mod tests {
     /// harness image it created (a later launch would adopt the unwritten
     /// file and fail its fsck, D7), and never one it adopted. The failure
     /// here is the translator's second-image refusal, after the hold opened
-    /// the first. The hold's other releases: a started UVM's image, and a
-    /// stranded one, stay.
+    /// the first. A started UVM's image stays too. The image of a stop that
+    /// nobody confirmed has its own tests, from
+    /// `a_failed_creates_unconfirmed_stop_ends_with_proxd` on.
     #[tokio::test]
     async fn a_create_that_fails_before_start_deletes_only_the_image_it_created() {
         let tmp = TempDir::new().unwrap();

@@ -2858,7 +2858,7 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   sweep (design ruling H3)** Shipped: proxd itself grants
   `S-1-5-83-1-<GUID>` (never the helper) and revokes it on a create
   failure, a start failure, destroy and the wall-clock arm; a failed
-  shutdown strands it with the hold (D6). The sweep touches only exact
+  shutdown strands it with the hold (D6, and its update of 2026-12-23). The sweep touches only exact
   `<collection>\<uuid>\harness_image.vhdx` paths, opened no-follow, only
   images this proxd can lock, and is skipped when reconcile is degraded.
   Unit: `vm_aces_are_granted_revoked_and_swept`,
@@ -3041,6 +3041,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   the VM's handle, except when the terminate answers `0x80370110` (already stopped), which counts as a stop. That is
   how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
   `t6/06`, `t6/07` and `t6/08`.
+  **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
+  strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
+  helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves).
 - **D7 — on HCS, new only when this launch created the file, and a
   never-started image is deleted (D7)** Operator (2026-10-20), and the
   operator's ruling to delete, on a create failure before the UVM starts,
@@ -3058,6 +3061,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   (1 TiB of memory) the created image was deleted, with no WARN. N8's
   Format clause gained the sentence that says this after the record's
   rev, by the operator's ruling (2026-10-20; rr-hib-19).
+  **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** the first pin no longer asserts that an unconfirmed stop keeps
+  the image, since the code it called is gone. Two Windows tests assert it now:
+  `a_failed_creates_unconfirmed_stop_ends_with_proxd` and `a_failed_create_cut_short_in_its_first_stop_keeps_the_file`.
 - **D8 — Firecracker's api.sock is unlinked after InstanceStart (D8,
   review 2's M1)** Operator (2026-10-20). Shipped in `8dcdca26`; a failed
   unlink WARNs and the create goes on. It closes owed t7/09 (below). Pin:
