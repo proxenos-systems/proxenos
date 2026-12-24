@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::body::Bytes;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::value::{RawValue, to_raw_value};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The top level of a JSON object: each key, unescaped, and its value's text. Of
 /// a key that stands twice the last value counts, as in a `Value`.
@@ -131,6 +131,14 @@ impl Default for ParseGate {
 }
 
 impl ParseGate {
+    /// Hold the gate as a body that is being read does, until the permit is
+    /// dropped. For tests.
+    #[doc(hidden)]
+    pub async fn hold(&self) -> OwnedSemaphorePermit {
+        let one = self.0.clone().acquire_owned().await;
+        one.expect("a gate is never closed")
+    }
+
     /// Refuse what parsing into a `Value` refuses, without the tree: no JSON, more
     /// than 127 levels, half a surrogate pair, a number out of range. It also
     /// refuses every body with [`RAW_TEXT_KEY`] as a key; a `Value` took some of

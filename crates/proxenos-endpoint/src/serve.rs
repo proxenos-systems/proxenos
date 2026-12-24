@@ -10,15 +10,16 @@
 //! against CURRENT state — the contract), the cross-node admission checks
 //! (`hosted_excluded`, `saturated`), then the shared engine. The LOCAL axum
 //! path enters one layer down at `serve_resolved` with snapshot-resolved
-//! objects — no admission checks, frozen-snapshot semantics, bit-preserving
-//! the pre-4.3 behavior (the existing endpoint suites are the regression
-//! bar).
+//! objects — none of these checks applies to it, frozen-snapshot semantics,
+//! bit-preserving the pre-4.3 behavior (the existing endpoint suites are the
+//! regression bar).
 //!
 //! The engine, in order: the hosted-egress grant gate (the axum path only) →
 //! the ONE `model` rewrite (the serving seat's rewrite; a mesh requester
-//! forwards the body VERBATIM — one rewrite total across the fleet) → RE-run
-//! the ingress strip (idempotent for the axum path — dispatch already
-//! stripped; defense-in-depth for the mesh path — a peer must never inject
+//! forwards the body VERBATIM — one rewrite total across the fleet) → the
+//! budget once more (the mesh path only) → RE-run the ingress strip
+//! (idempotent for the axum path — dispatch already stripped;
+//! defense-in-depth for the mesh path — a peer must never inject
 //! `authorization`/`x-api-key` under the serving seat's credential attach) →
 //! bind-time credential attach under the caller's consumer discriminant →
 //! advisory `ensure_loaded` → `RouterState::enter` → forward.
@@ -336,8 +337,9 @@ pub async fn resolve_serve_target(
 /// Serve ONE resolved local target — the mesh serving seat's forwarding
 /// half. Runs the saturation fast-reject (pre-`enter`, so a parked stream
 /// on a budget-1 seat refuses), checks the body (`malformed`), then the
-/// shared engine (`serve_resolved`). A cold pool serves THROUGH
-/// `ensure_loaded` — residency never rejects on any path.
+/// shared engine (`serve_resolved`), which asks for the budget once more. A
+/// cold pool serves THROUGH `ensure_loaded` — residency never rejects on any
+/// path.
 ///
 /// The door passes its own consumer, and the type is not nameable outside this
 /// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
@@ -362,16 +364,8 @@ pub async fn serve_target(
     body: Bytes,
     gate: &ParseGate,
 ) -> Result<ServeReply, ServeError> {
-    // The fast-reject reads the SAME counter the serve raises (`enter`
-    // below) — mesh serves feed the serving seat's own headroom. budget == 0
-    // is unbounded and never fast-rejects (the contract). The LOCAL axum
-    // path never runs this check (it enters `serve_resolved` directly) —
-    // saturation admission is a mesh-gate concept, not a local behavior
-    // change.
-    let budget = target.backend.concurrency_budget;
-    if budget > 0 && state.router_state.in_flight(&target.backend.id) >= budget {
-        return Err(ServeError::Saturated);
-    }
+    // Before the body is read: a full backend costs no reading.
+    refuse_if_saturated(state, &target.backend)?;
     // The mesh plane hands this core a peer's body as it came. The local path
     // has done this before it routed.
     gate.check(&body)
@@ -392,6 +386,19 @@ pub async fn serve_target(
         ServeConsumer::MeshDispatch,
     )
     .await
+}
+
+/// The saturation fast-reject, for the mesh path only: saturation admission is a
+/// mesh-gate concept, and the local axum path never refuses by it. It reads the
+/// SAME counter the serve raises (`enter` in `serve_resolved`), so mesh serves
+/// feed the serving seat's own headroom. budget == 0 is unbounded and never
+/// fast-rejects (the contract).
+fn refuse_if_saturated(state: &EndpointState, backend: &BackendInstance) -> Result<(), ServeError> {
+    let budget = backend.concurrency_budget;
+    if budget > 0 && state.router_state.in_flight(&backend.id) >= budget {
+        return Err(ServeError::Saturated);
+    }
+    Ok(())
 }
 
 /// The pool's derived capability class as the grant vocabulary spells it, or
@@ -433,14 +440,14 @@ async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String> 
 }
 
 /// The shared serving engine over an already-resolved `(pool, backend)`
-/// pair. NO admission checks (no saturation, no sovereignty) — the local
-/// axum path calls this with SNAPSHOT references, bit-preserving the
-/// pre-4.3 per-candidate behavior; the mesh path arrives through
-/// [`serve_target`] which ran them.
+/// pair. The local axum path calls this with SNAPSHOT references and no
+/// admission check, bit-preserving the pre-4.3 per-candidate behavior; the
+/// mesh path arrives through [`serve_target`], which ran them. Of those only
+/// the saturation check runs here again, for the mesh path alone.
 ///
-/// The ONE exception is the gortyn/1.1 hosted-egress gate at the very top:
-/// it is not an admission check on the caller but an authorization check on
-/// the SEAT's own off-box spending, so it belongs to every path that spends.
+/// The gortyn/1.1 hosted-egress gate at the very top is not an admission check
+/// on the caller but an authorization check on the SEAT's own off-box spending,
+/// so it belongs to every path that spends.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_resolved(
     state: &EndpointState,
@@ -506,6 +513,12 @@ pub(crate) async fn serve_resolved(
         .rewrite_model(&body, &pool.model_variant_id)
         .await
         .map_err(|_| ServeError::MalformedBody)?;
+    // This request may have waited at the gate while others of its member took
+    // the backend's last places. Not later than here: a peer that has waited
+    // for a cold model's load is served.
+    if matches!(consumer, ServeConsumer::MeshDispatch) {
+        refuse_if_saturated(state, backend)?;
+    }
     // Before a cold model's load: on the mesh path this is the last hold on the
     // peer's body, so one copy waits for the load, not two. The local path keeps
     // the client's body for a failover.

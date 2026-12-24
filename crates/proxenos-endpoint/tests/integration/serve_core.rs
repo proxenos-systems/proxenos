@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::{HeaderMap, header};
-use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
+use futures_util::{FutureExt, StreamExt};
 use proxenos_endpoint::{
     Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ParseGate,
@@ -341,6 +341,72 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
     assert_eq!(reply.status, 200);
     // The serve entered + dropped its own guard: net unchanged.
     assert_eq!(h.router_state.in_flight(&b0), 1000);
+}
+
+/// The last place at the backend goes while a peer's body waits to be read: the
+/// budget is asked for again after that wait.
+#[tokio::test]
+async fn a_request_that_waited_at_the_gate_is_saturated_too() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget1",
+            (1.0, 1.0),
+            Residency::Resident,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let pool = pool_id_of(&h, &b).await;
+    let target = resolve_serve_target(&state, &pool).await.unwrap();
+    let (gate, headers) = (ParseGate::default(), HeaderMap::new());
+
+    let held = gate.hold().await;
+    let mut serve = std::pin::pin!(serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &headers,
+        body_bytes("m-budget1", false),
+        &gate,
+    ));
+    // The backend is free, so the first check lets it pass, and it waits.
+    assert!(serve.as_mut().now_or_never().is_none());
+    h.router_state.set_in_flight(b, 1);
+    drop(held);
+
+    assert!(matches!(serve.await, Err(ServeError::Saturated)));
+    assert_eq!(h.router_state.in_flight(&b), 1, "reject never increments");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// The budget is a peer's limit: this seat's own request is served above it.
+#[tokio::test]
+async fn the_seat_s_own_request_is_never_saturated() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget1",
+            (1.0, 1.0),
+            Residency::Resident,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    h.router_state.set_in_flight(b, 1);
+    let state = h.state(PolicyPreset::PreferLocal);
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-budget1").await;
+    assert_eq!(status, 200);
 }
 
 /// The `malformed` gate is SEMANTIC, not just syntactic (repo-correctness
