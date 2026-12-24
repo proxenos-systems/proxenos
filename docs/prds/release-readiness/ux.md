@@ -2,9 +2,9 @@
 
 > **Status:** T4's builders merged (2026-10-14): this PRD #617, then the
 > system builder #626, the panes builder #632, the relay workflow E #635, the
-> 0141 harness folder #629 and the follow-up #642, all on `main`; 0141, 0142
-> and 0213 keep their ruled-open halves (§Deferred). T3 pass 2
-> (§T3 pass 2) is still planned. The rest of this block is the design-time
+> 0141 harness folder #629 and the follow-up #642, all on `main`; 0141 is
+> closed, and 0142 and 0213 keep their ruled-open halves (§Deferred), after 1.0
+> since 2026-12-23. T3 pass 2 (§T3 pass 2) is still planned. The rest of this block is the design-time
 > status, kept as written.
 > **Design status:** PLANNED (written 2026-10-12/13 by the release-readiness T4
 > session 1, Fable 5.1, in `release-readiness/t4-ux-desktop`; the operator
@@ -794,6 +794,7 @@ and the alert-body pass over the ~2,000 words of `LocalizedError` copy that
 pass 1 left alone. 0068's ceremony half moves with the seat half to the
 later branding pass. Rulings it needs: the baseline copy's claims, the
 recovery path's wording, whether the subscription page is hidden at BETA.
+*2026-12-23: 0062 and 0173 are after 1.0 (rr-recheck-gates-2).*
 
 ## Alternatives considered
 

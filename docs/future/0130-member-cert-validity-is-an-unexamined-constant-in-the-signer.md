@@ -2,8 +2,9 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** **Gate BETA** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every ceremony
+> **Blocking:** After 1.0 (operator, 2026-12-23, rr-recheck-gates-2). It was **Gate BETA** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06), which it met with the line of 2026-12-12 at the end. Every ceremony
 > re-mints every member cert with `not_after` = signing time +
 > `CeremonyEngine.defaultValiditySeconds`
 > (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which was 30 days

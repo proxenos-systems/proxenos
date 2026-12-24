@@ -3,8 +3,9 @@
 > **Status:** Open
 > **Kind:** design-input
 > **Severity:** low
-> **Blocking:** **Track Apple-team cutover + the beta ring (T1+T2)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06), for its §1
+> **Blocking:** None (operator, 2026-12-23, rr-recheck-gates-2): the triggers below decide when it
+> comes up. It was hoisted 2026-10-06 to the track Apple-team cutover + the beta ring (T1+T2) of
+> the release-readiness PRD (docs/prds/release-readiness/README.md), for its §1
 > bundle-id question. The operator ruled 2026-10-05 to keep the production
 > id with a separate `.beta` app record (the ids are `systems.proxenos.Root`
 > and `systems.proxenos.Root.beta` since 2026-10-26), so the separate-app

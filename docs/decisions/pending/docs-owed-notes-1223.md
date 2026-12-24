@@ -17,7 +17,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-t7-29-upgrade-1
 - **Question:** The Linux container tier is off by default. How much more work goes into it before the release?
 - **Decision:** None beyond finishing #1041.
   1. Owed `t7/28` to `t7/31` and `t13/148` move to after 1.0.
