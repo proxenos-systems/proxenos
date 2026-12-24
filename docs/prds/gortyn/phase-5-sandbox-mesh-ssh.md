@@ -2076,6 +2076,9 @@ records'; this block re-derives none of them.*
 - **Residuals:** 25 or more declaring sandboxes can exhaust a target's
   ~100 QUIC streams, a dead seat holds a slot ~60 s, and `open_stream` and
   the loop enqueue have no timeout (`future/0165`).
+  *(Dated note, 2026-12-24: the first of these is closed. All sandboxes of a
+  seat together now hold at most 16 streams to one target; see
+  `future/0165`.)*
 - **Seat scope:**
   - a target admits a sandbox as its dialing seat and cannot tell the two
     apart (`future/0166`);

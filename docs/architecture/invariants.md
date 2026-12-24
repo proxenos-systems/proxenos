@@ -2017,7 +2017,8 @@ See also `docs/architecture/sandboxing.md`,
   before `allowed` with no mesh contact, run in order: 6b the seam unset
   (`mesh_unavailable`), 6c this seat's own device (`mesh_self_target`), 6d no pin
   (`mesh_seat_unpinned`) or a pin-store read fault (`internal`, never an absent pin),
-  6e the per-sandbox cap (`mesh_stream_limit`, below). Step 8 dials and then verifies
+  6e the per-sandbox cap, then the per-target cap (`mesh_stream_limit`,
+  `mesh_target_stream_limit`, below). Step 8 dials and then verifies
   the served host keys with `SshPinStore::verify_only`, which never writes a pin. Every
   step-8 failure answers after `allowed` with an unclean zero-byte close, the admitted
   stream dropped pre-splice, and a status line built from the failure's CLASS alone,
@@ -2150,14 +2151,22 @@ See also `docs/architecture/sandboxing.md`,
   stream drops, released at once for a caller cancelled before the dial is enqueued,
   and released on any step-8 refusal. The number is 4× `remote-gate`'s peak, which
   gortyn/5.4 MEASURED live at 1 (`results/M5.4.jsonl`), and at most 40% of a target
-  sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat: 25 or more
-  declaring sandboxes can still exhaust one target's ~100 QUIC streams, six that do not
-  read their four streams can hold up all other SSH from the seat to that target
-  (`MESH_CONNECTION_WINDOW`), and a dead seat holds a slot for up to ~60 s
-  (`future/0165`). Pinned by
+  sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat, so a
+  fourth bound is per TARGET: all sandboxes of a seat together, whichever proxy serves
+  them, hold at most `MESH_TARGET_STREAM_LIMIT = 16` `.mesh` streams to one target seat,
+  a slot taken right after the sandbox's own and held as long, and over it the CONNECT is
+  a `403 mesh_target_stream_limit`. The host's own SSH to that target shares one
+  connection with them, and 24 full streams that nobody reads hold up all the others on
+  it, a new `ssh` included (`MESH_CONNECTION_WINDOW`): 16 leave the host 7. A sandbox's
+  tunnel that ends other than by the end of both directions resets its stream, so what
+  the target has not read does not stay in that connection's window. The host's own
+  streams have no such bound: suspended `ssh` clients count towards the 24. A dead seat
+  holds a slot for up to ~60 s (`future/0165`). Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
-  `a_second_sandbox_is_unaffected_by_the_firsts_cap` and
-  `a_slot_cancelled_before_enqueue_frees_at_once`.
+  `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
+  `a_slot_cancelled_before_enqueue_frees_at_once`,
+  `sandboxes_together_hold_at_most_sixteen_streams_to_one_target` and
+  `a_tunnel_cut_short_resets_its_mesh_stream`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
@@ -2249,9 +2258,10 @@ See also `docs/architecture/sandboxing.md`,
   (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
   `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
   `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
-  `destination_unreachable`, `internal`, the `.mesh` branch's four: `mesh_unavailable`
+  `destination_unreachable`, `internal`, the `.mesh` branch's five: `mesh_unavailable`
   (gortyn/5.1), `mesh_self_target`, `mesh_seat_unpinned`, `mesh_stream_limit`
-  (gortyn/5.3), and the resolved-address floor's two: `destination_address_forbidden`,
+  (gortyn/5.3), `mesh_target_stream_limit` (`future/0165`, appended 2026-12-24), and
+  the resolved-address floor's two: `destination_address_forbidden`,
   `destination_address_private` (future/0158, appended 2026-10-29; the same change first
   emits `dns_resolution_failed`). Renaming or removing either a kind or a reason is
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
@@ -5103,7 +5113,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the inference `WeDialed` exemption's ssh twin (a dialer-only seat serves
   nothing on the connection, and its entry is still covered by the
   kind-agnostic membership and ceiling sweeps). The open frame is at most
-  4 KiB; a larger one ends its stream without a decision. An admitted stream SPLICES
+  4 KiB; a larger one ends its stream without a decision. Pinned by
+  `an_open_frame_at_the_limit_is_served_and_the_bytes_behind_it_are_spliced` and
+  `an_open_frame_over_the_limit_ends_only_its_own_stream`. An admitted stream SPLICES
   (gortyn/2.1 P2-3; the gortyn/1.1 park is gone and the Chunk-D teardown
   instrument now measures a real spliced session): the acceptance carries
   the seat's sshd host public keys (`SshAccepted.host_keys`, field 1
@@ -5404,7 +5416,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   unpinned seat before any mesh contact and never pins, where this door dials
   and pins on first connect (above). Two further differences are by design,
   each pinned, and are not trust divergences. The branch alone carries the
-  per-sandbox cap (`MESH_STREAM_LIMIT`, §Sandboxing's bounds bullet). And the
+  per-sandbox and the per-target cap (`MESH_STREAM_LIMIT`,
+  `MESH_TARGET_STREAM_LIMIT`, §Sandboxing's bounds bullet). And the
   precedence differs: the branch checks its capabilities first (row 6 the
   `NetworkPolicy`, row 6a the `SshDial`) and then its local rungs (seam,
   self, pin, cap), where this door checks self and the seam before the
