@@ -431,9 +431,9 @@
 
 **[214](./214-two-handshake-tests-failed-once-each-in-two-full-gates-that-ran-side-by-side.md)** two handshake tests failed once each, in two full gates that ran side by side — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/215: unfiled -->
+**[215](./215-a-restarted-seat-goes-back-to-an-older-member-list-and-accepts-a-removed-machine.md)** a restarted seat goes back to an older member list and accepts a removed machine — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/216: unfiled -->
+**[216](./216-the-re-root-kit-s-restore-does-not-put-back-a-seat-s-kept-member-list.md)** the re-root kit's restore does not put back a seat's kept member list — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/217: unfiled -->
 
