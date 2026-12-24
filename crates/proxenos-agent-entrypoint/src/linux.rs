@@ -1603,11 +1603,16 @@ fn control_loop(
                     handle_tty_exec_request(req, writer, pty_registry.clone());
                 } else {
                     let exec_groups = exec_groups.clone();
-                    std::thread::spawn(move || {
+                    let exec_id = req.exec_id;
+                    let refusal = writer.clone();
+                    let worker = try_spawn("exec", move || {
                         if let Err(e) = handle_exec_request(req, writer, exec_groups) {
                             eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
                         }
                     });
+                    if worker.is_none() {
+                        let _ = refuse_exec(&refusal, exec_id, NO_THREAD);
+                    }
                 }
             }
             Some(ScfBody::PtyInput(pi)) => {
@@ -2304,8 +2309,8 @@ fn lock_exec_groups(groups: &ExecGroups) -> std::sync::MutexGuard<'_, HashMap<i6
 }
 
 /// An exec's `ExecGroups` entry, removed when this drops — on every exit
-/// path of `handle_exec_request`, a panic's unwind included (a reader
-/// thread that cannot be created), so no entry outlives its exec.
+/// path of `handle_exec_request`, a panic's unwind included, so no entry
+/// outlives its exec.
 struct ExecGroupEntry<'a> {
     groups: &'a ExecGroups,
     exec_id: i64,
@@ -2334,6 +2339,32 @@ fn signal_exec_group(groups: &ExecGroups, exec_id: i64, signal: i32) {
             libc::kill(-pgid, signal);
         }
     }
+}
+
+const NO_THREAD: &str = "the sandbox has no free thread for this exec";
+
+/// Report an exec that could not run: `why` on its stderr, then the -1 exit
+/// sentinel.
+fn refuse_exec(
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    exec_id: i64,
+    why: &str,
+) -> Result<(), String> {
+    let _ = send_control_frame(
+        writer,
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(
+                proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExecOutput(
+                    proxenos_proto::sandbox_control::ExecOutput {
+                        exec_id,
+                        stream: proxenos_proto::sandbox_control::exec_output::Stream::Stderr as i32,
+                        chunk: format!("{why}\n").into_bytes(),
+                    },
+                ),
+            ),
+        },
+    );
+    send_exit(writer, exec_id, -1, 0)
 }
 
 fn handle_exec_request(
@@ -2371,23 +2402,8 @@ fn handle_exec_request(
             // setup command) until the daemon-side wall clock — or
             // forever. Surface the OS error as a stderr chunk + the
             // -1 exit sentinel instead.
-            let msg = format!("spawn {}: {e}\n", req.argv[0]);
-            let _ = send_control_frame(
-                &writer,
-                proxenos_proto::sandbox_control::SandboxControlFrame {
-                    body: Some(
-                        proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExecOutput(
-                            proxenos_proto::sandbox_control::ExecOutput {
-                                exec_id: req.exec_id,
-                                stream: proxenos_proto::sandbox_control::exec_output::Stream::Stderr
-                                    as i32,
-                                chunk: msg.into_bytes(),
-                            },
-                        ),
-                    ),
-                },
-            );
-            return send_exit(&writer, req.exec_id, -1, 0);
+            let msg = format!("spawn {}: {e}", req.argv[0]);
+            return refuse_exec(&writer, req.exec_id, &msg);
         }
     };
     // Declared after `claim`, so an unwind drops the entry first.
@@ -2399,7 +2415,7 @@ fn handle_exec_request(
     // daemon. They exit on EOF.
     let exec_id = req.exec_id;
     let stdout_writer = writer.clone();
-    let stdout_handle = std::thread::spawn(move || {
+    let stdout_handle = try_spawn("exec stdout", move || {
         if let Some(s) = stdout {
             forward_pipe(
                 s,
@@ -2410,7 +2426,7 @@ fn handle_exec_request(
         }
     });
     let stderr_writer = writer.clone();
-    let stderr_handle = std::thread::spawn(move || {
+    let stderr_handle = try_spawn("exec stderr", move || {
         if let Some(s) = stderr {
             forward_pipe(
                 s,
@@ -2421,13 +2437,22 @@ fn handle_exec_request(
         }
     });
 
+    // Its output would be lost, so the exec is refused and its tree killed.
+    let refused = stdout_handle.is_none() || stderr_handle.is_none();
+    if refused {
+        signal_exec_group(&exec_groups, exec_id, libc::SIGKILL);
+    }
     let waited = child.wait();
     drop(claim);
-    let _ = stdout_handle.join();
-    let _ = stderr_handle.join();
+    for reader in [stdout_handle, stderr_handle].into_iter().flatten() {
+        let _ = reader.join();
+    }
     // Only now, with the pipes closed (see `ExecGroups`); the wait's error
     // path included.
     drop(group_entry);
+    if refused {
+        return refuse_exec(&writer, exec_id, NO_THREAD);
+    }
     let status = waited.map_err(|e| format!("wait: {e}"))?;
 
     let (exit_code, signal) = match status.code() {
@@ -2710,11 +2735,19 @@ fn handle_tty_exec_request(
         );
     }
 
-    std::thread::spawn(move || {
+    let (refusal, entries) = (writer.clone(), registry.clone());
+    let worker = try_spawn("tty exec", move || {
         if let Err(e) = run_tty_exec(req, writer, registry, slave, reader_master, shutdown_rd) {
             eprintln!("proxenos-agent-entrypoint: tty exec error: {e}");
         }
     });
+    if worker.is_none() {
+        if let Ok(mut map) = entries.lock() {
+            map.remove(&exec_id);
+        }
+        let _ = send_pty_output(&refusal, exec_id, format!("{NO_THREAD}\r\n").into_bytes());
+        let _ = send_exit(&refusal, exec_id, -1, 0);
+    }
 }
 
 /// The blocking half of a tty exec, on its own worker thread: spawn
@@ -2793,10 +2826,18 @@ fn run_tty_exec(
 
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let reader_writer = writer.clone();
-    let reader = std::thread::spawn(move || {
+    let reader = try_spawn("tty reader", move || {
         pty_reader_loop(reader_master, shutdown_rd, exec_id, reader_writer);
         let _ = done_tx.send(());
     });
+    if reader.is_none() {
+        // The dropped `reader_master` leaves the registry's master alone, so
+        // the kill, not a hangup, ends the child: the leader of its session.
+        // SAFETY: kill(2) takes scalars only, and the claim keeps the pid.
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+        }
+    }
 
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
     drop(claim);
@@ -2810,6 +2851,10 @@ fn run_tty_exec(
     if let Ok(mut map) = registry.lock() {
         map.remove(&exec_id);
     }
+    let Some(reader) = reader else {
+        let _ = send_pty_output(&writer, exec_id, format!("{NO_THREAD}\r\n").into_bytes());
+        return send_exit(&writer, exec_id, -1, 0);
+    };
     let _ = reader.join();
 
     let (exit_code, signal) = match status.code() {
@@ -3324,7 +3369,7 @@ fn serve_agent_listener(
         match stream {
             Ok(client) => {
                 let connect = connect.clone();
-                spawn_relay_thread("agent", move || match connect(transport) {
+                try_spawn("agent", move || match connect(transport) {
                     Ok(upstream) => relay_pump("agent", client, upstream),
                     Err(e) => eprintln!("proxenos-agent-entrypoint: agent connect: {e}"),
                 });
@@ -3336,11 +3381,11 @@ fn serve_agent_listener(
     }
 }
 
-/// Start a relay's thread. A guest with no thread left loses this one
-/// connection: `work` is dropped, and with it every socket it holds.
-/// `std::thread::spawn` would panic instead, and in an accept loop that ends the
-/// relay for as long as the sandbox lives.
-fn spawn_relay_thread(
+/// Start the thread of one connection or one exec. A guest with no thread left
+/// loses only that one: `work` is dropped, and with it every socket it holds.
+/// `std::thread::spawn` would panic instead: in an accept loop that ends the
+/// relay for as long as the sandbox lives, in the control loop the sandbox.
+fn try_spawn(
     label: &str,
     work: impl FnOnce() + Send + 'static,
 ) -> Option<std::thread::JoinHandle<()>> {
@@ -3389,7 +3434,7 @@ fn spawn_relay_listener(
         for stream in listener.incoming() {
             match stream {
                 Ok(client) => {
-                    spawn_relay_thread(label, move || {
+                    try_spawn(label, move || {
                         relay_one(label, client, transport, connect);
                     });
                 }
@@ -3578,7 +3623,7 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
     };
 
     // client -> upstream on a worker thread.
-    let pump = spawn_relay_thread(label, move || {
+    let pump = try_spawn(label, move || {
         let mut src = client_to_up;
         let mut dst = upstream;
         let eof = io::copy(&mut src, &mut dst).is_ok();
@@ -4523,9 +4568,10 @@ mod tests {
         );
     }
 
-    /// A guest with no thread left loses the connection that needed one, never the
-    /// relay: both accept loops serve the next client once threads are there again,
-    /// and a pump without its worker closes both ends. The limit
+    /// A guest with no thread left loses the connection or the exec that needed
+    /// one, never a loop: both accept loops serve the next client once threads are
+    /// there again, a pump without its worker closes both ends, and the control
+    /// loop refuses a plain and a tty exec and runs the next one. The limit
     /// (`RLIMIT_NPROC`) is the whole process's, so this runs in a child re-exec
     /// of this test binary. Root is exempt from the limit: there the child
     /// reports that it could not take the threads away, and the test fails.
@@ -4550,6 +4596,7 @@ mod tests {
             "no-thread: agent loop ok",
             "no-thread: tcp loop ok",
             "no-thread: pump ok",
+            "no-thread: control loop ok",
         ] {
             assert!(
                 stderr.contains(line),
@@ -4573,6 +4620,32 @@ mod tests {
             match client.and_then(|mut c| c.read_to_string(&mut got)) {
                 Ok(_) => got,
                 Err(e) => format!("{e}"),
+            }
+        }
+        /// What the daemon reads of one exec of `true`: its text and exit code.
+        fn run_true(
+            control: &mut UnixStream,
+            exec_id: i64,
+            tty: bool,
+        ) -> Result<(String, i32), String> {
+            use proxenos_proto::sandbox_control::SandboxControlFrame;
+            use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+            let mut frame = exec_frame(exec_id, &["/bin/true"]);
+            if let Some(Body::ExecRequest(req)) = &mut frame.body {
+                req.tty = tty;
+            }
+            send_framed(control, &frame)?;
+            let mut said = Vec::new();
+            loop {
+                let frame: SandboxControlFrame = recv_framed(control)?;
+                match frame.body {
+                    Some(Body::ExecOutput(out)) => said.extend(out.chunk),
+                    Some(Body::PtyOutput(out)) => said.extend(out.chunk),
+                    Some(Body::ExitFrame(exit)) => {
+                        return Ok((String::from_utf8_lossy(&said).into_owned(), exit.exit_code));
+                    }
+                    other => return Err(format!("unexpected frame: {other:?}")),
+                }
             }
         }
         fn threads(allowed: bool) {
@@ -4609,6 +4682,8 @@ mod tests {
         let tcp = || std::net::TcpStream::connect(addr);
         assert_eq!(read_all(agent()), "hi");
         assert_eq!(read_all(tcp()), "hi");
+        let (mut control, _loop_thread) = spawn_control_loop(dir.clone());
+        assert_eq!(run_true(&mut control, 1, false), Ok((String::new(), 0)));
 
         threads(false);
         let without = (read_all(agent()), read_all(tcp()));
@@ -4619,6 +4694,10 @@ mod tests {
         }));
         let mut rest = Vec::new();
         let ends = (client.read_to_end(&mut rest), daemon.read_to_end(&mut rest));
+        let refused = [
+            run_true(&mut control, 2, false),
+            run_true(&mut control, 3, true),
+        ];
         threads(true);
 
         eprintln!("no-thread: without: {without:?}; pump {pump:?} {ends:?}");
@@ -4632,6 +4711,12 @@ mod tests {
         }
         if pump.is_ok() && matches!(ends, (Ok(0), Ok(0))) {
             eprintln!("no-thread: pump ok");
+        }
+        let next = run_true(&mut control, 4, false);
+        eprintln!("no-thread: execs: refused {refused:?}, next {next:?}");
+        let said_why = |r: &Result<(String, i32), String>| matches!(r, Ok((why, -1)) if why.contains(NO_THREAD));
+        if refused.iter().all(said_why) && next == Ok((String::new(), 0)) {
+            eprintln!("no-thread: control loop ok");
         }
         let _ = std::fs::remove_dir_all(&dir);
         std::process::exit(0);
