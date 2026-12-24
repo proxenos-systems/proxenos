@@ -2649,9 +2649,10 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 /// the nested CI machines: a guest there sometimes needs far more than the 10 s
 /// that stood here, and the cause is not known. Back to 10 s when the cause of
 /// owed/release-readiness/t13/199 is fixed. Until then a pass does not show a
-/// fast start, only the test's run time does. The VM's own wall clock (120 s
-/// from create in `live_vm_spec`) can end a test with a slower guest first.
-const HANDSHAKE_LIMIT: Duration = Duration::from_secs(120);
+/// fast start, only the test's run time does. Kept below the VM's own wall clock
+/// (120 s from create in `live_vm_spec`), so that a missed handshake reads its
+/// figures from a VMM that still runs.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(110);
 
 /// Wait for the guest's vsock `SandboxControlHello` handshake, or
 /// panic after [`HANDSHAKE_LIMIT`] (shared by every live arm; byzantion/8.4 extracted
