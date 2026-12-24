@@ -79,11 +79,11 @@ type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + 
 /// Two waits are outside that sum, so a slow exchange can still be cut: a
 /// `Notify` push the coordinator finishes first (up to one more deadline), and
 /// the end of an answer still on the link when the coordinator's write returns
-/// (up to one stream window, about 1.25 MB). A fetch request is tiny, so its
-/// answer has nearly all of the 75 s: a snapshot of 1,000 members (about
-/// 320 kB) needs about 35 kbit/s, and a 4 MiB frame, the largest allowed,
-/// about 450 kbit/s. On a slower link an answer that used to arrive late now
-/// does not arrive.
+/// (up to one stream window, `proxenos_ipc::MESH_STREAM_WINDOW`: 1.25 MB). A
+/// fetch request is tiny, so its answer has nearly all of the 75 s: a snapshot
+/// of 1,000 members (about 320 kB) needs about 35 kbit/s, and a 4 MiB frame,
+/// the largest allowed, about 450 kbit/s. On a slower link an answer that used
+/// to arrive late now does not arrive.
 const ANSWER_LIMIT: Duration = Duration::from_secs(75);
 const _: () = assert!(
     ANSWER_LIMIT.as_nanos() > 2 * crate::coord_server::REQUEST_EXCHANGE_DEADLINE.as_nanos()
