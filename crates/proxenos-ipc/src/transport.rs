@@ -1225,14 +1225,17 @@ pub const MESH_CONNECTION_STREAMS: u32 = 100;
 pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 
 /// Bytes that a peer may have sent on one mesh connection and nobody has read
-/// yet, all its streams together: 26 full streams.
+/// yet, all its streams together: 26 full streams fit.
 ///
 /// The number is a trade. One cached connection carries all SSH from this seat
 /// to another, so streams that nobody reads take from what the other sessions
-/// have, and once it is used up those stand still until one is read or closed.
-/// A suspended ssh client holds one such stream. A sandbox that does not read
-/// holds up to four, its cap on `.mesh` streams, so seven such sandboxes are
-/// needed to hold up the rest.
+/// have. noq tells the peer of new room only in steps of an eighth of this
+/// window, 4 MiB (noq-proto 1.7.0, `StreamsState::add_read_credits`). So once
+/// more than 28 MiB stays unread, the others use up what room is left and then
+/// stand still, until enough is read or closed: 23 full streams leave them
+/// running, 24 do not. A suspended ssh client holds one such stream. A sandbox
+/// that does not read holds up to four, its cap on `.mesh` streams, so six
+/// such sandboxes are needed to hold up the rest.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
 /// The QUIC limits of every mesh endpoint but the snapshot door's, for the
@@ -5613,36 +5616,45 @@ mod tests {
         }
     }
 
-    /// 24 full streams that nobody reads leave room for one more: a 25th still
-    /// does a whole exchange on the same connection.
+    /// 23 full streams that nobody reads leave the next one running: a 24th
+    /// carries 8 MiB, more than the room that is left (about 4.8 MB), so the
+    /// seat has to announce new room while the 23 stay unread. One more full
+    /// stream and it would not (`MESH_CONNECTION_WINDOW`).
     #[tokio::test]
     async fn streams_that_nobody_reads_do_not_hold_up_the_next_one() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let rig = UnreadRig::start(false).await;
-        let (streams, _, _answers) = rig.open(24).await;
-        let full = 24 * 1_250_000;
+        let (streams, _, _answers) = rig.open(23).await;
+        let full = 23 * 1_250_000;
         let (taken, _writers) = fill(streams, full).await;
-        assert_eq!(taken, full, "24 full streams");
-        let ask = vec![5u8; 64 * 1024];
+        assert_eq!(taken, full, "23 full streams");
+        let ask = vec![5u8; 8 * 1024 * 1024];
         let exchange = async {
             let (mut send, mut recv) = rig.member.open_bi().await.unwrap();
-            send.write_all(&ask).await.unwrap();
             let mut unread = vec![];
-            for _ in 0..24 {
+            for _ in 0..23 {
                 unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
             }
-            let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
             let mut asked = vec![0u8; ask.len()];
-            last.read_exact(&mut asked).await.unwrap();
-            last.write_all(&asked).await.unwrap();
-            let mut answer = vec![0u8; ask.len()];
+            // Side by side: the ask is larger than what may stay unread.
+            let ((), mut last) =
+                tokio::join!(async { send.write_all(&ask).await.unwrap() }, async {
+                    let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+                    last.read_exact(&mut asked).await.unwrap();
+                    last
+                });
+            let mut answer = vec![0u8; 64 * 1024];
+            last.write_all(&asked[..answer.len()]).await.unwrap();
             recv.read_exact(&mut answer).await.unwrap();
             (asked, answer)
         };
         let (asked, answer) = tokio::time::timeout(Duration::from_secs(60), exchange)
             .await
-            .expect("the 25th stream stands still");
-        assert!(asked == ask && answer == ask, "the bytes changed");
+            .expect("the 24th stream stands still");
+        assert!(
+            asked == ask && answer == ask[..answer.len()],
+            "the bytes changed"
+        );
     }
 
     /// What is read makes room again: 64 MiB, twice the connection's limit, go
