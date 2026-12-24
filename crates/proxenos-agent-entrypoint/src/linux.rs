@@ -2205,9 +2205,11 @@ fn connect_vsock(cid: u32, port: u32) -> Result<std::fs::File, String> {
     // exports the constant.
     const AF_VSOCK: libc::c_int = 40;
 
+    // CLOEXEC: an exec's child that inherited it would keep the connection open
+    // after the relay's close, and proxd would never see that close.
     // SAFETY: socket(2) is a no-pointer-arg syscall returning a
     // non-negative fd or -1 on error.
-    let fd = unsafe { libc::socket(AF_VSOCK, libc::SOCK_STREAM, 0) };
+    let fd = unsafe { libc::socket(AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
     if fd < 0 {
         return Err(format!("socket(AF_VSOCK): {}", io::Error::last_os_error()));
     }

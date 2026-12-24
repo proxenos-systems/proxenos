@@ -419,7 +419,7 @@ pub(super) struct ActiveVm {
     /// sink); the drop loop otherwise.
     inference_task: Option<tokio::task::JoinHandle<()>>,
     /// SSH-agent-mux (`_52007`) accept loop (gortyn/3.3 P3-30b): the
-    /// shared [`crate::agent::run_agent_listener_loop`] over the mux
+    /// shared [`crate::agent::run_uds_agent_listener_loop`] over the mux
     /// `UnixListener`, pushing into the sandbox's agent channel. `Some`
     /// iff the spec carried a resolved `Mount::AgentSocket` (the mux is
     /// bound only then — no drop loop: an unrequested channel has no
@@ -1422,7 +1422,7 @@ impl FirecrackerBackend {
                     },
                     notice,
                 );
-                Some(tokio::spawn(crate::agent::run_agent_listener_loop(
+                Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener,
                     handle,
                     sandbox_id,

@@ -497,17 +497,9 @@ pub trait AgentConnectionSink: Send + Sync {
 /// the inference twin's level. No audit row: no connection id exists
 /// before accept-into-serve. Transient accept faults preserve the listener
 /// and all held clients; the shared IPC reserve/backoff handles exhaustion.
+/// `open` makes the stream that the broker reads: a Firecracker guest's bytes
+/// come in pieces ([`crate::pieces`]), the container tier's plain.
 pub(crate) async fn run_uds_agent_listener_loop(
-    listener: tokio::net::UnixListener,
-    handle: crate::agent::AgentChannelHandle,
-    sandbox_id: SandboxId,
-) {
-    run_agent_listener_loop(listener, handle, sandbox_id, |stream| Box::new(stream)).await;
-}
-
-/// [`run_uds_agent_listener_loop`] for a listener whose peers do not send the
-/// agent's bytes plain: `open` makes the stream that the broker reads.
-pub(crate) async fn run_agent_listener_loop(
     listener: tokio::net::UnixListener,
     handle: crate::agent::AgentChannelHandle,
     sandbox_id: SandboxId,
@@ -1002,7 +994,7 @@ mod tests {
         );
         let full_sandbox = SandboxId(Uuid::new_v4());
         let task = tokio::spawn(
-            run_uds_agent_listener_loop(listener, handle, full_sandbox)
+            run_uds_agent_listener_loop(listener, handle, full_sandbox, |s| Box::new(s))
                 .with_subscriber(events.clone()),
         );
         let mut queued = tokio::net::UnixStream::connect(&path).await.unwrap();
@@ -1059,7 +1051,7 @@ mod tests {
         drop(receiver);
         let closed_sandbox = SandboxId(Uuid::new_v4());
         let task = tokio::spawn(
-            run_uds_agent_listener_loop(listener, handle, closed_sandbox)
+            run_uds_agent_listener_loop(listener, handle, closed_sandbox, |s| Box::new(s))
                 .with_subscriber(events.clone()),
         );
         for _ in 0..2 {
@@ -1109,6 +1101,7 @@ mod tests {
             listener,
             handle,
             SandboxId(Uuid::new_v4()),
+            |s| Box::new(s),
         ));
         let mut held_client = tokio::net::UnixStream::connect(&path).await.unwrap();
         let mut held_server = timeout(Duration::from_secs(5), receiver.recv())

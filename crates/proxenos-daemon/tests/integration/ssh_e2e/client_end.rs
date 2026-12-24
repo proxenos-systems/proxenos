@@ -19,6 +19,7 @@ use prost::Message as _;
 use proxenos_audit::{AuditLog as _, AuditQuery};
 use proxenos_proto::audit::NetworkConnectionClosedPayload;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -34,10 +35,14 @@ const HELD_MS: u64 = 8_000;
 
 /// The destination, by the first word of a tunnel: answers a question only after
 /// its end, answers a farewell and closes, sends a download without end, and keeps
-/// every other tunnel unread.
-async fn accept_all(listener: TcpListener, unread: Arc<Mutex<Vec<TcpStream>>>) {
+/// every other tunnel unread. `downloads` counts those that are open.
+async fn accept_all(
+    listener: TcpListener,
+    unread: Arc<Mutex<Vec<TcpStream>>>,
+    downloads: Arc<AtomicUsize>,
+) {
     while let Ok((mut tunnel, _)) = listener.accept().await {
-        let unread = unread.clone();
+        let (unread, downloads) = (unread.clone(), downloads.clone());
         tokio::spawn(async move {
             let mut word = [0u8; 8];
             let _ = tunnel.peek(&mut word).await;
@@ -52,7 +57,11 @@ async fn accept_all(listener: TcpListener, unread: Arc<Mutex<Vec<TcpStream>>>) {
                     let _ = tunnel.read_exact(&mut word).await;
                     let _ = tunnel.write_all(b"so long").await;
                 }
-                b"download" => while tunnel.write_all(&[0u8; 64 * 1024]).await.is_ok() {},
+                b"download" => {
+                    downloads.fetch_add(1, Ordering::Relaxed);
+                    while tunnel.write_all(&[0u8; 64 * 1024]).await.is_ok() {}
+                    downloads.fetch_sub(1, Ordering::Relaxed);
+                }
                 _ => unread.lock().unwrap().push(tunnel),
             }
         });
@@ -111,6 +120,17 @@ async fn guest_part(rig: &mut G1Rig, part: &str) -> Result<Exec> {
     Ok(ran)
 }
 
+/// Waits until `count` is `want`, 20 s at most; returns what it is then.
+async fn settles(count: &AtomicUsize, want: usize) -> usize {
+    for _ in 0..200 {
+        if count.load(Ordering::Relaxed) == want {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    count.load(Ordering::Relaxed)
+}
+
 /// The threads of the guest's PID 1, the relay's among them.
 async fn guest_threads(rig: &mut G1Rig) -> Result<usize> {
     let status = rig
@@ -148,7 +168,12 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
         socket.set_recv_buffer_size(4096)?;
         socket.bind(format!("{}:{}", rig.host, rig.sshd.port).parse()?)?;
         let unread: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
-        let accepting = tokio::spawn(accept_all(socket.listen(64)?, unread.clone()));
+        let downloads: Arc<AtomicUsize> = Arc::default();
+        let accepting = tokio::spawn(accept_all(
+            socket.listen(64)?,
+            unread.clone(),
+            downloads.clone(),
+        ));
         let ready = rig
             .exec(
                 &format!("cat > /harness/client_end.js <<'GUEST'\n{GUEST_JS}GUEST"),
@@ -169,6 +194,33 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
             after = guest_threads(&mut rig).await?;
         }
         eprintln!("CLIENT-END threads of the guest's PID 1: {before} before, {after} after");
+        let left_open = settles(&downloads, 0).await;
+
+        // Nor does a program that was started while such a client's tunnel was
+        // open, and that outlives it, keep the tunnel.
+        let script = format!(
+            "node /harness/client_end.js {} {} linger </dev/null >/dev/null 2>&1 &",
+            rig.host, rig.sshd.port
+        );
+        rig.exec(&script, 20_000).await?;
+        let lingering = settles(&downloads, left_open + 1)
+            .await
+            .saturating_sub(left_open);
+        let program = rig
+            .exec("sleep 90 </dev/null >/dev/null 2>&1 & echo $!", 20_000)
+            .await?
+            .stdout;
+        let kept = settles(&downloads, left_open)
+            .await
+            .saturating_sub(left_open);
+        let program = rig
+            .exec(&format!("kill -0 {}", program.trim_end()), 20_000)
+            .await?;
+        eprintln!(
+            "CLIENT-END downloads: {left_open} left open; then {lingering} open, {kept} kept by a \
+             program that runs: {}",
+            program.exit == 0
+        );
 
         // What clients sent before they were gone arrives whole, and so does
         // their end, at a destination that reads late.
@@ -241,6 +293,19 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
             after == before,
             "clients that left in the middle of a download hold the relay's threads: \
              {before} before, {after} after 20 s"
+        );
+        ensure!(
+            left_open == 0,
+            "{left_open} downloads are still open 20 s after their clients left"
+        );
+        ensure!(
+            lingering == 1 && program.exit == 0,
+            "want one open download and a program that outlives it: {lingering}, exit {}",
+            program.exit
+        );
+        ensure!(
+            kept == 0,
+            "a program that was started meanwhile keeps the tunnel of a client that left"
         );
         ensure!(taken > 0, "the relay took no upload whole");
         ensure!(

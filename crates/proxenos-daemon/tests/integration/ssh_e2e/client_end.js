@@ -8,13 +8,14 @@
 //   farewell  the destination answers and closes first; the client then stays open for
 //             another 8 s
 //   download  clients leave in the middle of a download, with bytes unread
+//   linger    one such client, which stands still for 5 s first
 //   upload    the destination reads nothing. One tunnel measures how much the whole
 //             path holds; then `COUNT` tunnels send amounts around that, so that the
 //             last bytes of some lie in the micro-VM monitor's buffer. Then every client
 //             resets its connection. Prints per tunnel: SENT <id> <bytes> taken|stuck;
 //             "taken" means that the guest's relay has read every byte of it.
 //
-// Usage: node client_end.js <host> <port> question|farewell|download|upload
+// Usage: node client_end.js <host> <port> question|farewell|download|linger|upload
 "use strict";
 const fs = require("node:fs");
 const net = require("node:net");
@@ -68,15 +69,15 @@ async function farewell() {
 
 // Each client reads a little, stands still until the path behind it is full, and
 // closes.
-async function download() {
+async function download(count = COUNT, still = 1000) {
   await Promise.all(
-    Array.from({ length: COUNT }, async () => {
+    Array.from({ length: count }, async () => {
       const socket = await open();
       const first = new Promise((resolve) => socket.once("data", resolve));
       socket.write("download");
       await first;
       socket.pause();
-      await sleep(1000);
+      await sleep(still);
       socket.destroy();
     }),
   );
@@ -138,7 +139,8 @@ async function upload() {
 }
 
 async function main() {
-  await { question, farewell, download, upload }[part]();
+  const linger = () => download(1, 5000);
+  await { question, farewell, download, linger, upload }[part]();
   await sleep(200);
   process.exit(0);
 }
