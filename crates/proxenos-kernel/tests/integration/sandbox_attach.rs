@@ -140,12 +140,16 @@ impl Rig {
     }
 
     async fn type_in(&mut self, bytes: &[u8]) {
+        self.try_type_in(bytes).await.unwrap();
+    }
+
+    /// [`Self::type_in`] on a connection that the door may have closed.
+    async fn try_type_in(&mut self, bytes: &[u8]) -> Result<(), proxenos_ipc::IpcError> {
         self.conn
             .send(&proto::AttachClientFrame {
                 body: Some(proto::attach_client_frame::Body::StdinChunk(bytes.to_vec())),
             })
             .await
-            .unwrap();
     }
 
     /// The next frame the guest reads, or `None` if none came in `within`.
@@ -221,7 +225,7 @@ impl Rig {
             Some(ScfBody::PtyClose(close)) => assert_eq!(close.exec_id, FAKE_ATTACH_EXEC_ID),
             Some(other) => panic!("expected PtyClose in the guest, got {other:?}"),
             None => {
-                self.type_in(b"after").await;
+                let _ = self.try_type_in(b"after").await;
                 let input = self
                     .guest_input(PATIENCE)
                     .await
@@ -497,14 +501,7 @@ async fn a_refusal_closes_the_connection_while_the_hang_up_waits_for_room() {
 
     rig.revoke_elsewhere(&cap).await;
     // The door may have closed the connection already.
-    let _ = rig
-        .conn
-        .send(&proto::AttachClientFrame {
-            body: Some(proto::attach_client_frame::Body::StdinChunk(
-                b"after".to_vec(),
-            )),
-        })
-        .await;
+    let _ = rig.try_type_in(b"after").await;
     rig.expect_connection_end().await;
 
     loop {
