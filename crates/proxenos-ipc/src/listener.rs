@@ -141,33 +141,28 @@ pub(crate) fn create_pipe_instance(
 }
 
 /// How long a named-pipe accept waits before standing up an instance again
-/// after the create failed (gortyn/phase-8 review W5): the Unix loops'
-/// exhaustion backoff and the host agent door's pause, so a create that keeps
-/// failing is a slow retry, never a spin.
+/// after the create failed (gortyn/phase-8 review W5), or before it goes on to
+/// the next one after its connect failed: the Unix loops' exhaustion backoff and
+/// the host agent door's pause, so either is a slow retry, never a spin.
 #[cfg_attr(not(windows), allow(dead_code))]
 const PIPE_CREATE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Stand a pipe instance up for an accept whose slot is EMPTY, retrying a
-/// failed create after `pause` until it succeeds (gortyn/phase-8 review W5).
+/// Stand a pipe instance up, retrying a failed create after `pause` until it
+/// succeeds (gortyn/phase-8 review W5).
 ///
-/// The empty slot is the one create site that can spin: each of the other two
-/// runs only after a connect on an instance this listener stood up (the
-/// replacement for a failed connect, the refill after a good one), so a
-/// failure there returns once and leaves the slot empty — and the NEXT accept
-/// lands here. Returning
-/// that error instead made the host IPC pipe's loop (`spawn_accept`, which
-/// logs and re-polls at once) a hot loop with a WARN per turn for as long as
-/// the create kept failing (`docs/future/0262`'s aftermath: another account
-/// holding the name). Absorbing it HERE is what every caller inherits: the
-/// IPC loop and the host agent door alike.
+/// Every create after the bind goes through here ([`next_pipe_client`]).
+/// Returning the error instead would make the host IPC pipe's loop
+/// (`spawn_accept`, which logs and re-polls at once) a hot loop with a WARN per
+/// turn for as long as the create kept failing. Absorbing it HERE is what every
+/// caller inherits: the IPC loop and the host agent door alike.
 ///
 /// The streak is the listener's (`failing`), not this call's: the daemon's IPC
 /// loop drops and re-creates its accept whenever reaping a finished
 /// connection wins its select, and a streak per call would WARN again each
 /// time. The first failure of a streak WARNs, the rest log at debug, and the
-/// first success after one logs at INFO. Cancel safe: nothing is held across
-/// the pause but the caller's accept lock. Pure over its creator, so its
-/// table runs on every lane.
+/// first success after one logs at INFO. Cancel safe: this holds nothing across
+/// the pause (the instance in hand is its caller's guard's). Pure over its
+/// creator, so its table runs on every lane.
 #[cfg_attr(not(windows), allow(dead_code))]
 async fn create_until_ready<T>(
     failing: &std::sync::atomic::AtomicBool,
@@ -469,13 +464,17 @@ enum ListenerInner {
     NamedPipe(NamedPipeState),
 }
 
+/// How [`NamedPipeState`] makes an instance: `(name, first, security)`.
+#[cfg(windows)]
+type CreateInstance = fn(&std::ffi::OsStr, bool, &PipeSecurity) -> std::io::Result<NamedPipeServer>;
+
 /// Windows named-pipe listener state: the pre-created idle server instance
 /// (replaced ahead of each accept) and the pipe name used to mint successors.
 /// The slot's mutex is held only synchronously (never across an `await`), so a
 /// plain `std::sync::Mutex` is correct.
 #[cfg(windows)]
 struct NamedPipeState {
-    server: std::sync::Mutex<Option<NamedPipeServer>>,
+    server: std::sync::Mutex<Option<HeldInstance<NamedPipeServer>>>,
     /// One accept at a time, held for the whole accept (gortyn/8.3 review,
     /// F3). Every caller runs one accept loop per listener; this makes that
     /// the only possible shape, since `accept` takes `&self`. While it is held
@@ -483,9 +482,15 @@ struct NamedPipeState {
     /// [`PendingInstance`] return a cancelled accept's instance there without
     /// ever dropping one that is already connected.
     accept_lock: tokio::sync::Mutex<()>,
-    /// Whether the last empty-slot create failed: the WARN-once streak of
+    /// Whether the last create failed: the WARN-once streak of
     /// [`create_until_ready`] (gortyn/phase-8 review W5).
     create_failing: std::sync::atomic::AtomicBool,
+    /// Whether the last connect failed: the WARN-once streak of
+    /// [`next_pipe_client`]'s own failures.
+    connect_failing: std::sync::atomic::AtomicBool,
+    /// [`create_pipe_instance`] on every bind. A value, because a test cannot
+    /// make Windows refuse an instance on demand: it sets its own.
+    create: CreateInstance,
     /// The pids of anonymous clients [`Listener::accept`] already WARNed for
     /// (gortyn/8.3 review, N4); bounded by [`UNATTRIBUTED_WARN_CAP`].
     unattributed_warned: std::sync::Mutex<std::collections::HashSet<i32>>,
@@ -531,30 +536,69 @@ fn first_unattributed(warned: &mut std::collections::HashSet<i32>, pid: i32) -> 
     warned.len() < UNATTRIBUTED_WARN_CAP && warned.insert(pid)
 }
 
-/// An instance taken from the slot while its `connect` is pending. Dropped
-/// before [`PendingInstance::disarm`] (the accept future was cancelled), it
-/// goes back into the slot instead of closing.
-#[cfg(windows)]
-struct PendingInstance<'a> {
-    slot: &'a std::sync::Mutex<Option<NamedPipeServer>>,
-    server: Option<NamedPipeServer>,
+/// What an instance has been through since it was created.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstanceStage {
+    /// It waits for its one client.
+    Listening,
+    /// A client landed on it and has not been handed over yet.
+    Connected,
+    /// Its connect failed. It only holds the pipe's name until the next
+    /// instance stands.
+    ConnectFailed,
 }
 
-#[cfg(windows)]
-impl PendingInstance<'_> {
-    fn server(&self) -> &NamedPipeServer {
-        self.server.as_ref().expect("held until disarmed")
-    }
+/// A pipe instance and its stage. The stage travels with it through the slot,
+/// so an instance that is past `Listening` never gets a second connect: mio
+/// starts a read into a buffer inside the handle when a connect completes, and
+/// nothing empties it, so a second client could be handed the first one's bytes
+/// (read in mio 1.2.0's source, not measured).
+#[cfg_attr(not(windows), allow(dead_code))]
+struct HeldInstance<T> {
+    instance: T,
+    stage: InstanceStage,
+}
 
-    fn disarm(mut self) -> NamedPipeServer {
-        self.server.take().expect("held until disarmed")
+#[cfg_attr(not(windows), allow(dead_code))]
+impl<T> HeldInstance<T> {
+    fn listening(instance: T) -> Self {
+        Self {
+            instance,
+            stage: InstanceStage::Listening,
+        }
     }
 }
 
-#[cfg(windows)]
-impl Drop for PendingInstance<'_> {
+/// The instance an accept has in hand. Dropped before
+/// [`PendingInstance::refill`] (the accept future was cancelled), it goes back
+/// into the slot, stage and all, instead of closing.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct PendingInstance<'a, T> {
+    slot: &'a std::sync::Mutex<Option<HeldInstance<T>>>,
+    held: Option<HeldInstance<T>>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl<T> PendingInstance<'_, T> {
+    fn held(&mut self) -> &mut HeldInstance<T> {
+        self.held.as_mut().expect("held until the refill")
+    }
+
+    /// Put `next` in the slot and only then give up the instance in hand, so
+    /// one of the two holds the pipe's name throughout.
+    fn refill(mut self, next: T) -> HeldInstance<T> {
+        *self
+            .slot
+            .lock()
+            .expect("named-pipe listener mutex poisoned") = Some(HeldInstance::listening(next));
+        self.held.take().expect("held until the refill")
+    }
+}
+
+impl<T> Drop for PendingInstance<'_, T> {
     fn drop(&mut self) {
-        if let Some(server) = self.server.take() {
+        if let Some(held) = self.held.take() {
             // Never panic in a drop: a poisoned slot is still a slot.
             let mut slot = self
                 .slot
@@ -563,9 +607,97 @@ impl Drop for PendingInstance<'_> {
             // The accept lock makes this accept the slot's only user, so it is
             // empty here. Were it not, either instance would hold the name.
             if slot.is_none() {
-                *slot = Some(server);
+                *slot = Some(held);
             }
         }
+    }
+}
+
+/// Wait for a client on the slot's instance, stand the next instance up, and
+/// return the connected one.
+///
+/// **The listener never closes its last instance** (`docs/future/0262`). The
+/// pipe's name is free as soon as no instance of it is open, and another
+/// account that creates it then keeps it. So the instance in hand, its client
+/// connected or its connect failed, stays open until the next one stands, across
+/// a create that keeps failing: the client waits and is then served. A cancelled
+/// accept (the daemon's IPC loop drops one whenever reaping a finished connection
+/// wins its select) returns it to the slot, and the next accept goes on from its
+/// stage: straight to the refill when it already had its connect.
+///
+/// A failed connect is retried on the next instance after `pause`, so connects
+/// that keep failing at once are a slow retry and never a spin: without a wait
+/// this future would not yield, and its caller could not stop it. The next
+/// instance is in the slot by then, and a client can already open it.
+///
+/// Every exit leaves an instance in the slot. Should it be empty all the same,
+/// the create claims the name as a FIRST instance (`create(true)`): it waits
+/// while the name is held and never joins a pipe that is already there.
+///
+/// The caller holds the accept lock. Generic over the instance, its connect and
+/// its create, so the whole step runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+async fn next_pipe_client<T>(
+    slot: &std::sync::Mutex<Option<HeldInstance<T>>>,
+    create_failing: &std::sync::atomic::AtomicBool,
+    connect_failing: &std::sync::atomic::AtomicBool,
+    pause: std::time::Duration,
+    rejected: &AtomicU64,
+    connect: impl AsyncFn(&T) -> std::io::Result<()>,
+    create: impl Fn(bool) -> std::io::Result<T>,
+) -> T {
+    loop {
+        let taken = slot
+            .lock()
+            .expect("named-pipe listener mutex poisoned")
+            .take();
+        let held = match taken {
+            Some(held) => held,
+            None => HeldInstance::listening(
+                create_until_ready(create_failing, pause, || create(true)).await,
+            ),
+        };
+        let mut pending = PendingInstance {
+            slot,
+            held: Some(held),
+        };
+
+        // A client that opens and closes at once is NOT a failed connect
+        // (gortyn/phase-8 review W13): mio 1.2.0 maps ERROR_NO_DATA (and
+        // ERROR_PIPE_CONNECTED) to a SUCCESSFUL connect, so such a client goes on
+        // to its attribution.
+        let held = pending.held();
+        if held.stage == InstanceStage::Listening {
+            held.stage = match connect(&held.instance).await {
+                Ok(()) => {
+                    if connect_failing.swap(false, Ordering::Relaxed) {
+                        tracing::info!("named-pipe listener is taking clients again");
+                    }
+                    InstanceStage::Connected
+                }
+                Err(error) => {
+                    if connect_failing.swap(true, Ordering::Relaxed) {
+                        tracing::debug!(%error, "named-pipe connect failed again");
+                    } else {
+                        tracing::warn!(
+                            %error,
+                            "named-pipe connect failed; replacing the instance (further \
+                             failures at debug until one succeeds)"
+                        );
+                    }
+                    rejected.fetch_add(1, Ordering::Relaxed);
+                    InstanceStage::ConnectFailed
+                }
+            };
+        }
+
+        let next = create_until_ready(create_failing, pause, || create(false)).await;
+        let held = pending.refill(next);
+        if held.stage == InstanceStage::Connected {
+            return held.instance;
+        }
+        drop(held);
+        tokio::time::sleep(pause).await;
     }
 }
 
@@ -733,9 +865,11 @@ impl Listener {
             })?;
         Ok(Self {
             inner: ListenerInner::NamedPipe(NamedPipeState {
-                server: std::sync::Mutex::new(Some(server)),
+                server: std::sync::Mutex::new(Some(HeldInstance::listening(server))),
                 accept_lock: tokio::sync::Mutex::new(()),
                 create_failing: std::sync::atomic::AtomicBool::new(false),
+                connect_failing: std::sync::atomic::AtomicBool::new(false),
+                create: create_pipe_instance,
                 unattributed_warned: std::sync::Mutex::default(),
                 name,
                 security,
@@ -764,11 +898,10 @@ impl Listener {
     /// immediately stands up the next instance, and attributes the client by
     /// PID **and SID**; a client whose credentials can't be read is dropped +
     /// counted and the loop continues (never attributed to a placeholder).
-    /// An instance create that fails after a connect (the replacement for a
-    /// failed one, or the refill) returns its error once; the next accept
-    /// then finds the slot empty and retries the create after a pause until
-    /// it succeeds, rather than returning (`create_until_ready`, gortyn/phase-8
-    /// review W5), so a caller that re-polls at once never spins.
+    /// An instance create that fails is retried after a pause until it succeeds,
+    /// while the connected client waits and the pipe's name stays held
+    /// (`next_pipe_client`), so this arm returns no error and a caller that
+    /// re-polls at once never spins.
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
             #[cfg(unix)]
@@ -908,89 +1041,16 @@ impl Listener {
     async fn accept_pipe_server(&self, state: &NamedPipeState) -> Result<RawPipeClient, IpcError> {
         let _one_accepter = state.accept_lock.lock().await;
         loop {
-            // Take the idle instance, wait for a client, then immediately stand
-            // up the next instance so the following accept() has one ready.
-            //
-            // Resilience: an earlier accept that failed *after* taking the instance
-            // but *before* refilling the slot (a transient connect/create error)
-            // leaves the slot empty — stand a fresh instance up rather than panic,
-            // so a misbehaving local client cannot permanently wedge the listener.
-            // A create that keeps failing retries after a pause rather than
-            // returning, so no caller's loop can spin on it (review W5). The
-            // accept lock keeps the slot ours across that pause.
-            let taken = state
-                .server
-                .lock()
-                .expect("named-pipe listener mutex poisoned")
-                .take();
-            let server = match taken {
-                Some(server) => server,
-                None => {
-                    create_until_ready(&state.create_failing, PIPE_CREATE_RETRY_PAUSE, || {
-                        create_pipe_instance(&state.name, false, &state.security)
-                    })
-                    .await
-                }
-            };
-
-            // Cancel safety: the caller may drop this future while `connect` is
-            // pending (the daemon's IPC loop selects it against reaping finished
-            // connections). The guard then puts the instance back in the slot
-            // instead of closing it: tokio documents `NamedPipeServer::connect`
-            // as cancellation safe, so the next accept sees a client that landed
-            // meanwhile, and a cancelled accept never frees the name
-            // (`docs/future/0262`).
-            let pending = PendingInstance {
-                slot: &state.server,
-                server: Some(server),
-            };
-            let connected = pending.server().connect().await;
-            let server = pending.disarm();
-
-            // Wait for a client. A connect that FAILS must NOT propagate and
-            // wedge the listener: replace the instance and retry. Mirrors the
-            // resilient PID-read path below. A client that opens and closes at
-            // once is NOT this arm (gortyn/phase-8 review W13): mio 1.2.0 maps
-            // ERROR_NO_DATA (and ERROR_PIPE_CONNECTED) to a SUCCESSFUL connect,
-            // so such a client goes on to the attribution below: dropped and
-            // counted there if its pid is unreadable, else returned as
-            // `RawPipeClient::Unattributed` (its token unreadable), which every
-            // caller refuses. The replacement is stood up BEFORE the failed
-            // instance drops: while `server` is open the name is this
-            // listener's, so the replacement joins this pipe, and the name is
-            // never free here for another account to create
-            // (`docs/future/0262`; a failed create still leaves the slot empty).
-            if let Err(e) = connected {
-                tracing::warn!(error = %e, "named-pipe connect failed; retrying");
-                self.rejected.fetch_add(1, Ordering::Relaxed);
-                let next = create_pipe_instance(&state.name, false, &state.security)?;
-                *state
-                    .server
-                    .lock()
-                    .expect("named-pipe listener mutex poisoned") = Some(next);
-                drop(server);
-                continue;
-            }
-
-            // Connected; stand up the next instance so the following accept() has one
-            // ready. On the rare create failure the slot is left empty, but the take
-            // above self-heals on the next call rather than panicking. The client
-            // in hand drops with the error, unattributed: it is counted as
-            // rejected first, so `rejected_count` (the door's `dropped_clients`)
-            // includes it (gortyn/phase-8 review W21; `docs/future/0262` item 2
-            // is the name half).
-            let next = match create_pipe_instance(&state.name, false, &state.security) {
-                Ok(next) => next,
-                Err(error) => {
-                    self.rejected.fetch_add(1, Ordering::Relaxed);
-                    return Err(error.into());
-                }
-            };
-            *state
-                .server
-                .lock()
-                .expect("named-pipe listener mutex poisoned") = Some(next);
-
+            let server = next_pipe_client(
+                &state.server,
+                &state.create_failing,
+                &state.connect_failing,
+                PIPE_CREATE_RETRY_PAUSE,
+                &self.rejected,
+                async |server: &NamedPipeServer| server.connect().await,
+                |first| (state.create)(&state.name, first, &state.security),
+            )
+            .await;
             match peer::read_named_pipe_client(&server) {
                 Ok(peer) => return Ok(RawPipeClient::Attributed(peer, server)),
                 Err((Some(pid), error)) => {
@@ -1006,8 +1066,25 @@ impl Listener {
     }
 
     /// Number of connections rejected since the listener was bound.
+    ///
+    /// On Windows a client that a cancelled accept left waiting counts too, for
+    /// as long as no later accept takes it up: read when the loop has ended, it
+    /// is a client that nobody will serve.
     pub fn rejected_count(&self) -> u64 {
-        self.rejected.load(Ordering::Relaxed)
+        let rejected = self.rejected.load(Ordering::Relaxed);
+        #[cfg(windows)]
+        let rejected = {
+            let ListenerInner::NamedPipe(state) = &self.inner;
+            let slot = state
+                .server
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let waiting = slot
+                .as_ref()
+                .is_some_and(|held| held.stage == InstanceStage::Connected);
+            rejected + u64::from(waiting)
+        };
+        rejected
     }
 
     /// Path of the bound socket (UDS), synthetic vsock URL, or named-pipe name —
@@ -1632,44 +1709,9 @@ mod pipe_name_tests {
     }
 }
 
-// gortyn/8.3, `docs/future/0262`'s connect half (operator ruling 2026-10-14).
-// The arm is Windows-only code, read here as text so every lane pins it.
-#[cfg(test)]
-mod accept_pipe_order_tests {
-    /// When a client's connect fails, `accept_pipe_server` stands the
-    /// replacement instance up and refills the slot BEFORE it drops the failed
-    /// instance, so the pipe's name is never free on that path.
-    #[test]
-    fn a_failed_connect_stands_the_replacement_up_before_dropping_the_instance() {
-        let source = include_str!("listener.rs");
-        let start = source
-            .find("if let Err(e) = connected {")
-            .expect("accept_pipe_server's connect-error arm");
-        let arm: Vec<&str> = source[start..]
-            .lines()
-            .map(str::trim)
-            .take_while(|line| *line != "}")
-            .filter(|line| !line.starts_with("//"))
-            .collect();
-        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
-            arm.iter()
-                .position(|line| found(line))
-                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
-        };
-        let create = at("replacement", &|line| {
-            line.contains("create_pipe_instance(")
-        });
-        let refill = at("slot refill", &|line| line.ends_with("= Some(next);"));
-        let dropped = at("drop of the failed instance", &|line| {
-            line == "drop(server);"
-        });
-        assert!(create < refill && refill < dropped, "{arm:#?}");
-    }
-}
-
-// gortyn/phase-8 review W5 and W15: the empty-slot retry's decision logic (a
-// pure helper, run here on every lane) and two Windows-only call sites read
-// as text, so every lane pins them too.
+// gortyn/phase-8 review W5 and W15: the create retry's decision logic (a pure
+// helper, run here on every lane) and the Windows-only creator read as text, so
+// every lane pins it too.
 #[cfg(test)]
 mod pipe_create_retry_tests {
     use super::create_until_ready;
@@ -1750,28 +1792,6 @@ mod pipe_create_retry_tests {
         assert!(failing.load(Ordering::Relaxed), "the streak carries over");
     }
 
-    /// The Windows-only arm that uses it: an EMPTY slot stands its instance up
-    /// through `create_until_ready`, awaited — never a bare create whose `?`
-    /// hands the failure to the caller's loop.
-    #[test]
-    fn the_empty_slot_arm_retries_through_the_helper() {
-        let source = include_str!("listener.rs");
-        let start = source
-            .find("let server = match taken {")
-            .expect("accept_pipe_server's slot take");
-        let arm: String = source[start..]
-            .lines()
-            .take_while(|line| line.trim() != "};")
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(arm.contains("create_until_ready("), "{arm}");
-        assert!(arm.contains(".await"), "{arm}");
-        assert!(
-            !arm.contains(")?"),
-            "the empty slot never propagates: {arm}"
-        );
-    }
-
     /// W15: `PIPE_REJECT_REMOTE_CLIENTS` is set explicitly on every instance —
     /// in the ONE creator, before the create — and nothing in this file turns
     /// it off. W12: that creator takes a REQUIRED descriptor, so its one
@@ -1816,42 +1836,510 @@ mod pipe_create_retry_tests {
             "every production pipe instance comes from the one creator"
         );
     }
+}
 
-    /// W21: when the refill after a SUCCESSFUL connect fails, the connected
-    /// client drops with the returned error, unattributed — and is counted as
-    /// rejected before the return, so `rejected_count` (the door's closing
-    /// `dropped_clients`) includes it. Read as text: the arm is Windows-only,
-    /// and a create failure cannot be injected into a live pipe.
-    #[test]
-    fn a_failed_refill_after_a_connect_counts_the_client_it_drops() {
-        let source = include_str!("listener.rs");
-        let start = source
-            .find("// Connected; stand up the next instance")
-            .expect("accept_pipe_server's refill after a connect");
-        let end = start
-            + source[start..]
-                .find("match peer::read_named_pipe_client(")
-                .expect("the attribution after it");
-        let arm: Vec<&str> = source[start..end]
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.starts_with("//"))
-            .collect();
-        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
-            arm.iter()
-                .position(|line| found(line))
-                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
+// `docs/future/0262`: the accept step over stand-in instances, on every lane.
+// `pipe_refill_tests` runs it over real pipes.
+#[cfg(test)]
+mod next_pipe_client_tests {
+    use super::{HeldInstance, InstanceStage, next_pipe_client};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
+
+    const PAUSE: Duration = Duration::from_millis(5);
+    /// Several pauses; then the accept is dropped.
+    const CANCEL_AFTER: Duration = Duration::from_millis(60);
+    /// More connects than pauses fit into [`CANCEL_AFTER`], many times over.
+    const SPIN: usize = 200;
+
+    struct Instance<'a> {
+        id: u32,
+        closed: &'a Mutex<Vec<u32>>,
+    }
+
+    impl Drop for Instance<'_> {
+        fn drop(&mut self) {
+            self.closed.lock().unwrap().push(self.id);
+        }
+    }
+
+    /// A listener's state over stand-ins. The bind's instance is 0; the n-th
+    /// create, if it succeeds, makes instance n.
+    struct Rig<'a> {
+        slot: Mutex<Option<HeldInstance<Instance<'a>>>>,
+        closed: &'a Mutex<Vec<u32>>,
+        create_failing: AtomicBool,
+        connect_failing: AtomicBool,
+        rejected: AtomicU64,
+        /// This many further creates fail.
+        failures: Mutex<u32>,
+        /// `first`, per create.
+        creates: Mutex<Vec<bool>>,
+        /// The ids connected, in order.
+        connects: Mutex<Vec<u32>>,
+        /// This many further connects fail, at once.
+        bad_connects: Mutex<u32>,
+    }
+
+    impl<'a> Rig<'a> {
+        fn new(closed: &'a Mutex<Vec<u32>>, failures: u32, bad_connects: u32) -> Self {
+            Self {
+                slot: Mutex::new(Some(HeldInstance::listening(Instance { id: 0, closed }))),
+                closed,
+                create_failing: AtomicBool::new(false),
+                connect_failing: AtomicBool::new(false),
+                rejected: AtomicU64::new(0),
+                failures: Mutex::new(failures),
+                creates: Mutex::default(),
+                connects: Mutex::default(),
+                bad_connects: Mutex::new(bad_connects),
+            }
+        }
+
+        async fn accept(&self) -> Instance<'a> {
+            next_pipe_client(
+                &self.slot,
+                &self.create_failing,
+                &self.connect_failing,
+                PAUSE,
+                &self.rejected,
+                async |instance: &Instance<'a>| {
+                    let mut connects = self.connects.lock().unwrap();
+                    connects.push(instance.id);
+                    // A spin never yields, so no timeout would end it.
+                    assert!(
+                        connects.len() < SPIN,
+                        "the accept spins on a failing connect"
+                    );
+                    let mut bad_connects = self.bad_connects.lock().unwrap();
+                    if *bad_connects > 0 {
+                        *bad_connects -= 1;
+                        Err(std::io::Error::other("the rig's failed connect"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |first| self.create(first),
+            )
+            .await
+        }
+
+        fn create(&self, first: bool) -> std::io::Result<Instance<'a>> {
+            if let Some(in_hand) = self.connects.lock().unwrap().last() {
+                assert!(
+                    !self.closed.lock().unwrap().contains(in_hand),
+                    "instance {in_hand} closed before the next one stood: the name was free"
+                );
+            }
+            let mut creates = self.creates.lock().unwrap();
+            creates.push(first);
+            let mut failures = self.failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(std::io::Error::other("the rig's failed create"));
+            }
+            Ok(Instance {
+                id: u32::try_from(creates.len()).unwrap(),
+                closed: self.closed,
+            })
+        }
+
+        /// An accept its caller drops while the rig still fails.
+        async fn cancelled_accept(&self) {
+            let accepted = tokio::time::timeout(CANCEL_AFTER, self.accept()).await;
+            assert!(
+                accepted.is_err(),
+                "the accept stays pending while the rig fails"
+            );
+        }
+
+        fn in_slot(&self) -> Option<(u32, InstanceStage)> {
+            let slot = self.slot.lock().unwrap();
+            slot.as_ref().map(|held| (held.instance.id, held.stage))
+        }
+
+        fn connects(&self) -> Vec<u32> {
+            self.connects.lock().unwrap().clone()
+        }
+    }
+
+    /// The instance in hand stays open across a create that keeps failing (the
+    /// rig's create asserts it on every attempt). A connected one's client is
+    /// then the client served, uncounted; one whose connect failed closes once
+    /// its replacement stands, counted once.
+    #[tokio::test]
+    async fn the_instance_in_hand_outlives_a_failing_create_table() {
+        // (case, bad connect, the instance served, closed, connects, rejected)
+        type Row = (&'static str, bool, u32, &'static [u32], &'static [u32], u64);
+        let cases: &[Row] = &[
+            ("a connected client waits", false, 0, &[], &[0], 0),
+            ("a failed connect is replaced", true, 4, &[0], &[0, 4], 1),
+        ];
+        for (case, bad_connect, served, closed_ids, connects, rejected) in cases {
+            let closed = Mutex::default();
+            let rig = Rig::new(&closed, 3, u32::from(*bad_connect));
+            let client = rig.accept().await;
+            assert_eq!(client.id, *served, "{case}");
+            assert_eq!(*closed.lock().unwrap(), *closed_ids, "{case}");
+            assert_eq!(rig.connects(), *connects, "{case}");
+            assert_eq!(rig.rejected.load(Ordering::Relaxed), *rejected, "{case}");
+            assert!(
+                matches!(rig.in_slot(), Some((_, InstanceStage::Listening))),
+                "{case}: the next instance is in the slot"
+            );
+            assert!(
+                rig.creates.lock().unwrap().iter().all(|first| !first),
+                "{case}: a successor joins the listener's own pipe"
+            );
+        }
+    }
+
+    /// A cancelled accept returns the instance in hand to the slot with its
+    /// stage, open, whichever way its connect ended.
+    #[tokio::test]
+    async fn a_cancelled_refill_puts_the_held_instance_back_table() {
+        for (case, bad_connect, stage) in [
+            ("connected", false, InstanceStage::Connected),
+            ("connect failed", true, InstanceStage::ConnectFailed),
+        ] {
+            let closed = Mutex::default();
+            let rig = Rig::new(&closed, u32::MAX, u32::from(bad_connect));
+            rig.cancelled_accept().await;
+            assert_eq!(rig.in_slot(), Some((0, stage)), "{case}");
+            assert_eq!(*closed.lock().unwrap(), Vec::<u32>::new(), "{case}");
+        }
+    }
+
+    /// An instance that has had its connect never gets another: the accepts
+    /// after a cancelled one go straight to the refill. A second connect could
+    /// give a second client the first one's bytes.
+    #[tokio::test]
+    async fn an_instance_past_its_connect_is_never_connected_again_table() {
+        for (case, bad_connect) in [("connected", false), ("connect failed", true)] {
+            let closed = Mutex::default();
+            let rig = Rig::new(&closed, u32::MAX, u32::from(bad_connect));
+            for _ in 0..3 {
+                rig.cancelled_accept().await;
+            }
+            assert_eq!(rig.connects(), [0], "{case}: while the create fails");
+            *rig.failures.lock().unwrap() = 0;
+            let client = rig.accept().await;
+            assert_eq!(client.id == 0, !bad_connect, "{case}: who is served");
+            assert_eq!(
+                rig.connects().iter().filter(|id| **id == 0).count(),
+                1,
+                "{case}: after the create recovers"
+            );
+            assert_eq!(
+                rig.rejected.load(Ordering::Relaxed),
+                u64::from(bad_connect),
+                "{case}: a failed connect is counted once"
+            );
+        }
+    }
+
+    /// Connects that keep failing at once, with creates that work: each retry
+    /// waits, so the accept can be dropped, and the next instance is in the slot.
+    /// The streak ends with the first client.
+    #[tokio::test]
+    async fn a_connect_that_keeps_failing_is_a_slow_retry() {
+        let closed = Mutex::default();
+        let rig = Rig::new(&closed, 0, u32::MAX);
+        rig.cancelled_accept().await;
+        assert!(rig.connects().len() > 1, "it tried again");
+        assert!(matches!(rig.in_slot(), Some((_, InstanceStage::Listening))));
+        assert!(rig.connect_failing.load(Ordering::Relaxed));
+        assert!(!rig.create_failing.load(Ordering::Relaxed));
+
+        *rig.bad_connects.lock().unwrap() = 0;
+        rig.accept().await;
+        assert!(!rig.connect_failing.load(Ordering::Relaxed));
+    }
+
+    /// An EMPTY slot claims the name as a FIRST instance on every attempt, so
+    /// it never joins a pipe another account holds; only the refill after it,
+    /// with this listener's own instance open, creates a successor.
+    #[tokio::test]
+    async fn an_empty_slot_claims_the_name_as_a_first_instance() {
+        let closed = Mutex::default();
+        let rig = Rig::new(&closed, 2, 0);
+        drop(rig.slot.lock().unwrap().take());
+        let client = rig.accept().await;
+        assert_eq!(client.id, 3);
+        assert_eq!(*rig.creates.lock().unwrap(), [true, true, true, false]);
+    }
+}
+
+// `docs/future/0262` over real pipes, with a create that fails on demand: what
+// Windows does with the name while the listener holds its last instance.
+#[cfg(all(test, windows))]
+mod pipe_refill_tests {
+    use super::{Listener, ListenerInner, RawPipeClient, create_pipe_instance, pipe_exists};
+    use crate::pipe_security::PipeSecurity;
+    use std::collections::HashSet;
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+    use std::sync::{LazyLock, Mutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    /// Long enough for several create retries.
+    const WHILE_FAILING: Duration = Duration::from_millis(400);
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    /// The pipes whose creates fail, and every failure served.
+    static FAILING: LazyLock<Mutex<HashSet<OsString>>> = LazyLock::new(Mutex::default);
+    static FAILED: Mutex<Vec<OsString>> = Mutex::new(Vec::new());
+
+    fn create_unless_failing(
+        name: &OsStr,
+        first: bool,
+        security: &PipeSecurity,
+    ) -> std::io::Result<NamedPipeServer> {
+        if FAILING.lock().unwrap().contains(name) {
+            FAILED.lock().unwrap().push(name.to_owned());
+            return Err(std::io::Error::other("the rig's failed create"));
+        }
+        create_pipe_instance(name, first, security)
+    }
+
+    struct Rig {
+        name: OsString,
+        listener: Listener,
+    }
+
+    impl Rig {
+        fn bind(tag: &str) -> Self {
+            let name = OsString::from(format!(
+                r"\\.\pipe\proxenos-refill-{tag}-{}",
+                std::process::id()
+            ));
+            let mut listener = Listener::bind_pipe(name.clone()).expect("bind");
+            let ListenerInner::NamedPipe(state) = &mut listener.inner;
+            state.create = create_unless_failing;
+            Self { name, listener }
+        }
+
+        fn fail_creates(&self) {
+            FAILING.lock().unwrap().insert(self.name.clone());
+        }
+
+        fn heal(&self) {
+            let failed = FAILED.lock().unwrap();
+            assert!(
+                failed.iter().filter(|name| **name == self.name).count() > 1,
+                "the rig's create failed, and was retried"
+            );
+            FAILING.lock().unwrap().remove(&self.name);
+        }
+
+        /// Another process's attempt to take the name, made with more rights
+        /// than another account has: this account's.
+        fn assert_name_held(&self) {
+            assert!(pipe_exists(Path::new(&self.name)).expect("listed"));
+            let claim = claim(&self.name).expect_err("the name was free to take");
+            assert_eq!(claim.raw_os_error(), Some(ERROR_ACCESS_DENIED), "{claim}");
+        }
+
+        async fn accept(&self) -> NamedPipeServer {
+            match tokio::time::timeout(PATIENCE, self.listener.accept_raw_pipe())
+                .await
+                .expect("accepted in time")
+                .expect("accept")
+            {
+                RawPipeClient::Attributed(peer, server) => {
+                    assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+                    server
+                }
+                RawPipeClient::Unattributed { error, .. } => panic!("unattributed: {error}"),
+            }
+        }
+    }
+
+    fn claim(name: &OsStr) -> std::io::Result<NamedPipeServer> {
+        ServerOptions::new().first_pipe_instance(true).create(name)
+    }
+
+    /// Claims `name` once its last handle has closed.
+    async fn claim_when_free(name: &OsStr) -> NamedPipeServer {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            match claim(name) {
+                Ok(server) => return server,
+                Err(error) => assert!(tokio::time::Instant::now() < deadline, "{error}"),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn read4(server: &mut NamedPipeServer) -> [u8; 4] {
+        let mut got = [0u8; 4];
+        tokio::time::timeout(PATIENCE, server.read_exact(&mut got))
+            .await
+            .expect("read in time")
+            .expect("read");
+        got
+    }
+
+    /// While the refill fails, the connected instance keeps the name; when it
+    /// recovers, the client that waited is served. The control: with every
+    /// handle closed the same claim succeeds.
+    #[tokio::test]
+    async fn a_failing_refill_never_frees_the_name_and_then_serves_the_client() {
+        let rig = Rig::bind("held");
+        rig.fail_creates();
+        let mut client = ClientOptions::new().open(&rig.name).expect("open");
+        client.write_all(b"ping").await.expect("write");
+        let mut server = {
+            let mut accept = std::pin::pin!(rig.accept());
+            assert!(
+                tokio::time::timeout(WHILE_FAILING, accept.as_mut())
+                    .await
+                    .is_err(),
+                "no accept while the refill fails"
+            );
+            rig.assert_name_held();
+            rig.heal();
+            accept.await
         };
-        let create = at("refill", &|line| line.contains("create_pipe_instance("));
-        let counted = at("count", &|line| {
-            line == "self.rejected.fetch_add(1, Ordering::Relaxed);"
-        });
-        let returned = at("return", &|line| line.starts_with("return Err("));
-        assert!(create < counted && counted < returned, "{arm:#?}");
+        assert_eq!(&read4(&mut server).await, b"ping");
+        let Rig { name, listener } = rig;
+        drop((client, server, listener));
+        claim_when_free(&name).await;
+    }
+
+    /// The same when that client has already gone: the server's own handle keeps
+    /// the name, and the listener serves the next client after the recovery.
+    #[tokio::test]
+    async fn a_client_that_leaves_during_a_failing_refill_does_not_free_the_name() {
+        let rig = Rig::bind("left");
+        rig.fail_creates();
+        let client = ClientOptions::new().open(&rig.name).expect("open");
+        {
+            let mut accept = std::pin::pin!(rig.listener.accept_raw_pipe());
+            let pending = tokio::time::timeout(WHILE_FAILING, accept.as_mut()).await;
+            assert!(pending.is_err(), "no accept while the refill fails");
+            drop(client);
+            let pending = tokio::time::timeout(WHILE_FAILING, accept.as_mut()).await;
+            assert!(pending.is_err(), "nor once its client has gone");
+            rig.assert_name_held();
+        }
+        rig.heal();
+        // The client that left may be handed over, or dropped inside. A handed
+        // over one reads as ended.
+        let mut next = None;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            if next.is_none()
+                && let Ok(mut client) = ClientOptions::new().open(&rig.name)
+            {
+                client.write_all(b"next").await.expect("write");
+                next = Some(client);
+            }
+            if let Ok(Ok(RawPipeClient::Attributed(_, mut server))) =
+                tokio::time::timeout(Duration::from_millis(100), rig.listener.accept_raw_pipe())
+                    .await
+            {
+                let mut got = [0u8; 4];
+                if server.read_exact(&mut got).await.is_ok() {
+                    assert_eq!(&got, b"next");
+                    return;
+                }
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no client served");
+        }
+    }
+
+    /// An accept cancelled while its refill fails: the name stays held, and the
+    /// next accept hands over the same client with the bytes it had sent.
+    #[tokio::test]
+    async fn a_cancelled_failing_refill_hands_its_client_to_the_next_accept() {
+        let rig = Rig::bind("cancelled");
+        rig.fail_creates();
+        let mut client = ClientOptions::new().open(&rig.name).expect("open");
+        client.write_all(b"ping").await.expect("write");
         assert!(
-            !arm[create].ends_with(")?;"),
-            "the refill's error never leaves uncounted: {arm:#?}"
+            tokio::time::timeout(WHILE_FAILING, rig.listener.accept_raw_pipe())
+                .await
+                .is_err(),
+            "no accept while the refill fails"
         );
+        // A dropped instance closes once the I/O driver sees it.
+        tokio::time::sleep(WHILE_FAILING).await;
+        rig.assert_name_held();
+        rig.heal();
+        let mut server = rig.accept().await;
+        assert_eq!(&read4(&mut server).await, b"ping");
+    }
+
+    /// A listener dropped with a client still in its slot (a shutdown while the
+    /// refill fails) lets go of both: the client reads the end, and the name is
+    /// free.
+    #[tokio::test]
+    async fn a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name() {
+        let rig = Rig::bind("dropped");
+        rig.fail_creates();
+        let mut client = ClientOptions::new().open(&rig.name).expect("open");
+        client.write_all(b"ping").await.expect("write");
+        assert!(
+            tokio::time::timeout(WHILE_FAILING, rig.listener.accept_raw_pipe())
+                .await
+                .is_err(),
+            "no accept while the refill fails"
+        );
+        let Rig { name, listener } = rig;
+        assert_eq!(
+            listener.rejected_count(),
+            1,
+            "a client left waiting when the accepts end is counted"
+        );
+        drop(listener);
+        let end = tokio::time::timeout(PATIENCE, client.read(&mut [0u8; 1]))
+            .await
+            .expect("the waiting client was let go in time");
+        assert!(matches!(end, Ok(0) | Err(_)), "{end:?}");
+        drop(client);
+        claim_when_free(&name).await;
+    }
+
+    /// An empty slot, which nothing is known to leave: with the name in another
+    /// holder's hands, under a DACL that would let this listener join, the accept
+    /// waits. Joining would put a second instance behind the name, so the second
+    /// open would land instead of finding the one instance busy.
+    #[tokio::test]
+    async fn an_empty_slot_never_joins_a_pipe_that_is_already_there() {
+        let rig = Rig::bind("empty");
+        let ListenerInner::NamedPipe(state) = &rig.listener.inner;
+        drop(state.server.lock().unwrap().take());
+        let holder = claim_when_free(&rig.name).await;
+        let mut accept = std::pin::pin!(rig.accept());
+        assert!(
+            tokio::time::timeout(WHILE_FAILING, accept.as_mut())
+                .await
+                .is_err()
+        );
+        let on_the_holder = ClientOptions::new().open(&rig.name).expect("the holder's");
+        let second = ClientOptions::new().open(&rig.name);
+        assert_eq!(
+            second.expect_err("proxd joined the pipe").raw_os_error(),
+            Some(crate::ERROR_PIPE_BUSY)
+        );
+        // The holder leaves, and the listener claims the name and serves.
+        drop((on_the_holder, holder));
+        let client = async {
+            let deadline = tokio::time::Instant::now() + PATIENCE;
+            loop {
+                match ClientOptions::new().open(&rig.name) {
+                    Ok(client) => return client,
+                    Err(error) => assert!(tokio::time::Instant::now() < deadline, "{error}"),
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let (_server, _client) = tokio::join!(accept, client);
     }
 }
 

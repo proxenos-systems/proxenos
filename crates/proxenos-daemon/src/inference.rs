@@ -689,6 +689,7 @@ mod tests {
         let cfg = MeshConfig {
             root_pub_path: dir.join("root-pub.sec1"),
             snapshot_path: dir.join("snapshot.bin"),
+            kept_list: None,
             transport_key_path,
             capability_key_path: cap_path,
             policy: VerifierPolicy::AllowDevSoftware,

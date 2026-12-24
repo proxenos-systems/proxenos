@@ -117,6 +117,10 @@ proxenos-hcs.workspace = true
 proxenos-hcs-helper.workspace = true
 getrandom.workspace = true
 
+# The Windows backend's tests wait out a stop's deadline, so they set a short one.
+[target.'cfg(windows)'.dev-dependencies]
+proxenos-hcs-helper = { workspace = true, features = ["test-seams"] }
+
 [dev-dependencies]
 # owed/release-readiness/t11/03: this crate's own integration binary needs its
 # `test-seams` (the live pidfd-rollback pin). A self dev-dependency is Cargo's

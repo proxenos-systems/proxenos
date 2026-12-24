@@ -136,6 +136,13 @@ path = "junit.xml"
 filter = 'package(proxenos-sandbox) & test(=firecracker::live_boot_handshake_exec_and_mac_stack)'
 success-output = "immediate"
 
+# The same item: this test waits up to 120 s for its guest, so a pass does not
+# show a fast start. Its output says after how many ms the guest answered. No
+# `default` twin, for the same reason.
+[[profile.ci.overrides]]
+filter = 'package(proxenos-daemon) & test(=ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured)'
+success-output = "immediate"
+
 # byzantion/9.6 benchmark long slow-timeout (see the default-profile twin above).
 [[profile.ci.overrides]]
 filter = 'package(proxenos-daemon) & test(live_fc_workspace_bench)'

@@ -840,6 +840,46 @@ async fn cancellation_closes_an_idle_client_and_records_its_sandbox() {
     assert_eq!(row.requests, 0);
 }
 
+/// `duration_us` of the close row for a connection that started then.
+async fn local_micros(started_at: SystemTime) -> u64 {
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let (client, socket) = UnixStream::pair().unwrap();
+    drop(client);
+    rig.broker
+        .serve_since(
+            started_at,
+            rig.scope,
+            rig.notice.clone(),
+            Arc::new(SandboxLine::new()),
+            socket,
+            CancellationToken::new(),
+        )
+        .await;
+    let rows = rig.entries().await;
+    let closed: Vec<_> = rows
+        .iter()
+        .filter(|e| e.event_kind == "agent.connection_closed")
+        .collect();
+    assert_eq!(closed.len(), 1);
+    AgentConnectionClosedPayload::decode(closed[0].payload.as_slice())
+        .unwrap()
+        .duration_us
+}
+
+/// A start an hour back that this process did not live through stands for an
+/// hour of host sleep (owed/release-readiness/t13/207).
+#[tokio::test]
+async fn a_local_close_counts_wall_time_the_process_did_not_see() {
+    let hour = Duration::from_secs(3600);
+    let recorded = Duration::from_micros(local_micros(SystemTime::now() - hour).await);
+    assert!(
+        (hour..hour + Duration::from_secs(60)).contains(&recorded),
+        "{recorded:?}"
+    );
+    // The clock was set back while the connection was open.
+    assert_eq!(local_micros(SystemTime::now() + hour).await, 0);
+}
+
 /// Pause the real append after authorization has spent its counted use. The
 /// socket task must be cancellable without cancelling this append.
 struct PausedAudit {

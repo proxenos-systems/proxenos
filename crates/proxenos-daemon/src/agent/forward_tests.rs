@@ -1938,7 +1938,11 @@ async fn an_open_failures_detail_cannot_forge_a_log_line() {
         ends(task).await;
     }
     let output = std::fs::read_to_string(log.path()).unwrap();
-    let warns: Vec<&str> = output.lines().filter(|l| l.contains("WARN")).collect();
+    // Only the door's own lines: on a slow machine sqlx warns too, when it waits long for a connection.
+    let warns: Vec<&str> = output
+        .lines()
+        .filter(|l| l.contains("WARN mesh:"))
+        .collect();
     assert_eq!(warns.len(), 2, "one WARN per failed open: {output:?}");
     assert!(
         !output.lines().any(|l| l.starts_with("FAKE")),
@@ -2671,4 +2675,37 @@ proptest::proptest! {
             proptest::prop_assert_eq!(recorded, "unregistered_refusal_reason");
         }
     }
+}
+
+/// `duration_us` of the close row for a forwarded connection that started then.
+async fn forwarded_micros(started_at: SystemTime) -> u64 {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    let (client, socket) = stream_pair();
+    drop(client);
+    let ask = Ask::Sandbox {
+        scope: rig.scope,
+        forward: &rig.forward,
+    };
+    rig.doors
+        .serve_ask(&ask, started_at, socket, CancellationToken::new())
+        .await;
+    let closes = rig.closes().await;
+    assert_eq!(closes.len(), 1);
+    closes[0].duration_us
+}
+
+/// A start an hour back that this process did not live through stands for an
+/// hour of host sleep (owed/release-readiness/t13/207). Both askers, the
+/// sandbox and the host door, go through this one driver.
+#[tokio::test]
+async fn a_forwarded_close_counts_wall_time_the_process_did_not_see() {
+    let hour = std::time::Duration::from_secs(3600);
+    let recorded = forwarded_micros(SystemTime::now() - hour).await;
+    let recorded = std::time::Duration::from_micros(recorded);
+    assert!(
+        (hour..hour + std::time::Duration::from_secs(60)).contains(&recorded),
+        "{recorded:?}"
+    );
+    // The clock was set back while the connection was open.
+    assert_eq!(forwarded_micros(SystemTime::now() + hour).await, 0);
 }

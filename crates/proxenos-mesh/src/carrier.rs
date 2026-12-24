@@ -297,11 +297,16 @@ pub(crate) mod testing {
     /// A subscriber that keeps every WARN, whoever wrote it: its `action` and
     /// `reason`, which only the gate's own lines have. Another's are empty.
     #[derive(Clone, Default)]
-    pub(crate) struct Warns(Arc<Mutex<Vec<(String, String)>>>);
+    pub(crate) struct Warns(Arc<Mutex<Vec<(String, String)>>>, Arc<Mutex<Vec<String>>>);
 
     impl Warns {
         pub(crate) fn logged(&self) -> Vec<(String, String)> {
             self.0.lock().unwrap().clone()
+        }
+
+        /// The text of every event, at any level.
+        pub(crate) fn said(&self) -> Vec<String> {
+            self.1.lock().unwrap().clone()
         }
     }
 
@@ -309,6 +314,7 @@ pub(crate) mod testing {
     struct Fields {
         action: String,
         reason: String,
+        message: String,
     }
 
     impl Visit for Fields {
@@ -318,8 +324,10 @@ pub(crate) mod testing {
             }
         }
         fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-            if field.name() == "reason" {
-                self.reason = format!("{value:?}");
+            match field.name() {
+                "reason" => self.reason = format!("{value:?}"),
+                "message" => self.message = format!("{value:?}"),
+                _ => {}
             }
         }
     }
@@ -336,6 +344,7 @@ pub(crate) mod testing {
         fn event(&self, event: &tracing::Event<'_>) {
             let mut fields = Fields::default();
             event.record(&mut fields);
+            self.1.lock().unwrap().push(fields.message);
             if *event.metadata().level() == tracing::Level::WARN {
                 self.0.lock().unwrap().push((fields.action, fields.reason));
             }

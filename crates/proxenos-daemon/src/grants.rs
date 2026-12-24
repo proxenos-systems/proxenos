@@ -124,6 +124,14 @@ impl Settings {
         let set_path = file
             .and_then(|g| g.set_path.clone())
             .unwrap_or_else(|| state_dir.join("mesh").join("grant-set.bin"));
+        #[cfg(feature = "mesh")]
+        if mesh_present {
+            crate::kept_list::refuse_own_file(
+                "[grants] set_path",
+                &set_path,
+                &state_dir.join("mesh"),
+            )?;
+        }
 
         Ok(Self {
             posture,

@@ -147,8 +147,9 @@ pub enum Command {
         root_fingerprint: Option<String>,
     },
     /// Remove what `proxd join` installed on this machine (the root key, the
-    /// snapshot and the join's record), and nothing else: the keys and
-    /// config.toml stay. The daemon must be stopped. Output may change.
+    /// snapshot and the join's record) and proxd's own copy of the member list,
+    /// and nothing else: the keys and config.toml stay. The daemon must be
+    /// stopped. Output may change.
     Leave,
 }
 

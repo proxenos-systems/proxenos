@@ -240,8 +240,8 @@ impl GrantPlane {
     ///
     /// `subject_user` is the startup resolution and may legitimately be `None`:
     /// on a seat that has never accepted a client the `users` table is empty,
-    /// and the owner row is created by the first connection. [`observe_subject`]
-    /// latches it then.
+    /// and the owner row is created by the first connection from the daemon's own
+    /// account. [`observe_subject`] latches it then.
     ///
     /// [`observe_subject`]: Self::observe_subject
     pub fn new(
@@ -298,9 +298,10 @@ impl GrantPlane {
 
     /// Latch the seat subject the first time a local session resolves one.
     ///
-    /// Called from the dispatch handshake, immediately after
-    /// `get_or_create_local_user` — the one point where a local principal is
-    /// established by peer-credential verification rather than guessed. Without
+    /// Called from the dispatch handshake, immediately after the store's user is
+    /// resolved for the peer (`dispatch::owner`) — the one point where a local
+    /// principal is established by peer-credential verification rather than
+    /// guessed. Without
     /// that call a seat whose `users` table was empty at boot would carry no
     /// subject for the life of the process, and every verdict would deny
     /// `subject_user_unknown` until a restart.
@@ -308,8 +309,8 @@ impl GrantPlane {
     /// Idempotent, and a DIFFERENT later user is ignored and logged rather than
     /// adopted: silently re-pointing the plane at a second human would retarget
     /// every grant on the seat, which is an authorization event, not a
-    /// bookkeeping one. It cannot happen while `get_or_create_local_user`
-    /// refuses a second user — the log line exists so that if it ever does, the
+    /// bookkeeping one. It cannot happen while the identity store refuses a
+    /// second user — the log line exists so that if it ever does, the
     /// seat says so instead of quietly following.
     pub fn observe_subject(&self, user_id: UserId) {
         let canonical = canonical_subject(user_id);
