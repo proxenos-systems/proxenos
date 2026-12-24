@@ -13,7 +13,7 @@ GitHub with a write-enabled SSH key.
 
 **Pre-1.0 · Source builds only.** We're preparing for external testing.
 [Issues and feedback](CONTRIBUTING.md) are welcome. Outside pull requests are closed for now.
-[Open security items](docs/security-posture.md) · [Report a vulnerability privately](SECURITY.md)
+[What Proxenos protects](docs/threat-model.md) · [Open security items](docs/security-posture.md) · [Report a vulnerability privately](SECURITY.md)
 
 [Platform support](#whats-supported) · [Build and run](#getting-started-running-it-from-a-clone) · [Architecture](#architecture-at-a-glance) · [License](#license)
 
@@ -864,8 +864,9 @@ codenames are in [`docs/naming.md`](docs/naming.md).
   [`docs/prds/gortyn/README.md`](docs/prds/gortyn/README.md) — the Gortyn (grant plane +
   fleet SSH) phase plan, eight phases closed.
 - [`docs/user/`](docs/user/README.md) — setup guides for people running Proxenos.
-- [`SECURITY.md`](SECURITY.md) and [`docs/security-posture.md`](docs/security-posture.md)
-  — reporting a vulnerability, and what the project does and does not claim.
+- [`SECURITY.md`](SECURITY.md), [`docs/threat-model.md`](docs/threat-model.md) and
+  [`docs/security-posture.md`](docs/security-posture.md) — reporting a vulnerability,
+  what Proxenos protects and what it does not, and the open security items.
 - [`docs/versioning.md`](docs/versioning.md) — the SemVer convention and the full
   phase↔version history table.
 - [`docs/naming.md`](docs/naming.md) — the Proxenos naming story and spelling rules.

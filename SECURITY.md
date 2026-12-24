@@ -29,6 +29,9 @@ Proxenos is a security substrate; the highest-priority surfaces are:
 A sandbox escape, a capability-mediation bypass, a credential-broker leak, or an
 audit-chain forgery are the bug classes we most want to hear about.
 
+What Proxenos protects, and what it does not, is described in
+[`docs/threat-model.md`](docs/threat-model.md).
+
 Known open security items, other than denial of service and address disclosure,
 that are accepted for now are named in
 [`docs/security-posture.md`](docs/security-posture.md).
