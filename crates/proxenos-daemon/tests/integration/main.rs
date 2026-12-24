@@ -93,6 +93,8 @@ mod join_e2e;
 // `#![cfg(windows)]` + the `PROXENOS_RUN_WINDOWS_DAEMON_E2E` opt-in, so it
 // compiles to empty off-Windows and self-skips on hosted CI.
 mod windows_daemon_e2e;
+// Where the built `proxd` takes its DLLs from. Hermetic; empty off Windows.
+mod windows_dlls;
 
 // Live suites — each gated by its own inner `#![cfg(target_os = ...)]`, so the
 // non-matching platform's module compiles to empty. The Linux halves are the

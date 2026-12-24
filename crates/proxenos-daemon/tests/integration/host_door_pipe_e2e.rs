@@ -24,6 +24,11 @@
 //! startup WARN names the door; and an unarmed door answers the owner's
 //! client `SSH_AGENT_FAILURE` and writes its row.
 //!
+//! It is also the one hermetic test in which a real `proxd` runs the mesh on
+//! Windows, so it holds the check that `proxd` still gets an answer from WMI while
+//! it takes DLLs from the system folder only (owed release-readiness/t9/168): the
+//! mesh asks WMI for the default route, and WMI loads DLLs of its own.
+//!
 //! Windows has no SIGTERM, so the daemon ends by `kill`: the graceful drain is
 //! not exercised here. The request row is committed before the door writes
 //! its reply (`forward.rs`), so a kill after the reply cannot lose it.
@@ -86,6 +91,31 @@ fn pipes_starting_with(stem: &str) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// Whether WMI gives this account the default route, asked by a program without
+/// `proxd`'s DLL setting: the same question as `proxd`'s. It is refused in an ssh
+/// session without administrator rights, and there is no answer without a route.
+fn wmi_knows_the_default_route() -> Result<bool> {
+    let asked = std::process::Command::new(
+        proxenos_ipc::system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe"),
+    )
+    .args(["-NoProfile", "-NonInteractive", "-Command"])
+    .arg(
+        "$ErrorActionPreference = 'Stop'; \
+         $r = @(Get-WmiObject -Class Win32_IP4RouteTable -Filter 'Destination=''0.0.0.0'''); \
+         if ($r.Count -eq 0) { throw 'no default route' }",
+    )
+    .stdin(Stdio::null())
+    .output()
+    .context("start PowerShell")?;
+    if !asked.status.success() {
+        eprintln!(
+            "WMI gives this account no default route: {}",
+            String::from_utf8_lossy(&asked.stderr)
+        );
+    }
+    Ok(asked.status.success())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> Result<()> {
     let (_state_parent, state) = crate::isolated::state_tempdir()?;
@@ -122,7 +152,7 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
         .arg("--state-dir")
         .arg(&state_path)
         .arg("--log-level")
-        .arg("info")
+        .arg("info,wmi=trace")
         .arg("--backend")
         .arg("memory")
         .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
@@ -200,6 +230,33 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
     .await
     .context("the door did not answer within 10 s")??;
     assert_eq!(answer, AGENT_FAILURE, "an unarmed door refuses");
+
+    // The `wmi` crate writes this line once WMI has handed it a row, and in `proxd`
+    // only the question for the default route uses that crate.
+    const WMI_ANSWERED: &str = "Got enumerator";
+    if wmi_knows_the_default_route()? {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !read_log(&log_path).contains(WMI_ANSWERED) {
+            ensure!(
+                Instant::now() < deadline,
+                "WMI gave proxd no answer within 60 s; proxd's log:\n{}",
+                read_log(&log_path)
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let log = read_log(&log_path);
+        ensure!(
+            !log.contains("failed to retrieve default route"),
+            "proxd could not read WMI's answer; its log:\n{log}"
+        );
+    } else {
+        // In CI the check must not vanish unseen.
+        ensure!(
+            std::env::var_os("CI").is_none(),
+            "INSTRUMENT: WMI gives this account no default route"
+        );
+        eprintln!("skipping the check of proxd's own question to WMI");
+    }
 
     child.kill().await.context("stop proxd")?;
     let _ = child.wait().await;

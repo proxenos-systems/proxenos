@@ -439,6 +439,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # gains the der / spki / const-oid stack too). Default features off: no PEM,
 # no builder.
 x509-cert = { version = "0.3", default-features = false }
+# Test-only: proxenos-doctor's test reads the names of the DLLs that the built
+# doctor is linked to (owed release-readiness/t9/168). Its one dependency, memchr,
+# is in the lock already.
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "pe"] }
 # Test-only: proxenos-agora's certificate check reads a served certificate of a
 # chosen lifetime from a relay spawned in-process (owed release-readiness/t8/16).
 # Already in the lock through iroh-relay's ACME and test certificates; this
