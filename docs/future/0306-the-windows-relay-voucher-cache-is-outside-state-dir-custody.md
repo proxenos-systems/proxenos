@@ -95,9 +95,13 @@ directory.
   `found` names what was there. That includes the case where the owner and the
   entries could not be read at all.
 - **A cache that could not be checked** causes a WARN of its own, and the next
-  start checks again. One that cannot be opened at all (another program holds
-  it, say) is not used at that start either. A file that is empty or no text
-  counts as no cache, and nothing is logged.
+  start checks again. One that cannot be opened at all is not used at that
+  start either, and since `t9/168`'s pull request a second WARN says so, on macOS
+  and Linux too. Since then the first read is also tried again on Windows, for
+  just under a second, while another program holds the file. A file that is
+  empty or no text counts as no cache, and nothing is logged.
+- **When the service declines the mesh,** a cache that the start could not read is
+  removed too, since `t9/168`'s pull request. Before, the next start used it again.
 - **A temporary file that a stopped write left behind** holds a voucher too. On
   Windows a start removes it, with a cache or without one. That is silent when
   it works, and a WARN when it does not. On macOS and Linux it stays until the
@@ -137,6 +141,7 @@ was taken out for it.
 Not shown: another account reading the file (the tests read its entries); a
 running proxd (they call the daemon's own config path); the WARN for a cache
 that opens for the first read and not for the check; that nothing is logged for a
-file that is no text; the WARN after a failed write on macOS and Linux (its test
-runs on Windows only); and that this WARN stays silent for a file that is not
-there on a Linux file system that went read-only.
+file that is no text; and that the WARN after a failed write stays silent for a
+file that is not there on a Linux file system that went read-only. That WARN
+itself has a test on every platform since `t9/168`'s pull request
+(`a_failed_write_names_what_it_cannot_remove`).

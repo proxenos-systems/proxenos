@@ -431,11 +431,11 @@ keep tier 2 under its name, `VOUCHER_TIER_BASIC`, and the refusal matrix adds
 - **Suffix nesting.** Seats match managed relays on label suffix
   (`host_under_suffix`, `crates/proxenos-mesh/src/endpoint.rs:139`), and
   deployed seats default to `relay.proxenos.systems`
-  (`crates/proxenos-daemon/src/entitlement.rs:48`). A free suffix nested under
+  (`crates/proxenos-daemon/src/entitlement.rs:53`). A free suffix nested under
   it would receive every PAID voucher. So the free suffix and every paid
   suffix are disjoint siblings, never nested.
 - **Old seats.** A seat doesn't verify the voucher it caches
-  (`read_cached_voucher`, `crates/proxenos-daemon/src/entitlement.rs:103`).
+  (`read_cached_voucher`, `crates/proxenos-daemon/src/entitlement.rs:114`).
   A pre-free seat handed a FREE voucher would attach it to paid relays. So
   FREE vouchers are served only on a route or request flag that pre-free-tier
   seats never call.
