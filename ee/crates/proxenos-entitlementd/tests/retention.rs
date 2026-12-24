@@ -948,7 +948,13 @@ async fn the_comp_remove_command_leaves_no_bytes_in_the_store_files() {
         .args(["remove", &comp_root])
         .output()
         .expect("run proxenos-entitlementd");
-    assert!(removed.status.success());
+    assert!(
+        removed.status.success(),
+        "{}\nstdout: {}\nstderr: {}",
+        removed.status,
+        String::from_utf8_lossy(&removed.stdout),
+        String::from_utf8_lossy(&removed.stderr)
+    );
     assert!(String::from_utf8_lossy(&removed.stdout).contains("removed 1 comp row(s)"));
     assert!(
         !String::from_utf8_lossy(&removed.stderr).contains("write-ahead log"),
