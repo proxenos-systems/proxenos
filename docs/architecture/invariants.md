@@ -2158,15 +2158,18 @@ See also `docs/architecture/sandboxing.md`,
   a `403 mesh_target_stream_limit`. The host's own SSH to that target shares one
   connection with them, and 24 full streams that nobody reads hold up all the others on
   it, a new `ssh` included (`MESH_CONNECTION_WINDOW`): 16 leave the host 7. A sandbox's
-  tunnel that ends other than by the end of both directions resets its stream, so what
-  the target has not read does not stay in that connection's window. The host's own
-  streams have no such bound: suspended `ssh` clients count towards the 24. A dead seat
-  holds a slot for up to ~60 s (`future/0165`). Pinned by
+  tunnel that ends other than by the end of both directions resets its stream, and a
+  target lets go of a stream whose dialer is gone, even while its `sshd` reads nothing:
+  so what the target has not read does not stay in that connection's window. The host's
+  own streams have no such bound: suspended `ssh` clients count towards the 24. A seat
+  that does not answer holds a slot for up to about 40 s, one that stalls after its
+  handshake usually for up to about 100 s (`future/0165`). Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
   `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
   `a_slot_cancelled_before_enqueue_frees_at_once`,
-  `sandboxes_together_hold_at_most_sixteen_streams_to_one_target` and
-  `a_tunnel_cut_short_resets_its_mesh_stream`.
+  `sandboxes_together_hold_at_most_sixteen_streams_to_one_target`,
+  `a_tunnel_cut_short_resets_its_mesh_stream` and
+  `a_target_lets_go_of_a_stream_whose_dialer_is_gone`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer

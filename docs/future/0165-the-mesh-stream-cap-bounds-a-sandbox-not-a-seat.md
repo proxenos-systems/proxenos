@@ -16,16 +16,19 @@
 > the handshake and then stalls holds it through the dial, the stream open
 > (the bound #779 added) and the decision read, ~90 s at worst — plus up to
 > `CACHED_ANSWER_TIMEOUT` (10 s) first when a silent cached connection is
-> tried. (c) The dial loop's enqueue has no timeout, so a stalled loop
-> holds the caller and its slot; the dial's `open_stream` is bounded since
-> 2026-10-29 (#779: `FIRST_FRAME_TIMEOUT` on a registered candidate, and on
-> a cached connection the t13/12 silence bound). (e) The host's own streams
-> have no such bound. They share one connection for each target, and 24 full
-> streams that nobody reads, such as suspended `ssh` clients, hold up all
-> others on it until enough is read or closed: a new `ssh` too, which ends
-> after 30 s with "ssh decision timed out". A sandbox's stream whose both
-> directions ended while the target still had bytes to read counts towards
-> these too, although its slot is free.
+> tried. Longer if another dial to the same seat wins the race and its
+> connection then stalls: 30 s more each time. (c) The dial loop's enqueue
+> has no timeout, so a stalled loop holds the caller and its slot; the dial's
+> `open_stream` is bounded since 2026-10-29 (#779: `FIRST_FRAME_TIMEOUT` on a
+> registered candidate, and on a cached connection the t13/12 silence bound).
+> (e) The host's own streams have no such bound. They share one connection for
+> each target, and 24 full streams that nobody reads, such as suspended `ssh`
+> clients, hold up all others on it until enough is read or closed: a new
+> `ssh` too, which ends after 30 s with "ssh decision timed out". Two
+> leftovers of a sandbox's stream count towards these too, although its slot is
+> free: one whose two directions both ended while the target still had bytes of
+> it to read, and, at a target whose proxd is older than this change, one that
+> was cut after its own direction had ended.
 > **Trigger:** a slot observed held against a stalled target, ssh sessions to
 > one seat that all stand still, or a change to `mesh_transport_config` (100
 > streams, 32 MiB) or to the iroh/noq transport defaults (~60 s, re-checked at
@@ -47,7 +50,9 @@ released.
 
 - **(e):** a larger window for the SSH connections that this seat dials, so that
   as many full streams fit as the peer may hold open (`MESH_CONNECTION_WINDOW`,
-  `MESH_CONNECTION_STREAMS`).
+  `MESH_CONNECTION_STREAMS`). It covers what a target sends to clients that do
+  not read, such as suspended ones; not what this seat sends to a target that
+  does not read, which fills the target's window.
 - **(b) and (c):** a timeout on the loop enqueue (the `open_stream` half
   landed in #779), releasing the slot, with a pin that a stalled loop frees
   the slot within the bound.
