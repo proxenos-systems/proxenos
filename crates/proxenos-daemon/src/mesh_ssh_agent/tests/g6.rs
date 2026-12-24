@@ -217,6 +217,7 @@ impl G6 {
         let cfg = MeshConfig {
             root_pub_path,
             snapshot_path,
+            kept_list: None,
             transport_key_path: key_path.clone(),
             capability_key_path: key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,

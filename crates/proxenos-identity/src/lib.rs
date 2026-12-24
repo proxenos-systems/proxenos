@@ -153,11 +153,11 @@ pub enum IdentityError {
     /// `get_or_create_local_user` refuses to create a second user when
     /// the table already has an unrelated entry. The PRD mandates this
     /// behavior; the typed variant makes the refusal machine-readable.
-    /// Also LocalSystem (`S-1-5-18`) on an EMPTY table: it never becomes a
-    /// store's owner (gortyn/phase-8 code security review, W4).
+    /// Also [`IdentityStore::local_user`]'s answer to an OS identity the store
+    /// does not know, on an empty table too.
     #[error(
-        "refusing to auto-create a user (users table non-empty and no match for this OS user, \
-         or LocalSystem on an empty table, which never becomes the owner)"
+        "refusing to auto-create a user (no match for this OS user, and either the users table \
+         is non-empty or this OS user may not create the owner)"
     )]
     AutoCreateRefused,
     /// Underlying SQLite / sqlx failure.
@@ -181,11 +181,18 @@ pub trait IdentityStore: Send + Sync {
     /// connection's path, decided under the write lock so two first
     /// connections cannot both become owner). Returns
     /// [`IdentityError::AutoCreateRefused`] if the table already holds an
-    /// unrelated user, or if `os_user` is LocalSystem (`S-1-5-18`) and the
-    /// table is empty (W4). Emits `user.created` on the
+    /// unrelated user. Emits `user.created` on the
     /// creation path. Idempotent on subsequent calls with the same
     /// `os_user.uid_or_sid`.
+    ///
+    /// WHO may create the owner is the caller's decision, not the store's: the
+    /// dispatch door calls this only for the daemon's own account, and
+    /// [`Self::local_user`] for every other peer.
     async fn get_or_create_local_user(&self, os_user: OsUserInfo) -> Result<User, IdentityError>;
+    /// Look up the user matching `os_user`'s `LocalOs` identity and never
+    /// create one. A miss is [`IdentityError::AutoCreateRefused`], logged as
+    /// `get_or_create_local_user`'s refusal is, on an empty table too.
+    async fn local_user(&self, os_user: &OsUserInfo) -> Result<User, IdentityError>;
     /// Open a session for `user`. Writes the row, emits `session.opened`,
     /// and returns the persisted [`Session`].
     async fn open_session(&self, user: &User, client: ClientInfo)

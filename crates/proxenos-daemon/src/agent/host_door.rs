@@ -1393,25 +1393,18 @@ impl DoorPipeIdentity {
 /// refusal is never crowded out.
 ///
 /// An accept ERROR does not end the loop — unlike the Unix twin's fatal
-/// `accept(2)` fault. The only error `accept_raw_pipe` returns is a failure to
-/// stand up a pipe instance after a connect, failed or not (a connect that
-/// fails, and a client whose pid cannot be read, are absorbed inside
-/// `proxenos_ipc`). A client that opens and closes at once is NOT a failed
-/// connect: mio maps its `ERROR_NO_DATA` to a successful one, so it is
+/// `accept(2)` fault. `accept_raw_pipe` returns none today: a failed connect,
+/// a client whose pid cannot be read and a create that keeps failing are all
+/// absorbed inside `proxenos_ipc`, which logs the create's streak there and
+/// holds the instance in hand, and so the door's NAME, until the next one
+/// stands (`docs/future/0262`). A client that opens and closes at once is NOT a
+/// failed connect: mio maps its `ERROR_NO_DATA` to a successful one, so it is
 /// attributed like any other — dropped there if its pid is unreadable, else
-/// met here as unattributed and refused (gortyn/phase-8 review W13). After a
-/// create failure the listener tries again on its next call: the host IPC
-/// pipe's own loop logs it and continues (`main.rs`'s `spawn_accept`).
-/// That next call finds its slot empty, and an empty slot's create retries
-/// INSIDE `proxenos_ipc` after the same pause, its streak logged there, so
-/// neither loop can spin on a create that keeps failing (gortyn/phase-8
-/// review W5). Ending here would drop every instance and release the door's
-/// NAME while proxd keeps running — for a squatter to take. So the loop
-/// retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the
-/// first failure of a streak (debug after, INFO on recovery), and ends only
-/// on `stop`. A retry cannot take back a name another process created in the
-/// gap: the refill does not claim the first instance, so it joins that pipe
-/// where its DACL allows and fails where it does not (`docs/future/0262`).
+/// met here as unattributed and refused (gortyn/phase-8 review W13). Should an
+/// error come back all the same, ending here would drop every instance and
+/// release the name while proxd keeps running — for a squatter to take. So the
+/// loop retries after [`PIPE_ACCEPT_RETRY_PAUSE`], WARNs the first failure of a
+/// streak (debug after, INFO on recovery), and ends only on `stop`.
 ///
 /// A PANIC is the one other way out (a poisoned listener mutex inside
 /// `proxenos_ipc`; none reachable is known). It would end the task without

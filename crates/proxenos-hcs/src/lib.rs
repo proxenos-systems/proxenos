@@ -75,7 +75,7 @@ mod program_files;
 mod virtual_disk;
 
 #[cfg(target_os = "windows")]
-pub use compute_system::ComputeSystem;
+pub use compute_system::{ComputeSystem, STOP_WAITS_MS};
 #[cfg(target_os = "windows")]
 pub use dll_search::load_dlls_from_system_dir_only;
 #[cfg(target_os = "windows")]

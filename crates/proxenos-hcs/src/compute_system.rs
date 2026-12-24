@@ -28,6 +28,9 @@ const SHUTDOWN_TIMEOUT_MS: u32 = 30_000;
 // The forced stop after a failed graceful one gets the same bound (no
 // separate measurement).
 const TERMINATE_TIMEOUT_MS: u32 = SHUTDOWN_TIMEOUT_MS;
+/// The longest that a stop waits on HCS: [`ComputeSystem::shutdown`], then
+/// [`ComputeSystem::terminate`]. A caller's own deadline has to be longer.
+pub const STOP_WAITS_MS: u32 = SHUTDOWN_TIMEOUT_MS + TERMINATE_TIMEOUT_MS;
 
 /// UTF-16, NUL-terminated, for the HCS wide-string params.
 fn wide(s: &str) -> Vec<u16> {

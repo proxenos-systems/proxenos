@@ -221,8 +221,11 @@ keys:
    5. start proxd.
 
    The seat keys and configs are reused, so the `[[mesh.peers]]` entries
-   stay valid unchanged. proxd persists no root, epoch floor or grant floor,
-   so a root switch works in place across a restart.
+   stay valid unchanged. proxd persists no root and no grant floor. It keeps
+   the newest member list it installed (`mesh/snapshot.kept.bin`): one of
+   another root is ignored with a WARN, so a root switch works in place across
+   a restart, but under the same root an older `snapshot.bin` put back is not
+   used.
    - On saga, after copying files in, run `icacls
      C:\Users\proxenos\proxenos-seat /setowner SAGA\proxenos /T /C /Q`.
      Files copied over ssh land owned by Administrators, and proxd refuses keys

@@ -596,15 +596,16 @@ message RouteDecidedPayload {
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
 // discriminant set is append-only: "file" | "coordinator" | "publish" |
-// "reevaluate" ("publish" = byzantion/5.4's inbound coord publish;
+// "reevaluate" | "kept" ("publish" = byzantion/5.4's inbound coord publish;
 // "reevaluate" = release-readiness T8.3's ceiling heal, installed rows only:
 // the seat re-verified its OWN installed bytes at the same epoch once its
-// clock admitted a cert it had dropped for the member-cert ceiling).
+// clock admitted a cert it had dropped for the member-cert ceiling;
+// "kept" = release-readiness t13/215's kept member list, offered at start).
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator | publish | reevaluate (append-only)
+  string source = 4;             // file | coordinator | publish | reevaluate | kept (append-only)
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -625,7 +626,7 @@ message MeshSnapshotInstalledPayload {
 // byte-identical to a pre-0.24.1 writer's.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish | reevaluate (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate | kept (append-only)
   uint32 suppressed = 3;
 }
 

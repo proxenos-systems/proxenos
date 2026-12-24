@@ -53,7 +53,7 @@ use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentials, ReconcileReport, orphan_active_rows,
     read_bound_control_hello,
 };
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::backend::harness_image::ImageFormat;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -173,8 +173,9 @@ impl ActiveUvm {
 /// Dropping it IS the release: the ACE is revoked, then the lock closed.
 /// So it is dropped only where the UVM is known stopped — a failure before
 /// `create_uvm`, or after a `shutdown_uvm` that returned `Ok`; a stop that
-/// was not confirmed hands it to [`NativeWindowsVmBackend::stranded_images`]
-/// instead, which keeps both for the daemon's life (the next start's
+/// was not confirmed hands it to a task of
+/// [`NativeWindowsVmBackend::unconfirmed_stops`] instead, which keeps both
+/// until the helper confirms the stop or proxd ends (then the next start's
 /// reconcile sweep removes the ACE). A create future dropped mid-flight
 /// drops it too: the plan's "async job dropped" row.
 ///
@@ -191,8 +192,8 @@ pub(super) struct HarnessImageHold {
     /// no-op).
     vm_ace: Option<Guid>,
     /// This launch created the file and its UVM has not started: the
-    /// release deletes it. Cleared once the start succeeds, and when the
-    /// hold is stranded (the stop was not observed).
+    /// release deletes it. Cleared once the start succeeds, and while a stop
+    /// is not confirmed.
     delete_on_release: bool,
 }
 
@@ -318,32 +319,51 @@ fn image_refusal(path: &Path, e: proxenos_hcs::ImageError) -> SandboxError {
     }
 }
 
-/// Release a harness-image hold after a stop attempt: drop it (revoke the
-/// ACE, close the lock) iff the stop was observed; otherwise keep it held in
-/// `stranded` for the daemon's life, with one WARN. The UVM may still be
-/// writing the image, so neither its lock nor its ACE may go.
-pub(super) fn settle_harness_image(
-    hold: Option<HarnessImageHold>,
-    stopped: bool,
-    stranded: &std::sync::Mutex<Vec<HarnessImageHold>>,
+/// Ask the helper to stop a failed create's UVM until it confirms, on the wall
+/// clock's schedule, and only then release the image. Two things end this: that
+/// confirmation, or proxd, whose end drops the task and the image with it.
+///
+/// `delete_image` is the hold's own `delete_on_release`, taken off it until the
+/// stop is confirmed: a UVM that may still run keeps its file when proxd ends.
+async fn stop_until_confirmed(
+    helper: HelperClient,
+    vm_id: Guid,
     sandbox_id: SandboxId,
+    image: Option<HarnessImageHold>,
+    delete_image: bool,
+    backoff: fn(u32) -> std::time::Duration,
 ) {
-    let Some(mut hold) = hold else { return };
-    if stopped {
-        drop(hold);
-        return;
+    let mut failed_attempts: u32 = 0;
+    loop {
+        failed_attempts = failed_attempts.saturating_add(1);
+        tokio::time::sleep(backoff(failed_attempts)).await;
+        match helper.shutdown_uvm(vm_id).await {
+            Ok(()) => break,
+            Err(e) => tracing::warn!(
+                sandbox_id = %sandbox_id,
+                vm_id = %vm_id,
+                attempt = failed_attempts,
+                error = format!("{e:#}"),
+                "windows create: the failed create's UVM is still not confirmed stopped; \
+                 asking again"
+            ),
+        }
     }
-    hold.delete_on_release = false;
-    tracing::warn!(
+    tracing::info!(
         sandbox_id = %sandbox_id,
-        image = %hold.path().display(),
-        "the UVM's stop was not confirmed: its harness image stays locked and granted \
-         until this daemon exits (a relaunch of the recipe is refused as in use)"
+        vm_id = %vm_id,
+        "windows create: the failed create's UVM is confirmed stopped"
     );
-    stranded
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(hold);
+    release_after_stop(image, delete_image);
+}
+
+/// Release a failed create's image, its UVM's stop confirmed: only now does the
+/// file go with it, if `delete_image` says that this launch created it for a UVM
+/// that never started.
+fn release_after_stop(image: Option<HarnessImageHold>, delete_image: bool) {
+    if let Some(mut image) = image {
+        image.delete_on_release = delete_image;
+    }
 }
 
 /// A startup survivor retained when reconcile has to let the daemon start
@@ -493,10 +513,10 @@ pub struct NativeWindowsVmBackend {
     control: ControlHost,
     /// See [`NativeWindowsVmBackendDeps::harness_images`].
     harness_images: Option<(PathBuf, &'static str)>,
-    /// Harness-image holds whose UVM stop was never confirmed on a path that
-    /// could not keep the `ActiveUvm` entry: kept, never read, so the lock
-    /// and the ACE outlive any possibly-live UVM for this daemon's life.
-    stranded_images: Arc<std::sync::Mutex<Vec<HarnessImageHold>>>,
+    /// One [`stop_until_confirmed`] for each failed create whose UVM's stop was
+    /// not confirmed: no row names that UVM, so nothing else asks again. Each
+    /// holds its harness image. Dropping the backend aborts them.
+    unconfirmed_stops: std::sync::Mutex<tokio::task::JoinSet<()>>,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackend {
@@ -550,7 +570,7 @@ impl NativeWindowsVmBackend {
             vm_attribution: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_windows_vm", deps.audit, deps.broker),
             harness_images: deps.harness_images,
-            stranded_images: Arc::new(std::sync::Mutex::new(Vec::new())),
+            unconfirmed_stops: std::sync::Mutex::new(tokio::task::JoinSet::new()),
         }
     }
 
@@ -616,8 +636,9 @@ impl NativeWindowsVmBackend {
         // recipe's VHDX, lock it, check it and grant THIS VM's worker account
         // its ACE, all before any HCS call — so a held or planted image
         // refuses with no compute system to roll back, and the worker can
-        // open it at create. From here every exit either drops the hold (the
-        // UVM never existed, or its stop was confirmed) or strands it.
+        // open it at create. From here every failure either drops the hold (the
+        // UVM never existed, or its stop was confirmed) or gives it to the task
+        // that goes on asking for that stop (`stop_until_confirmed`).
         let mut image_hold: Option<HarnessImageHold> = None;
         let image_format = match spec.mounts.iter().find_map(|m| match m {
             Mount::HarnessImage { image, .. } => Some(image.clone()),
@@ -1091,29 +1112,69 @@ impl NativeWindowsVmBackend {
 
     /// A create failure after `create_uvm`, with no row written: ask the
     /// helper to stop the UVM, up to [`RECONCILE_SHUTDOWN_ATTEMPTS`] times,
-    /// and release the image only if the helper confirmed the stop. After that
-    /// nothing asks again: no row names this UVM (owed
-    /// release-readiness/t6/06).
+    /// and release the image only if the helper confirmed the stop. Otherwise a
+    /// task goes on asking ([`stop_until_confirmed`]), since no row names this
+    /// UVM and no `destroy()` can.
     ///
-    /// The create's error waits for this. One stop takes the helper up to 60 s,
-    /// so three that all time out take about 3 minutes; stops that fail at once
-    /// add about 3 s. There is no overall ceiling: reconcile's
-    /// [`RECONCILE_SHUTDOWN_DEADLINE`] is shorter than one slow stop.
+    /// The create's error waits for this. One stop takes up to 60 s when the
+    /// helper answers and 90 s when it does not, so three take about 4.5 minutes
+    /// at most; stops that fail at once add about 3 s. Reconcile's
+    /// [`RECONCILE_SHUTDOWN_DEADLINE`] is not used here: it is shorter than one
+    /// slow stop.
     async fn stop_after_failed_create(
         &self,
         vm_id: Guid,
         sandbox_id: SandboxId,
         image: Option<HarnessImageHold>,
     ) {
+        self.stop_after_failed_create_on(vm_id, sandbox_id, image, wall_clock_retry_backoff)
+            .await;
+    }
+
+    /// [`Self::stop_after_failed_create`] over the task's retry schedule, so a
+    /// test sees a retry in milliseconds.
+    async fn stop_after_failed_create_on(
+        &self,
+        vm_id: Guid,
+        sandbox_id: SandboxId,
+        mut image: Option<HarnessImageHold>,
+        backoff: fn(u32) -> std::time::Duration,
+    ) {
+        // Off before the first stop, and back only with a confirmed one: proxd can
+        // end during these stops, or before the task's first poll, and the UVM may
+        // still run on the file then.
+        let delete_image = image
+            .as_mut()
+            .is_some_and(|image| std::mem::take(&mut image.delete_on_release));
         let failures = self
             .shut_down_uvms("windows create", vec![(sandbox_id, vm_id)])
             .await;
-        settle_harness_image(
-            image,
-            failures.is_empty(),
-            &self.stranded_images,
-            sandbox_id,
+        if failures.is_empty() {
+            release_after_stop(image, delete_image);
+            return;
+        }
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            vm_id = %vm_id,
+            image = image.as_ref().map(|i| tracing::field::display(i.path().display())),
+            "the failed create's UVM was not confirmed stopped: proxd goes on asking in the \
+             background until the helper confirms it or proxd ends, and its harness image, if \
+             it has one, stays locked and granted until then (a relaunch of the recipe is \
+             refused as in use)"
         );
+        let mut stops = self
+            .unconfirmed_stops
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while stops.try_join_next().is_some() {}
+        stops.spawn(stop_until_confirmed(
+            self.helper.clone(),
+            vm_id,
+            sandbox_id,
+            image,
+            delete_image,
+            backoff,
+        ));
     }
 
     async fn audit_create_failed(
@@ -1505,7 +1566,7 @@ impl NativeWindowsVmBackend {
     /// (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts, `RECONCILE_SHUTDOWN_BACKOFF`
     /// doubling between them, the whole pass bounded by
     /// `RECONCILE_SHUTDOWN_DEADLINE` so an unresponsive helper cannot hang
-    /// startup — `HelperClient::call` has no timeout of its own), and if
+    /// startup — a stop's own deadline is longer than the pass), and if
     /// shutdowns still fail it leaves EVERY row active, logs one loud WARN
     /// naming the affected sandbox ids, and returns Ok so **the daemon starts**.
     /// Refusing to start would strand the operator with no control plane at
@@ -1659,9 +1720,9 @@ const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
 /// Pause after a failed reconcile shutdown pass, doubled each attempt.
 const RECONCILE_SHUTDOWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Wall-clock ceiling on the entire reconcile shutdown pass. `HelperClient::call`
-/// connects per call with no timeout of its own, so a helper that accepts and
-/// then never answers would otherwise hang daemon startup indefinitely.
+/// Wall-clock ceiling on the entire reconcile shutdown pass. A single stop may take
+/// `HelperClient::shutdown_uvm`'s own 90 s, so a helper that accepts and then never
+/// answers would otherwise hold daemon startup for that long per UVM and attempt.
 const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The `(sandbox_id, vm_id)` pairs `reconcile_at_startup` asks the helper to shut
@@ -2396,8 +2457,9 @@ mod tests {
     /// harness image it created (a later launch would adopt the unwritten
     /// file and fail its fsck, D7), and never one it adopted. The failure
     /// here is the translator's second-image refusal, after the hold opened
-    /// the first. The hold's other releases: a started UVM's image, and a
-    /// stranded one, stay.
+    /// the first. A started UVM's image stays too. The image of a stop that
+    /// nobody confirmed has its own tests, from
+    /// `a_failed_creates_unconfirmed_stop_ends_with_proxd` on.
     #[tokio::test]
     async fn a_create_that_fails_before_start_deletes_only_the_image_it_created() {
         let tmp = TempDir::new().unwrap();
@@ -2506,13 +2568,6 @@ mod tests {
         started.started();
         drop(started);
         assert!(image.exists(), "a started UVM's image is never deleted");
-        std::fs::remove_file(&image).unwrap();
-
-        let (stranded, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
-        let held = std::sync::Mutex::new(Vec::new());
-        settle_harness_image(Some(stranded), false, &held, SandboxId(Uuid::new_v4()));
-        drop(held);
-        assert!(image.exists(), "an unobserved stop never deletes the image");
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback
@@ -3773,71 +3828,198 @@ mod tests {
         )
     }
 
-    /// Run `stop_after_failed_create` on a harness image this launch created,
-    /// with the helper answering `replies` in turn, and then no request more.
-    /// Until the last answer the image is held. Returns the temp dir that keeps
-    /// the file, the image's path and the backend. The temp dir is first so that
-    /// a caller drops it last: the backend holds the store open, and an image
-    /// whose stop was not confirmed.
-    async fn failed_create_stop(
-        replies: &[FakeReply],
-    ) -> (TempDir, PathBuf, Arc<NativeWindowsVmBackend>) {
-        let tmp = TempDir::new().unwrap();
-        let pipe = scripted_helper_pipe("failed-create");
-        let mut helper = ScriptedHelper::serve(&pipe);
-        let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
-        let image = tmp.path().join("harness_image.vhdx");
-        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
-        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
-        let (hold, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+    /// A create that failed after its UVM was made: a harness image which this
+    /// launch created, still held, and a scripted helper. The temp dir is the last
+    /// field, so it goes last: the backend holds the store open, and an image whose
+    /// stop was not confirmed.
+    struct FailedCreate {
+        backend: Arc<NativeWindowsVmBackend>,
+        helper: ScriptedHelper,
+        hold: Option<HarnessImageHold>,
+        image: PathBuf,
+        vm_id: Guid,
+        _tmp: TempDir,
+    }
 
-        let stop = tokio::spawn({
-            let backend = Arc::clone(&env.backend);
+    impl FailedCreate {
+        async fn new() -> Self {
+            let tmp = TempDir::new().unwrap();
+            let pipe = scripted_helper_pipe("failed-create");
+            let helper = ScriptedHelper::serve(&pipe);
+            let env = test_env_with_helper(&tmp, HelperClient::new(pipe)).await;
+            let image = tmp.path().join("harness_image.vhdx");
+            let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let (hold, _) = HarnessImageHold::open(&image, &owner_sid, vm_id).unwrap();
+            Self {
+                backend: Arc::clone(&env.backend),
+                helper,
+                hold: Some(hold),
+                image,
+                vm_id,
+                _tmp: tmp,
+            }
+        }
+
+        /// The create's stop, as a future that owns what it needs.
+        fn stop(&mut self) -> impl Future<Output = ()> + Send + 'static {
+            let backend = Arc::clone(&self.backend);
+            let (vm_id, hold) = (self.vm_id, self.hold.take());
             async move {
                 backend
-                    .stop_after_failed_create(vm_id, SandboxId(Uuid::new_v4()), Some(hold))
+                    .stop_after_failed_create_on(vm_id, SandboxId(Uuid::new_v4()), hold, retry_fast)
                     .await;
             }
-        });
-        for (n, reply) in replies.iter().enumerate() {
-            let what = format!("stop {} of {}", n + 1, replies.len());
-            let answer = helper.hold_next(vm_id, &what).await;
-            assert!(image.exists(), "{what}: the image is held until the answer");
-            answer.send(*reply).unwrap();
         }
-        tokio::time::timeout(Duration::from_secs(20), stop)
+
+        /// Run the stop with the helper answering `replies` in turn. The image is
+        /// held until the last answer. Nothing is awaited after the stop returns,
+        /// so a task that it spawned has not been polled yet.
+        async fn stop_answered(&mut self, replies: &[FakeReply]) {
+            let stop = self.stop();
+            let (vm_id, image, helper) = (self.vm_id, &self.image, &mut self.helper);
+            let answers = async {
+                for (n, reply) in replies.iter().enumerate() {
+                    let what = format!("stop {} of {}", n + 1, replies.len());
+                    let answer = helper.hold_next(vm_id, &what).await;
+                    assert!(image.exists(), "{what}: the image is held until the answer");
+                    answer.send(*reply).unwrap();
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), async {
+                tokio::join!(stop, answers)
+            })
             .await
-            .expect("the failed create returns")
-            .unwrap();
-        helper.assert_no_request(Duration::from_millis(200)).await;
-        (tmp, image, Arc::clone(&env.backend))
+            .expect("the failed create returns");
+        }
+
+        /// proxd ends: the last backend goes.
+        fn end_proxd(self) -> (PathBuf, ScriptedHelper, TempDir) {
+            let backend = Arc::into_inner(self.backend).expect("the last backend");
+            drop(backend);
+            (self.image, self.helper, self._tmp)
+        }
+    }
+
+    /// The image can be opened again: its hold is released. An abort drops the
+    /// hold a moment later, so this waits for it.
+    async fn image_released(image: &Path) -> bool {
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        for _ in 0..100 {
+            let other = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            if HarnessImageHold::open(image, &owner_sid, other).is_ok() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    fn assert_image_held(image: &Path, when: &str) {
+        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
+        let other = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        assert!(image.exists(), "{when}: the image is there");
+        assert!(
+            HarnessImageHold::open(image, &owner_sid, other).is_err(),
+            "{when}: the image is still locked"
+        );
     }
 
     /// A create that failed before its row was written has only this stop to
     /// end its UVM (owed release-readiness/t6/04, t6/06): refused twice, it is
-    /// asked a third time, and that confirmation releases the image. The
-    /// release deletes the file, since no UVM started on it.
+    /// asked a third time, and that confirmation releases the image and asks no
+    /// more. The release deletes the file, since no UVM started on it.
     #[tokio::test]
     async fn a_failed_creates_stop_is_asked_until_it_is_confirmed() {
         use FakeReply::{Confirm, Refuse};
-        let (_tmp, image, backend) = failed_create_stop(&[Refuse, Refuse, Confirm]).await;
-        assert!(!image.exists(), "a confirmed stop releases the image");
-        assert!(backend.stranded_images.lock().unwrap().is_empty());
+        let mut create = FailedCreate::new().await;
+        create.stop_answered(&[Refuse, Refuse, Confirm]).await;
+        assert!(
+            !create.image.exists(),
+            "a confirmed stop releases the image"
+        );
+        assert!(create.backend.unconfirmed_stops.lock().unwrap().is_empty());
+        create
+            .helper
+            .assert_no_request(Duration::from_millis(200))
+            .await;
     }
 
-    /// Refused three times, it is not asked again, and the image stays locked:
-    /// the UVM may still be running on it.
+    /// Refused three times, the create returns and the stop is still asked for,
+    /// in the background: each refusal keeps the image locked, since the UVM may
+    /// still run on it, and the confirmation releases it, deletes the file and
+    /// ends the asking.
     #[tokio::test]
-    async fn a_failed_creates_unconfirmed_stop_keeps_the_image_held() {
-        let (_tmp, image, backend) = failed_create_stop(&[FakeReply::Refuse; 3]).await;
-        assert!(image.exists());
-        assert_eq!(backend.stranded_images.lock().unwrap().len(), 1);
-        let owner_sid = proxenos_hcs::current_user_sid().unwrap();
-        let other = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+    async fn a_failed_creates_unconfirmed_stop_is_asked_again_until_the_helper_confirms() {
+        use FakeReply::{CloseWithoutReply, Confirm, Refuse};
+        let mut create = FailedCreate::new().await;
+        let vm_id = create.vm_id;
+        create.stop_answered(&[Refuse; 3]).await;
+        for (n, reply) in [Refuse, CloseWithoutReply].into_iter().enumerate() {
+            let when = format!("background stop {}", n + 1);
+            let answer = create.helper.hold_next(vm_id, &when).await;
+            assert_image_held(&create.image, &when);
+            answer.send(reply).unwrap();
+        }
+        create
+            .helper
+            .answer_next(vm_id, Confirm, "the last stop")
+            .await;
+        let mut stops = std::mem::take(&mut *create.backend.unconfirmed_stops.lock().unwrap());
+        tokio::time::timeout(Duration::from_secs(20), stops.join_next())
+            .await
+            .expect("a confirmed stop ends the asking")
+            .expect("one stop was still asked for")
+            .unwrap();
         assert!(
-            HarnessImageHold::open(&image, &owner_sid, other).is_err(),
-            "the image is still locked"
+            !create.image.exists(),
+            "a confirmed stop releases the image"
         );
+        create
+            .helper
+            .assert_no_request(Duration::from_millis(200))
+            .await;
+    }
+
+    /// The other end of that asking is proxd's own: the backend's drop ends it
+    /// and releases the image, and the file stays, since the UVM may still run.
+    /// So too when the task was never polled.
+    #[tokio::test]
+    async fn a_failed_creates_unconfirmed_stop_ends_with_proxd() {
+        for polled in [true, false] {
+            let mut create = FailedCreate::new().await;
+            let vm_id = create.vm_id;
+            create.stop_answered(&[FakeReply::Refuse; 3]).await;
+            if polled {
+                create
+                    .helper
+                    .answer_next(vm_id, FakeReply::Refuse, "a background stop")
+                    .await;
+                assert_image_held(&create.image, "before proxd ends");
+            }
+            let (image, mut helper, _tmp) = create.end_proxd();
+            assert!(image_released(&image).await, "polled {polled}: released");
+            assert!(image.exists(), "polled {polled}: the file stays");
+            // One request may have been on its way when the task was aborted.
+            let _ = tokio::time::timeout(Duration::from_millis(500), helper.requests.recv()).await;
+            helper.assert_no_request(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// proxd can end while the create still waits for its first stops. That drops
+    /// the create, and the file stays then too: nobody confirmed a stop.
+    #[tokio::test]
+    async fn a_failed_create_cut_short_in_its_first_stop_keeps_the_file() {
+        let mut create = FailedCreate::new().await;
+        let vm_id = create.vm_id;
+        let stop = tokio::spawn(create.stop());
+        let answer = create.helper.hold_next(vm_id, "the first stop").await;
+        assert_image_held(&create.image, "during the first stop");
+        stop.abort();
+        assert!(stop.await.unwrap_err().is_cancelled());
+        drop(answer);
+        assert!(image_released(&create.image).await, "the hold is released");
+        assert!(create.image.exists(), "the file stays");
     }
 
     /// The retry schedules the hermetic wall-clock tests hand the supervisor.
@@ -3868,12 +4050,16 @@ mod tests {
 
     impl WallClockRig {
         async fn new(pipe: &str) -> Self {
+            Self::with_helper(HelperClient::new(pipe.to_owned())).await
+        }
+
+        async fn with_helper(helper: HelperClient) -> Self {
             use proxenos_capabilities::{
                 AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
             };
 
             let tmp = TempDir::new().unwrap();
-            let env = test_env_inner(&tmp, Some(HelperClient::new(pipe.to_owned())), true).await;
+            let env = test_env_inner(&tmp, Some(helper), true).await;
             let (user, session) = seed_user_session(&env.pool).await;
             let cap = env
                 .capabilities
@@ -4208,6 +4394,53 @@ mod tests {
             .expect("the supervisor ends at its close")
             .unwrap();
         rig.assert_released(TerminationReason::WallClockExceeded)
+            .await;
+    }
+
+    /// A helper that takes the connection and never answers: the wall clock's
+    /// attempt gives up at the stop's deadline, and so does the `destroy()` that
+    /// waited behind it for the gate. Both are unconfirmed stops, so everything
+    /// stays, and the same call closes the row once a helper answers.
+    #[tokio::test]
+    async fn a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active() {
+        const DEADLINE: Duration = Duration::from_secs(2);
+        let pipe = scripted_helper_pipe("no-answer");
+        let mute = proxenos_ipc::Listener::bind_pipe(pipe.clone()).expect("bind");
+        let rig =
+            WallClockRig::with_helper(HelperClient::new(pipe.clone()).with_stop_deadline(DEADLINE))
+                .await;
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(1), retry_slow);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while rig.gate.cleanup_in_progress.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the wall clock's attempt holds the gate");
+
+        let destroy = |pass| {
+            rig.env
+                .backend
+                .destroy(pass, rig.sandbox_id, "operator cleanup".into())
+        };
+        let error =
+            tokio::time::timeout(Duration::from_secs(20), destroy(destroy_pass(&rig).await))
+                .await
+                .expect("neither stop waits past its deadline")
+                .expect_err("nobody confirmed the stop");
+        assert!(error.to_string().contains("no answer"), "{error}");
+        rig.assert_retained("after two stops with no answer").await;
+
+        supervisor.abort();
+        let _ = supervisor.await;
+        drop(mute);
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let (closed, ()) = tokio::join!(
+            destroy(destroy_pass(&rig).await),
+            helper.answer_next(rig.vm_id, FakeReply::Confirm, "destroy asks again")
+        );
+        closed.expect("the confirmed destroy succeeds");
+        rig.assert_released(TerminationReason::Killed { signal: 9 })
             .await;
     }
 

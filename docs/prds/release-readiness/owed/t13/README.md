@@ -431,9 +431,9 @@
 
 **[214](./214-two-handshake-tests-failed-once-each-in-two-full-gates-that-ran-side-by-side.md)** two handshake tests failed once each, in two full gates that ran side by side — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/215: unfiled -->
+**[215](./215-a-restarted-seat-goes-back-to-an-older-member-list-and-accepts-a-removed-machine.md)** a restarted seat goes back to an older member list and accepts a removed machine — Fixed · defect · moderate · cost. Fixed: PR #1052 (2026-12-23) — shipped crates/proxenos-daemon/src/kept_list.rs::keep_member_list; deviation wider than the candidate: a kept list that cannot be read refuses the start, a join refuses beside one, and a config path that names the file is refused; pin crates/proxenos-daemon/src/kept_list_tests.rs::a_list_from_a_coordinator_survives_a_restart; run 20261224-023906Z-8201-000000 MET 0/2; applies when always, on a seat whose proxd holds the change
 
-<!-- owed/release-readiness/t13/216: unfiled -->
+**[216](./216-the-re-root-kit-s-restore-does-not-put-back-a-seat-s-kept-member-list.md)** the re-root kit's restore does not put back a seat's kept member list — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/217: unfiled -->
 

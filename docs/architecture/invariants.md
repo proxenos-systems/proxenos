@@ -89,12 +89,13 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish, reevaluate}` append-only (`publish`
+  `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
   release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
   rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
-  per epoch); payload growth is append-only
+  per epoch; `kept` joined at release-readiness t13/215: the seat's own kept
+  list, offered at start, on installed and rejected rows); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -211,21 +212,31 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
-- **The owner is created by the first connection, never at startup, and the
-  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
-  the peer's identity up without a lock (every later connection by the owner's
-  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
-  repeats the lookup and the empty-table check under it, so two first
-  connections cannot both become owner, and the same identity twice gets one
-  user. LocalSystem (`S-1-5-18`) is never created as the owner: on an empty
-  table its first connection is refused like a second identity's
-  (`AutoCreateRefused`, WARN), though the host pipe's DACL admits it
-  (gortyn/phase-8 review W4). A refusal logs the stored and presented
-  identities (WARN). Pinned by `proxenos-identity`'s `two_first_connections_*`
-  tests, which hold the write lock so both first connections reach the
-  decision together. The LocalSystem refusal is pinned by
-  `local_system_first_on_an_empty_store_never_becomes_owner` and
-  `local_system_racing_the_operator_never_becomes_owner`.
+- **The owner is created by the first connection from the daemon's own
+  account, never at startup, and the create-or-refuse decision is
+  serialized.** The dispatch door compares the peer's OS identity with the
+  daemon's own (the uid on Unix, the process token's user SID on Windows).
+  Only an equal peer may create the owner, through
+  `get_or_create_local_user`. Any other peer is only looked up
+  (`local_user`, which never writes), so on an empty table it is refused
+  like a second identity's (`AutoCreateRefused`, WARN), LocalSystem
+  included, though the host pipe's DACL admits it. A peer that carries a
+  vsock, HvSocket or mesh identity never creates the owner, nor does any
+  peer when the daemon's own identity cannot be read. A daemon that itself
+  runs as LocalSystem (`S-1-5-18`) creates no owner: who owns such a seat is
+  not decided (`docs/future/0028`). An owner already stored is served
+  whatever account the daemon runs as.
+  `get_or_create_local_user` looks the peer's identity up without a lock
+  (every later connection by the owner's identity ends there); only a miss
+  takes the write lock (`BEGIN IMMEDIATE`) and repeats the lookup and the
+  empty-table check under it, so two first connections cannot both become
+  owner, and the same identity twice gets one user. A refusal logs the
+  stored and presented identities (WARN). Pinned by `proxenos-identity`'s
+  `two_first_connections_*` tests, which hold the write lock so both first
+  connections reach the decision together, and by `proxenos-kernel`'s
+  `only_the_daemons_own_account_may_create_the_owner_table`,
+  `a_foreign_peer_on_an_empty_store_creates_nothing` and
+  `a_foreign_peer_racing_the_daemons_account_never_becomes_owner`.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -273,10 +284,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     judged by the file rule before SQLite or the config layer uses them.
     Under the file rule, the owner is the account, SYSTEM or Administrators,
     and allow entries name only the account and SYSTEM.
-  - `config.toml`, the mesh root, the snapshot, the grant set and
-    `ssh\host-pins` are judged on the handle they are read through. The four
-    mesh and ssh files' containing directory takes the file rule too, and
-    for an absent one so does its first existing ancestor; `config.toml`'s
+  - `config.toml`, the mesh root, the snapshot, the kept member list, the
+    grant set and `ssh\host-pins` are judged on the handle they are read
+    through. The five mesh and ssh files' containing directory takes the file
+    rule too (the kept list's is always the state directory's `mesh` folder),
+    and for an absent one so does its first existing ancestor; `config.toml`'s
     directory is the state directory, which `Store::open` then judges by the
     directory rule.
   - Only NotFound is absent. In the store's check, a file that the first
@@ -297,9 +309,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, `proxenos-daemon` `entitlement` (the voucher's cache,
     tests `windows_custody`), and their Windows rigs.
-- **A mesh snapshot or grant set that exists but cannot be read refuses
-  startup on every OS** (the Astra round's pre-check). Only an absent file
-  means "none yet". On Windows a sharing violation at boot is retried,
+- **A mesh snapshot, kept member list or grant set that exists but cannot be
+  read refuses startup on every OS** (the Astra round's pre-check). Only an
+  absent file means "none yet". On Windows a sharing violation at boot is retried,
   boundedly (~1 s), first. At a later poll such a grant set is not
   installed: it WARNs and appends `grant.set_rejected` (reason
   `read_failed`) once per refused file, and again only when the failure or
@@ -308,6 +320,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   Windows sharing or lock violation counts only when the file is still held
   at the next poll. A row whose append fails is not counted: a later poll
   that still finds the file unread WARNs and appends it.
+- **A start never goes back behind the newest member list the root signed**
+  (release-readiness t13/215). The seat reads `snapshot_path` and its own kept
+  list. A file the installed root did not sign is ignored with a WARN. Of those
+  it signed, only the one with the higher number is offered to the install
+  gate; at an equal number, the kept one. If the gate refuses it, no older list
+  is used: the seat starts with no members. That number is a floor for the
+  whole run: a list below it is refused as a rollback, whatever source it comes
+  from.
 - **proxd's wait for its blocking jobs after the drain is bounded** by
   `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
   a normal return and on an unwind, and stays under launchd's 5 s grace. A
@@ -1600,14 +1620,18 @@ See also `docs/architecture/sandboxing.md`,
     another way may run until the helper restarts. Its sandbox stays ACTIVE and its
     harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
     left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked at most three times and never again.
+    ACTIVE: its stop is asked three times before the create's error returns, and
+    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
+    helper confirms it or proxd ends.
   - HCS: a crashed helper's handle close only starts the teardown, so a retry's
     "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
-  - HCS: a helper that accepts and never answers parks the supervisor, and any
-    `destroy()`, under the gate. There is no helper-call timeout (`future/0090`;
-    0118's timeout acceptance is descoped by the operator's ruling).
+  - HCS: a helper that accepts and never answers holds the supervisor, and any
+    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
+    stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
+    a start request has no deadline (`future/0090`).
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
@@ -1617,6 +1641,7 @@ See also `docs/architecture/sandboxing.md`,
     start's reconcile orphans every Linux survivor.
   Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
   (refused, closed without a response, nothing listening),
+  `a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active`,
   `repeated_hcs_wall_clock_attempts_close_the_row_once`,
   `destroy_after_an_unconfirmed_hcs_wall_clock_stop_owns_the_row`,
   `an_hcs_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (an ordering
@@ -1821,7 +1846,8 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry and no timeout of its own. The pass therefore
+  connects per call with no retry, and a stop request's own 90 s deadline is
+  longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
   bounded by `RECONCILE_SHUTDOWN_DEADLINE` so an accepted-but-unanswered call
@@ -3402,8 +3428,9 @@ Capabilities above; this section covers the app + the distribution build.)
   of another account — strict SID equality, `LocalSystem` refused, the Unix uid
   rule. Session is not a boundary: pipe names are machine-global. An upstream
   that names the door pipe, compared as `CreateFileW` opens it (through Win32's
-  path rewrite, ignoring case), refuses startup. A name another account takes
-  after proxd fails to stand up a pipe instance is `docs/future/0262`.
+  path rewrite, ignoring case), refuses startup.
+  While the listener lives, no account outside the pipe's access list can
+  take the name (§ "Every Windows host IPC pipe is scoped at construction").
   On Unix, `proxenos-ssh enable --identity-agent` holds the door to the same
   standard
   before it points ssh at it, judged from outside by `lstat` and never by a
@@ -3443,18 +3470,20 @@ Capabilities above; this section covers the app + the distribution build.)
   lifetime without a gap at store open. Join and leave hold it from their
   checks through their mutations. A busy refusal precedes every mutation; the
   person stops the daemon before either command. The base join refuses ANY
-  installed root, including the same root, and writes no config keys. The
-  commands refuse relative or non-default root or snapshot paths, and the
-  grant set's when the join places one. Leave removes only files proven
-  installed by the join and config keys the join wrote; absent or ambiguous
-  ownership evidence refuses before deletion. A snapshot or grant set replaced
-  at its recorded destination stays the join's while it verifies under the
-  recorded root; the root stays the join's only while its bytes are the
-  recorded root's. A pre-existing operator-managed file is never adopted or
-  deleted. The builder's ownership evidence must survive interruption and
-  later commands; its format and custody require their own explicit design
-  before deletion ships. With no such evidence, the fallback is refusal and
-  printed by-hand handling. Impl: `proxenos-daemon/src/config.rs`.
+  installed root, including the same root, and a kept member list, and writes
+  no config keys. The commands refuse relative or non-default root or snapshot
+  paths, and the grant set's when the join places one. Leave removes only files
+  proven installed by the join, config keys the join wrote, and the kept member
+  list, whose name is proxd's own (regular files only; a link or folder there
+  refuses the whole leave); absent or ambiguous ownership evidence refuses
+  before deletion. A snapshot or grant set replaced at its recorded destination
+  stays the join's while it verifies under the recorded root; the root stays
+  the join's only while its bytes are the recorded root's. A pre-existing
+  operator-managed file is never adopted or deleted. The builder's ownership
+  evidence must survive interruption and later commands; its format and custody
+  require their own explicit design before deletion ships. With no such
+  evidence, the fallback is refusal and printed by-hand handling. Impl:
+  `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
@@ -3750,7 +3779,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   caller can request the OS default DACL.** `Listener::bind_pipe` resolves the
   daemon process's user SID and applies owner + `LocalSystem` SDDL to the first
   `\\.\pipe\proxenos` instance and every successor; failure to resolve or
-  apply that SID fails the bind. The helper uses `bind_pipe_scoped` for its
+  apply that SID fails the bind.
+  A living listener never closes its last instance: the one in hand, its
+  client connected or its connect failed, stays open until the next one
+  stands, across a create that keeps failing and across a cancelled accept.
+  An instance that has had a client, or whose connect failed, never takes
+  another one, since its read buffer could carry one client's bytes to the
+  next. An empty slot claims the name as a first
+  instance and never joins a pipe that is already there.
+  The helper uses `bind_pipe_scoped` for its
   distinct daemon-SID + `LocalSystem` principal set. Accepted host clients are
   attributed by both `GetNamedPipeClientProcessId` and an impersonation-derived
   SID; the frozen `PeerInfo.uid` remains the Unix numeric carrier and its
@@ -4921,7 +4958,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). Its ONE same-epoch exception is the
+  (equal/lower refused, the set kept; a list below the floor set at start is
+  refused too, also while no set is installed). Its ONE same-epoch exception is the
   member-cert ceiling heal (release-readiness T8.3; inside the gate since T8
   D2(b)): the gate's same-bytes re-evaluate. While the installed set holds a
   cert dropped for the remaining-life ceiling and the clock would now admit
@@ -5104,7 +5142,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
   plural, file-only) beside the file source — every source feeds the ONE
   caller-owned install gate (highest valid epoch wins; the three snapshot
-  events carry the append-only `source ∈ {file, coordinator, publish}`
+  events carry the append-only
+  `source ∈ {file, coordinator, publish, reevaluate, kept}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated).

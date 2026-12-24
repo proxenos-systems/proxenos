@@ -126,7 +126,7 @@ finding's fix, pins and proof are in §Fixes.
 | W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only ACL. The default `%LOCALAPPDATA%` placement inherits the profile ACL, but a `--state-dir` outside the profile inherits its parent's (measured on mjolnir: a child of `C:\` inherits Modify for every Authenticated User), and the whole trust chain lives in the directory (the pinned root, the grant set, the snapshot, `config.toml`). Newly exposed: Windows refused `serve_agent` before 8.2 | **fix, ruled a gate for 8.5** (operator, 2026-10-16: a service seat is on the roadmap): `Store::open` sets a protected owner+SYSTEM ACL on create and refuses any existing state dir that grants anyone else, `BUILTIN\Administrators` included, with a refusal naming the entry it found. **Settled** (operator, 2026-10-16): the threshold is exactly owner+SYSTEM. The live seats' state dirs, measured (below), carry the profile's inherited Administrators entry, so mjolnir (`C:\Users\dustin\proxenos-seat\state`) and saga (`C:\Users\proxenos\proxenos-seat\state`) are migrated by hand, with coordinator-staged scripts the operator runs, before a bundle carrying this fix reaches them. The fixer also checks that no seat setup script (`run-seat.ps1`, provisioning) creates `state\` before proxd does; one that does stops creating it or creates it with the protected ACL. See §Administrators |
 | W2 | confirmed + measured | The upstream `ssh_agent_socket` locality check is a prefix test; a name holding `/` and `..` passes it, and Win32's normalizer climbs out of `pipe\` (measured: `\\.\pipe\x/../../UNC/host/pipe/name` → `\\.\UNC\host\pipe\name`; `…/../../C:/probe.txt` → `\\.\C:\probe.txt`). `pipe_name_opens_as_written` guarded the door and `enable` but not the upstream. Owner-supplied input only | **fix**: the predicate applied to the upstream (config and inherited legs), with table rows |
 | W5 | confirmed (V5) | The host IPC pipe's accept loop retries a failed accept with no pause, so a persistent instance-creation failure (0262's aftermath) is a hot loop with a WARN per turn; the door loop and the Unix twin back off 100 ms. Pre-existing; 8.3 rewrote the internals beneath it | **fix**: the door's pause and streak logging, inside `accept_pipe_server` |
-| W6 | refuted as stated; residual plausible (V5) | The claim that a second account reaching a joined IPC instance (0262) is served "with owner authority" is refuted on an owned store (dispatch keys by SID → `AutoCreateRefused`). Residual: on an EMPTY store a second account so placed would become the owner | **doc**: `future/0262` §Bounds sharpened; the "owner = first connection" rule is kept (operator, 2026-10-16) |
+| W6 | refuted as stated; residual plausible (V5) | The claim that a second account reaching a joined IPC instance (0262) is served "with owner authority" is refuted on an owned store (dispatch keys by SID → `AutoCreateRefused`). Residual: on an EMPTY store a second account so placed would become the owner | **doc**: `future/0262` §Bounds sharpened; the "owner = first connection" rule is kept (operator, 2026-10-16). *Update (2026-12-23, #1051): no longer so. Only the account that proxd runs as can become the owner (rr-first-owner-1)* |
 | W7 | confirmed (V6) | The SSH bridge's "always loopback, the seat's own services" is Unix-shaped: on Windows any standard user can bind `127.0.0.1:22` while sshd is down (and possibly while it runs: sshd sets `SO_REUSEADDR`, unmeasured). An admitted dial then spends a counted use and leaks the client banner before the CLIENT's host-key check aborts; proxd's own pin checks pass (they compare the served keys). `future/0147`'s resolution overstates | **doc** now (`destination_for`, `future/0147`); a listener-owner check filed as a future/ item (operator, 2026-10-16: new `unsafe` Win32 code is out of proportion for this round) |
 | W8 | confirmed (V7, U9b) | The dead-man's `New-Exclusive` returns "lost" for any rename IOException, not only "target exists"; the callback and `revert` then restore with no decision recorded → (i) sshd on the LAN while the decision reads `verified`, or (ii) loopback-only with no dead-man. The Linux twin refuses in this state; P8-25 requires §5's shape and the script's "not carried over" list omits it | **fix** (operator, 2026-10-16: minor, must be fixed): "lost" only when the target exists; restore only on a recorded `reverting`; a self-test case |
 | W15 | confirmed (N1) | `PIPE_REJECT_REMOTE_CLIENTS` rests on tokio's `ServerOptions` default; the PRD's review focus says "assert it stays" and nothing does | **fix** (operator, 2026-10-16: a close requirement): set explicitly, with a source pin |
@@ -261,6 +261,24 @@ lane only.
 | W6, W7, W22, W29, W33, W36, W48–W51, W53–W56 | `1f10a114` | W29's narrowed allowance: the Windows lint (`scripts/gate.sh win`) | docs and close texts; `future/0262` and `future/0147` sharpened; `future/0284` (W7's listener-owner check) filed |
 | W17 | none | accepted (operator, 2026-10-16) | — |
 
+**Update (2026-12-23, #1051):** four tests that this table names are gone,
+approved by the operator by name (rr-1051-tests-1). The rows and their runs are
+true for the code they name.
+
+- W4, `local_system_first_on_an_empty_store_never_becomes_owner`: its rule is
+  now held by `dispatch::owner::tests::a_foreign_peer_on_an_empty_store_creates_nothing`,
+  with SYSTEM as one of its cases.
+- W4, `local_system_racing_the_operator_never_becomes_owner`: now
+  `dispatch::owner::tests::a_foreign_peer_racing_the_daemons_account_never_becomes_owner`.
+- W5, `the_empty_slot_arm_retries_through_the_helper`: now
+  `listener::next_pipe_client_tests::an_empty_slot_claims_the_name_as_a_first_instance`,
+  which runs the step where the old test read its source.
+- W21, `a_failed_refill_after_a_connect_counts_the_client_it_drops`: its rule is
+  gone, since a failed create no longer drops the client (rr-pipe-name-1). A
+  client still waiting for a failing create when proxd shuts down is closed, and
+  the door's closing log line counts it in `dropped_clients`; now
+  `listener::pipe_refill_tests::a_listener_dropped_with_a_waiting_client_closes_it_and_frees_the_name`.
+
 **Stated deviations** (each a pin whose discrimination is not observed, or a
 rule bent):
 
@@ -340,7 +358,7 @@ took 13 of them; a separate verifier (SV8) spliced each every-lane pin at
 | 4 | custody did not require a protected DACL or (OI)(CI) on the directory's two entries | `b19183de` | tighten | `20261016-073402Z-73215-000000`, `20261016-073803Z-88911-000000`, `20261016-073825Z-89760-000000`; the Windows read-back pins run on the Windows lane only |
 | 5 | SQLite's sidecars and `config.toml` kept their own DACLs, unchecked | `b19183de`: `state.db-wal`, `-shm`, `-journal` and `config.toml` take `state.db`'s file rule | tighten | Windows lane only (stated deviation) |
 | 6 | the previous Windows identity-agent include read as hand-edited | `d9ee3081`: recognised as a stale generated form; `dial` warns on it unedited | neutral | `20261016-074136Z-96064-000000` (the stated splice did not compile, `20261016-074118Z-95587-000000`; redone with the test row dropped too), `20261016-074209Z-97117-000000` |
-| 7 | W4 hard-codes LocalSystem in the identity store; the alternative requires the daemon's own account as first owner, checked at the dispatch door | not changed: the operator kept W4 and asked for the alternative to be revisited (2026-10-16), filed as `future/0301` (Trigger: the service-seat work, or a second non-SYSTEM principal reaching an empty store) | — | the operator's ruling |
+| 7 | W4 hard-codes LocalSystem in the identity store; the alternative requires the daemon's own account as first owner, checked at the dispatch door | not changed: the operator kept W4 and asked for the alternative to be revisited (2026-10-16), filed as `future/0301` (Trigger: the service-seat work, or a second non-SYSTEM principal reaching an empty store). *Update (2026-12-23, #1051): the alternative is in force (rr-first-owner-1)* | — | the operator's ruling |
 | 8 | the test-seams guard omitted the desktop app | `772a5079`: the guard also covers `proxenos-app` (desktop) and `proxenos-agora` | tighten | the guard step run verbatim with `test-seams` spliced onto the app's edge: exit 1 (exit 0 before) |
 | 9 | an unreadable own SID made a branch dead | `1274ca26`: an empty own SID admits nothing, LocalSystem included; the own SID is read once, cached only on success | neutral | `20261016-073955Z-92805-000000`, `20261016-074017Z-93719-000000`, `20261016-074044Z-94596-000000`. Whether to admit LocalSystem on an unreadable own SID (a loosening) is the operator's question |
 | 10 | two first opens racing: the loser reported custody, not "already locked" | `b19183de`: `AlreadyLocked` only when the store's lock is held; otherwise the custody refusal stands | neutral | Windows lane only (stated deviation) |
@@ -378,7 +396,8 @@ migration); the SYSTEM ACE is kept and SYSTEM-first owner creation is refused (W
 W17); the daemon's own SID stays admitted upstream (W24); the splice evidence
 is split between `discriminate` re-runs and stated deviations (W46); the
 unbounded Windows open is bounded now (W52); the first-connection owner rule
-is kept and `future/0262` sharpened (W6); the remote-client rejection is a
+is kept and `future/0262` sharpened (W6; *Update, 2026-12-23, #1051: replaced by
+rr-first-owner-1*); the remote-client rejection is a
 close requirement (W15); the PRD's read-deadline line is reworded, since the
 agent door has no idle deadline by decision (W22); the dead-man retry gap is
 fixed in both scripts (W41); the bridge's loopback squat is a docs fix now and
@@ -425,7 +444,9 @@ as it stands in the tree.
   (`1f10a114`). invariants.md now reads: "LocalSystem (`S-1-5-18`) is never
   created as the owner: on an empty table its first connection is refused
   like a second identity's (`AutoCreateRefused`, WARN), though the host
-  pipe's DACL admits it (gortyn/phase-8 review W4)". The HCS privilege split
+  pipe's DACL admits it (gortyn/phase-8 review W4)". *(Update, 2026-12-23, #1051:
+that sentence is replaced. Only the account that proxd runs as creates the owner:
+rr-first-owner-1.)* The HCS privilege split
   reads: "the pipe is OWNED by the helper's own token user (`LocalSystem` for
   the service), so the daemon's `connect_pipe` owner check (W1) admits it; a
   helper service under any account other than `LocalSystem` or the daemon's

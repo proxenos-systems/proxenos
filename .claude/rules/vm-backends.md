@@ -89,7 +89,10 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   registers no `proxd.exe` that another account can change.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
-  placeholder is retired — an unreadable credential drops the client.
+  placeholder is retired — an unreadable credential drops the client; a living
+  listener keeps its last instance open until the next one stands, an instance
+  past its connect takes no second client, and an empty slot claims the name only
+  as a first instance.
 - Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.

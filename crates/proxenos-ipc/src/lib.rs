@@ -138,7 +138,7 @@ pub use macos_acl::has_extended_allow_entry;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
-pub use peer::{PeerInfo, client_pid_i32};
+pub use peer::{PeerInfo, client_pid_i32, current_process_identity};
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
