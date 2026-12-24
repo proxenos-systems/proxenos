@@ -599,12 +599,11 @@ pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
 /// exists", NOT "proxd's door": with no handle there is no owner to read (the
 /// gortyn/phase-8 PRD's Q-2, accepted). The compensators are the daemon's
 /// first-instance bind and startup refusal, so another process can hold the
-/// name while proxd is down. It can also take it while proxd runs: proxd's
-/// pipe listener drops the instance in hand when it cannot stand the next one
-/// up (a resource failure), which frees the name if no other connection is
-/// open, and a name taken in that gap stays taken (`docs/future/0262`). A
-/// holder sees this user's `.mesh` sign requests and holds none of the keys
-/// behind them. Like the Unix check, it cannot see whether the door is ARMED.
+/// name while proxd is down or shutting down, but not while it serves the door:
+/// its pipe listener keeps its last instance open until the next one stands
+/// (`docs/future/0262`), and closes when the shutdown begins. A holder
+/// sees this user's `.mesh` sign requests and holds none of the keys behind
+/// them. Like the Unix check, it cannot see whether the door is ARMED.
 #[cfg(windows)]
 pub fn identity_agent_door_pipe(daemon_pipe: &Path) -> Result<PathBuf> {
     identity_agent_door_pipe_with(daemon_pipe, proxenos_ipc::pipe_exists)

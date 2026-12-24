@@ -118,6 +118,10 @@ re-runs `build.sh` when one of these inputs changes:
 - `crates/proxenos-agent-entrypoint/src/` (the whole directory — watching
   only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
+- `crates/proxenos-proto/` (`src/`, `build.rs` and `Cargo.toml`) and `proto/`,
+  which the entrypoint compiles
+- `Cargo.lock` and the root `Cargo.toml` (most changes to these do not reach
+  the entrypoint, and rebuild the image all the same)
 - `assets/guest-trust-check.sh` (the trust check all four guest images run)
 - `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
   `texts/` (the packages and licence texts, below)

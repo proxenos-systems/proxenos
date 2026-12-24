@@ -186,7 +186,8 @@ pub struct MeshFileConfig {
     /// `<state_dir>/mesh/root-pub.sec1`; REQUIRED readable at startup.
     pub root_pub_path: Option<PathBuf>,
     /// The membership snapshot file. Default `<state_dir>/mesh/snapshot.bin`;
-    /// may be absent (deny-all boot, empty set epoch 0, keep polling).
+    /// may be absent: the start then uses the list the seat kept, and without a
+    /// usable one it is deny-all (empty set, epoch 0) and keeps polling.
     pub snapshot_path: Option<PathBuf>,
     /// Snapshot poll cadence — the teardown-latency bound. Default 5,
     /// clamped `.max(1)`.

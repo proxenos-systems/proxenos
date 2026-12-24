@@ -60,6 +60,9 @@ mod fleet;
 mod inference;
 #[cfg(feature = "mesh")]
 mod join;
+// release-readiness t13/215: the writer of the seat's own kept member list.
+#[cfg(feature = "mesh")]
+mod kept_list;
 mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
@@ -139,15 +142,17 @@ fn main() -> anyhow::Result<()> {
 /// shutdown drops every task still pending, so nothing reads what a blocking
 /// job still running returns. Every blocking job `proxenos-daemon`'s own code
 /// starts is a read (the agent pipe's open and owner, the pin store, the
-/// enrollment, the sheet's `known_hosts`, the grant-set poll). The library
-/// crates proxd links do run blocking WRITES on the same pool — the
-/// keyring's put and delete, the container door's refusal-notice write,
-/// Firecracker's cgroup create, remove and sweep on Linux — but each is
-/// awaited by its caller, so one is still running here only if the drain's
-/// 30 s timeout aborted that caller, and it then gets at most this bound.
+/// enrollment, the sheet's `known_hosts`, the grant-set poll), but one: the
+/// kept member list's write. The library crates proxd links run blocking
+/// WRITES on the same pool too — the keyring's put and delete, the container
+/// door's refusal-notice write, Firecracker's cgroup create, remove and sweep
+/// on Linux. Each write is awaited by its caller, so one is still running here
+/// only if the drain's 30 s timeout aborted that caller, and it then gets at
+/// most this bound.
 /// The worst a cut one leaves is an orphaned keychain item (no worse than
 /// before: its aborted caller writes no metadata row either), a stray staged
-/// notice file, or an empty cgroup that the next start sweeps.
+/// notice file, the kept list's temporary file, which the next write
+/// replaces, or an empty cgroup that the next start sweeps.
 ///
 /// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
 /// (2.025 s), the deadline W52 set on the blocking job known to stall: an
@@ -1965,6 +1970,12 @@ async fn daemon_main() -> anyhow::Result<()> {
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         cfg.events = Some(events_tx);
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
+        // release-readiness t13/215: the list this seat installs is there
+        // again after a restart.
+        tasks.spawn(kept_list::keep_member_list(
+            &mut cfg,
+            &state_dir.join("mesh"),
+        ));
         // gortyn/1.1: hand the supervisor the SAME membership handle the grant
         // plane holds, so the seat the plane resolves and the set the mesh
         // serves against can never be two different things. The supervisor

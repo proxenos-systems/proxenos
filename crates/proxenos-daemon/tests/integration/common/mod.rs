@@ -33,6 +33,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Pool, Row, Sqlite};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Once;
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::process::{Child, Command};
@@ -1693,17 +1694,36 @@ pub async fn sandbox_exec(
 }
 
 /// Exec with a bounded retry: the entrypoint must complete its control-channel
-/// handshake before exec works (it returns `not_found` until then).
+/// handshake before exec works (it returns `not_found` until then). The wait is
+/// 120 s because a Firecracker guest on the nested CI machines can need 45 s and
+/// the cause is not known (owed/release-readiness/t13/199). So a pass does not
+/// show a fast start: the printed time does, for the first answer of a test
+/// process and for every one that took over 15 s.
 pub async fn sandbox_exec_when_ready(
     d: &mut LiveDaemon,
     sandbox_id: &str,
     command: &sbx::ExecCommandProto,
     exec_capability_id: &str,
 ) -> Result<sbx::ExecutionReportProto> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    static PRINTED: Once = Once::new();
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(120);
     loop {
+        let asked = start.elapsed();
         match sandbox_exec(d, sandbox_id, command, exec_capability_id).await {
-            Ok(report) => return Ok(report),
+            Ok(report) => {
+                let slow = asked > Duration::from_secs(15);
+                let mut print = slow;
+                PRINTED.call_once(|| print = true);
+                if print {
+                    eprintln!(
+                        "the sandbox answered its first exec after {} ms{}",
+                        asked.as_millis(),
+                        if slow { ": SLOW, over 15 s" } else { "" }
+                    );
+                }
+                return Ok(report);
+            }
             Err(e) if e.to_string().contains("not_found") && Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }

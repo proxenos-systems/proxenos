@@ -7,6 +7,9 @@
 > artifact / container image for headless + mesh nodes) is the follow-up.
 > Trigger = an operator request to run `proxd` without the app, or the start of
 > v2.0 mesh work.
+> **Open question (2026-12-23):** who owns a seat whose proxd runs as Windows'
+> `LocalSystem`. Until that is designed such a proxd gets no owner
+> (rr-first-owner-1, `future/0301`).
 > **Note:** A distribution + packaging direction, not a correctness or security
 > defect. The *seam* shipped at v1.0/phase-10 and the **Linux half of the split
 > shipped 2026-08-21**: CI publishes a standalone `proxd` bundle on demand from
