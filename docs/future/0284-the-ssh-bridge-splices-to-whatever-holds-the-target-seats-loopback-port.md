@@ -2,8 +2,9 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
-> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> **Blocking:** **The first published Windows build, signed or not**
+> (rr-windows-gate-1): fixed before it ships; accepted at the source gate
+> (PRD SRC-2) and named in
 > `docs/security-posture.md`. On Windows proxd now connects an admitted SSH
 > stream only to the process of the running service named `sshd`. The item
 > stays open until the proof runs are cited here: the splices, and one good

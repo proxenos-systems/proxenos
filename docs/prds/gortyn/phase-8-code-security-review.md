@@ -516,6 +516,9 @@ rr-first-owner-1.)* The HCS privilege split
 - **The relay voucher cache is filed, not fixed** (`future/0306`). Its fix
   needs a design choice (a pinned issuer key, or the cache moved into the
   credential broker), which a tightenings-only build does not make.
+  *Update (2026-12-23, #1046): fixed in another way (rr-0306-way-1). At its
+  start, proxd replaces a cache that another account can open with one that
+  only its own account and SYSTEM can open, and warns.*
 
 ## Corrections
 
@@ -1001,6 +1004,8 @@ noise as `future/0313`.
   `future/0306`. It carries no authority inside the seat; the gap is a
   readable bearer token, and the fix needs a design choice (§Rulings).
   `node-name`, a behaviour file, stays unchecked too.
+  *Update (2026-12-23, #1046): the relay voucher cache is checked at each
+  start now (rr-0306-way-1).*
 - The keyfiles keep their older check, which does not judge the owner:
   `future/0307`. The file rule is not neutral for keys that an elevated proxd
   created.
