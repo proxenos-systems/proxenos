@@ -20,7 +20,6 @@ published Windows build ships, signed or not.
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
 | `owed/release-readiness/t6/03` | On Windows, a guest can read and change files inside a folder shared with it that its user's own account may not open (measured) | Accepted at the source gate (PRD SRC-2); fixed before the first published Windows build, signed or not. | rr-sweep-picks-1, rr-windows-gate-1, rr-posture-rows-16 |
-| `owed/release-readiness/t9/168` | On Windows, a DLL that lies beside `proxd`, `proxenos-ssh`, `proxenos-test-client` or `proxenos-doctor` can run in place of one of Windows' own, with the rights of the person who runs ours (read from the code, not tried) | Whoever can change that folder can also swap our program itself; what this adds is a file that only lies beside it. Fixed before the first published Windows build, signed or not. | rr-posture-rows-4, rr-posture-rows-6, rr-posture-rows-12, rr-windows-gate-1 |
 
 ## Accepted and named
 
@@ -152,7 +151,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0256` | The same tool-credential custody gap, seen from its proposed fix | A stated limit of the design. | rr-sweep-picks-1 |
 | `owed/release-readiness/t4/04` | Owner-authority raw create, or the owner's own link, can read or alter another recipe's harness image, sign-ins included | A stated limit of the design. | rr-sweep-picks-1 |
 | byzantion/phase-1 residual (no tracker id) | A mesh device's transport key at rest can be lifted from a backup and impersonate that one device | A stated limit of the design. | rr-sweep-picks-1 |
-| `future/0147` | A harness that loosens its own host-key check can reach an impostor on first contact with a host that is not a seat of the mesh; the grant is the backstop | A stated limit of the design. | rr-sweep-picks-1, rr-posture-rows-17 |
+| `future/0147` | A harness that loosens its own host-key check can reach an impostor on first contact with a host that is not a seat of the mesh, and on a macOS or Linux seat one that holds the seat's SSH port (`future/0331`); the grant is the backstop | A stated limit of the design. | rr-sweep-picks-1, rr-posture-rows-17, rr-operator-posture0147-1 |
 | `future/0162` | A destination can learn public keys bound to other destinations | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0166` | A target cannot tell a sandbox's ssh stream from the operator's | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0149` | Install hosts stay reachable while the agent runs | A stated limit of the design. | rr-sweep-picks-1 |
