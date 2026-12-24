@@ -4171,7 +4171,7 @@ Field meanings:
 
 - **Date:** 2026-11-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-windows-gate-1
 - **Question:** The security sweep of `main` at `8943b618235b` found 80 open items whose worst effect is outside denial of service and address disclosure, grouped in five tiers by gravity. Fix each before the source gate, or accept and name it in the security posture statement?
 - **Decision:** Nine are fixed before the source gate. Eight Windows items are accepted at the source gate and fixed before the first signed Windows binary. The other 63 are accepted and named in the security posture statement.
 - **Why:** The picks took the sweep's recommendation tier by tier. The ground on which each accepted item is accepted is its row in `docs/security-posture.md`.

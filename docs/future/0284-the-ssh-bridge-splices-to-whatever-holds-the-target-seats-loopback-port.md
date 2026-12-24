@@ -2,8 +2,9 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** **The first signed Windows binary** (rr-sweep-picks-1): fixed
-> before it ships; accepted at the source gate (PRD SRC-2) and named in
+> **Blocking:** **The first published Windows build, signed or not**
+> (rr-windows-gate-1): fixed before it ships; accepted at the source gate
+> (PRD SRC-2) and named in
 > `docs/security-posture.md`. The dialer's ssh client checks the KEX host key
 > against the pins and aborts before user authentication. On a Windows
 > target, though, the bridge's `127.0.0.1:<port>` is claimable by any local

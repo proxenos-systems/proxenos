@@ -21,7 +21,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** partly superseded by rr-posture-rows-6
+- **Status:** partly superseded by rr-posture-rows-6; rr-windows-gate-1
 - **Question:** t9/168: on Windows, `proxd` and `proxenos-doctor` start some of Windows' own programs by their bare names, and look in
   their own folder first for most DLLs. Is that fixed before the first signed Windows binary, or does it block nothing? And may the public
   security posture page name it, in the words shown?
@@ -33,7 +33,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** partly superseded by rr-posture-rows-12; rr-t9-156-plan-2
+- **Status:** partly superseded by rr-posture-rows-12; rr-t9-156-plan-2; rr-windows-gate-1
 - **Question:** The security posture page's row for t9/168 named two programs, and four are affected. Its row for t9/156 did not name one way
   in: `install-daemon-task` registers `proxd.exe` where it lies to start at logon, so a user who can change that file decides what runs then.
   May both rows say so, in the words shown, and is that way in fixed before the first signed Windows binary, like the rest of t9/156?
