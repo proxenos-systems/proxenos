@@ -22,7 +22,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-failed-create-stop-1
 - **Question:** A create that fails before its row is written has no sandbox that a later destroy could retry. With
   rr-windows-helper-plans-1 the helper keeps the VM's handle when a stop fails, so one failed stop can leave that VM
   running. Should this PR retry the stop, or should the gap be owed?

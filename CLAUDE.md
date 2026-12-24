@@ -160,6 +160,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
   handle) are judged (owner + DACL) before use; only NotFound is absent; a
   loose relay voucher cache is replaced or deleted, never refused.
+- Only the account proxd runs as creates an empty store's owner; a proxd that
+  runs as LocalSystem creates none, and any other peer is only looked up
+  (`future/0301`).
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
