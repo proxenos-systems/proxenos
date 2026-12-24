@@ -47,7 +47,7 @@
 //! `/a.slice/a-b.slice/a-b-c.slice`), so a hyphenated UUID would fan
 //! out into five levels of throwaway parents.
 
-use super::systemd_scope::{self, Scope, StartError};
+use super::systemd_scope::{self, Bus, Scope, StartError};
 use proxenos_types::SandboxId;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -172,10 +172,15 @@ impl VmmCgroup {
 /// NOT, so a failed stop here is a leak until the next startup sweep and is
 /// WARNed. Blocking — call via `spawn_blocking`.
 pub(super) fn remove_units_best_effort(sandbox_id: SandboxId) {
-    if let Err(error) = systemd_scope::stop_unit(&scope_unit_name(sandbox_id)) {
+    let bus = Bus::open();
+    let stop = |unit: &str| match &bus {
+        Ok(bus) => bus.stop_unit(unit),
+        Err(error) => Err(error.clone()),
+    };
+    if let Err(error) = stop(&scope_unit_name(sandbox_id)) {
         tracing::debug!(%sandbox_id, %error, "vmm scope stop failed (best-effort)");
     }
-    if let Err(error) = systemd_scope::stop_unit(&slice_unit_name(sandbox_id)) {
+    if let Err(error) = stop(&slice_unit_name(sandbox_id)) {
         tracing::warn!(%sandbox_id, %error,
             "vmm slice stop failed; the slice leaks until the next daemon start");
     }
@@ -213,7 +218,7 @@ pub(super) fn stop_slice_best_effort(sandbox_id: SandboxId) {
         slice = %unit,
         "firecracker reconcile: stopping the stale per-VM slice of a surviving row"
     );
-    if let Err(error) = systemd_scope::stop_unit(&unit) {
+    if let Err(error) = Bus::open().and_then(|bus| bus.stop_unit(&unit)) {
         tracing::warn!(slice = %unit, %error, "stale vmm slice stop failed");
     }
 }
@@ -235,9 +240,17 @@ pub(super) fn stop_slice_best_effort(sandbox_id: SandboxId) {
 /// per slice stopped; returns how many. Blocking — call via
 /// `spawn_blocking`.
 pub(super) fn sweep_empty_slices() -> usize {
-    if no_placement_here().is_some() {
+    if no_placement_here().is_some() || !user_vm_slice_root().exists() {
         return 0;
     }
+    // Before the lock: a silent bus must not hold up every placement.
+    let bus = match Bus::open() {
+        Ok(bus) => bus,
+        Err(error) => {
+            tracing::warn!(%error, "vmm slice sweep skipped");
+            return 0;
+        }
+    };
     let _sweep_lock = match lock_slice_lifecycle() {
         Ok(lock) => lock,
         Err(error) => {
@@ -269,7 +282,7 @@ pub(super) fn sweep_empty_slices() -> usize {
             slice = %name.to_string_lossy(),
             "firecracker reconcile: stopping an empty per-VM slice left behind"
         );
-        match systemd_scope::stop_unit(&slice_unit_name(sandbox_id)) {
+        match bus.stop_unit(&slice_unit_name(sandbox_id)) {
             Ok(()) => stopped += 1,
             Err(e) => {
                 tracing::warn!(slice = %name.to_string_lossy(), error = %e, "empty vmm slice stop failed")
@@ -320,17 +333,20 @@ pub(super) fn place_vmm(
         sandbox_id,
         vmm_pid,
         memory_bytes,
-        systemd_scope::start_scope,
+        Bus::open,
+        Bus::start_scope,
     )
 }
 
-// Inject the request, not the placement verdict: a failed one can have already
-// created a transient unit. Both the boundary and cleanup stay real.
+// Inject the connection and the request, not the placement verdict: a failed
+// request can have already created a transient unit. Both the boundary and
+// cleanup stay real.
 pub(super) fn place_vmm_with(
     sandbox_id: SandboxId,
     vmm_pid: i32,
     memory_bytes: u64,
-    start_scope: impl FnOnce(&Scope) -> Result<(), StartError>,
+    open_bus: impl FnOnce() -> Result<Bus, String>,
+    start_scope: impl FnOnce(Bus, &Scope) -> Result<(), StartError>,
 ) -> Result<VmmCgroup, PlacementError> {
     if let Some(why) = no_placement_here() {
         return Err(PlacementError::Unavailable(why.into()));
@@ -338,12 +354,15 @@ pub(super) fn place_vmm_with(
     let pid = u32::try_from(vmm_pid)
         .map_err(|_| PlacementError::Unavailable(format!("vmm pid {vmm_pid} is not a pid")))?;
     let scope = vmm_scope(sandbox_id, pid, memory_bytes);
+    // Before the lock: a silent bus must not hold up this user's other
+    // placements.
+    let bus = open_bus().map_err(PlacementError::Unavailable)?;
     // Held until the scope is there. Lock failure is pre-placement
     // degradation: return BEFORE systemd is asked, never proceed unlocked and
     // reopen the sweep race under an I/O fault.
     let _placement_lock = lock_slice_lifecycle()
         .map_err(|e| PlacementError::Unavailable(format!("lock vmm slice placement: {e}")))?;
-    start_scope(&scope).map_err(|error| match error {
+    start_scope(bus, &scope).map_err(|error| match error {
         StartError::NotAsked(detail) => PlacementError::Unavailable(detail),
         StartError::Asked(detail) => PlacementError::Partial(detail),
     })?;
@@ -628,6 +647,34 @@ pub(super) mod tests {
         assert!(stopped >= 1);
     }
 
+    /// The other half of the lock's rule: while one placement waits for the bus,
+    /// nobody else of this uid waits for it.
+    #[test]
+    fn the_bus_is_opened_before_the_placement_lock_is_taken() {
+        if rootless_gate_skips() {
+            return;
+        }
+        let lock = lock_slice_lifecycle().unwrap();
+        let (opened, opening) = std::sync::mpsc::channel();
+        let placement = std::thread::spawn(move || {
+            let silent = || {
+                opened.send(()).unwrap();
+                Err("a silent bus".to_owned())
+            };
+            place_vmm_with(id(), 1, 64 * 1024 * 1024, silent, |_, _| {
+                panic!("systemd was asked without a bus")
+            })
+        });
+        let opening = opening.recv_timeout(Duration::from_secs(5));
+        drop(lock);
+        let placed = placement.join().unwrap();
+        assert!(opening.is_ok(), "the bus was opened under the lock");
+        assert!(
+            matches!(&placed, Err(PlacementError::Unavailable(detail)) if detail == "a silent bus"),
+            "{placed:?}"
+        );
+    }
+
     #[test]
     fn rootless_slice_keeps_oom_evidence_after_scope_gc_and_stops_on_remove() {
         if rootless_gate_skips() {
@@ -848,7 +895,7 @@ pub(super) mod tests {
             pid
         )));
         // systemd is not asked: only the wait is under test.
-        let placed = place_vmm_with(id(), pid, 64 * 1024 * 1024, |_| Ok(()));
+        let placed = place_vmm_with(id(), pid, 64 * 1024 * 1024, Bus::open, |_, _| Ok(()));
         let proc_entry = Path::new(&format!("/proc/{pid}")).exists();
         child.wait().unwrap();
         assert!(proc_entry, "the stand-in must still be unreaped");

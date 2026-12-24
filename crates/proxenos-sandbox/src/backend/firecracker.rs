@@ -2804,7 +2804,7 @@ mod tests {
 
     async fn check_placement_failure(partial: bool) {
         use super::super::fc_cgroup::{self, PlacementError};
-        use super::super::systemd_scope::{StartError, start_scope};
+        use super::super::systemd_scope::{Bus, StartError};
         use crate::spec::{ResourceLimits, WasiFeatures};
         use prost::Message;
 
@@ -2862,10 +2862,10 @@ mod tests {
                             "injected before placement".into(),
                         ));
                     }
-                    fc_cgroup::place_vmm_with(id, pid, memory, |scope| {
+                    fc_cgroup::place_vmm_with(id, pid, memory, Bus::open, |bus, scope| {
                         // The error AND the side effect coexist: this is a real
                         // StartTransientUnit, not a refusal before touching systemd.
-                        start_scope(scope)?;
+                        bus.start_scope(scope)?;
                         let deadline = std::time::Instant::now() + Duration::from_secs(5);
                         let path = loop {
                             let path = super::super::cgroup_fs_path_for_pid(pid).unwrap();
