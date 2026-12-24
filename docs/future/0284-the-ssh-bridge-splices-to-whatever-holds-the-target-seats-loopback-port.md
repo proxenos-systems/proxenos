@@ -47,7 +47,8 @@ On Windows only (`crates/proxenos-daemon/src/ssh_listener.rs`; the rule is in
 - **The first look,** before the verdict and so before a use is spent: every
   listener that could take a connection to `127.0.0.1:<port>` must be that
   process's. If not, the dial is refused with `target_service_unverified`
-  (rr-ssh-port-owner-2), at every grant posture.
+  (rr-ssh-port-owner-2), at every grant posture. Under `on` and `off` a peer
+  that no grant covers still reads its own reason.
 - **The second look,** after the connect and before any byte: the other end of
   that one connection must be that process's. If not, the connection is dropped
   unused.
