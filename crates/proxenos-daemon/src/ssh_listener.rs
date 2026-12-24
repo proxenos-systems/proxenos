@@ -100,6 +100,29 @@ pub(crate) async fn check_connection(
     }
 }
 
+/// Asked once as proxd starts serving SSH, so that a person learns of it before the
+/// first dial fails: may this proxd ask about the service at all?
+pub(crate) async fn warn_at_start(owner: Arc<dyn PortOwner>, port: u16) {
+    if let Some(warning) = start_warning(&check_listeners(&owner, port).await) {
+        tracing::warn!(target: "grants", "{warning}");
+    }
+}
+
+/// Which answer at the start is worth a warning. Only a refusal by Windows stays
+/// for as long as this proxd runs: the right to ask comes with its logon. A
+/// service that is down, or a stranger on the port, can be gone at the first dial,
+/// and each dial names its own.
+fn start_warning(answer: &Result<(), Unverified>) -> Option<&'static str> {
+    match answer {
+        Err(Unverified::NotAllowed) => Some(
+            "mesh SSH: Windows does not let this proxd ask about the sshd service, so it will \
+             refuse every SSH connection from the mesh (target_service_unverified). Start proxd \
+             from a signed-in session, for example with a task that runs at logon.",
+        ),
+        _ => None,
+    }
+}
+
 /// One look, off the async threads. No answer in time is no answer.
 async fn look(
     ask: impl FnOnce() -> Result<(), Unverified> + Send + 'static,
@@ -130,6 +153,9 @@ pub(crate) enum Unverified {
     NoConnection,
     /// Another process owns a socket that must be sshd's.
     OtherOwner { found: u32, sshd: u32 },
+    /// This proxd may not ask about the service. By default Windows lets
+    /// administrators, services and accounts with an interactive logon ask.
+    NotAllowed,
     /// Windows did not answer: the service manager or the table.
     Unreadable(String),
 }
@@ -145,6 +171,12 @@ impl fmt::Display for Unverified {
                 f,
                 "process {found} holds the port, and the sshd service is process {sshd}"
             ),
+            Self::NotAllowed => {
+                write!(
+                    f,
+                    "Windows does not let this proxd ask about the sshd service"
+                )
+            }
             Self::Unreadable(why) => write!(f, "the check could not be made: {why}"),
         }
     }
@@ -157,6 +189,15 @@ fn one_process(before: Option<u32>, after: Option<u32>) -> Result<u32, Unverifie
         (Some(0) | None, _) | (_, Some(0) | None) => Err(Unverified::NotRunning),
         (Some(before), Some(after)) if before == after => Ok(before),
         _ => Err(Unverified::Restarted),
+    }
+}
+
+/// A question about `service` that failed, from Windows' error code and its words.
+fn service_unanswered(service: &str, code: Option<i32>, words: &str) -> Unverified {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    match code {
+        Some(ERROR_ACCESS_DENIED) => Unverified::NotAllowed,
+        _ => Unverified::Unreadable(format!("the service {service}: {words}")),
     }
 }
 
@@ -272,9 +313,13 @@ fn service_process(service: &str) -> Result<Option<u32>, Unverified> {
             .query_status()
     };
     // The crate gives the id for a running service only.
-    ask()
-        .map(|status| status.process_id)
-        .map_err(|e| Unverified::Unreadable(format!("the service {service}: {e:?}")))
+    ask().map(|status| status.process_id).map_err(|e| {
+        let code = match &e {
+            windows_service::Error::Winapi(io) => io.raw_os_error(),
+            _ => None,
+        };
+        service_unanswered(service, code, &format!("{e:?}"))
+    })
 }
 
 #[cfg(windows)]
@@ -510,12 +555,52 @@ mod tests {
                 "process 7 holds the port, and the sshd service is process 9",
             ),
             (
+                NotAllowed,
+                "Windows does not let this proxd ask about the sshd service",
+            ),
+            (
                 Unreadable("the TCP table: no".to_owned()),
                 "the check could not be made: the TCP table: no",
             ),
         ];
         for (why, text) in cases {
             assert_eq!(why.to_string(), text);
+        }
+    }
+
+    /// Only "access denied" means that this proxd may not ask.
+    #[test]
+    fn only_access_denied_reads_as_not_allowed() {
+        let unanswered = |code| service_unanswered("sshd", code, "words");
+        assert_eq!(unanswered(Some(5)), Unverified::NotAllowed);
+        for code in [Some(1060), Some(0), None] {
+            assert_eq!(
+                unanswered(code),
+                Unverified::Unreadable("the service sshd: words".to_owned()),
+                "{code:?}"
+            );
+        }
+    }
+
+    /// The start warns when Windows does not let proxd ask, and only then.
+    #[test]
+    fn the_start_warns_only_when_windows_does_not_let_proxd_ask() {
+        use Unverified::*;
+        let warning = start_warning(&Err(NotAllowed)).expect("a warning");
+        assert_eq!(
+            warning,
+            "mesh SSH: Windows does not let this proxd ask about the sshd service, so it will refuse every SSH connection from the mesh (target_service_unverified). Start proxd from a signed-in session, for example with a task that runs at logon."
+        );
+        for quiet in [
+            Ok(()),
+            Err(NotRunning),
+            Err(Restarted),
+            Err(NoListener),
+            Err(NoConnection),
+            other(STRANGER),
+            Err(Unreadable("the service sshd: words".to_owned())),
+        ] {
+            assert_eq!(start_warning(&quiet), None, "{quiet:?}");
         }
     }
 

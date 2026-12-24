@@ -2015,13 +2015,18 @@ async fn daemon_main() -> anyhow::Result<()> {
         // `Settings::resolve` already refuses startup over in the other
         // direction.
         if serve_ssh {
+            let port_owner = ssh_listener::for_this_platform();
+            if let Some(owner) = &port_owner {
+                // A task of its own: the start does not wait for Windows' answer.
+                tasks.spawn(ssh_listener::warn_at_start(owner.clone(), ssh_target_port));
+            }
             cfg.ssh_handler = Some(std::sync::Arc::new(ssh::KernelSshHandler::new(
                 grant_plane.clone(),
                 audit.clone(),
                 ssh_flow_audit.clone(),
                 ssh_host_keys_dir,
                 ssh_target_port,
-                ssh_listener::for_this_platform(),
+                port_owner,
             )));
         }
         // gortyn/4.2: the key-holding seat, on the same fail-closed binding —
