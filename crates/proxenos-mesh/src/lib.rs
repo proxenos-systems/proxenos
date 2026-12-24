@@ -178,7 +178,7 @@ pub use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
 };
 #[cfg(feature = "mesh")]
-pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen};
+pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen, wall_ms};
 #[cfg(feature = "mesh")]
 pub use ssh_agent::{
     AGENT_MAX_FRAME_LEN, AGENT_MAX_INNER_MESSAGE_LEN, AGENT_OPEN_MAX_LEN,
