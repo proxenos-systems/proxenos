@@ -598,8 +598,10 @@ impl ControlHost {
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures, and when
-    ///   `stop` ended the exec.
+    /// - `SandboxError::Backend` on connection / channel failures, when
+    ///   `stop` ended the exec, and when captured output was lost to a fault
+    ///   of proxd's own ([`collected_output`]), past the wall time too. The
+    ///   audit row is written first.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -819,7 +821,12 @@ impl ControlHost {
                     Err(why) => format!("exit not observed: {why}"),
                 };
                 if let Waited::Stopped(cause) = stopped_by {
-                    let _ = output_collector.await;
+                    // Nobody reads the answer: lost output only gets its log line.
+                    let _ = collected_output(
+                        sandbox_id,
+                        want_stdout || want_stderr,
+                        output_collector.await,
+                    );
                     self.audit_exec_failed(sandbox_id, &argv_hash, cause.reason_str(), &observed)
                         .await;
                     stop.mark_ended();

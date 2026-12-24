@@ -40,6 +40,6 @@ What pins it, each run at 11086bfe with one splice in the tree, 1 run and 1 fail
 - `output_under_the_limit_is_whole_and_an_uncaptured_stream_has_no_count`, for no counts: `20261223-222358Z-5990-000000`
 - `the_largest_exec_answer_fits_one_frame`, for no room left for the envelope: `20261223-222359Z-7054-000000`
 - `a_full_list_of_launches_with_long_setup_output_still_fits_one_frame`, for a setup report not cut: `20261223-222409Z-21432-000000`
-- `a_report_without_the_left_out_counts_decodes_as_unknown`, for absent read as 0: `20261223-222431Z-37516-000000`; `output_lost_with_its_collector_is_an_error_only_when_captured`, for lost output called whole, at 8d26cf8b: `20261223-231944Z-28744-000000`
+- `a_report_without_the_left_out_counts_decodes_as_unknown`, for absent read as 0: `20261223-222431Z-37516-000000`; `output_lost_with_its_collector_is_an_error_only_when_captured`, for lost output called whole, at 8d26cf8b: `20261223-231944Z-28744-000000`. It drives the helper `collected_output`; that `exec_in` returns its error, after the audit row, is read in the code
 - `exec_step_record_carries_argv_report_and_timestamps`, for each key of the client's JSON gone: `20261223-222445Z-44436-000000`, `20261223-222454Z-49955-000000`; for a failed step's record without the keys, at 8d26cf8b: `20261223-231931Z-14149-000000`
 - `a_second_cut_adds_to_the_counts`, for a second cut that forgets the first: `20261223-222457Z-51572-000000`; `a_second_cut_leaves_an_unknown_count_unknown`, for unknown made 0, at 8d26cf8b: `20261223-231920Z-99854-000000`

@@ -2389,6 +2389,10 @@ registered in `results/evidence-registry.json`.)*
     supersedes the record's note "The owed item t7/05's Status stays Owed;
     its fate is the close triage's"; `results/T7g.jsonl` itself is
     unchanged.
+  - **Note, 2026-12-23.** Since #1049 an exec whose captured output is lost
+    to a fault of proxd's own returns an error, past its wall time too: the
+    caller then gets no `WallClockExceeded` report. The `wall_clock` audit
+    row is written first, as before.
 
 *Close texts (2026-10-20, release-readiness/T7f — the referenced form, as
 T9's block above: the item below is indexed by `results/T7f.jsonl`,
