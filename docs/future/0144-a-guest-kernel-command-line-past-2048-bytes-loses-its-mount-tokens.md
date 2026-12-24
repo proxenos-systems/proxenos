@@ -107,6 +107,16 @@ every backend shape and role realization with every channel wired — the
 tightest line is the `claude-code` seed on Firecracker, 508 bytes under its
 1,952-byte ceiling.
 
+**2026-12-23, the harness image's drive.** The reserve of 95 bytes left out the
+drive that a harness image adds (PR #701): Firecracker appends 35 bytes more for
+it, so a line of 1,918 to 1,952 bytes passed the daemon and failed at the VMM
+start. With an image the ceiling is now 1,917
+(`FIRECRACKER_APPENDED_DRIVE_BYTES`; the pin is
+`a_harness_images_drive_lowers_the_firecracker_ceiling`). The headroom test counts
+the image too: the tightest line is still that seed on Firecracker, 262 bytes under
+1,917. Without the image it was 355 under 1,952 on the same day, not 508: the lines
+had grown since.
+
 **Pins, each proved to discriminate:**
 - `the_firecracker_ceiling_reserves_what_it_appends` (the reserve equals the
   measured appended string; 1,952 passes and 1,953 is refused on

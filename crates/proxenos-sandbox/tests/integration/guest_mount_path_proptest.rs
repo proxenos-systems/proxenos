@@ -163,10 +163,10 @@ fn assert_rides_as_one_item(path: &str, shape: GuestCmdlineShape) -> Result<(), 
     let short_len = tmpfs_line(shape, reference).unwrap().len();
     let expected_len = short_len + path_copies(shape) * (path.len() - reference.len());
     let result = tmpfs_line(shape, path);
-    if expected_len > shape.cmdline_ceiling() {
+    if expected_len > shape.cmdline_ceiling(false) {
         let expected = format!(
             "guest kernel command line is {expected_len} bytes, over this backend's {}-byte ceiling",
-            shape.cmdline_ceiling()
+            shape.cmdline_ceiling(false)
         );
         prop_assert!(
             matches!(&result, Err(SandboxError::InvalidSpec(message)) if message.starts_with(&expected)),
@@ -234,7 +234,7 @@ fn long_paths_obey_the_path_limit_and_cmdline_budget_independently() {
         GuestCmdlineShape::WindowsVm,
     ] {
         let largest_fitting_path = 2
-            + (shape.cmdline_ceiling() - tmpfs_line(shape, "/a").unwrap().len())
+            + (shape.cmdline_ceiling(false) - tmpfs_line(shape, "/a").unwrap().len())
                 / path_copies(shape);
         for len in [
             2,

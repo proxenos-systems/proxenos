@@ -986,6 +986,45 @@ async fn create_emits_the_in_guest_mac_tokens() {
         .unwrap();
 }
 
+/// A create counts the harness image's drive in the command-line budget: the
+/// ceiling its refusal names is 35 bytes lower with one. Firecracker appends a
+/// token for each device, and would refuse the VM itself where proxd did not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_counts_the_harness_images_drive_in_the_command_line_budget() {
+    let fx = build_fixture().await;
+    let images = TempDir::new().unwrap();
+    let image = Mount::HarnessImage {
+        image: images.path().join("harness_image"),
+        guest: "/harness".into(),
+    };
+    for (mounts, ceiling) in [(vec![], 1952), (vec![image], 1917)] {
+        let refused = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                SandboxSpec {
+                    mounts,
+                    env: vec![EnvEntry {
+                        name: "PAD".into(),
+                        value: EnvValue::Literal("a".repeat(2000)),
+                    }],
+                    ..native_vm_spec()
+                },
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect_err("a line over the ceiling must be refused");
+        let wanted = format!("over this backend's {ceiling}-byte ceiling");
+        assert!(
+            matches!(&refused, proxenos_sandbox::SandboxError::InvalidSpec(m) if m.contains(&wanted)),
+            "wanted {wanted:?}, got {refused:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------
 // byzantion/8.4 — the egress + inference data planes on the muxes.
 // Hermetic: the fake VMM stands in for firecracker; the tests dial the

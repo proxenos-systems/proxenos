@@ -885,6 +885,7 @@ impl FirecrackerBackend {
             spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
+            opened_image.is_some(),
         )?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
