@@ -230,104 +230,33 @@ fn read_host_keys(dir: &Path) -> Vec<String> {
 #[async_trait::async_trait]
 impl SshHandler for KernelSshHandler {
     async fn admit(&self, peer: MeshId, set: AuthorizedSet, open: SshOpen) -> SshAdmission {
-        let advisory = self.plane.posture() == EnforcePosture::Audit;
         // The dialer's stable name, resolved from the TLS-verified connection
         // through the seat's OWN installed snapshot — never from anything the
-        // dialer asserts. A peer whose endpoint the snapshot no longer binds
-        // is not a member, which is a denial with its own reason rather than
-        // a missing grant.
-        let Some(dialer) = set.sole_device_uuid_of(&peer).map(str::to_owned) else {
-            return self
-                .record_admission(
-                    Verdict::Deny(DenyReason::PeerNotMember),
-                    false,
-                    advisory,
-                    String::new(),
-                    peer,
-                    &open.target_service,
-                )
-                .await;
-        };
+        // dialer asserts.
+        let dialer = set.sole_device_uuid_of(&peer).map(str::to_owned);
 
         // Who holds the port is looked at BEFORE the verdict, because the verdict
-        // spends the counted use (future/0284). A failed look refuses at every
-        // posture: `audit` observes grant policy, it does not vouch for a
-        // listener. Only a peer that a grant covers is told so (at `audit`,
-        // everyone, since everyone would be let in); any other goes on to the
-        // verdict and gets its reason, and learns nothing about the port.
+        // spends the counted use (future/0284), and for every peer: `audit` lets
+        // in whom it denies.
         let unverified = match (&self.port_owner, self.destination_for(&open.target_service)) {
             (Some(owner), Some(destination)) => {
                 check_listeners(owner, destination.port()).await.err()
             }
             _ => None,
         };
-        // One instant for the coverage question and the verdict: a grant whose
-        // window opens between two clock reads would be spent on a refusal.
-        let now = now_unix();
-        if let Some(why) = &unverified
-            && (advisory
-                || self.plane.covered_against(
-                    &ClassOperation::SshAdmission {
-                        dialer: &dialer,
-                        target_service: &open.target_service,
-                    },
-                    &set,
-                    now,
-                ))
-        {
-            self.warn_unverified(&peer, why, "refusing the stream; no use is spent");
-            return self
-                .record_admission(
-                    Verdict::Deny(DenyReason::TargetServiceUnverified),
-                    false,
-                    // Enforced, so never recorded as advisory.
-                    false,
-                    dialer,
-                    peer,
-                    &open.target_service,
-                )
-                .await;
-        }
+        let verified = unverified.is_none();
 
         // Spawn-isolated for the reason `GrantEgressAuthorizer::verdict` gives
         // in full: `verify` commits its ledger spend inside `try_spend`, and a
         // dropped `JoinHandle` does not cancel a task. The mesh serve task can
         // be aborted with its connection at any await, so the spend must not
-        // ride the caller's future. Its row, including the append await,
+        // ride the caller's future. Every row, including the append await,
         // belongs to that same detached task (SC-Q04).
         let handler = self.clone();
-        let target_service = open.target_service.clone();
-        let dialer_owned = dialer.clone();
+        let (named, target_service) = (dialer.clone(), open.target_service.clone());
         match tokio::spawn(async move {
-            let (verdict, spent) = handler
-                .plane
-                .verify_against_with_spend(
-                    &ClassOperation::SshAdmission {
-                        dialer: &dialer_owned,
-                        target_service: &target_service,
-                    },
-                    &set,
-                    now,
-                )
-                .await;
-            let verdict = match &unverified {
-                Some(why) => {
-                    if matches!(verdict, Verdict::Allow { .. }) {
-                        handler.warn_unverified(&peer, why, "refusing a stream just granted");
-                    }
-                    never_allowed(verdict)
-                }
-                None => verdict,
-            };
             handler
-                .record_admission(
-                    verdict,
-                    spent,
-                    advisory,
-                    dialer_owned,
-                    peer,
-                    &target_service,
-                )
+                .judge(peer, &set, named, &target_service, unverified)
                 .await
         })
         .await
@@ -342,8 +271,9 @@ impl SshHandler for KernelSshHandler {
                 self.record_admission(
                     Verdict::Deny(DenyReason::LedgerUnavailable),
                     false,
-                    advisory,
-                    dialer,
+                    // Never let in past a failed look, at `audit` either.
+                    verified && self.plane.posture() == EnforcePosture::Audit,
+                    dialer.unwrap_or_default(),
                     peer,
                     &open.target_service,
                 )
@@ -424,6 +354,91 @@ fn never_allowed(verdict: Verdict) -> Verdict {
 }
 
 impl KernelSshHandler {
+    /// The verdict on one open, and its row. `unverified` is what the look at the
+    /// port found wrong.
+    async fn judge(
+        &self,
+        peer: MeshId,
+        set: &AuthorizedSet,
+        dialer: Option<String>,
+        target_service: &str,
+        unverified: Option<Unverified>,
+    ) -> SshAdmission {
+        let advisory = self.plane.posture() == EnforcePosture::Audit;
+        // One instant for the coverage question and the verdict: a grant whose
+        // window opens between two clock reads would be spent on a refusal.
+        let now = now_unix();
+        // A failed look refuses at every posture: `audit` observes grant policy,
+        // it does not vouch for a listener. Only a peer that a grant covers is
+        // told so (at `audit`, everyone, since everyone would be let in); any
+        // other goes on to the verdict and gets its reason, and learns nothing
+        // about the port. Coverage asks neither the budget nor the set's age, so a
+        // peer whose uses are spent reads this reason first, and its own once sshd
+        // holds the port again.
+        if let Some(why) = &unverified
+            && (advisory
+                || dialer.as_deref().is_some_and(|dialer| {
+                    self.plane.covered_against(
+                        &ClassOperation::SshAdmission {
+                            dialer,
+                            target_service,
+                        },
+                        set,
+                        now,
+                    )
+                }))
+        {
+            self.warn_unverified(&peer, why, "refusing the stream; no use is spent");
+            return self
+                .record_admission(
+                    Verdict::Deny(DenyReason::TargetServiceUnverified),
+                    false,
+                    // Enforced, so never recorded as advisory.
+                    false,
+                    dialer.unwrap_or_default(),
+                    peer,
+                    target_service,
+                )
+                .await;
+        }
+        // A peer whose endpoint the snapshot no longer binds is not a member,
+        // which is a denial with its own reason rather than a missing grant.
+        let Some(dialer) = dialer else {
+            return self
+                .record_admission(
+                    Verdict::Deny(DenyReason::PeerNotMember),
+                    false,
+                    advisory,
+                    String::new(),
+                    peer,
+                    target_service,
+                )
+                .await;
+        };
+        let (verdict, spent) = self
+            .plane
+            .verify_against_with_spend(
+                &ClassOperation::SshAdmission {
+                    dialer: &dialer,
+                    target_service,
+                },
+                set,
+                now,
+            )
+            .await;
+        let verdict = match &unverified {
+            Some(why) => {
+                if matches!(verdict, Verdict::Allow { .. }) {
+                    self.warn_unverified(&peer, why, "refusing a stream just granted");
+                }
+                never_allowed(verdict)
+            }
+            None => verdict,
+        };
+        self.record_admission(verdict, spent, advisory, dialer, peer, target_service)
+            .await
+    }
+
     /// Name what the look at the port found. For this seat's log alone: the peer
     /// and the audit chain get the reason, never a process id.
     fn warn_unverified(&self, peer: &MeshId, why: &Unverified, action: &str) {
@@ -1480,9 +1495,13 @@ mod tests {
         }
 
         async fn admit(&self) -> SshAdmission {
+            self.admit_from(endpoint(2)).await
+        }
+
+        async fn admit_from(&self, peer: MeshId) -> SshAdmission {
             self.handler
                 .admit(
-                    endpoint(2),
+                    peer,
                     self.set.clone(),
                     SshOpen {
                         target_service: SERVICE.into(),
@@ -1681,37 +1700,108 @@ mod tests {
         );
     }
 
-    /// A peer that no grant covers gets the refusal it gets today: it learns
-    /// nothing about who holds the port.
+    /// A peer that no grant covers, or that the snapshot binds to no name, gets
+    /// the refusal it gets today: it learns nothing about who holds the port.
     #[tokio::test]
     async fn an_uncovered_peer_is_not_told_about_the_port() {
-        let mut rig = Rig::new(EnforcePosture::On);
-        rig.port_held(Some(STRANGER));
-        assert_eq!(
-            rig.admit().await,
-            SshAdmission::Refused {
-                reason: "no_grant_set".into()
+        for posture in [EnforcePosture::On, EnforcePosture::Off] {
+            for (peer, reason) in [
+                (endpoint(2), "no_grant_set"),
+                (endpoint(9), "peer_not_member"),
+            ] {
+                let mut rig = Rig::new(posture);
+                rig.port_held(Some(STRANGER));
+                assert_eq!(
+                    rig.admit_from(peer).await,
+                    SshAdmission::Refused {
+                        reason: reason.into()
+                    },
+                    "{posture:?}"
+                );
+                let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+                assert_eq!(row.reason, reason, "{posture:?}");
             }
-        );
-        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
-        assert_eq!(row.reason, "no_grant_set");
+        }
     }
 
-    /// `audit` observes grant policy; it does not vouch for a listener. The
-    /// refusal is enforced, so its row is not advisory.
+    /// `audit` observes grant policy; it does not vouch for a listener, also not
+    /// for a peer that the snapshot binds to no name. The refusal is enforced, so
+    /// its row is not advisory.
     #[tokio::test]
     async fn an_audit_posture_still_refuses_a_stranger_on_the_port() {
-        let mut rig = Rig::new(EnforcePosture::Audit);
-        rig.port_held(Some(Unverified::NotRunning));
-        assert_eq!(
-            rig.admit().await,
-            SshAdmission::Refused {
-                reason: "target_service_unverified".into()
+        for (peer, name) in [(endpoint(2), DIALER), (endpoint(9), "")] {
+            let mut rig = Rig::new(EnforcePosture::Audit);
+            rig.port_held(Some(Unverified::NotRunning));
+            assert_eq!(
+                rig.admit_from(peer).await,
+                SshAdmission::Refused {
+                    reason: "target_service_unverified".into()
+                },
+                "{name:?}"
+            );
+            let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+            assert_eq!(row.reason, "target_service_unverified", "{name:?}");
+            assert_eq!(row.peer_device_uuid, name);
+            assert!(!row.advisory, "{name:?}: nothing went ahead");
+        }
+    }
+
+    /// An audit log whose append waits until it is released.
+    struct HeldAudit {
+        rows: Arc<RecordingAudit>,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLog for HeldAudit {
+        async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            self.rows.append(event).await
+        }
+        async fn query(&self, query: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+            self.rows.query(query).await
+        }
+        async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError> {
+            self.rows.verify_chain(fast).await
+        }
+    }
+
+    /// SC-Q04 for the refusal of a port that is not sshd's: the dialer can be gone
+    /// while the row is written, and the row is written all the same.
+    #[tokio::test]
+    async fn a_cancelled_caller_keeps_the_row_of_a_stranger_on_the_port() {
+        let mut rig = Rig::new(EnforcePosture::On);
+        rig.grant(Some(1));
+        rig.port_held(Some(STRANGER));
+        let held = Arc::new(HeldAudit {
+            rows: rig.audit.clone(),
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        rig.handler.audit = held.clone();
+        let rig = Arc::new(rig);
+        let owners = Arc::strong_count(&rig.plane);
+        let asking = rig.clone();
+        let caller = tokio::spawn(async move { asking.admit().await });
+        let patience = std::time::Duration::from_secs(5);
+        tokio::time::timeout(patience, held.entered.notified())
+            .await
+            .expect("the refusal reaches its row");
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        held.release.notify_one();
+        tokio::time::timeout(patience, async {
+            while Arc::strong_count(&rig.plane) != owners {
+                tokio::task::yield_now().await;
             }
-        );
+        })
+        .await
+        .expect("the detached refusal completes");
+        assert_eq!(rig.audit.kinds(), vec!["grant.denied"]);
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert_eq!(row.reason, "target_service_unverified");
-        assert!(!row.advisory, "nothing went ahead");
     }
 
     /// After a failed look no verdict lets a stream in, and a denial keeps its

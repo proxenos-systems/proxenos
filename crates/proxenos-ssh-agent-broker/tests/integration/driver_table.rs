@@ -946,6 +946,11 @@ fn every_grant_deny_relays_its_string_and_the_fake_is_never_touched() {
         DenyReason::LedgerUnavailable,
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
+        DenyReason::TargetServiceUnverified,
+        DenyReason::ApprovalTimeout,
+        DenyReason::ApprovalDeclined,
+        DenyReason::ApprovalFailed,
+        DenyReason::ApprovalWithdrawn,
     ] {
         let mut rig = Rig::new(FakeUpstream::new(vec![user.clone()]), covered.clone())
             .with_script([ScriptedVerdict::Deny(r)]);
