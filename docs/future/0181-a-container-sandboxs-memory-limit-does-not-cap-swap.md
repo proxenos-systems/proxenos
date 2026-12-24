@@ -54,6 +54,13 @@ This note's "the Firecracker tier already pins the VMM's slice at
 `fc_cgroup::place_vmm_with_add_task` now sets `swap = ceiling + 1` beside the
 memory ceiling.
 
+Since 2026-12-23 (PR #1055) the VMM's scope no longer comes through libcgroups,
+and that function is gone. Where the host accounts swap per cgroup, proxd asks
+systemd for a swap limit of 0 with the scope, and refuses the create when
+`memory.swap.max` is not 0 within 5 s. A proxd that runs as root, which is
+unsupported, asks for no scope, so its VMMs have no swap limit. Containers keep
+`limit + 1`.
+
 Hosts without per-cgroup swap accounting (#625's review, a MAJOR, ruled
 option (a) by the operator): on a kernel booted with `swapaccount=0` or
 `cgroup.memory=noswap`, or built without swap, no cgroup has
