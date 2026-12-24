@@ -671,6 +671,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
         DenyReason::SubjectUserUnknown,
+        DenyReason::TargetServiceUnverified,
         DenyReason::ApprovalTimeout,
         DenyReason::ApprovalDeclined,
         DenyReason::ApprovalFailed,
@@ -691,6 +692,7 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
             DenyReason::PromptUnavailable => "prompt_unavailable",
             DenyReason::GrantSetScopeMismatch => "grant_set_scope_mismatch",
             DenyReason::SubjectUserUnknown => "subject_user_unknown",
+            DenyReason::TargetServiceUnverified => "target_service_unverified",
             // gortyn/phase-6: the four approval outcomes (local-only).
             DenyReason::ApprovalTimeout => "approval_timeout",
             DenyReason::ApprovalDeclined => "approval_declined",

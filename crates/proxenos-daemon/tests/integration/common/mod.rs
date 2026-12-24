@@ -856,11 +856,16 @@ impl LiveDaemon {
         &mut self,
         deadline: Duration,
     ) -> Result<(Store, SqliteAuditLog)> {
-        let status = std::process::Command::new("kill")
-            .args(["-TERM", &self.pid.to_string()])
-            .status()
-            .context("kill -TERM proxd")?;
-        anyhow::ensure!(status.success(), "kill -TERM failed");
+        // A second call (a failure's diagnostics, after the test's own) finds
+        // proxd reaped: its pid may be another process's by now, so nothing is
+        // signalled, and `wait` gives the first call's status again.
+        if self.child.id().is_some() {
+            let status = std::process::Command::new("kill")
+                .args(["-TERM", &self.pid.to_string()])
+                .status()
+                .context("kill -TERM proxd")?;
+            anyhow::ensure!(status.success(), "kill -TERM failed");
+        }
         let exit = tokio::time::timeout(deadline, self.child.wait())
             .await
             .with_context(|| format!("proxd did not exit within {deadline:?}"))?
@@ -896,7 +901,12 @@ impl LiveDaemon {
             .arg("--state-dir")
             .arg(self.state_dir.path())
             .arg("--log-level")
-            .arg("warn")
+            // The first daemon's override, see spawn_on.
+            .arg(
+                std::env::var("PROXENOS_TEST_PROXD_LOG")
+                    .as_deref()
+                    .unwrap_or("warn"),
+            )
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
