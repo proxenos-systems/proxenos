@@ -363,9 +363,10 @@ to nobody. Bytes to the guest are plain, and there a destination that ends first
 ends both directions, its client still open: what the client still sends is lost.
 The tunnel closes at once when the guest's relay has read every byte by then
 (measured: 2 ms after it opened). If not, the guest's kernel does not answer the
-VMM's close, and the tunnel keeps its permit until the client sends something or
-leaves, or until the sandbox opens another connection more than 2 s later (seen
-once in CI, 8.2 s, and in 22 of 40 tunnels opened at once on a devbox). On every
+VMM's close, and the tunnel keeps its permit until the client leaves, or has sent
+something more and the relay has read the rest, or until the sandbox opens another
+connection more than 2 s later (seen once in CI, 8.2 s, and in 22 of 40 tunnels
+opened at once on a devbox). On every
 tier, if a client's bytes end while its request runs, the inference door takes the
 client for gone and drops the request, unless the client had sent more bytes after
 that request. An egress tunnel whose client has left can keep its permit for as
