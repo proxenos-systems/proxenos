@@ -59,3 +59,7 @@ as truncation, which the no-mid-stream-failover rule already allows. The value
 needs a measurement first: the longest gap a healthy backend leaves between
 chunks, per backend kind. A long silent stretch mid-response is not by itself a
 wedge.
+
+The other side has a limit: a requester that does not take the next part of an
+answer within 60 s loses the rest of it, and its request's place is free. That
+does not help here, because a stalled backend gives nothing to write.

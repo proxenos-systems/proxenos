@@ -56,7 +56,8 @@
 //! `InfRefused` and a pre-header gap timeout are before-first-byte (the
 //! requester's chain walks on); after `InfRespHeader` everything is
 //! verbatim — a stream that dies mid-body is truncation (no `InfEnd`),
-//! never a retry. Post-header there is no application timeout.
+//! never a retry. Post-header the requester has no application timeout; the
+//! serving seat ends an answer whose next frame is not taken within 60 s.
 //!
 //! **Corrected 2026-09-17 by the gortyn/4.1 P4-8 measurement.** This
 //! paragraph used to justify the heartbeat with "model load and long
@@ -683,7 +684,7 @@ async fn serve_one_stream(
             // launched upstream request aborts).
             _ = &mut reset_probe => return,
             _ = ticker.tick() => {
-                if write_frame(&mut wr, &progress_frame()).await.is_err() {
+                if send_in_time(&mut wr, &progress_frame()).await.is_err() {
                     return;
                 }
             }
@@ -692,7 +693,10 @@ async fn serve_one_stream(
 
     match outcome {
         InferenceOutcome::Refused { reason } => {
-            if write_frame(&mut wr, &refused_frame(&reason)).await.is_err() {
+            if send_in_time(&mut wr, &refused_frame(&reason))
+                .await
+                .is_err()
+            {
                 return;
             }
         }
@@ -710,7 +714,7 @@ async fn serve_one_stream(
                         .collect(),
                 })),
             };
-            if write_frame(&mut wr, &head).await.is_err() {
+            if send_in_time(&mut wr, &head).await.is_err() {
                 return;
             }
             loop {
@@ -729,7 +733,7 @@ async fn serve_one_stream(
                                     data: chunk.to_vec(),
                                 })),
                             };
-                            if write_frame(&mut wr, &frame).await.is_err() {
+                            if send_in_time(&mut wr, &frame).await.is_err() {
                                 return;
                             }
                         }
@@ -745,7 +749,7 @@ async fn serve_one_stream(
                         let end = InfFrame {
                             body: Some(inf_frame::Body::End(InfEnd {})),
                         };
-                        if write_frame(&mut wr, &end).await.is_err() {
+                        if send_in_time(&mut wr, &end).await.is_err() {
                             return;
                         }
                         break;
@@ -919,8 +923,9 @@ impl InferenceClient {
     }
 }
 
-/// Write one frame of a request. A peer that stops reading would else hold it for as
-/// long as its connection lives; the serving seat allows a frame as much time.
+/// Write one frame. A peer that stops reading would else hold the writer for as long
+/// as its connection lives, and with it, at the serving seat, a place in the backend's
+/// budget. A frame of a request has as much time to come in.
 async fn send_in_time(
     wr: &mut tokio::io::WriteHalf<Box<dyn MeshStream>>,
     frame: &InfFrame,
@@ -1229,6 +1234,8 @@ mod tests {
             /// Never judges a header.
             stalls: bool,
             calls: Mutex<Vec<String>>,
+            /// Answers without an end.
+            talks: bool,
             /// Keeps the places of the bodies it gets, as a copy of one would.
             keeps: Option<Mutex<Vec<Arc<dyn Any + Send + Sync>>>>,
         }
@@ -1277,6 +1284,11 @@ mod tests {
                 }
                 let (tx, body) = mpsc::channel(1);
                 tx.try_send(Ok(b"answer".to_vec())).unwrap();
+                if self.talks {
+                    tokio::spawn(
+                        async move { while tx.send(Ok(vec![b'x'; PIECE])).await.is_ok() {} },
+                    );
+                }
                 InferenceOutcome::Response {
                     status: 200,
                     headers: vec![],
@@ -1455,6 +1467,31 @@ mod tests {
             drop(peer);
             task.await.unwrap();
             assert_eq!(done.elapsed(), Duration::ZERO);
+        }
+
+        /// A requester may pause for a minute in the middle of an answer. After that the
+        /// seat lets go of it, and with it of the backend.
+        #[tokio::test(start_paused = true)]
+        async fn a_reader_that_stops_is_let_go_after_a_minute() {
+            let (mut peer, _, task) = serve(Asked {
+                talks: true,
+                ..Default::default()
+            });
+            send_header(&mut peer).await;
+            send(&mut peer, &end()).await;
+            let said = next(&mut peer).await;
+            assert!(matches!(said, inf_frame::Body::RespHeader(_)), "{said:?}");
+            for _ in 0..4 {
+                tokio::time::sleep(Duration::from_secs(59)).await;
+                // As much as the pipe holds, and more, so that the seat gets on.
+                for _ in 0..4 {
+                    next(&mut peer).await;
+                }
+            }
+            assert!(!task.is_finished());
+            let stopped = Instant::now();
+            task.await.unwrap();
+            assert_eq!(stopped.elapsed(), Duration::from_secs(60));
         }
 
         /// A carrier that this seat has taken out of its set is not judged and not
