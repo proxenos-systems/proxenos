@@ -530,7 +530,7 @@ impl AuditPayload for proxenos_proto::audit::GrantSetRejectedPayload {
 // `MeshInferenceDeniedPayload` discipline. Two of the three enforcement points
 // act for a FOREIGN principal whose identity the actor columns cannot express
 // (they are reserved for local principals), and the third acts on a host
-// listener that performs no caller authentication by design — so attribution
+// listener whose one key names no caller, by design — so attribution
 // rides append-only payload fields on all three, uniformly, rather than
 // half-filling columns on one point and not the others.
 //

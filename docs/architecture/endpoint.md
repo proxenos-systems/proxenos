@@ -66,14 +66,14 @@ sources serve the **same router**, differing only in the
    off-box exposure in v1. Tagged `Attribution::HostLoopback`. It is
    **enabled-and-visible by default** for packaged installs (the launchd flow
    writes `http_listen`; the Settings pane discloses it with an OFF switch —
-   v1.0/8r, Finding A). It performs **no caller authentication** by design (a
-   loopback-socket token would prove only "the local operator", never a seat —
-   per-principal auth is the v2 mesh ingress, `docs/future/0021`); its sole
-   access control is an **Origin/Host allow-list** (`host_loopback_guard`,
-   scoped to this path): any request carrying a browser `Origin`, or a
-   non-loopback `Host`, is `403`'d before dispatch, which closes the
-   DNS-rebinding-via-browser vector while leaving CLI/SDK harness clients
-   (which send neither a browser `Origin` nor a foreign `Host`) served. The
+   v1.0/8r, Finding A). It has two access controls: an **Origin/Host
+   allow-list** (`host_loopback_guard`, scoped to this path): any request
+   carrying a browser `Origin`, or a non-loopback `Host`, is `403`'d before
+   dispatch, which closes the DNS-rebinding-via-browser vector while leaving
+   CLI/SDK harness clients (which send neither a browser `Origin` nor a foreign
+   `Host`) served; then **one key**, on by default, on every route but
+   `/healthz` (`docs/future/0179`). The key proves "the local operator", never a
+   seat; per-principal auth is the v2 mesh ingress (`docs/future/0021`). The
    operator-facing guide to connecting apps is
    [`docs/user/local-endpoint.md`](../user/local-endpoint.md).
 2. **The per-sandbox inference channel** (below): each sandbox's accepted

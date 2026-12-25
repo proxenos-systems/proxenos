@@ -64,6 +64,7 @@ enumeration.
     lkg     -> proxd-<sha>   # last promoted-good
   state/                     # persistent: config.toml, store.db, audit, discovery
     config.toml              # http_listen = "127.0.0.1:8645"
+    http-listen.key          # the endpoint's key; proxd makes it at its first start
   logs/                      # macOS only (launchd StandardOut/ErrorPath)
     proxd.out.log            # proxd's log; Linux logs to the journal: journalctl --user -u proxenos-dogfood
     proxd.err.log            # launchd's stderr file; proxd leaves it empty
@@ -561,6 +562,12 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 ```
 
 `selfhost status` lists the routable models/aliases the endpoint currently serves.
+
+The endpoint asks for a key. To see it, for an app that uses the endpoint:
+
+```
+~/.proxenos/selfhost/bin/current http-key --state-dir ~/.proxenos/selfhost/state
+```
 
 ## Env overrides
 

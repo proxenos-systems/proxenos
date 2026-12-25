@@ -56,6 +56,7 @@ unknown key) is a startup error.
 ```toml
 # <state_dir>/config.toml — every key optional
 http_listen = "127.0.0.1:8645"   # inference endpoint (loopback-only)
+http_listen_require_key = true   # ask every caller for the key in <state_dir>/http-listen.key
 pool_probe_interval_secs = 30
 route_policy = "prefer_local"    # prefer_local|prefer_fastest|prefer_cheapest|prefer_largest_model
 log_level = "info"

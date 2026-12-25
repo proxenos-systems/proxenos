@@ -69,8 +69,8 @@ arbiter ruled on the other two. The decisions are written into the items below a
 ## How pairing keeps the loopback refusal intact
 
 `future/0021` refuses an IP:port HTTP listener off the loopback, because the loopback bound is what
-makes "no caller authentication" acceptable there (its trigger 1). Pairing opens no off-loopback
-HTTP listener:
+makes one key that names no caller, without TLS, acceptable there (its trigger 1). Pairing opens no
+off-loopback HTTP listener:
 
 - The HTTP inference listener stays loopback-only, enforced at daemon startup
   (`crates/proxenos-daemon/src/main.rs:1857-1862`), at bind (`ensure_loopback`,
@@ -86,7 +86,7 @@ HTTP listener:
   attributed as the host's own loopback caller. The SSH bridge splices to a local destination
   today (`crates/proxenos-mesh/src/lib.rs:47`), so the shortcut is at hand.
 
-On the client, the loopback listener has no caller authentication by design, and brokered sandbox
+On the client, the loopback listener asks for one key that names no caller, and brokered sandbox
 channels route through the same daemon. Once paired, a local request that routing sends to the
 pair spends the host's models. The forward carries no session today: a nil `on_behalf_of`
 (`crates/proxenos-daemon/src/inference.rs:129-133`).
