@@ -1853,8 +1853,9 @@ See also `docs/architecture/sandboxing.md`,
   leaves the reap to the supervisor's `wait()`. The pass runs at every start on
   Linux, also when the micro-VM tier is not offered. A VMM whose create never
   reached its row is found by the record `fc/<sandbox id>/vmm` in the state
-  directory, under the same identity check. Only a proxd that dies between the
-  spawn and the write of that record leaves a VMM that no start finds.
+  directory, under the same identity check. Only a proxd that dies before that
+  record is written, or that cannot write it, can leave a VMM that no start
+  finds.
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
@@ -4203,8 +4204,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   firecracker child can outlive the daemon: `reconcile_at_startup`
   identity-checks the persisted `backend_handle` (`fc_<pid>_<starttime>`,
   starttime = `/proc/<pid>/stat` field 22 — the PID-reuse guard) and `killpg`s
-  a live survivor before orphaning the row (reason `daemon_restart` — the
-  alive-survivor branch).
+  a live survivor before orphaning the row (reason `daemon_restart`).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
@@ -4251,13 +4251,13 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   other micro-VM creates for that time. A thread does the opening, since the
   kernel's `connect` to a bus with a full queue has no limit; there are never
   more than 32 of these threads, and while all 32 wait, a create waits for a place
-  within its own 10 s. At startup, when the micro-VM tier is offered, proxd
-  first kills every surviving VMM that it can still identify. Then it stops the
-  slices left behind over ONE connection; without a connection, or at the first
-  stop that systemd does not answer, it asks no further, WARNs, and leaves the
-  rest. The next start stops those that are empty by then. The rows are closed
-  whatever systemd answers. Once systemd is asked, every failure is fatal, a
-  timeout included, and so is a scope
+  within its own 10 s. At startup, also when the micro-VM tier is not offered,
+  proxd first kills every surviving VMM that it can still identify. Then it
+  stops the slices left behind over ONE connection; without a connection, or at
+  the first stop that systemd does not answer, it asks no further, WARNs, and
+  leaves the rest. The next start stops those that are empty by then. The rows
+  are closed whatever systemd answers. Once systemd is asked, every failure is
+  fatal, a timeout included, and so is a scope
   that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
   and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
   proxd only reads these files and writes none. Create kills/reaps the VMM, stops
@@ -4291,10 +4291,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   evidence/hint combination and its observed-status control.) The daemon stops
   the slice on every exit path (the supervisor task, after the sample, by
   `StopUnit`); at startup reconcile stops, for as long as systemd answers (above),
-  the slice of every surviving row AND every EMPTY per-VM slice of the uid — the
-  slices whose supervisor never reached its stop (a shutdown or crash between the
-  VMM's exit and the stop; a test runtime dropped under a live supervisor). Never a
-  non-empty one:
+  the slice of every surviving sandbox AND every EMPTY per-VM slice of the uid —
+  the slices whose supervisor never reached its stop (a shutdown or crash between
+  the VMM's exit and the stop; a test runtime dropped under a live supervisor).
+  Never a non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
@@ -4337,8 +4337,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   seeded `Any` alias, `resolution = alias`, `selected_pool_id =` the vLLM
   pool). Evidence: `docs/prds/byzantion/results/M8.5.jsonl` + the transcript
   block in the PRD §8.5 close text; coexistence (a youki sandbox concurrent,
-  execs served in both tiers), both typed refusals, and orphan-kill under a
-  real daemon SIGKILL (the surviving VMM identity-check-reaped,
+  execs served in both tiers), both typed refusals, and a real daemon
+  SIGKILL (the VMM gone after the restart, its row orphaned with
   `daemon_restart`) are recorded in the same run.
 
 ---
