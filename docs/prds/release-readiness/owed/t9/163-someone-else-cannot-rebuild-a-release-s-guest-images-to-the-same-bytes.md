@@ -15,9 +15,10 @@ wrong. Three things move them:
 - **Debian's packages** come from the live mirror, so a build on another day can hold other versions (t9/03).
 - **Packing:** another version of `tar` or `zstd` can make another archive from the same files.
 
-So nobody outside can check that our build machine added nothing; an attestation says only which workflow built a
-file. Once a release is out, this cannot be repaired for it. The job `guest-image-macos-again` compares two builds of
-CI's own, on a dispatch only.
+So an outsider can check only the Firecracker guest, with podman, a toolchain without `rust-src`, and while Debian's
+mirror still has the same versions (t9/03). For the others nobody outside can check that our build machine added
+nothing; an attestation says only which workflow built a file. Once a release is out, this cannot be repaired for it.
+The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch only.
 
 ## Bounds
 
