@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 
 mod attribution;
+mod body;
 mod channel;
 mod dispatch;
 mod down_warned;
@@ -42,6 +43,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
+pub use body::{MemberGates, ParseGate};
 pub use channel::{ChannelAddr, ChannelListener};
 pub use down_warned::DownWarned;
 // The hosted-egress authorization seam (gortyn/1.1): implemented daemon-side
@@ -151,10 +153,28 @@ where
     L: axum::serve::Listener,
     L::Addr: std::fmt::Debug,
 {
+    // One gate for all that this listener serves: one sandbox, or the host.
+    serve_through(listener, attribution, state, shutdown, ParseGate::default()).await
+}
+
+/// [`serve_connections`], with every request's body read through `gate`.
+async fn serve_through<L>(
+    listener: L,
+    attribution: Attribution,
+    state: EndpointState,
+    shutdown: CancellationToken,
+    gate: ParseGate,
+) -> std::io::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
     let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
-    let mut app = router(state).layer(axum::Extension(attribution));
+    let mut app = router(state)
+        .layer(axum::Extension(attribution))
+        .layer(axum::Extension(gate));
     // The host TCP listener is the one ingress a browser origin or a
     // DNS-rebinding request can physically reach (v1.0/8r, Finding A). Gate it
     // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox
@@ -277,8 +297,80 @@ impl axum::serve::Listener for LoopbackOnly {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use super::*;
     use axum::http::HeaderValue;
+
+    /// An endpoint over an empty store.
+    async fn empty_state(dir: &std::path::Path) -> EndpointState {
+        let store = proxenos_store::Store::open(dir).await.unwrap();
+        let db = || store.pool().clone();
+        let audit = proxenos_audit::SqliteAuditLog::open(db()).await.unwrap();
+        let audit: Arc<dyn proxenos_audit::AuditLog> = Arc::new(audit);
+        let broker = proxenos_credentials::BrokerImpl::new(
+            db(),
+            Box::new(proxenos_credentials::backend::MemoryBackend::new()),
+            Arc::new(proxenos_capabilities::CapabilityEngineImpl::new(
+                db(),
+                audit.clone(),
+            )),
+            audit.clone(),
+        );
+        EndpointState::new(
+            Arc::new(proxenos_pools::SqlitePoolRegistry::new(db(), audit.clone())),
+            Arc::new(proxenos_routing::SqliteRouteAliasRegistry::new(
+                db(),
+                audit.clone(),
+            )),
+            Arc::new(proxenos_routing::RouterState::new()),
+            Arc::new(proxenos_credentials::CredentialResolver::new(Arc::new(
+                broker,
+            ))),
+            audit,
+            proxenos_routing::PolicyPreset::PreferLocal,
+            dispatch_client().unwrap(),
+            Arc::from(Vec::new()),
+            None,
+        )
+    }
+
+    /// While one body is read, a listener reads no other. What has no body is
+    /// answered meanwhile, so the wait below is not the server's own.
+    #[tokio::test]
+    async fn a_listener_reads_all_its_bodies_through_one_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = empty_state(dir.path()).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (gate, shutdown) = (ParseGate::default(), CancellationToken::new());
+        let server = tokio::spawn(serve_through(
+            listener,
+            Attribution::HostLoopback,
+            state,
+            shutdown.clone(),
+            gate.clone(),
+        ));
+        let client = dispatch_client().unwrap();
+
+        let held = gate.hold().await;
+        let chat = client.post(format!("{url}/v1/chat/completions")).body("{}");
+        let mut asked = tokio::spawn(chat.send());
+        let health = client.get(format!("{url}/healthz")).send().await.unwrap();
+        assert_eq!(health.status(), 200);
+        let early = tokio::time::timeout(Duration::from_millis(500), &mut asked).await;
+        assert!(
+            early.is_err(),
+            "answered while the gate was held: {early:?}"
+        );
+
+        drop(held);
+        // Read, and refused: it names no model.
+        assert_eq!(asked.await.unwrap().unwrap().status(), 400);
+        shutdown.cancel();
+        server.await.unwrap().unwrap();
+    }
 
     fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
