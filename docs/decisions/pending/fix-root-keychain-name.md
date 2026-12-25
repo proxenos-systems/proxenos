@@ -9,7 +9,7 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** Edits to the root app's guarded files come to the operator by name, with their lines (rr-compose-q3-1). Are these the lines of the first change, which moves the items, and of the second, which takes the moving code out, in `SecureEnclaveSigner.swift`, `Baseline.swift` and `ios/tools/assert-bounded-egress.sh`? And does any device besides the two already known hold a root made by either build?
-- **Decision:** Yes to both, as shown; and no, just those two devices. The approval covers the lines and their commits. The merge and the installs on the devices come back to the operator.
+- **Decision:** Both sets of lines are approved as shown. No further device holds a root. The approval covers the lines and their commits. The merge and the installs on the devices come back to the operator.
 - **Why:** The reasons shown: a trial on the simulator with dummy items passed and changed no line; nothing is overwritten, and a move cut short starts again. Shown as the cost: the guard script no longer notices the production bundle id written elsewhere in the app's Swift files.
 - **Supersedes:** none
 
