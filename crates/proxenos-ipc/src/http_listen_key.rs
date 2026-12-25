@@ -91,8 +91,10 @@ pub enum HttpListenKeyError {
     #[cfg_attr(
         unix,
         error(
-            "{dir} belongs to another account, and proxd would refuse a key that this one makes: \
-             run it without sudo, as the account that runs proxd. Nothing was changed"
+            "{dir} belongs to another account, and a proxd of that account would refuse a key that \
+             this one makes: run it without sudo, as the account that runs proxd. If proxd itself \
+             runs as this account, delete http-listen.key there and start proxd again: it makes a \
+             new key. Nothing was changed"
         )
     )]
     #[cfg_attr(
@@ -580,7 +582,9 @@ mod tests {
             matches!(&error, HttpListenKeyError::OtherAccount { dir } if dir == "/"),
             "{error:?}"
         );
-        assert!(error.to_string().contains("without sudo"), "{error}");
+        for way in ["without sudo", "delete http-listen.key there"] {
+            assert!(error.to_string().contains(way), "{error}");
+        }
     }
 
     /// The Windows twin: a directory that the daemon would refuse is refused

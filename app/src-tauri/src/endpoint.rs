@@ -106,6 +106,12 @@ pub(crate) fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppEr
         })?,
     };
     let address = parsed.http_listen.filter(|s| !s.trim().is_empty());
+    // The pane shows the address, and proxd does not start with this one.
+    if address.as_deref().is_some_and(proxenos_ipc::shows_a_key) {
+        return Err(refuse(
+            "http_listen holds what looks like a key (the value is not shown)",
+        ));
+    }
     Ok(EndpointListenStatus {
         enabled: address.is_some(),
         address,
@@ -198,22 +204,17 @@ fn set_require_key_for(
     daemon: &str,
 ) -> Result<EndpointListenStatus, AppError> {
     if !require {
-        let may_not_know = if daemon.trim() == VERSION_WITH_AND_WITHOUT_THE_SETTING {
-            Some(
-                "a daemon of version 0.31.1 may not know this setting, and then it would not \
-                 start again: if yours already asks for a key, write http_listen_require_key = \
-                 false into its config.toml yourself",
-            )
-        } else if matches!(
-            write_guard(app, Some(daemon)),
-            Ok(()) | Err(WriteRefusal::AppOlder)
-        ) {
-            None
-        } else {
-            Some(
+        let by_hand = "this daemon may not know this setting, and then it would not start again: \
+                       if it already asks for a key, write http_listen_require_key = false into \
+                       its config.toml yourself";
+        let may_not_know = match write_guard(app, Some(daemon)) {
+            _ if daemon.trim() == VERSION_WITH_AND_WITHOUT_THE_SETTING => Some(by_hand),
+            Err(WriteRefusal::Unordered | WriteRefusal::Unknown) => Some(by_hand),
+            Err(WriteRefusal::DaemonOlder) => Some(
                 "this daemon may not know this setting, and then it would not start again: \
                  update the daemon first",
-            )
+            ),
+            Ok(()) | Err(WriteRefusal::AppOlder) => None,
         };
         if let Some(why) = may_not_know {
             return Err(AppError::local("bad_request", why));
@@ -473,6 +474,7 @@ http_listen = \"127.0.0.1:9999\"
         for (line, reads) in [
             (format!("http_listen_require_key = {KEY}"), false),
             (format!("log_level = {KEY}"), false),
+            (format!("http_listen = \"{KEY}\""), true),
             (format!("http_listen_require_key = \"{KEY}\""), true),
             (format!("http_listen_require_key = [\"{KEY}\"]"), true),
         ] {
@@ -554,19 +556,25 @@ http_listen = \"127.0.0.1:9999\"
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let line = "http_listen_require_key = false\n";
-        for (app, daemon, written) in [
-            ("0.32.0", "0.32.0", true),
-            ("0.32.0", "0.33.0", true),
-            ("0.32.0", "0.31.9", false),
-            ("0.32.0", "0.32.0-dev", false),
-            ("0.32.0", "", false),
-            ("0.31.1", "0.31.1", false),
-            ("0.31.0", "0.31.1", false),
-            ("0.31.1", "0.32.0", true),
+        let by_hand = "into its config.toml yourself";
+        for (app, daemon, refused) in [
+            ("0.32.0", "0.32.0", None),
+            ("0.32.0", "0.33.0", None),
+            ("0.32.0", "0.31.9", Some("update the daemon first")),
+            ("0.32.0", "0.32.0-dev", Some(by_hand)),
+            ("0.32.0", "", Some(by_hand)),
+            ("0.31.1", "0.31.1", Some(by_hand)),
+            ("0.31.0", "0.31.1", Some(by_hand)),
+            ("0.31.1", "0.32.0", None),
         ] {
+            let written = refused.is_none();
             std::fs::write(&path, "log_level = \"info\"\n").unwrap();
             let off = set_require_key_for(dir.path(), false, app, daemon);
             assert_eq!(off.is_ok(), written, "{app} {daemon}: {off:?}");
+            if let (Err(error), Some(way_out)) = (&off, refused) {
+                let said = format!("{error:?}");
+                assert!(said.ends_with(&format!("{way_out}\" }}")), "{said}");
+            }
             let text = std::fs::read_to_string(&path).unwrap();
             assert_eq!(text.contains(line), written, "{app} {daemon}: {text}");
 

@@ -147,13 +147,16 @@ impl Key {
 /// The layer: a request that [`HostAccess`] does not admit is answered `401`
 /// before any handler runs. Its body is read first and dropped: an answer to a
 /// client that is still sending closes the connection on unread bytes, and many
-/// clients then report a reset and not the answer.
+/// clients then report a reset and not the answer. A client that sends `Expect`
+/// waits for a word before it sends its body, and to read is to give it.
 pub(crate) async fn guard(access: HostAccess, request: Request, next: Next) -> Response {
     if access.admits(&request) {
         return next.run(request).await;
     }
     let flavor = flavor(request.uri().path());
-    drop_body(request.into_body()).await;
+    if !request.headers().contains_key(header::EXPECT) {
+        drop_body(request.into_body()).await;
+    }
     let mut response = EndpointError::unauthorized(flavor, REFUSAL).into_response();
     response
         .headers_mut()

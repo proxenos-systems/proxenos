@@ -271,8 +271,9 @@ async fn a_refusal_reaches_a_client_that_sends_a_large_body_first() {
 }
 
 /// A caller without the key does not hold the port up: one that announces a
-/// body and sends none is answered, and one that goes away in the middle of its
-/// body leaves nothing that a shutdown waits for.
+/// body and sends none is answered, and one that asks before it sends (`Expect`)
+/// is refused at once. And one that goes away in the middle of its body leaves
+/// nothing that a shutdown waits for.
 #[tokio::test]
 async fn a_request_without_the_key_is_refused_without_its_body() {
     let h = Harness::new().await;
@@ -291,6 +292,17 @@ async fn a_request_without_the_key_is_refused_without_its_body() {
         .unwrap();
     assert_eq!(&start, b"HTTP/1.1 401");
 
+    // One that asks first is not told to send its body: the first line it gets
+    // is the refusal, at once.
+    let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    let head = head.replace("\r\n\r\n", "\r\nExpect: 100-continue\r\n\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut start))
+        .await
+        .expect("it waited for the body")
+        .unwrap();
+    assert_eq!(&start, b"HTTP/1.1 401");
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let shutdown = CancellationToken::new();
@@ -304,11 +316,20 @@ async fn a_request_without_the_key_is_refused_without_its_body() {
         shutdown.clone(),
     ));
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n\
+                Content-Length: 40000000\r\n\r\n";
     stream.write_all(head.as_bytes()).await.unwrap();
-    stream.write_all(&[b'x'; 1000]).await.unwrap();
+    // More than the socket's buffers hold: once it is written, the body is
+    // being read.
+    let part = vec![b'x'; 8 * 1024 * 1024];
+    tokio::time::timeout(Duration::from_secs(20), stream.write_all(&part))
+        .await
+        .expect("the body is not read")
+        .unwrap();
     drop(stream);
     shutdown.cancel();
-    tokio::time::timeout(Duration::from_secs(20), served)
+    // Under the 5 s that a refusal waits for the rest of a body.
+    tokio::time::timeout(Duration::from_secs(3), served)
         .await
         .expect("the connection was held")
         .unwrap()
