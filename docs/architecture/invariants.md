@@ -3319,10 +3319,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   channel IS the inference grant in v1 (no `LlmInference` capability; a
   first-class one is a recorded v2 multi-principal question).
 - **One sandbox's inference channel is bounded** (`admission.rs`): at most 256
-  open requests, each until its answer has been sent to the end or given up; at
-  most 256 MiB of request bodies; and at most 288 connections. A body counts
-  once, by its length, until its last copy is out of memory; proxd may hold two
-  copies of it. One that declares no length counts as 4 MiB, then as the whole
+  open requests, each until proxd has handed the last of its answer to the
+  connection, or the request is given up; at most 256 MiB of request bodies; and
+  at most 288 connections. A body counts once, by its length, until its last copy
+  is out of memory; proxd may hold two copies of it. One that declares no length
+  counts as 4 MiB, then as the whole
   64 MiB of the cap until it has arrived. The channel speaks HTTP/1 only, so one
   connection carries one request at a time. A request over a limit waits, and
   proxd takes no more of its body than the connection's buffer holds. After 30 s
@@ -3336,6 +3337,7 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   these limits. Pinned by `the_257th_request_waits_30_s_and_is_refused`,
   `bodies_that_do_not_fit_together_wait`,
   `a_body_without_a_length_holds_what_it_may_become`,
+  `a_body_reaches_the_handler_in_large_pieces`,
   `an_outgoing_text_holds_the_bytes_until_the_answer_begins`,
   `each_way_out_gives_back_what_the_request_held`,
   `the_289th_connection_is_closed`,
