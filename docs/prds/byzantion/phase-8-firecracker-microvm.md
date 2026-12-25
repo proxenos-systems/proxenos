@@ -271,6 +271,11 @@ child SURVIVES a daemon crash — AVF's in-process assumption does not hold
 here); cgroup-scope-per-VM (heavier than pgid for a single supervised
 process; revisit at density alongside the jailer trigger).
 
+*Note (2026-12-24, #1076): in spike S5 no guest was running. Measured 2026-12-24
+(`owed/release-readiness/t11/16`): the VM of an idle guest ends itself about a
+second after proxd; one whose guest is stuck runs on until the next start of
+proxd.*
+
 **9 — No jailer in v1** (ADR 0023 decision 6; spike S6 evidence). The
 daemon cgroup-bounds the VMM process (the wall-clock/memory supervisor);
 the guest holds no host resources beyond the API socket + two image fds.
@@ -447,6 +452,10 @@ proxd (rootless, per-user)                                    Linux seat
    is the VMM alone (live-guarded), and a jailer re-opens it. The wall-clock
    arm, reconcile and create's pre-registration rollback keep the group
    `killpg`; create's post-registration rollback shares destroy's pidfd close.
+   *Note (2026-12-24, #1076): in spike S5 no guest was running. Measured
+   2026-12-24 (`owed/release-readiness/t11/16`): the VM of an idle guest ends
+   itself about a second after proxd; one whose guest is stuck runs on until the
+   next start of proxd.*
 
 ## Implementation plan (milestones — each section is the executable spec)
 
@@ -927,6 +936,11 @@ standing rule):
    as the survival proof — `daemon_restart` is reconcile's alive-survivor
    branch, so recording it proves the VMM outlived the daemon SIGKILL
    (spike S5) before the identity-checked `killpg` reaped it.
+   *Note (2026-12-24, #1076): in spike S5 no guest was running. Measured
+   2026-12-24 (`owed/release-readiness/t11/16`): the VM of an idle guest ends
+   itself about a second after proxd; one whose guest is stuck runs on until the
+   next start of proxd. The reason `daemon_restart` is written for every row and
+   does not prove that the VM survived.*
 
 **The recorded run (Odin, host-native, one session —
 `tools/m85/run-odin.sh`; record `results/M8.5.jsonl` [both lines kept: the
@@ -952,6 +966,11 @@ pass:false`):**
   `killpg`ed the group; row `orphaned`, `sandbox.orphan_reconciled`
   `reason=daemon_restart` (the alive-survivor branch — the survival proof),
   chain valid.
+  *Note (2026-12-24, #1076): in spike S5 no guest was running. Measured
+  2026-12-24 (`owed/release-readiness/t11/16`): the VM of an idle guest ends
+  itself about a second after proxd; one whose guest is stuck runs on until the
+  next start of proxd. The reason `daemon_restart` is written for every row and
+  does not prove that the VM survived.*
 - **(b) coexistence** (9.3 s): `d8ff88ac…` (`native_linux_vm`) +
   `3f184003…` (`native_linux`) alive under ONE daemon, concurrency proven
   by an exec SERVED IN EACH while both ran; two `recipe.launched` audits,
