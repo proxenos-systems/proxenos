@@ -187,26 +187,31 @@ pub async fn endpoint_listen_set(
     .map_err(|e| AppError::local("io", format!("http_listen write task: {e}")))?
 }
 
-/// [`set_require_key_in_file`], but the line is not written for a daemon whose
-/// version is older than the app's, or does not order: a proxd from before the
-/// setting refuses a file that contains it, and would not start again. The
-/// version is all that a daemon says of itself, so a build from before the
-/// setting with the app's own version is not told apart.
+/// The one version that has builds with `http_listen_require_key` and builds
+/// without it: the setting came between two version bumps, and the version is
+/// all that a daemon says of itself. It can go after the next version.
+const VERSION_WITH_AND_WITHOUT_THE_SETTING: &str = "0.31.1";
+
+/// [`set_require_key_in_file`], but the line is not written for a daemon that
+/// may not know it: one whose version is older than the app's, does not order,
+/// or is [`VERSION_WITH_AND_WITHOUT_THE_SETTING`]. A proxd from before the
+/// setting refuses a file that contains it, and would not start again.
 fn set_require_key_for(
     state_dir: &Path,
     require: bool,
     app: &str,
     daemon: &str,
 ) -> Result<EndpointListenStatus, AppError> {
-    let not_older = matches!(
-        write_guard(app, Some(daemon)),
-        Ok(()) | Err(WriteRefusal::AppOlder)
-    );
-    if !require && !not_older {
+    let knows_it = daemon.trim() != VERSION_WITH_AND_WITHOUT_THE_SETTING
+        && matches!(
+            write_guard(app, Some(daemon)),
+            Ok(()) | Err(WriteRefusal::AppOlder)
+        );
+    if !require && !knows_it {
         return Err(AppError::local(
             "bad_request",
-            "the daemon may be older than this app, and then it would not start with this \
-             setting: update the daemon first",
+            "this daemon may not know this setting, and then it would not start again: update \
+             the daemon, or write http_listen_require_key = false into its config.toml yourself",
         ));
     }
     set_require_key_in_file(&state_dir.join("config.toml"), require)?;
@@ -536,28 +541,32 @@ http_listen = \"127.0.0.1:9999\"
     }
 
     /// A proxd from before the setting would not start with it, so the line is
-    /// not written for an older version. Taking it out is always right.
+    /// not written for an older version, nor for the one version that has builds
+    /// of both kinds. Taking it out is always right.
     #[test]
-    fn the_key_check_is_not_turned_off_for_an_older_daemon() {
+    fn the_key_check_is_not_turned_off_for_a_daemon_that_may_not_know_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let line = "http_listen_require_key = false\n";
-        for (daemon, written) in [
-            ("0.32.0", true),
-            ("0.33.0", true),
-            ("0.31.9", false),
-            ("0.32.0-dev", false),
-            ("", false),
+        for (app, daemon, written) in [
+            ("0.32.0", "0.32.0", true),
+            ("0.32.0", "0.33.0", true),
+            ("0.32.0", "0.31.9", false),
+            ("0.32.0", "0.32.0-dev", false),
+            ("0.32.0", "", false),
+            ("0.31.1", "0.31.1", false),
+            ("0.31.0", "0.31.1", false),
+            ("0.31.1", "0.32.0", true),
         ] {
             std::fs::write(&path, "log_level = \"info\"\n").unwrap();
-            let off = set_require_key_for(dir.path(), false, "0.32.0", daemon);
-            assert_eq!(off.is_ok(), written, "{daemon}: {off:?}");
+            let off = set_require_key_for(dir.path(), false, app, daemon);
+            assert_eq!(off.is_ok(), written, "{app} {daemon}: {off:?}");
             let text = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(text.contains(line), written, "{daemon}: {text}");
+            assert_eq!(text.contains(line), written, "{app} {daemon}: {text}");
 
             std::fs::write(&path, line).unwrap();
-            let on = set_require_key_for(dir.path(), true, "0.32.0", daemon);
-            assert!(on.unwrap().require_key, "{daemon}");
+            let on = set_require_key_for(dir.path(), true, app, daemon);
+            assert!(on.unwrap().require_key, "{app} {daemon}");
             assert!(!std::fs::read_to_string(&path).unwrap().contains(line));
         }
     }

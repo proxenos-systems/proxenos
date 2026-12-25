@@ -170,6 +170,8 @@ async function access(endpoint) {
   for (const file of named ? [named] : keyFiles()) {
     try {
       const key = (await readFile(file, 'utf8')).trim();
+      // Checked here: fetch refuses a header with a line break in it, and its error shows the value.
+      if (!/^pxk_\w+$/.test(key)) throw new Error(`${file} does not hold a key`);
       return { file, headers: { authorization: `Bearer ${key}` }, redirect: 'error' };
     } catch (e) {
       if (named || e.code !== 'ENOENT') throw new OffloadError(`the key of the local model port: ${e.message}`);

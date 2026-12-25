@@ -401,6 +401,22 @@ test('an endpoint without http:// is an error in words, not a stack trace', asyn
   }
 });
 
+test('a file that holds no key is named, not shown, and nothing is sent', async () => {
+  await withRig({ m: ok('done') }, ['m'], 'task t m\n', async ({ s, dir, run }) => {
+    const file = path.join(dir, 'key');
+    for (const held of ['pxk_one\npxk_two\n', 'SECRET', '']) {
+      await writeFile(file, held);
+      for (const args of [['models'], ['run', '--task', 'summarize', '--model', 'm']]) {
+        const r = await run(args, { env: { PROXENOS_HTTP_KEY_FILE: file } });
+        assert.notEqual(r.code, 0);
+        assert.match(r.stderr, /key does not hold a key/);
+        assert.doesNotMatch(r.stdout + r.stderr, /pxk_|SECRET/);
+      }
+    }
+    assert.equal(s.auth.length, 0);
+  });
+});
+
 test('a 401 says where the key came from and how to name another', async () => {
   const no = refuse(401, 'authentication_error', 'This endpoint needs its key.');
   await withRig({ m: no }, [], 'task t m\n', async ({ dir, run }) => {

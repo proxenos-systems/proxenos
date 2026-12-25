@@ -374,7 +374,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h2">
     <span id="{uid}-h2">Local inference endpoint</span><Info
-      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so other seats and web pages can't use it. Unless you turn that off below, it also asks for a key that only your account can read, so other accounts on this computer can't use it either. It's on by default and safe to leave on.`}
+      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so other seats and web pages can't use it. An up-to-date daemon also asks for a key that only your account can read, so other accounts on this computer can't use it either, unless you turn that off below. A daemon from before this setting asks for no key until you update and restart it. It's on by default and safe to leave on.`}
     />
   </h2>
   <Switch

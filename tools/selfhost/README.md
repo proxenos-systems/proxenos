@@ -408,6 +408,10 @@ successful update, `current != lkg` (you're running an unproven build) until you
 lands on the last promoted-good. `status` warns whenever you're on an unpromoted
 build, no backend is registered, or a registered backend is not reachable.
 
+A build refuses a `config.toml` with a setting that it does not know, and does
+not start. So before a `rollback` to a build from before `http_listen_require_key`,
+take that line out of `state/config.toml`.
+
 ## Sandbox-capable mode (launching agents)
 
 By default the dogfood daemon is **routing-only**: `build()` uses the empty-guest-image
