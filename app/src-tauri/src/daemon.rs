@@ -431,7 +431,6 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
 
 /// Why [`status_within`] gave up. The two leave the session in different
 /// states, so the caller's refusal can say what to do next.
-#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) enum StatusWaitExpired {
     /// Another command held the session slot past the slot wait's bound (a
@@ -460,7 +459,6 @@ pub(crate) enum StatusWaitExpired {
 /// `round_trip` does not match replies to request ids, and with the ping
 /// sent and its reply unread the next command would read this reply as its
 /// own.
-#[cfg(target_os = "linux")]
 pub(crate) async fn status_within(
     state: &DaemonState,
     slot_wait: std::time::Duration,
