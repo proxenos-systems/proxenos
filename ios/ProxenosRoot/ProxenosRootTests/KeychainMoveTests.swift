@@ -168,6 +168,27 @@ struct KeychainMoveTests {
             #expect(Self.read(Self.new, account) == nil)
         }
     }
+
+    /// The import gets a failed file pick, so its own error shows that it
+    /// went past the move.
+    @Test
+    func anImportStopsUntilTheRecordsHaveMoved() throws {
+        Self.clear()
+        defer { Self.clear() }
+        try Self.seedTheOldName()
+        Self.add(Self.new, Self.witness, Data("another".utf8))
+        let model = CeremonyModel()
+        #expect(!model.rootExists)
+
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+        #expect(model.lastError?.code == "SecureEnclaveSignerError.underBothNames")
+
+        SecItemDelete(Self.query(Self.new, Self.witness) as CFDictionary)
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+        #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
+        #expect(model.rootExists)
+        for account in Self.all { #expect(Self.read(Self.old, account) == nil) }
+    }
 }
 
 #endif
