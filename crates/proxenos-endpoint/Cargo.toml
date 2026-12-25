@@ -34,7 +34,10 @@ tokio-util.workspace = true
 reqwest.workspace = true
 # v1.0/7.3: the `Stream` trait for the in-flight-guard-carrying SSE byte stream.
 futures-util.workspace = true
-serde_json.workspace = true
+# The visitor that checks a body without keeping it (`src/body.rs`).
+serde.workspace = true
+# `raw_value`: a request body is read at its top level only (`src/body.rs`).
+serde_json = { workspace = true, features = ["raw_value"] }
 # The nil-SessionId sentinel for the session-less endpoint RouteRequest.
 uuid.workspace = true
 tracing.workspace = true

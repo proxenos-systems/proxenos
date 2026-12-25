@@ -34,9 +34,9 @@
 
 **[15](./15-a-destroy-that-finds-its-sandbox-already-dead-can-still-be-audited-as-the-kill.md)** A destroy that finds its sandbox already dead can still be audited as the kill (AVF, native Linux) — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t11/16: unfiled -->
+**[16](./16-a-restart-without-the-micro-vm-tier-leaves-its-sandboxes-listed-active-and-destroy-checks-nothing.md)** A restart without the micro-VM tier leaves its sandboxes listed active, and destroy reports success without checking — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t11/17: unfiled -->
+**[17](./17-a-micro-vm-create-has-no-deadline-on-firecracker-s-api-and-no-row-before-the-vm-starts.md)** A micro-VM create has no deadline on Firecracker's API, and no row before the VM starts — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t11/18: unfiled -->
 
