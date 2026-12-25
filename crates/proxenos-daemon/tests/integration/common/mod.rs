@@ -1715,11 +1715,8 @@ pub async fn sandbox_exec(
 }
 
 /// Exec with a bounded retry: the entrypoint must complete its control-channel
-/// handshake before exec works (it returns `not_found` until then). The wait is
-/// 120 s because a Firecracker guest on the nested CI machines can need 45 s and
-/// the cause is not known (owed/release-readiness/t13/199). So a pass does not
-/// show a fast start: the printed time does, for the first answer of a test
-/// process and for every one that took over 15 s.
+/// handshake before exec works (it returns `not_found` until then). Prints how
+/// long the first answer of a test process took.
 pub async fn sandbox_exec_when_ready(
     d: &mut LiveDaemon,
     sandbox_id: &str,
@@ -1728,21 +1725,17 @@ pub async fn sandbox_exec_when_ready(
 ) -> Result<sbx::ExecutionReportProto> {
     static PRINTED: Once = Once::new();
     let start = Instant::now();
-    let deadline = start + Duration::from_secs(120);
+    let deadline = start + Duration::from_secs(15);
     loop {
         let asked = start.elapsed();
         match sandbox_exec(d, sandbox_id, command, exec_capability_id).await {
             Ok(report) => {
-                let slow = asked > Duration::from_secs(15);
-                let mut print = slow;
-                PRINTED.call_once(|| print = true);
-                if print {
+                PRINTED.call_once(|| {
                     eprintln!(
-                        "the sandbox answered its first exec after {} ms{}",
-                        asked.as_millis(),
-                        if slow { ": SLOW, over 15 s" } else { "" }
+                        "the sandbox answered its first exec after {} ms",
+                        asked.as_millis()
                     );
-                }
+                });
                 return Ok(report);
             }
             Err(e) if e.to_string().contains("not_found") && Instant::now() < deadline => {
