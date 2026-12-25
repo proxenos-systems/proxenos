@@ -438,6 +438,7 @@ pub(crate) async fn run_ssh_relay(
     let (mut target_rx, mut target_tx) = tokio::io::split(stream);
     let mut bytes_up: u64 = 0;
     let mut bytes_down: u64 = 0;
+    let mut cut = false;
     // `None` = the client vanished: nothing to tell, nobody to tell it to.
     let reason: Option<&'static str> = {
         let upstream = async {
@@ -489,14 +490,21 @@ pub(crate) async fn run_ssh_relay(
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => Some(SSH_CLOSE_SHUTDOWN),
-            reason = &mut refused => Some(reason),
+            reason = &mut refused => {
+                cut = true;
+                Some(reason)
+            }
             result = &mut downstream => result,
             result = &mut upstream => result,
         }
     };
     // Courtesy FIN so the target's splice reads EOF rather than a reset; a
-    // no-op error on a stream that is already dead.
-    let _ = target_tx.shutdown().await;
+    // no-op error on a stream that is already dead. Not after a refusal: the
+    // guard resets a stream that is dropped without one, and the target then
+    // lets go of it at once instead of delivering what it still holds.
+    if !cut {
+        let _ = target_tx.shutdown().await;
+    }
     // The target halves drop HERE, on the connection task: the daemon's
     // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row. Before the
     // `closed` frame, whose send waits while the client does not read.
@@ -510,12 +518,27 @@ pub(crate) async fn run_ssh_relay(
                 bytes_down,
             })),
         };
-        let _ = tokio::time::timeout(CLOSED_FRAME_WAIT, client_tx.send(&frame)).await;
+        let sent = tokio::time::timeout(CLOSED_FRAME_WAIT, client_tx.send(&frame)).await;
+        if sent.is_err() {
+            tracing::warn!(
+                reason,
+                bytes_up,
+                bytes_down,
+                "the ssh dial's client does not read: closed without the closed frame"
+            );
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::pin::Pin;
+    #[cfg(unix)]
+    use std::sync::atomic::{AtomicBool, Ordering};
+    #[cfg(unix)]
+    use std::task::{Context, Poll};
+
     use super::*;
 
     /// The close reason of every kind of refusal a held `SshDial` can meet.
@@ -764,6 +787,81 @@ mod tests {
         );
         relay.abort();
         drop(client_side);
+    }
+
+    /// A stream that notes whether its own half was ended.
+    #[cfg(unix)]
+    struct NotesItsEnd(tokio::io::DuplexStream, std::sync::Arc<AtomicBool>);
+
+    #[cfg(unix)]
+    impl tokio::io::AsyncRead for NotesItsEnd {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_read(cx, buf)
+        }
+    }
+
+    #[cfg(unix)]
+    impl tokio::io::AsyncWrite for NotesItsEnd {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            data: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.0).poll_write(cx, data)
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            self.1.store(true, Ordering::SeqCst);
+            Pin::new(&mut self.0).poll_shutdown(cx)
+        }
+    }
+
+    /// A refusal cuts: the stream is dropped without its end, which the daemon's guard
+    /// turns into a reset. A client that is gone and a stop of the daemon end it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_a_refused_relay_drops_its_stream_without_an_end() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Why {
+            Refused,
+            ClientGone,
+            DaemonStops,
+        }
+        for why in [Why::Refused, Why::ClientGone, Why::DaemonStops] {
+            let (door_side, client_side) = tokio::net::UnixStream::pair().unwrap();
+            let client_side = (why != Why::ClientGone).then_some(client_side);
+            let mut conn = Connection::from_uds_server(door_side).unwrap();
+            let (stream, _far) = tokio::io::duplex(64);
+            let ended = std::sync::Arc::new(AtomicBool::new(false));
+            let shutdown = CancellationToken::new();
+            if why == Why::DaemonStops {
+                shutdown.cancel();
+            }
+            let refused = async {
+                if why != Why::Refused {
+                    std::future::pending::<()>().await;
+                }
+                SSH_CLOSE_CAPABILITY_REVOKED
+            };
+            let stream = Box::new(NotesItsEnd(stream, ended.clone()));
+            let relay = run_ssh_relay(&mut conn, stream, &shutdown, refused);
+            tokio::time::timeout(std::time::Duration::from_secs(5), relay)
+                .await
+                .expect("the relay ends");
+            assert_eq!(ended.load(Ordering::SeqCst), why != Why::Refused, "{why:?}");
+            drop(client_side);
+        }
     }
 
     #[cfg(unix)]

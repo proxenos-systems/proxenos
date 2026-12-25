@@ -1011,14 +1011,16 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
-        // A sandbox's stream that ends before both directions did is aborted. A
+        // A stream whose own half was never ended is cut: the dial was refused, or
+        // its capability was. The host door ends every other stream first. A
+        // sandbox's stream is also cut when only the target's half is missing. A
         // plain drop would end it with a FIN, and what the target has not read
         // would stay in the window that the host's own SSH to it shares, with
         // this stream's slot free again (`future/0165`). Once the target's QUIC has
         // acknowledged our FIN and all bytes before it, only the stop for the other
         // direction still goes out, and the target's splice ends on that. Before
         // the fields drop, so before the slot does.
-        if self.actor.sandbox.is_some() && !(clean && self.finished) {
+        if !self.finished || (self.actor.sandbox.is_some() && !clean) {
             self.inner.reset();
         }
         let duration_ms = proxenos_mesh::wall_ms(self.started_at);
@@ -2967,11 +2969,11 @@ mod tests {
         assert_eq!(cap.available_permits(), 1, "the stream's drop releases it");
     }
 
-    /// `future/0165`: when a sandbox's stream ends is what it asks of the
-    /// transport. Before both directions ended it asks for a reset; after them, and
-    /// for a stream of the host door, it does not.
+    /// `future/0165`: how a stream has ended is what its drop asks of the transport.
+    /// One whose own half is still open asks for a reset, at both doors. With that
+    /// ended, only a sandbox's does, until the target's half has ended too.
     #[tokio::test]
-    async fn only_a_sandboxs_unfinished_stream_asks_for_a_reset() {
+    async fn a_stream_that_is_cut_asks_for_a_reset() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         #[derive(Clone, Copy, Debug, PartialEq)]
         enum Ended {
@@ -2985,7 +2987,10 @@ mod tests {
             (branch_actors(), Ended::Ours, true),
             (branch_actors(), Ended::Theirs, true),
             (branch_actors(), Ended::Both, false),
-            (dial_actors(), Ended::Neither, false),
+            (dial_actors(), Ended::Neither, true),
+            (dial_actors(), Ended::Ours, false),
+            (dial_actors(), Ended::Theirs, true),
+            (dial_actors(), Ended::Both, false),
         ] {
             let (far, near) = tokio::io::duplex(64);
             let stream = PlainMeshStream::new(near);
