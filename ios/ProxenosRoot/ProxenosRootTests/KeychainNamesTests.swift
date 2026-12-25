@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 //
-// What the app reads from the real keychain; the other tests use a store in
+// What the app reads from the real keychain; the ceremony tests use a store in
 // memory. The signer finds the root key and the store finds its three records
 // under one name, which stands in two files. And an import looks for the root
 // again: it may turn the screen's "root is there" on, never off.
@@ -96,6 +96,19 @@ struct KeychainNamesTests {
 
         #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
         #expect(model.rootExists)
+    }
+
+    /// And with no key there, an import turns nothing on.
+    @Test
+    func anImportFindsNoRootWhereThereIsNone() {
+        Self.clear()
+        defer { Self.clear() }
+        let model = CeremonyModel()
+
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+
+        #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
+        #expect(!model.rootExists)
     }
 }
 
