@@ -46,6 +46,8 @@ mod mesh_ssh_agent;
 // mesh-less one rather than being structurally absent.
 mod grants;
 mod host_clock;
+// future/0179: the key of the local model port, at the start and `proxd http-key`.
+mod http_key;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -199,7 +201,8 @@ impl Drop for BoundedShutdown {
     }
 }
 
-/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// Run one `proxd <step>` (the join ceremony's machine side, or `http-key`) to
+/// completion.
 /// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
 /// `identity` proposes as the daemon's first start would pin it.
 #[cfg(feature = "mesh")]
@@ -235,6 +238,7 @@ fn run_ceremony_step(
             )
         }
         cli::Command::Leave => join::leave(state_dir, &mut out),
+        cli::Command::HttpKey(command) => http_key::run(command, state_dir, &mut out),
     }
 }
 
@@ -242,7 +246,7 @@ fn run_ceremony_step(
 #[cfg(not(feature = "mesh"))]
 fn run_ceremony_step(
     command: &cli::Command,
-    _state_dir: &std::path::Path,
+    state_dir: &std::path::Path,
     _node_name: Option<&str>,
 ) -> anyhow::Result<()> {
     // The step as the CLI spells it, never its Debug form.
@@ -250,6 +254,9 @@ fn run_ceremony_step(
         cli::Command::Identity => "identity",
         cli::Command::Join { .. } => "join",
         cli::Command::Leave => "leave",
+        cli::Command::HttpKey(command) => {
+            return http_key::run(command, state_dir, &mut std::io::stdout().lock());
+        }
     };
     anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
 }
@@ -291,7 +298,8 @@ async fn daemon_main() -> anyhow::Result<()> {
     };
 
     // A join-ceremony step runs INSTEAD of the daemon: it takes its own
-    // exclusion (or, for `identity` with nothing to change, none) and never
+    // exclusion (or, for `identity` with nothing to change, and for `http-key`,
+    // none) and never
     // reaches the config layer, the store or a listener below.
     if let Some(command) = &args.command {
         return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
@@ -1928,15 +1936,20 @@ async fn daemon_main() -> anyhow::Result<()> {
                  the inference endpoint never listens off-box in v1"
             );
         }
-        let state = endpoint_state.clone();
-        let shutdown = shutdown.clone();
-        tasks.spawn(async move {
-            if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await {
-                tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
-            }
-            tracing::debug!("inference endpoint host listener stopped");
-        });
-        tracing::info!(%addr, "inference endpoint host listener enabled");
+        // future/0179: without a usable key the listener does not start.
+        if let Some(access) = http_key::access_at_start(&state_dir, launch.http_listen_require_key)
+        {
+            let state = endpoint_state.clone().with_host_access(access);
+            let shutdown = shutdown.clone();
+            tasks.spawn(async move {
+                if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await
+                {
+                    tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
+                }
+                tracing::debug!("inference endpoint host listener stopped");
+            });
+            tracing::info!(%addr, "inference endpoint host listener enabled");
+        }
     }
 
     // byzantion/1.3: the mesh connection supervisor — teardown-on-revocation

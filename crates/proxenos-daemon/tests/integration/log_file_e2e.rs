@@ -185,10 +185,11 @@ fn an_error_that_ends_the_start_is_kept_over_the_last_one() -> Result<()> {
     };
     let first = start("first = = broken\n")?;
     ensure!(first.contains("parse daemon config"), "{first}");
-    ensure!(first.contains("first = = broken"), "{first}");
-    let second = start("second = = broken\n")?;
-    ensure!(second.contains("second = = broken"), "{second}");
-    ensure!(!second.contains("first"), "it was appended: {second}");
+    ensure!(first.contains("line 1: "), "{first}");
+    ensure!(!first.contains("broken"), "it shows the line: {first}");
+    let second = start("\nsecond = = broken\n")?;
+    ensure!(second.contains("line 2: "), "{second}");
+    ensure!(!second.contains("line 1: "), "it was appended: {second}");
     Ok(())
 }
 

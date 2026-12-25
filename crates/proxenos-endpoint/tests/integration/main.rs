@@ -10,6 +10,7 @@ mod backend_down;
 mod channel;
 mod common;
 mod dispatch_wiremock;
+mod host_key;
 mod host_listener;
 mod load_on_demand;
 mod serve_core;

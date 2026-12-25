@@ -81,6 +81,8 @@ mod isolated;
 mod startup_lock_e2e;
 // The daemon's log file and its last error, on every platform.
 mod log_file_e2e;
+// The key of the local model port, on every platform.
+mod http_key_e2e;
 // `proxd identity` through the real binary: it runs instead of the daemon.
 mod identity_e2e;
 // `proxd join` and `proxd leave` through the real binary, and a real daemon

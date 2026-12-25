@@ -33,6 +33,18 @@ use serde::Deserialize;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
+/// A boolean whose refusal does not repeat the value, as the library's own
+/// does: a key pasted here by mistake must not reach a log.
+fn true_or_false<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<bool>, D::Error> {
+    let value = toml::Value::deserialize(value)?;
+    value.as_bool().map(Some).ok_or_else(|| {
+        serde::de::Error::custom(
+            "http_listen_require_key must be true or false, without quotes (the value given is \
+             not shown)",
+        )
+    })
+}
+
 /// The on-disk `<state_dir>/config.toml` shape: every field optional, so
 /// an absent key falls through to the flag/env/built-in default. Mirrors
 /// exactly the launch settings in [`Args`] — no app UI preferences
@@ -46,6 +58,10 @@ pub struct FileConfig {
     /// primary use — must be on for the app/CLI). Loopback-only;
     /// validated downstream exactly like the flag.
     pub http_listen: Option<String>,
+    /// Whether that listener asks every caller for its key (`future/0179`);
+    /// absent ⇒ `true`. Only the listener reads it.
+    #[serde(default, deserialize_with = "true_or_false")]
+    pub http_listen_require_key: Option<bool>,
     /// Operator's upstream SSH-agent socket; never the sandbox-facing socket.
     pub ssh_agent_socket: Option<PathBuf>,
     /// The mesh seat this seat's HOST-side ssh-agent door forwards to
@@ -404,7 +420,26 @@ fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<Fil
     };
     let text = String::from_utf8(bytes)
         .with_context(|| format!("read daemon config at {}: not UTF-8", path.display()))?;
-    toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
+    toml::from_str(&text)
+        .map_err(|e| anyhow::Error::msg(without_the_line(&text, e)))
+        .with_context(|| format!("parse daemon config at {}", path.display()))
+}
+
+/// A parse error as the number of its line, its message and the setting's name.
+/// The error's own text prints the whole line too, and what stands there can be
+/// a key that was pasted into the wrong place.
+fn without_the_line(text: &str, mut error: toml::de::Error) -> String {
+    let line = error.span().map(|span| {
+        let before = &text.as_bytes()[..span.start.min(text.len())];
+        1 + before.iter().filter(|byte| **byte == b'\n').count()
+    });
+    // Without the text it prints the name instead of the line.
+    error.set_input(None);
+    let error = error.to_string();
+    match line {
+        None => error.trim_end().to_string(),
+        Some(line) => format!("line {line}: {}", error.trim_end()),
+    }
 }
 
 /// `[mesh].serve_ssh_agent` refuses STARTUP when this seat cannot honour it
@@ -971,6 +1006,8 @@ pub const SUN_PATH_LEN: usize = if cfg!(target_os = "linux") { 108 } else { 104 
 #[derive(Debug)]
 pub struct ResolvedLaunchDefaults {
     pub http_listen: Option<String>,
+    /// Whether the host listener asks for its key (`future/0179`).
+    pub http_listen_require_key: bool,
     pub ssh_agent_socket: Option<PathBuf>,
     /// Provenance of `ssh_agent_socket`; `Unset` iff the path is `None`.
     #[cfg_attr(windows, allow(dead_code))]
@@ -1152,6 +1189,11 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
     } else {
         file.http_listen
     };
+    // An `Option` too; without a word anywhere, the key is asked for.
+    let http_listen_require_key = args
+        .http_listen_require_key
+        .or(file.http_listen_require_key)
+        .unwrap_or(true);
 
     // The remaining four have built-in defaults, so when not explicitly
     // set `args.<field>` already equals that default — `file.unwrap_or`
@@ -1208,6 +1250,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
 
     ResolvedLaunchDefaults {
         http_listen,
+        http_listen_require_key,
         ssh_agent_socket,
         ssh_agent_socket_source,
         ssh_agent_forward_seat,
@@ -1308,6 +1351,7 @@ mod tests {
     fn full_file() -> FileConfig {
         FileConfig {
             http_listen: Some("127.0.0.1:9000".into()),
+            http_listen_require_key: None,
             ssh_agent_socket: None,
             ssh_agent_forward_seat: None,
             pool_probe_interval_secs: Some(15),
@@ -1491,6 +1535,65 @@ mod tests {
         assert_eq!(cfg.http_listen.as_deref(), Some("127.0.0.1:8645"));
         assert_eq!(cfg.pool_probe_interval_secs, Some(20));
         assert_eq!(cfg.backend, Some(BackendChoice::Memory));
+    }
+
+    /// The key is asked for unless a flag, the variable or the file says
+    /// otherwise, in that order.
+    #[test]
+    fn the_key_is_asked_for_unless_somebody_says_otherwise() {
+        for (flag, file, want) in [
+            (None, None, true),
+            (None, Some(true), true),
+            (None, Some(false), false),
+            (Some("false"), None, false),
+            (Some("false"), Some(true), false),
+            (Some("true"), Some(false), true),
+        ] {
+            let mut line = vec!["proxd"];
+            line.extend(flag.iter().flat_map(|v| ["--http-listen-require-key", v]));
+            let m = matches_from(&line);
+            let body = file.map(|v| format!("http_listen_require_key = {v}\n"));
+            let read = body.unwrap_or_default().into_bytes();
+            let file_config = parse_read(Path::new("/state/config.toml"), Ok(read)).unwrap();
+            let resolved = resolve(&m, &args_from(&m), file_config);
+            assert_eq!(resolved.http_listen_require_key, want, "{flag:?} {file:?}");
+        }
+    }
+
+    /// A parse error names the line by its number and never shows it, for every
+    /// setting; and a value of `http_listen_require_key` that is not a boolean
+    /// is not repeated either.
+    #[test]
+    fn a_parse_error_does_not_show_what_the_file_holds() {
+        const KEY: &str = "pxk_0123456789abcdef";
+        let after = "http_listen_require_key must be true or false";
+        for (line, says) in [
+            (format!("http_listen_require_key = {KEY}"), ""),
+            (format!("http_listen_require_key = '{KEY}"), ""),
+            (format!("http_listen_require_key = \"{KEY}\""), after),
+            (format!("http_listen_require_key = [\"{KEY}\"]"), after),
+            (format!("http_listen_require_key = {{ {KEY} = 1 }}"), after),
+            ("http_listen_require_key = \"false\"".into(), after),
+            ("http_listen_require_key = 0".into(), after),
+            // The name of the setting is in the words, whichever it is.
+            ("http_listen = 0".into(), "in `http_listen`"),
+            (
+                "[mesh]\nssh_target_port = 0".into(),
+                "in `mesh.ssh_target_port`",
+            ),
+            (format!("http_listen_require_key = false {KEY}"), ""),
+            (format!("log_level = {KEY}"), ""),
+            (KEY.to_string(), ""),
+        ] {
+            let text = format!("# one\r\nbackend = \"memory\"\n{line}\n");
+            let error = parse_read(Path::new("/state/config.toml"), Ok(text.into())).unwrap_err();
+            for shown in [format!("{error:#}"), format!("{error:?}")] {
+                assert!(!shown.contains("pxk_"), "{line}: {shown}");
+                let at = 3 + line.matches('\n').count();
+                assert!(shown.contains(&format!("line {at}: ")), "{line}: {shown}");
+                assert!(shown.contains(says), "{line}: {shown}");
+            }
+        }
     }
 
     #[test]

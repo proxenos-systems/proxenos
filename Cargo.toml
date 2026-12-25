@@ -214,6 +214,9 @@ axum = { version = "0.8", default-features = false, features = ["json", "tokio",
 z3 = "0.21"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "windows-native", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
+# future/0179: the constant-time comparison of the host listener's key. Already
+# in the lock through the RustCrypto stack.
+subtle = "2.6"
 rpassword = "7"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }
