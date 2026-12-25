@@ -3885,7 +3885,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **Privilege split: the per-user daemon never runs as SYSTEM/elevated for HCS.**
   The elevated HCS lifecycle is confined to a narrow privileged helper
   (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
-  `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
+  `ShutdownUvm`; it refuses a VM document that names a RAM disk), driven by the
+  authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
   `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
   for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a

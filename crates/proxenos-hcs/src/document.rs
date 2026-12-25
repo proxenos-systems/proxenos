@@ -563,6 +563,27 @@ pub fn check_document_keys(document_json: &str) -> Result<(), String> {
         .map_err(|e| format!("refusing a document proxd does not write: {e}"))
 }
 
+/// Refuse a document that names a RAM disk (`LinuxKernelDirect.InitRdPath`): the
+/// guest boots from its rootdisk, so proxd never sends one. [`check_document_keys`]
+/// admits the field, because [`ComputeSystemDocument::initrd`] writes it for the
+/// smoke test, which does not go through the helper.
+pub fn check_no_ram_disk(document_json: &str) -> Result<(), String> {
+    let document: Document =
+        serde_json::from_str(document_json).map_err(|e| format!("document is not proxd's: {e}"))?;
+    match document
+        .virtual_machine
+        .chipset
+        .linux_kernel_direct
+        .init_rd_path
+    {
+        None => Ok(()),
+        Some(_) => Err(
+            "refusing a document that names a RAM disk (InitRdPath): proxd never sends one"
+                .to_string(),
+        ),
+    }
+}
+
 /// `value[name]`, refusing a key that matches `name` only ignoring ASCII case:
 /// a case-insensitive consumer would read that key where this reader would
 /// not. Unambiguous because [`NoDuplicateKeys`] has already refused two keys
@@ -1029,6 +1050,28 @@ mod tests {
         for json in [every_field_json(), sample_json(), every_device_json()] {
             check_document_keys(&json).unwrap();
         }
+    }
+
+    /// A RAM disk is refused in either form the document's types can be written,
+    /// and whatever its path is; a document without one passes.
+    #[test]
+    fn a_document_with_a_ram_disk_is_refused() {
+        let direct = "/VirtualMachine/Chipset/LinuxKernelDirect";
+        let mut as_array: Value = serde_json::from_str(&every_field_json()).unwrap();
+        *as_array.pointer_mut(direct).unwrap() =
+            serde_json::json!([r"C:\k", r"C:\i", "console=ttyS0"]);
+        let mut empty_path: Value = serde_json::from_str(&every_device_json()).unwrap();
+        empty_path.pointer_mut(direct).unwrap()["InitRdPath"] = serde_json::json!("");
+        for json in [
+            every_field_json(),
+            as_array.to_string(),
+            empty_path.to_string(),
+        ] {
+            check_document_keys(&json).expect("INSTRUMENT: the key check admits it");
+            let err = check_no_ram_disk(&json).unwrap_err();
+            assert!(err.contains("RAM disk (InitRdPath)"), "{err}");
+        }
+        check_no_ram_disk(&every_device_json()).unwrap();
     }
 
     /// serde_json keeps the last of two equal keys, so without the strict
