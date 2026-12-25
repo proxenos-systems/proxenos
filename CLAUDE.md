@@ -253,6 +253,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
+- `NetworkingMode::Host` is refused at the create door on every platform and
+  tier (`bad_request`).
 - A recipe launch refuses any role's host path inside or containing the
   managed harness collection, unless it is the HARNESS role's path to the
   recipe's own folder (lexical; configured + canonical collection spelling).

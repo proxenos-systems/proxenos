@@ -3427,6 +3427,36 @@ mod tests {
         vec![("sandbox.exec_failed".into(), "wall_clock".into())]
     }
 
+    /// A signal to a sandbox goes to the whole guest (`exec_id = 0`) and writes
+    /// one row, which names the sandbox, the signal and the capability.
+    #[tokio::test]
+    async fn a_signal_writes_one_row() {
+        use prost::Message;
+        let mut rig = exec_rig(1).await;
+        let capability = rig.pass.capability_id().to_string();
+        rig.th
+            .host
+            .signal(rig.pass, rig.sandbox_id, Signal::Hup)
+            .await
+            .unwrap();
+        assert_eq!(recv_signal(&mut rig.guest_rx).await, (0, 1));
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT payload FROM audit_entries WHERE event_kind = 'sandbox.signal_sent'",
+        )
+        .fetch_all(&rig.th.pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            SandboxSignalSentPayload::decode(rows[0].as_slice()).unwrap(),
+            SandboxSignalSentPayload {
+                sandbox_id: rig.sandbox_id.to_string(),
+                signal: "hup".into(),
+                authorizing_capability: capability,
+            }
+        );
+    }
+
     /// A guest that never answers, and has stopped draining the channel:
     /// the caller is still released at the deadline plus two graces,
     /// with `WallClockExceeded`, the SIGTERM then SIGKILL addressed to

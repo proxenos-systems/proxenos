@@ -1501,6 +1501,74 @@ mod tests {
         }
     }
 
+    /// A request cannot replace the guest's Landlock paths with its own: proxd's
+    /// two entries come after the spec's, and the guest sets the entries in
+    /// order, so the last one stands (`apply_env_from_cmdline` in the
+    /// entrypoint).
+    #[test]
+    fn a_specs_own_landlock_paths_do_not_stand() {
+        let mut spec = spec_with_mounts(Vec::new());
+        for name in ["PROXENOS_LANDLOCK_RO_PATHS", "PROXENOS_LANDLOCK_RW_PATHS"] {
+            spec.env.push(EnvEntry {
+                name: name.into(),
+                value: EnvValue::Literal("/:/usr".into()),
+            });
+        }
+        let (env, _) = guest_env_literals(
+            GuestCmdlineShape::Firecracker,
+            &spec,
+            GuestChannels::default(),
+        )
+        .unwrap();
+        for ours in landlock_env_tokens(&spec) {
+            let (name, _) = ours.split_once('=').unwrap();
+            let entries: Vec<_> = env
+                .iter()
+                .filter(|e| e.split_once('=').is_some_and(|(n, _)| n == name))
+                .collect();
+            assert_eq!(entries.len(), 2, "instrument: the spec's entry is carried");
+            assert_eq!(entries.last(), Some(&&ours), "the last one is proxd's");
+        }
+    }
+
+    /// A credential is never on a VM's command line, neither its name nor its
+    /// handle: it waits for the handshake. No broker is asked here, so its value
+    /// does not exist yet.
+    #[test]
+    fn a_credential_waits_for_the_handshake_and_is_on_no_command_line() {
+        let handle_id = proxenos_types::HandleId(uuid::Uuid::new_v4());
+        let mut spec = spec_with_mounts(Vec::new());
+        spec.env = vec![
+            EnvEntry {
+                name: "PLAIN".into(),
+                value: EnvValue::Literal("visible".into()),
+            },
+            EnvEntry {
+                name: "API_TOKEN".into(),
+                value: EnvValue::Credential {
+                    handle_id,
+                    operation: proxenos_capabilities::CredentialOperation::EnvInject(
+                        "API_TOKEN".into(),
+                    ),
+                },
+            },
+        ];
+        for shape in [
+            GuestCmdlineShape::Firecracker,
+            GuestCmdlineShape::MacOsVm,
+            GuestCmdlineShape::WindowsVm,
+        ] {
+            let (_, pending) = guest_env_literals(shape, &spec, GuestChannels::default()).unwrap();
+            assert_eq!(pending.len(), 1, "{shape:?}");
+            assert_eq!(pending[0].name, "API_TOKEN");
+            assert_eq!(pending[0].handle_id, handle_id);
+            let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default()).unwrap();
+            assert!(line.contains("PLAIN=visible"), "instrument: {line}");
+            assert!(!line.contains("API_TOKEN"), "{line}");
+            assert!(!line.contains(&handle_id.to_string()), "{line}");
+        }
+    }
+
     /// The agent channel's env appears exactly once even when the spec
     /// carries a colliding entry (retain-then-push).
     #[test]

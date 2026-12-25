@@ -28,6 +28,7 @@
 //! - `.hash`: `0o600` (only the daemon needs to read it).
 
 use crate::error::SandboxError;
+use crate::unpack::UnpackOutcome;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -46,23 +47,6 @@ pub const BASE_IMAGE_TARBALL: &[u8] =
 /// docs without requiring the rootfs build on every platform.
 #[cfg(not(target_os = "linux"))]
 pub const BASE_IMAGE_TARBALL: &[u8] = &[];
-
-/// What [`unpack_if_needed`] did this call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnpackOutcome {
-    /// No-op: on-disk `.hash` matches the embedded archive's hash.
-    AlreadyCurrent,
-    /// Wiped and re-unpacked. The embedded archive's hex-encoded
-    /// SHA-256 is returned for log attribution.
-    Unpacked {
-        /// Hex-encoded SHA-256 of the embedded archive bytes.
-        hash: String,
-    },
-    /// This platform does not consume a base image (non-Linux).
-    /// The daemon's calling code should silently skip the unpack
-    /// step; the macOS AVF backend in 4.5 handles its own image.
-    NotApplicable,
-}
 
 /// Compute the SHA-256 of the embedded archive. Cheap (one
 /// hash-pass per startup), so we don't memoize.

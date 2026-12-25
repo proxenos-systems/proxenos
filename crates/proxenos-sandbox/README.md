@@ -87,6 +87,9 @@ macOS modules and vice-versa):
 - `backend/control_channel.rs`, `backend/gate.rs` — the per-sandbox
   control-channel listener (the sandbox's only daemon reach) and the exit
   gate the supervisor + `destroy` race on.
+- `backend/oom_evidence.rs`, `backend/proc_stat.rs` — what both Linux tiers
+  read when a sandbox ends: its cgroup's count of out-of-memory kills, and
+  its process's `/proc/<pid>/stat`.
 
 Supporting infrastructure:
 
@@ -113,7 +116,7 @@ Supporting infrastructure:
 - `base_image.rs` / `macos_guest_image.rs` — the embedded Linux rootfs +
   macOS guest image; `build.rs` builds them from
   `assets/{base-image,macos-guest}/` and SHA-256-validates the bytes at
-  unpack.
+  unpack. What an unpack did is `unpack.rs`'s `UnpackOutcome`.
 - `wasm.rs` — the `WasmRuntime` surface (deferred; the Wasmtime impl + its
   docs land in 4.6).
 - `src/bin/tmpfs_socket_smoke.rs` — the milestone-4.1 kernel-feature probe

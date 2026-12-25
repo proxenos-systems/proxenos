@@ -77,7 +77,7 @@ Any change here must keep two documented invariants aligned:
 - `oci_spec.rs::build_linux` — `cgroupsPath = /proxenos/<id>`
   (CLAUDE.md "Proxenos's cgroup path is `/proxenos/<sandbox_id>`").
 - `native_linux.rs` — supervisor `cgroup_path = /sys/fs/cgroup/proxenos/<id>`,
-  read by `supervisor_task.rs::read_oom_kill_count` as
+  read by `oom_evidence.rs::read_oom_kill_count` as
   `${cgroup_path}/memory.events` for OOM-vs-graceful classification.
 
 If the rootless path differs from `/proxenos/<id>`, both the OCI spec and

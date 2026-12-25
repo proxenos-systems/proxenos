@@ -36,18 +36,17 @@
 //! supervisor therefore samples the SLICE ([`VmmCgroup::evidence_path`])
 //! and the daemon stops the slice on every exit path
 //! ([`VmmCgroup::remove_best_effort`]); at startup, reconcile stops
-//! the slice of every surviving row ([`stop_slice_best_effort`]) and
-//! every EMPTY per-VM slice of this uid ([`sweep_empty_slices`]) — the
-//! ones whose supervisor never reached its stop (a daemon shutdown or
-//! crash between the VMM's exit and the stop; a test runtime dropped
-//! under a live supervisor).
+//! the slice of every surviving row and every EMPTY per-VM slice of
+//! this uid ([`stop_left_slices`]) — the ones whose supervisor never
+//! reached its stop (a daemon shutdown or crash between the VMM's exit
+//! and the stop; a test runtime dropped under a live supervisor).
 //!
 //! The slice is named with the sandbox UUID's 32-hex SIMPLE form:
 //! systemd nests slices on hyphens (`a-b-c.slice` ⇒
 //! `/a.slice/a-b.slice/a-b-c.slice`), so a hyphenated UUID would fan
 //! out into five levels of throwaway parents.
 
-use super::systemd_scope::{self, Bus, Scope, StartError};
+use super::systemd_scope::{self, Bus, Scope, StartError, StopError};
 use proxenos_types::SandboxId;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -172,18 +171,34 @@ impl VmmCgroup {
 /// NOT, so a failed stop here is a leak until the next startup sweep and is
 /// WARNed. Blocking — call via `spawn_blocking`.
 pub(super) fn remove_units_best_effort(sandbox_id: SandboxId) {
-    let bus = Bus::open();
-    let stop = |unit: &str| match &bus {
-        Ok(bus) => bus.stop_unit(unit),
-        Err(error) => Err(error.clone()),
-    };
-    if let Err(error) = stop(&scope_unit_name(sandbox_id)) {
-        tracing::debug!(%sandbox_id, %error, "vmm scope stop failed (best-effort)");
-    }
-    if let Err(error) = stop(&slice_unit_name(sandbox_id)) {
+    if let Err(error) = remove_units_with(sandbox_id, stops_over_a_new_bus) {
         tracing::warn!(%sandbox_id, %error,
             "vmm slice stop failed; the slice leaks until the next daemon start");
     }
+}
+
+/// A new connection, as the function that stops a unit over it.
+fn stops_over_a_new_bus() -> Result<impl Fn(&str) -> Result<(), StopError>, String> {
+    Bus::open().map(|bus| move |unit: &str| bus.stop_unit(unit))
+}
+
+/// The result is the slice's: the scope mostly is gone already.
+fn remove_units_with<S: Fn(&str) -> Result<(), StopError>>(
+    sandbox_id: SandboxId,
+    open_bus: impl Fn() -> Result<S, String>,
+) -> Result<(), StopError> {
+    let slice = slice_unit_name(sandbox_id);
+    let stop = open_bus().map_err(StopError::NoAnswer)?;
+    if let Err(error) = stop(&scope_unit_name(sandbox_id)) {
+        tracing::debug!(%sandbox_id, %error, "vmm scope stop failed (best-effort)");
+        // The slice is the one that leaks: a connection that failed the scope
+        // must not decide over it too.
+        if matches!(error, StopError::NoAnswer(_)) {
+            drop(stop);
+            return open_bus().map_err(StopError::NoAnswer)?(&slice);
+        }
+    }
+    stop(&slice)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -197,99 +212,120 @@ pub(super) enum PlacementError {
     Partial(String),
 }
 
-/// Stop the per-VM slice of a sandbox this daemon is no longer
-/// supervising — the startup sweep for rows that survived a daemon
-/// crash (the supervisor task that would have stopped it died with
-/// the daemon). Row-scoped on purpose: every rootless daemon of one
-/// uid shares `proxenos-vm.slice`, so listing and stopping every slice
-/// there would stop the live VMs of a concurrently running daemon
-/// (the integration suites run many). One WARN names each slice that
-/// was actually there. Blocking — call via `spawn_blocking`.
-pub(super) fn stop_slice_best_effort(sandbox_id: SandboxId) {
+/// Stop the per-VM slices that an earlier daemon left behind: at startup, once
+/// every surviving VMM was killed. Two kinds:
+///
+/// - the slice of each `surviving` row, whose supervisor died with the daemon.
+///   Row-scoped on purpose: every rootless daemon of one uid shares
+///   `proxenos-vm.slice`, so stopping every slice there would stop the live VMs
+///   of a concurrently running daemon (the integration suites run many);
+/// - every EMPTY slice under this uid's `proxenos-vm.slice`, whose row is no
+///   longer active and whose supervisor never reached
+///   [`VmmCgroup::remove_best_effort`] — a daemon shutdown or crash in the
+///   window between the VMM's exit and the stop, or a test runtime dropped
+///   under a live supervisor. "Empty" is "holds no `*.scope` directory",
+///   checked while holding the same per-uid flock as placement. The
+///   slice-before-scope interval cannot overlap this scan/stop. A placement
+///   after unlock uses a fresh UUID, so a queued StopUnit cannot target its
+///   slice; waiting for stop-job completion is unnecessary. The remaining
+///   cross-daemon effect: a daemon whose VMM exited in the instant before this
+///   sweep reads its evidence as `Unavailable` — legible, never a wrong reason.
+///
+/// The daemon's start waits for this, so a bus or a systemd that does not
+/// answer is waited for once: there is one connection, and the first unanswered
+/// stop is the last. What is left then stays for the next start.
+///
+/// One WARN per slice; returns how many were stopped. Blocking — call via
+/// `spawn_blocking`.
+pub(super) fn stop_left_slices(surviving: &[SandboxId]) -> usize {
     if no_placement_here().is_some() {
-        return;
+        return 0;
     }
-    let unit = slice_unit_name(sandbox_id);
-    if !user_vm_slice_root().join(&unit).exists() {
-        return;
-    }
-    tracing::warn!(
-        sandbox_id = %sandbox_id,
-        slice = %unit,
-        "firecracker reconcile: stopping the stale per-VM slice of a surviving row"
-    );
-    if let Err(error) = Bus::open().and_then(|bus| bus.stop_unit(&unit)) {
-        tracing::warn!(slice = %unit, %error, "stale vmm slice stop failed");
-    }
+    stop_left_slices_with(
+        surviving,
+        &user_vm_slice_root(),
+        stops_over_a_new_bus,
+        lock_slice_lifecycle,
+    )
 }
 
-/// Stop every EMPTY per-VM slice under this uid's `proxenos-vm.slice`:
-/// the startup sweep for slices whose supervisor never reached
-/// [`VmmCgroup::remove_best_effort`] and whose row is no longer active
-/// (so [`stop_slice_best_effort`] does not see it) — a daemon shutdown
-/// or crash in the window between the VMM's exit and the stop, or a
-/// test runtime dropped under a live supervisor. "Empty" is "holds no
-/// `*.scope` directory", checked while holding the same per-uid flock as
-/// placement. The slice-before-scope interval cannot overlap this scan/stop.
-/// A placement after unlock uses a fresh UUID, so a queued StopUnit cannot
-/// target its slice; waiting for stop-job completion is unnecessary.
-/// The remaining cross-daemon effect
-/// (every rootless daemon of one uid shares `proxenos-vm.slice`): a
-/// daemon whose VMM exited in the instant before this sweep reads its
-/// evidence as `Unavailable` — legible, never a wrong reason. One WARN
-/// per slice stopped; returns how many. Blocking — call via
-/// `spawn_blocking`.
-pub(super) fn sweep_empty_slices() -> usize {
-    if no_placement_here().is_some() || !user_vm_slice_root().exists() {
+pub(super) fn stop_left_slices_with<S: Fn(&str) -> Result<(), StopError>>(
+    surviving: &[SandboxId],
+    root: &Path,
+    open_bus: impl FnOnce() -> Result<S, String>,
+    lock: impl FnOnce() -> std::io::Result<std::fs::File>,
+) -> usize {
+    if !root.exists() {
         return 0;
     }
     // Before the lock: a silent bus must not hold up every placement.
-    let bus = match Bus::open() {
-        Ok(bus) => bus,
+    let stop = match open_bus() {
+        Ok(stop) => stop,
         Err(error) => {
-            tracing::warn!(%error, "vmm slice sweep skipped");
+            tracing::warn!(%error,
+                "firecracker reconcile: per-VM slices left behind stay for the next start");
             return 0;
         }
-    };
-    let _sweep_lock = match lock_slice_lifecycle() {
-        Ok(lock) => lock,
-        Err(error) => {
-            tracing::warn!(%error, "vmm slice sweep skipped: cannot lock placement");
-            return 0;
-        }
-    };
-    let Ok(entries) = std::fs::read_dir(user_vm_slice_root()) else {
-        return 0;
     };
     let mut stopped = 0;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(sandbox_id) = sandbox_id_of_slice(&name.to_string_lossy()) else {
-            continue;
-        };
-        let holds_scope = std::fs::read_dir(entry.path())
-            .map(|children| {
-                children
-                    .flatten()
-                    .any(|c| c.file_name().to_string_lossy().ends_with(".scope"))
-            })
-            .unwrap_or(true);
-        if holds_scope {
-            continue;
+    // False once systemd did not answer.
+    let mut stop_each = |slices: Vec<SandboxId>| {
+        for (done, sandbox_id) in slices.iter().enumerate() {
+            let slice = slice_unit_name(*sandbox_id);
+            tracing::warn!(%sandbox_id, %slice,
+                "firecracker reconcile: stopping a per-VM slice left behind");
+            match stop(&slice) {
+                Ok(()) => stopped += 1,
+                Err(StopError::Refused(error)) => {
+                    tracing::warn!(%slice, %error, "left vmm slice stop failed");
+                }
+                Err(StopError::NoAnswer(error)) => {
+                    tracing::warn!(%error, left = slices.len() - done,
+                        "firecracker reconcile: systemd does not answer; \
+                         these per-VM slices, and any not yet looked at, stay for the next start");
+                    return false;
+                }
+            }
         }
-        tracing::warn!(
-            sandbox_id = %sandbox_id,
-            slice = %name.to_string_lossy(),
-            "firecracker reconcile: stopping an empty per-VM slice left behind"
-        );
-        match bus.stop_unit(&slice_unit_name(sandbox_id)) {
-            Ok(()) => stopped += 1,
-            Err(e) => {
-                tracing::warn!(slice = %name.to_string_lossy(), error = %e, "empty vmm slice stop failed")
+        true
+    };
+    let of_rows = surviving
+        .iter()
+        .copied()
+        .filter(|id| root.join(slice_unit_name(*id)).exists())
+        .collect();
+    if stop_each(of_rows) {
+        match lock() {
+            Ok(_sweep_lock) => {
+                // A row's slice may still be there: its stop is only accepted.
+                let mut empty = empty_slices(root);
+                empty.retain(|id| !surviving.contains(id));
+                stop_each(empty);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "vmm slice sweep skipped: cannot lock placement");
             }
         }
     }
     stopped
+}
+
+/// The per-VM slices under `root` that hold no scope.
+fn empty_slices(root: &Path) -> Vec<SandboxId> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            std::fs::read_dir(entry.path()).is_ok_and(|children| {
+                !children
+                    .flatten()
+                    .any(|c| c.file_name().to_string_lossy().ends_with(".scope"))
+            })
+        })
+        .filter_map(|entry| sandbox_id_of_slice(&entry.file_name().to_string_lossy()))
+        .collect()
 }
 
 /// Inverse of [`slice_unit_name`]: the sandbox id a per-VM slice
@@ -454,10 +490,20 @@ fn missing_from_placement(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::backend::supervisor_task::read_oom_kill_count;
+    use crate::backend::oom_evidence::read_oom_kill_count;
 
     fn id() -> SandboxId {
         SandboxId(uuid::Uuid::new_v4())
+    }
+
+    /// A placed cgroup whose count is read under `evidence_path`. Its units do
+    /// not exist, so stopping them does nothing.
+    pub(in crate::backend) fn placed_at(evidence_path: PathBuf) -> VmmCgroup {
+        VmmCgroup {
+            sandbox_id: id(),
+            fs_path: evidence_path.join("no.scope"),
+            evidence_path,
+        }
     }
 
     /// T7 (future/0085): the request puts the scope in a per-VM slice
@@ -627,7 +673,7 @@ pub(super) mod tests {
         let (started, ready) = std::sync::mpsc::channel();
         let sweep = std::thread::spawn(move || {
             started.send(()).unwrap();
-            sweep_empty_slices()
+            stop_left_slices(&[])
         });
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
@@ -736,7 +782,7 @@ pub(super) mod tests {
         assert!(slice_gone, "remove_best_effort must stop the slice");
 
         // The startup sweep on an already-stopped slice is a no-op.
-        stop_slice_best_effort(sandbox_id);
+        stop_left_slices(&[sandbox_id]);
         assert!(!slice_dir.exists());
     }
 
@@ -744,7 +790,7 @@ pub(super) mod tests {
     /// lost its supervisor (empty: its scope is gone) and leaves a live
     /// VM's slice — and the VM — alone. Same gates as T9.
     ///
-    /// Discriminates: with the `holds_scope` check removed, the live
+    /// Discriminates: with the check for a scope removed, the live
     /// child's slice is stopped and the child dies; with the stop
     /// removed, the leaked slice survives the sweep.
     #[test]
@@ -797,7 +843,7 @@ pub(super) mod tests {
             "the leaked slice must outlive its scope"
         );
 
-        let stopped = sweep_empty_slices();
+        let stopped = stop_left_slices(&[]);
 
         assert!(stopped >= 1, "the sweep must count the leaked slice");
         assert!(
@@ -828,6 +874,134 @@ pub(super) mod tests {
             Duration::from_secs(5),
             || { !live_slice.exists() }
         ));
+    }
+
+    /// How a stand-in for systemd takes one stop.
+    #[derive(Clone, Copy, Debug)]
+    pub(in crate::backend) enum Answer {
+        Stops,
+        Refuses,
+        Silent,
+    }
+
+    impl Answer {
+        pub(in crate::backend) fn result(self) -> Result<(), StopError> {
+            match self {
+                Self::Stops => Ok(()),
+                Self::Refuses => Err(StopError::Refused("no".into())),
+                Self::Silent => Err(StopError::NoAnswer("no answer in time".into())),
+            }
+        }
+    }
+
+    /// The daemon's start waits for the stops. A systemd that refuses one is
+    /// asked for the next; after a bus or a systemd that does not answer, nothing
+    /// is asked again, and the placement lock is not even taken.
+    #[test]
+    fn a_systemd_that_does_not_answer_ends_the_stops_at_startup() {
+        use Answer::{Refuses, Silent, Stops};
+        let dir = tempfile::tempdir().unwrap();
+        let slice = |id| dir.path().join(slice_unit_name(id));
+        let (rows, empty, live, gone) = ([id(), id()], [id(), id()], id(), id());
+        for id in rows.iter().chain(&empty) {
+            std::fs::create_dir(slice(*id)).unwrap();
+        }
+        // A row's own slice is stopped also while its scope is still there, and
+        // the other row's, empty already, is stopped once.
+        for id in [rows[0], live] {
+            std::fs::create_dir_all(slice(id).join(scope_unit_name(id))).unwrap();
+        }
+        std::fs::create_dir(dir.path().join("proxenos-vm-other.slice")).unwrap();
+        let surviving = [rows[0], gone, rows[1]];
+
+        // What the bus answers, None: it does not; then the units asked for, how
+        // many were stopped, and whether the lock was taken.
+        let cases: [(Option<[Answer; 4]>, usize, usize, bool); 7] = [
+            (Some([Stops, Stops, Stops, Stops]), 4, 4, true),
+            (Some([Refuses, Stops, Refuses, Stops]), 4, 2, true),
+            (Some([Silent, Stops, Stops, Stops]), 1, 0, false),
+            (Some([Stops, Silent, Stops, Stops]), 2, 1, false),
+            (Some([Stops, Stops, Silent, Stops]), 3, 2, true),
+            (Some([Refuses, Stops, Stops, Silent]), 4, 2, true),
+            (None, 0, 0, false),
+        ];
+        for (answers, asked, stopped, locked) in cases {
+            let units = std::cell::RefCell::new(Vec::new());
+            let lock_taken = std::cell::Cell::new(false);
+            let got = stop_left_slices_with(
+                &surviving,
+                dir.path(),
+                || {
+                    let answers = answers.ok_or("a silent bus")?;
+                    let units = &units;
+                    Ok(move |unit: &str| {
+                        units.borrow_mut().push(unit.to_owned());
+                        let answer = answers.get(units.borrow().len() - 1);
+                        answer.copied().unwrap_or(Stops).result()
+                    })
+                },
+                || {
+                    lock_taken.set(true);
+                    tempfile::tempfile()
+                },
+            );
+            let units = units.into_inner();
+            assert_eq!(units.len(), asked, "{answers:?}: {units:?}");
+            assert_eq!(got, stopped, "{answers:?}");
+            assert_eq!(lock_taken.get(), locked, "{answers:?}");
+            for (at, unit) in units.iter().enumerate() {
+                match rows.get(at) {
+                    Some(row) => assert_eq!(*unit, slice_unit_name(*row), "{answers:?}"),
+                    None => assert!(
+                        empty.iter().any(|id| *unit == slice_unit_name(*id))
+                            && !units[..at].contains(unit),
+                        "{answers:?}: {units:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    /// The slice leaks if it is not stopped, the scope does not: what the scope's
+    /// stop did to a connection does not decide over the slice's.
+    #[test]
+    fn a_slice_gets_a_new_connection_after_an_unanswered_scope_stop() {
+        use Answer::{Refuses, Silent, Stops};
+        for (scope, connections) in [(Stops, 1), (Refuses, 1), (Silent, 2)] {
+            let opened = std::cell::Cell::new(0);
+            let asked = std::cell::RefCell::new(Vec::new());
+            let sandbox_id = id();
+            let removed = remove_units_with(sandbox_id, || {
+                opened.set(opened.get() + 1);
+                let (on, asked) = (opened.get(), &asked);
+                Ok(move |unit: &str| {
+                    asked.borrow_mut().push((on, unit.to_owned()));
+                    let answer = if unit.ends_with(".scope") {
+                        scope
+                    } else {
+                        Stops
+                    };
+                    answer.result()
+                })
+            });
+            assert_eq!(removed, Ok(()), "{scope:?}");
+            assert_eq!(
+                asked.into_inner(),
+                [
+                    (1, scope_unit_name(sandbox_id)),
+                    (connections, slice_unit_name(sandbox_id)),
+                ],
+                "{scope:?}"
+            );
+            assert_eq!(opened.get(), connections, "{scope:?}");
+        }
+        let without_a_bus = remove_units_with(id(), || {
+            Err::<fn(&str) -> Result<(), StopError>, _>("a silent bus".to_owned())
+        });
+        assert_eq!(
+            without_a_bus,
+            Err(StopError::NoAnswer("a silent bus".into()))
+        );
     }
 
     /// Right after the placement, before the caller does anything more, the

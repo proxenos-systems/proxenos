@@ -43,8 +43,8 @@
 //!   unlike the Windows `icacls` grant).
 //! - `.hash`: `0o600`.
 
-use crate::base_image::UnpackOutcome;
 use crate::error::SandboxError;
+use crate::unpack::UnpackOutcome;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 

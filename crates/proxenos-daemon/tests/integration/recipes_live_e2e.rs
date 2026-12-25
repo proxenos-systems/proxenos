@@ -51,14 +51,47 @@ async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
 /// `all_steps_ok` (step two exits 3 on purpose).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
+    let test_name = "live_recipe_launch_exec_driver_keeps_one_session";
     let _serial = serial_guard().await;
     if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_recipe_launch_exec_driver_keeps_one_session: {reason}");
+        eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let recipe = no_internet_launch_recipe_proto("claude-code-exec-driver");
+    drive_launch_exec_steps(&mut d, recipe, "native_linux", test_name).await
+}
+
+/// The same on the Firecracker micro-VM tier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn_for_kind("native_linux_vm", 86_400).await?;
+    let recipe = no_internet_vm_launch_recipe_proto("claude-code-fc-exec-driver");
+    let outcome = drive_launch_exec_steps(
+        &mut d,
+        recipe,
+        "native_linux_vm",
+        "live_fc_recipe_launch_exec_driver_keeps_one_session",
+    )
+    .await;
+    // The driver destroys its sandbox itself. A failed one may leave the VM, which
+    // outlives a killed daemon.
+    if outcome.is_err() {
+        destroy_live_vms(&mut d).await;
+    }
+    outcome
+}
+
+async fn drive_launch_exec_steps(
+    d: &mut LiveDaemon,
+    recipe: proxenos_proto::recipes::HarnessRecipeProto,
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
     if locate_test_client_bin().is_none() {
         defer_live_sandbox(
-            "live_recipe_launch_exec_driver_keeps_one_session",
+            test_name,
             "proxenos-test-client binary not found beside proxd (build it first)",
         );
         return Ok(());
@@ -67,43 +100,46 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let work = TempDir::new().context("work tempdir")?;
     std::fs::write(project.path().join("marker.txt"), b"m34 driver marker\n")?;
 
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    open_session(&mut d).await?;
-    let caps = list_capabilities(&mut d, "session").await?;
+    open_session(d).await?;
+    let caps = list_capabilities(d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
-    let recipe_id = recipe_register(
-        &mut d,
-        &cap,
-        no_internet_launch_recipe_proto("claude-code-exec-driver"),
-    )
-    .await?;
+    let recipe_id = recipe_register(d, &cap, recipe).await?;
 
-    let out = run_cli(
-        d.state_dir.path(),
-        &[
-            "recipe",
-            "launch",
-            &recipe_id,
-            "--workspace",
-            project.path().to_str().unwrap(),
-            "--harness",
-            work.path().to_str().unwrap(),
-            "--exec",
-            "cat /workspace/marker.txt",
-            "--exec",
-            "printf two; exit 3",
-        ],
-    );
+    let mut args = vec![
+        "recipe",
+        "launch",
+        &recipe_id,
+        "--workspace",
+        project.path().to_str().unwrap(),
+    ];
+    // A micro-VM keeps the harness role to itself and refuses a path for it.
+    let micro_vm = expected_kind == "native_linux_vm";
+    if !micro_vm {
+        args.extend(["--harness", work.path().to_str().unwrap()]);
+    }
+    args.extend([
+        "--exec",
+        "cat /workspace/marker.txt",
+        "--exec",
+        "printf two; exit 3",
+    ]);
+    let out = run_cli(d.state_dir.path(), &args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     // The launch's own skip contract: only backend-prerequisite trouble
     // self-skips; a logic error stays loud (`launch_body_or_skip`).
     if !out.status.success()
         && (stderr.contains("code=internal") || stderr.contains("code=unavailable"))
     {
-        defer_live_sandbox(
-            "live_recipe_launch_exec_driver_keeps_one_session",
-            &format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}"),
-        );
+        let why = format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}");
+        // Before the give-up, which can panic.
+        if micro_vm {
+            destroy_live_vms(d).await;
+        }
+        if micro_vm && stderr.contains("code=unavailable") {
+            defer_firecracker_tier(test_name, &why);
+        } else {
+            defer_live_sandbox(test_name, &why);
+        }
         return Ok(());
     }
     let record: serde_json::Value =
@@ -144,7 +180,11 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let sandbox_id = record["launch"]["sandbox_id"]
         .as_str()
         .context("launch.sandbox_id")?;
-    let summary = sandbox_get(&mut d, sandbox_id).await?;
+    let summary = sandbox_get(d, sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}: {summary:?}"
+    );
     anyhow::ensure!(
         !summary.terminated_at.is_empty(),
         "the driver destroyed the sandbox: {summary:?}"

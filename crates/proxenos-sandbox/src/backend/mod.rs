@@ -105,6 +105,12 @@ pub mod native_macos_vm;
 pub mod native_windows_vm;
 #[cfg(target_os = "linux")]
 pub mod oci_spec;
+// What both Linux tiers read when a sandbox ends: its cgroup's count of
+// out-of-memory kills, and its process's `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+mod oom_evidence;
+#[cfg(target_os = "linux")]
+mod proc_stat;
 #[cfg(target_os = "linux")]
 pub mod seccomp;
 #[cfg(target_os = "linux")]
@@ -402,6 +408,102 @@ mod swap_cmdline_tests {
         assert!(off("cgroup.memory=nosocket,noswap"));
         assert!(off("cgroup.memory=\"nosocket,noswap\""), "quotes stripped");
         assert!(!off("cgroup.memory=nosocket"));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod swap_accounting_tests {
+    /// The probe over fake cgroup trees: a memory-enabled cgroup is evidence
+    /// (present or absent); without one the kernel's signals presume the
+    /// answer, uncached; and the no-evidence to evidence transition (the
+    /// first sandbox's cgroup appearing) changes a presumed answer.
+    #[test]
+    fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        use super::{SwapAccounting::*, swap_accounting};
+        let tree = |files: &[&str]| {
+            let root = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(root.path().join("init.scope")).unwrap();
+            let slice = root.path().join("user.slice");
+            std::fs::create_dir(&slice).unwrap();
+            for f in files {
+                std::fs::write(slice.join(f), "max\n").unwrap();
+            }
+            root
+        };
+        let boot = "BOOT_IMAGE=/vmlinuz root=/dev/vda ro";
+        let present = tree(&["memory.max", "memory.swap.max"]);
+        assert_eq!(swap_accounting(present.path(), boot, true), Evidence(true));
+        let absent = tree(&["memory.max"]);
+        assert_eq!(swap_accounting(absent.path(), boot, true), Evidence(false));
+        // No evidence: the kernel's signals decide, presumed.
+        let none = tree(&["pids.max"]);
+        assert_eq!(swap_accounting(none.path(), boot, true), Presumed(true));
+        assert_eq!(
+            swap_accounting(none.path(), "root=/dev/vda swapaccount=0", true),
+            Presumed(false)
+        );
+        assert_eq!(
+            swap_accounting(none.path(), "cgroup.memory=nosocket,noswap ro", true),
+            Presumed(false)
+        );
+        assert_eq!(swap_accounting(none.path(), boot, false), Presumed(false));
+        assert_eq!(
+            swap_accounting(std::path::Path::new("/nonexistent/cgroup"), boot, true),
+            Presumed(true)
+        );
+        // The first sandbox's cgroup appears (root mode: /proxenos with the
+        // memory controller): evidence replaces the presumption.
+        let proxenos = none.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
+    }
+
+    /// A host presumed to account swap that later shows it does not (the
+    /// wrong-presumption host: the startup WARN saw a presumed `true`) WARNs
+    /// when that evidence is cached; a presumed answer neither caches nor
+    /// WARNs, and evidence of accounting does not WARN.
+    #[test]
+    fn evidence_of_no_swap_accounting_warns_when_it_lands() {
+        use super::{cached_swap_accounting, swap_accounting};
+        use std::sync::{Once, OnceLock};
+        let boot = "root=/dev/vda ro";
+        let root = tempfile::TempDir::new().unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        let probe = || swap_accounting(root.path(), boot, true);
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(!warned.is_completed(), "a presumption does not warn");
+        assert_eq!(cache.get(), None, "a presumption is not cached");
+        // The failed first create leaves its memory-enabled parent behind.
+        let proxenos = root.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert!(!cached_swap_accounting(&cache, &warned, probe));
+        assert!(warned.is_completed(), "evidence of no accounting warns");
+        assert_eq!(cache.get(), Some(&false));
+        assert!(!cached_swap_accounting(&cache, &warned, || {
+            unreachable!("a cached answer does not probe")
+        }));
+
+        std::fs::write(proxenos.join("memory.swap.max"), "max\n").unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(
+            !warned.is_completed(),
+            "evidence of accounting does not warn"
+        );
+    }
+
+    /// The create-failure note appears only when a swap ceiling was written
+    /// and the host now shows no swap accounting.
+    #[test]
+    fn the_presumed_swap_note_names_only_a_written_swap_ceiling_proved_unaccounted() {
+        use super::presumed_swap_note as note;
+        assert!(note(true, false).contains("presumed"));
+        assert!(note(true, false).contains("retry"));
+        assert_eq!(note(true, true), "");
+        assert_eq!(note(false, false), "");
+        assert_eq!(note(false, true), "");
     }
 }
 

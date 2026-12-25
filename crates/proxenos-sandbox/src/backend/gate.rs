@@ -21,6 +21,11 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// How long `destroy()` waits, after issuing a kill, for the init to be
+/// observed dead before it refuses to close the row (future/0088).
+#[cfg(target_os = "linux")]
+pub(super) const DESTROY_KILL_BOUND: Duration = Duration::from_secs(5);
+
 /// Who asked for a destroy, and why: what its `sandbox.destroyed` carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DestroyRecord {

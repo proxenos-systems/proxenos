@@ -54,6 +54,8 @@
 use crate::attribution::Attribution;
 use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::backend::native_linux::StopEvidence;
+use crate::backend::oom_evidence::{OomEvidence, exit_evidence, read_oom_kill_count};
+use crate::backend::proc_stat::pid_alive;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
@@ -673,46 +675,6 @@ pub(super) async fn finalize_termination_for_test(
     finalize_termination(&ctx, TerminationReason::Graceful).await;
 }
 
-/// The fields needed to observe a process without treating unreadable evidence
-/// as death. Linux permits arbitrary bytes in `comm`, including `)` and bytes
-/// that are not UTF-8; only the fields after its last `)` are ASCII.
-pub(super) struct ProcStat {
-    pub(super) state: u8,
-    pub(super) starttime: u64,
-}
-
-fn parse_proc_stat(stat: &[u8]) -> io::Result<ProcStat> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "malformed /proc stat");
-    let end = stat.iter().rposition(|b| *b == b')').ok_or_else(invalid)?;
-    let mut fields = stat[end + 1..]
-        .split(|b| b.is_ascii_whitespace())
-        .filter(|s| !s.is_empty());
-    let state = fields.next().filter(|s| s.len() == 1).ok_or_else(invalid)?[0];
-    // Having consumed field 3 (state), field 22 (starttime) is index 18.
-    let starttime = fields
-        .nth(18)
-        .and_then(|s| std::str::from_utf8(s).ok())
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(invalid)?;
-    Ok(ProcStat { state, starttime })
-}
-
-/// Only ENOENT establishes absence. EMFILE, permission failures and malformed
-/// contents leave the observation unavailable, never "already dead".
-pub(super) fn read_proc_stat(pid: i32) -> io::Result<Option<ProcStat>> {
-    match std::fs::read(format!("/proc/{pid}/stat")) {
-        Ok(stat) => parse_proc_stat(&stat).map(Some),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-/// Zombies are dead even though their reaper has not removed `/proc/<pid>`.
-/// Other read failures are unavailable evidence and must not authorize cleanup.
-pub(super) fn pid_alive(pid: i32) -> io::Result<bool> {
-    Ok(read_proc_stat(pid)?.is_some_and(|stat| !matches!(stat.state, b'Z' | b'X')))
-}
-
 /// Poll every 50 ms until death or the bound. Unavailable evidence returns an
 /// error; callers must retain a possibly live sandbox rather than claim death.
 pub(super) async fn wait_for_death(pid: i32, bound: Duration) -> io::Result<bool> {
@@ -726,66 +688,6 @@ pub(super) async fn wait_for_death(pid: i32, bound: Duration) -> io::Result<bool
         }
         sleep(Duration::from_millis(50)).await;
     }
-}
-
-/// What the supervisor knows about OOM at exit (future/0085). The
-/// three arms are distinct on purpose: "no evidence" used to collapse
-/// "nothing happened" and "the evidence was collected before I could
-/// read it" into one `0`, and a real ceiling kill was then recorded as
-/// a bare signal-9 backend error.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OomEvidence {
-    /// No cgroup was placed (placement degraded at create) — there was
-    /// never anything to sample, and create already WARNed.
-    NoCgroup,
-    /// A cgroup was placed but its `memory.events` could not be read
-    /// at exit — the cgroup was reaped first, or the read failed. The
-    /// classification that follows may be wrong and must say so.
-    Unavailable,
-    /// The `oom_kill` counter, read successfully.
-    Observed(u64),
-}
-
-/// Fold the exit-time sample into [`OomEvidence`]: `None` when no
-/// cgroup was placed, else the read's outcome.
-pub(crate) fn exit_evidence(read: Option<io::Result<u64>>) -> OomEvidence {
-    match read {
-        None => OomEvidence::NoCgroup,
-        Some(Err(_)) => OomEvidence::Unavailable,
-        Some(Ok(n)) => OomEvidence::Observed(n),
-    }
-}
-
-/// The legible form of [`OomEvidence::Unavailable`] on the VM tier:
-/// appended to the `BackendError` reason so a recorded signal-9 exit is
-/// never mistaken for "no OOM happened" (future/0085).
-pub(crate) const OOM_EVIDENCE_UNAVAILABLE_SUFFIX: &str =
-    "; oom evidence unavailable (cgroup scope already reaped)";
-
-/// Read the cgroup's `memory.events` and parse its `oom_kill` counter.
-/// A missing or unreadable file is an `Err` — the caller folds it into
-/// [`OomEvidence::Unavailable`], which is NOT the same as a counter of
-/// zero (future/0085). A nonzero count at exit means the cgroup OOM
-/// killer fired at least once during the sandbox's lifetime — treated
-/// as `MemoryLimitExceeded` regardless of which process inside the
-/// cgroup was killed (consistent with Docker/k8s semantics).
-/// `pub(crate)` since byzantion/8.4: the Firecracker supervisor reads
-/// its VMM's evidence through the same parser.
-pub(crate) fn read_oom_kill_count(cgroup_path: &std::path::Path) -> io::Result<u64> {
-    let contents = std::fs::read_to_string(cgroup_path.join("memory.events"))?;
-    Ok(parse_oom_kill(&contents))
-}
-
-/// Defensive parser over the file's text: a missing `oom_kill` line or
-/// an unparseable count is 0 (the file was readable; the counter is
-/// simply not there).
-pub(crate) fn parse_oom_kill(contents: &str) -> u64 {
-    for line in contents.lines() {
-        if let Some(rest) = line.strip_prefix("oom_kill ") {
-            return rest.trim().parse::<u64>().unwrap_or(0);
-        }
-    }
-    0
 }
 
 #[cfg(test)]
@@ -806,59 +708,6 @@ mod tests {
         drop(restore);
         assert_eq!(observation.unwrap_err().raw_os_error(), Some(24));
         assert!(pid_alive(pid).unwrap());
-    }
-
-    #[test]
-    fn proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields() {
-        use std::io::BufRead as _;
-        use std::process::{Command, Stdio};
-
-        // The shell remains alive in `read`; closing stdin below lets it exit
-        // even if an assertion fails. No external sleep process is left behind.
-        let mut child = Command::new("sh")
-            .args([
-                "-c",
-                "printf '\\377 ) x' > /proc/$$/comm; printf 'ready\\n'; read reply",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut ready = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut ready)
-            .unwrap();
-        let pid = child.id() as i32;
-        let bytes = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
-        let alive = pid_alive(pid);
-        let starttime = super::super::firecracker::read_proc_starttime(pid);
-        drop(child.stdin.take());
-        child.wait().unwrap();
-        assert_eq!(ready, "ready\n");
-        assert!(std::str::from_utf8(&bytes).is_err(), "real non-UTF-8 comm");
-        assert!(
-            alive.unwrap(),
-            "a live process with an arbitrary name stays live"
-        );
-        assert!(
-            starttime.is_some(),
-            "the same bytes preserve the VMM identity"
-        );
-        assert!(parse_proc_stat(b"123 (x) R").is_err());
-        assert!(parse_proc_stat(b"garbage").is_err());
-    }
-
-    /// T8 (future/0085): the three evidence arms stay distinct.
-    #[test]
-    fn exit_evidence_table() {
-        assert_eq!(exit_evidence(None), OomEvidence::NoCgroup);
-        assert_eq!(
-            exit_evidence(Some(Err(io::Error::from(io::ErrorKind::NotFound)))),
-            OomEvidence::Unavailable,
-            "an unreadable file is NOT a count of zero"
-        );
-        assert_eq!(exit_evidence(Some(Ok(0))), OomEvidence::Observed(0));
-        assert_eq!(exit_evidence(Some(Ok(3))), OomEvidence::Observed(3));
     }
 
     /// T13 (future/0088): the liveness wait is zombie-aware and bounded.
