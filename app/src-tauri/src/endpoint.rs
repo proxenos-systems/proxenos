@@ -33,10 +33,12 @@
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level key that is asked for is touched, so an operator-owned config —
 //! comments, other keys, a `[mesh]` table — keeps what it says. Its layout can
-//! change: `toml_edit` writes every line end as LF, for one, and puts the dotted
-//! keys of one table together. The comments above a top-level key that is
-//! removed stay in the file, above its first table or at its end; the one behind
-//! the key's value goes with it.
+//! change, for example: `toml_edit` writes line ends as LF, except inside a
+//! multi-line string, and puts the dotted keys of one table together. The
+//! comments above a top-level key that is removed stay in the file, above its
+//! first table or at its end; the one behind the key's value goes with it.
+//! One write reaches into `[mesh]`: the repair of a leftover `http_listen` there,
+//! which takes that key out with the comments above it.
 //! The predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
@@ -171,7 +173,9 @@ pub async fn endpoint_listen_status(
 /// Turn the CONNECTED daemon's launch-default loopback inference listener on or
 /// off by editing the top-level `http_listen` key in ITS
 /// `<state_dir>/config.toml`. Other keys and comments are preserved, bar the one
-/// behind a removed value; the change applies on that daemon's next (re)start.
+/// behind a removed value; a leftover `http_listen` under `[mesh]` is removed
+/// together with the comments above it, back to the key or header before. The
+/// change applies on that daemon's next (re)start.
 #[tauri::command]
 pub async fn endpoint_listen_set(
     state: tauri::State<'_, DaemonState>,
@@ -274,8 +278,8 @@ fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
     })
 }
 
-/// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)
-/// the **top-level** `http_listen` assignment. `None` input is the fresh-file
+/// The key-scoped edit: set (`true`) or remove (`false`) the **top-level**
+/// `http_listen` assignment. `None` input is the fresh-file
 /// case (enable-only by the caller's early return) and gets the friendly
 /// header. Refuses a malformed file rather than clobbering it.
 ///
@@ -285,7 +289,7 @@ fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
 /// daemon's `deny_unknown_fields` parse refused startup). A file already
 /// carrying that corruption is repaired here: `http_listen` under `[mesh]`
 /// can only be the old bug's residue (`MeshFileConfig` has no such field),
-/// so it is dropped on either toggle direction.
+/// so it is dropped on either toggle direction, with the comments above it.
 fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, String> {
     let mut doc = parse_document(existing)?;
 
