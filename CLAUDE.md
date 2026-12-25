@@ -371,6 +371,14 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `proxenos://broker` (fail-closed on both backends); the host listener is
   loopback-only, no caller auth by design, gated only by the Origin/Host
   allow-list (`future/0021`); NO_PROXY is injected, never assumed.
+- One sandbox's inference channel holds at most 256 open requests, 256 MiB of
+  request bodies and 288 HTTP/1 connections; a request over a limit waits up to
+  30 s, then gets a 429. No limit for all sandboxes together, none on the host
+  listener.
+- A request body is checked whole by serde_json and never parsed into a tree;
+  below its top level every byte goes out as it came; the key
+  `$serde_json::private::RawValue` is refused. One body read at a time per
+  sandbox, per mesh member and for the host listener.
 - `route.decided` attribution is structural (an append-only payload field, not
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
