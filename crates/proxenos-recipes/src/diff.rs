@@ -15,7 +15,9 @@
 //! new values (a scalar's canonical text, or a set field's added/removed
 //! member texts); *changed-only* fields carry the name alone. `extra_env` is
 //! changed-only with one exception: its added/removed env NAMES ride a
-//! change entry, never a value (a pasted literal can be a token). `id` is
+//! change entry, never a value (a pasted literal can be a token).
+//! `endpoint_config.base_url` is recorded without its query, fragment, user name
+//! and password, for the same reason. `id` is
 //! outside the vocabulary: an update targets it and never changes it.
 //!
 //! [`diff`] destructures `HarnessRecipe`, `NetworkPolicy` and `EndpointConfig`
@@ -194,7 +196,7 @@ pub fn diff(old: &HarnessRecipe, new: &HarnessRecipe) -> RecipeDiff {
         "endpoint_config.base_url",
         &old.endpoint_config.base_url,
         base_url,
-        Clone::clone,
+        |url| address_text(url),
     );
     d.changed_only(
         "endpoint_config.api_flavor",
@@ -293,6 +295,28 @@ fn set_differences(old: BTreeSet<String>, new: BTreeSet<String>) -> (Vec<String>
         new.difference(&old).cloned().collect(),
         old.difference(&new).cloned().collect(),
     )
+}
+
+/// An endpoint address for the audit chain, which cannot be edited: without its
+/// query and fragment, where some services take a key, and without a user name
+/// and password, which a recipe from before
+/// [`HarnessRecipe::check_base_url_userinfo`] can still hold. A change of only
+/// those parts is still a change of the field, with two equal texts.
+fn address_text(url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return "(not an address)".to_owned();
+    };
+    let mut bare = parsed.clone();
+    bare.set_query(None);
+    bare.set_fragment(None);
+    // These two fail only for an address without a host, which has neither.
+    let _ = bare.set_username("");
+    let _ = bare.set_password(None);
+    if bare == parsed {
+        // As it was written: a parsed address can gain a slash.
+        return url.to_owned();
+    }
+    bare.into()
 }
 
 /// The one-to-one member text: each component `<byte length>:<text>`,

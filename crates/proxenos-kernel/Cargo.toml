@@ -57,6 +57,8 @@ rustix.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
+# Captures what a dispatch error writes to the log.
+tracing-subscriber.workspace = true
 # test-util on top of the workspace features: paused-clock tests only
 # (`start_paused` drives the setup ready-wait's 30 s window in milliseconds).
 tokio = { workspace = true, features = ["test-util"] }
