@@ -573,7 +573,8 @@ const DIALER_GONE_GRACE: Duration = Duration::from_secs(5);
 /// side and the OTHER direction keeps running — `ssh` clients half-close
 /// stdin while output is still draining. A direction ending in an ERROR stops
 /// the whole splice: the peer or the destination is gone, and dropping both
-/// halves propagates the reset. `clean` is "both directions reached EOF".
+/// halves propagates the reset. The one exception is a dialer that has left, below.
+/// `clean` is "both directions reached EOF".
 ///
 /// `dialer_gone` ends it too. A destination that neither reads nor writes keeps
 /// both pumps waiting, and what it has not read stays in the window that all
@@ -581,10 +582,14 @@ const DIALER_GONE_GRACE: Duration = Duration::from_secs(5);
 /// had ended before it was cut has only this signal left to send. Its code tells
 /// that cut, which ends the splice at once, from a dialer that only dropped the
 /// stream. The host's own `ssh` does that at the end of every session, so both
-/// pumps then have [`DIALER_GONE_GRACE`] to reach their end.
+/// pumps then have [`DIALER_GONE_GRACE`] to reach their end. What the destination
+/// still writes in that time has no reader, and the write that finds this out ends
+/// its own direction only. The rest is read, not counted, and thrown away: a socket
+/// closed with bytes unread is reset, and the destination may lose the last ones sent
+/// to it.
 async fn splice(
     rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>,
-    wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    mut wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
     mut dialer_gone: std::pin::Pin<Box<dyn Future<Output = u64> + Send>>,
     destination: std::net::SocketAddr,
     mut guard: CloseGuard,
@@ -626,15 +631,27 @@ async fn splice(
     if !confirmed {
         return; // the handler says why; the guard reports clean = false, zero bytes
     }
-    let (tcp_rd, tcp_wr) = tcp.into_split();
+    let (mut tcp_rd, tcp_wr) = tcp.into_split();
     let up = pump(rd, tcp_wr, guard.bytes_up.clone());
-    let down = pump(tcp_rd, wr, guard.bytes_down.clone());
+    let count = guard.bytes_down.clone();
+    let down = async move {
+        let ended = pump(&mut tcp_rd, &mut wr, count).await;
+        // `wr` too: the stream must live until `dialer_gone` has been asked.
+        ended.map_err(|broken| (broken, tcp_rd, wr))
+    };
     tokio::pin!(up, down);
     let (mut up_done, mut down_done) = (false, false);
     let mut grace = None;
+    let grace_after = |code: u64| {
+        (code != u64::from(proxenos_ipc::STREAM_RESET_PROTOCOL_ERROR))
+            .then(|| tokio::time::Instant::now() + DIALER_GONE_GRACE)
+    };
+    // The destination's side while nobody takes what it writes.
+    let mut unheard = None;
+    let mut lost = false;
     let clean = loop {
-        if up_done && down_done {
-            break true;
+        if up_done && down_done && unheard.is_none() {
+            break !lost;
         }
         tokio::select! {
             r = &mut up, if !up_done => {
@@ -645,15 +662,39 @@ async fn splice(
             }
             r = &mut down, if !down_done => {
                 down_done = true;
+                match r {
+                    Ok(()) => {}
+                    Err((Broken::Sink, rest, _wr)) => {
+                        if grace.is_none() {
+                            // The write can fail before the loop has seen the stop.
+                            grace = tokio::select! {
+                                biased;
+                                code = &mut dialer_gone => grace_after(code),
+                                () = std::future::ready(()) => None,
+                            };
+                        }
+                        if grace.is_none() {
+                            break false;
+                        }
+                        lost = true;
+                        unheard = Some(rest);
+                    }
+                    Err((Broken::Source, ..)) => break false,
+                }
+            }
+            r = async { tokio::io::copy(unheard.as_mut().unwrap(), &mut tokio::io::sink()).await },
+                if unheard.is_some() =>
+            {
                 if r.is_err() {
                     break false;
                 }
+                unheard = None;
             }
             code = &mut dialer_gone, if grace.is_none() => {
-                if code == u64::from(proxenos_ipc::STREAM_RESET_PROTOCOL_ERROR) {
+                grace = grace_after(code);
+                if grace.is_none() {
                     break false;
                 }
-                grace = Some(tokio::time::Instant::now() + DIALER_GONE_GRACE);
             }
             () = tokio::time::sleep_until(grace.unwrap_or_else(tokio::time::Instant::now)),
                 if grace.is_some() => break false,
@@ -663,11 +704,17 @@ async fn splice(
     // `guard` drops here: the one report, `clean` as computed.
 }
 
+/// The end of a [`pump`] that failed: the one it reads, or the one it writes.
+enum Broken {
+    Source,
+    Sink,
+}
+
 /// One splice direction: read → count → write(+flush), EOF propagated as a
 /// write-side shutdown. The count lands BEFORE the write so an abort
 /// mid-write over-reports by at most one chunk rather than losing it —
 /// flow-audit rounds up, never silently down.
-async fn pump<R, W>(mut rd: R, mut wr: W, count: Arc<AtomicU64>) -> std::io::Result<()>
+async fn pump<R, W>(mut rd: R, mut wr: W, count: Arc<AtomicU64>) -> Result<(), Broken>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -675,16 +722,15 @@ where
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let mut buf = vec![0u8; SPLICE_BUF_BYTES];
     loop {
-        let n = rd.read(&mut buf).await?;
+        let n = rd.read(&mut buf).await.map_err(|_| Broken::Source)?;
         if n == 0 {
-            wr.shutdown().await?;
-            return Ok(());
+            return wr.shutdown().await.map_err(|_| Broken::Sink);
         }
         count.fetch_add(n as u64, Ordering::Relaxed);
-        wr.write_all(&buf[..n]).await?;
+        wr.write_all(&buf[..n]).await.map_err(|_| Broken::Sink)?;
         // Interactive latency: a keystroke must not sit in a buffer waiting
         // for a full chunk (no-op on TCP, load-bearing on buffered writers).
-        wr.flush().await?;
+        wr.flush().await.map_err(|_| Broken::Sink)?;
     }
 }
 
@@ -2382,6 +2428,35 @@ mod wire_tests {
         assert_eq!(early, 0, "it had no time to read the last bytes");
         let (_, info) = await_record(&quic.closed).await;
         assert!(!info.clean);
+    }
+
+    /// An `sshd` also writes while it reads the last bytes, and nobody is left to take
+    /// that: it costs the clean record, and none of the bytes on their way to it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_writes_after_the_dialer_has_left_still_gets_every_byte() {
+        const TAIL: usize = 16 * 1024;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let mut reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        // The first write finds the dialer gone, the second comes after that.
+        for _ in 0..2 {
+            bounded(reached.write_all(b"late")).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // The pause lets the splice hand over its last byte while the tail is unread:
+        // a socket it closed then, with "late" unread, would be reset.
+        let mut got = vec![0u8; last.len() - TAIL];
+        let read = bounded(reached.read_exact(&mut got)).await;
+        read.expect("the splice ended before the last bytes were read");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let read = bounded(reached.read_to_end(&mut got)).await;
+        read.expect("the splice closed its socket with bytes unread");
+        assert!(got == last, "{} of {} bytes arrived", got.len(), last.len());
+        drop(reached);
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.clean), (last.len() as u64, false));
     }
 
     /// The other side of it: a target whose own direction has ended, with all of it
