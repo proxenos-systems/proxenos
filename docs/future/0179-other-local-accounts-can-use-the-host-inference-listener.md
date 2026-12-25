@@ -38,7 +38,7 @@ key. A copied client config stays, below.
   the operator's key.
 - Another account that takes the port before proxd starts. Clients then send it
   their prompts, as before, and now also the key. proxd's log shows that it
-  could not bind. The remedy is a new key.
+  could not bind. The remedy is a new key. Open as `future/0333`.
 - Spending by a program that has the key.
 
 ## What was true before
