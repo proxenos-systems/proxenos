@@ -579,7 +579,16 @@ async function callModel({ endpoint, model, system, user, maxTokens, explicitMax
   const body = requestBody({ model, system, user, maxTokens, explicitMaxTokens, temperature, stream, config });
   const { file, headers: key, redirect } = await access(endpoint);
   const headers = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION, ...key };
-  if (process.env.ANTHROPIC_API_KEY) headers['x-api-key'] = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (apiKey) {
+    // Tried here: fetch refuses these values too, and its error can show them.
+    try {
+      new Headers({ 'x-api-key': apiKey });
+    } catch {
+      throw new OffloadError('ANTHROPIC_API_KEY holds a character that a header cannot carry (its value is not shown)');
+    }
+    headers['x-api-key'] = apiKey;
+  }
 
   const t0 = performance.now();
   let res;

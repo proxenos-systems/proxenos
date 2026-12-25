@@ -417,6 +417,22 @@ test('a file that holds no key is named, not shown, and nothing is sent', async 
   });
 });
 
+test('an ANTHROPIC_API_KEY that no header can carry is named, not shown, and nothing is sent', async () => {
+  await withRig({ m: ok('done') }, [], 'task t m\n', async ({ s, run }) => {
+    const args = ['run', '--task', 'summarize', '--model', 'm'];
+    for (const held of ['SECRET\nSECRET', 'SECRET\rSECRET', 'SECRET\u201c']) {
+      const r = await run(args, { env: { ANTHROPIC_API_KEY: held } });
+      assert.notEqual(r.code, 0);
+      assert.match(r.stderr, /ANTHROPIC_API_KEY holds a character that a header cannot carry/);
+      assert.doesNotMatch(r.stdout + r.stderr, /SECRET|ByteString/);
+    }
+    assert.deepEqual(models(s), []);
+    const whole = await run(args, { env: { ANTHROPIC_API_KEY: 'SECRET\n' } });
+    assert.equal(whole.code, 0, whole.stderr);
+    assert.deepEqual(models(s), ['m']);
+  });
+});
+
 test('a 401 says where the key came from and how to name another', async () => {
   const no = refuse(401, 'authentication_error', 'This endpoint needs its key.');
   await withRig({ m: no }, [], 'task t m\n', async ({ dir, run }) => {
