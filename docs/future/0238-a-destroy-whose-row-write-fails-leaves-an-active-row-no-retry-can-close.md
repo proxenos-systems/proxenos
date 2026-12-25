@@ -40,6 +40,11 @@ be written …; the next daemon start's reconcile closes it")`, which reaches th
 wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
 `sandbox_error_wire_code`).
 
+On macOS and Windows a `destroy()` whose row write fails still returns the
+store's bare error and logs nothing itself (`native_macos_vm.rs`,
+`native_windows_vm.rs`): `row_write_failed` is built for Linux only. Mapping it
+there is owed with the next change of those files.
+
 A supervisor has the same path: when a sandbox ends by itself, or at its wall
 clock, and that row write fails, the terminal event is appended but the row
 stays ACTIVE until the next daemon start. All four supervisors dropped the

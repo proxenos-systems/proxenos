@@ -1082,7 +1082,7 @@ fn supervisor_row_write_failed(
         sandbox_id = %sandbox_id,
         reason = crate::codec::termination_reason_str(reason),
         %error,
-        "sandbox ended and was released, but its terminal row write failed; the row stays \
+        "supervisor released the sandbox, but its terminal row write failed; the row stays \
          ACTIVE until the next daemon start's reconcile orphans it — a destroy will not close \
          it (future/0238)"
     );
