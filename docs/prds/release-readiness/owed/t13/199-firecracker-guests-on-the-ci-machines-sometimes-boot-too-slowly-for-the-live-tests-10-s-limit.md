@@ -1,11 +1,13 @@
 # owed/release-readiness/t13/199 — Firecracker guests on the CI machines sometimes boot too slowly for the live tests' 10 s limit
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Blocking:** Before 1.0, for the cause (operator, 2026-12-23). The gate of its fix is set when the cause is known.
+> **Blocking:** None. It was: before 1.0, for the cause (operator, 2026-12-23).
 > **Filed:** 2026-12-22 — orchestrator, from a retry in #1014's `linux` job; counted from the job logs, not reproduced
+> **Accepted:** "Candidate fix" below — cured on the CI machines, not in this repository, so this close names no file or
+> run here (rr-t13-199-close-1, 2026-12-25)
 
 ## The gap
 
@@ -26,7 +28,7 @@ too, after 47.0 s: its guest was up after 3.0 s, and one step then took 32.8 s.
 
 ## Bounds
 
-- The cause is still open. All but the 20 tries below is read from job logs. t13/129's failure is another one.
+- Written before the cause was known, and read from job logs. t13/129's failure is another one.
 - Not bound to Firecracker's version. The third count's slow boots ran on 1.16.2. In ten `linux` jobs counted on 1.19.0
   after 159359190013, the last of them 159698789645, the g1 test missed no first try. The guest kernel's line "clocksource:
   Long readout interval" stands in failed tries on both (1.16.2: jobs 159207569064, 159259582739, 159309836511).
@@ -41,17 +43,14 @@ too, after 47.0 s: its guest was up after 3.0 s, and one step then took 32.8 s.
 
 ## Candidate fix
 
-Find the cause first; until then the waits, the retries and the guests stay. The item closes with both waits back, at
-10 s and 15 s. A pass no longer shows a fast start; a test's run time does. What the logs show:
+Done. The cause was found on 2026-12-24: it lies on the CI machines, outside this repository, and was cured there. Nothing
+in Proxenos, its guest image or Firecracker changed for it. Both waits are back at 15 s and 10 s (rr-t13-199-close-1), so a
+slow start can fail a test again. Counted by the notice test's first answer:
 
-- 20 tries in a row on one such machine, alone, on 2026-12-24: 18 guests answered after 2.8 to 4.9 s, two after 44.7 and
-  47.5 s. In four of the 20 the test itself then took 8 to 36 s longer than usual.
-- 12 slow boots have a log, and no common place: four stop at "x86/fpu", four before the console is on, four later.
-- It comes and goes within one boot. A 4096 MiB guest first writes 64 MiB of page structures, then a 64 MiB bounce
-  buffer, normally 0.5 to 0.6 s each. Jobs 159094069883 and 159162785783 took 13.4 and 12.8 s for the first and 0.6 s
-  for the second; the 44.7 s try 0.5, then 40.3 s; job 159698789645 at most 0.6, then 104.5 s.
-- Not more work, but dearer: six slow boots took 1.7 to 3.8 ms of CPU time a page fault, 22 good ones 0.2 to 1.2.
-- No wait for a CPU, almost no steal time; in the two slow tries also no throttling and no memory compaction.
-
-Inferred, not shown: for a while nested virtualisation makes all the guest's work dearer, and a guest with more memory
-has more of it before its first line. Next: what starts and ends such a spell.
+- Before the cure, 4 of 16 `linux` jobs of 2026-12-24 took over 15 s, at most 108.8 s. In the 14 jobs since, at least two
+  on each CI machine, it took at most 4.9 s, and no guest test missed a first try because its guest was slow. One missed
+  it on a failed disk write (job 159887273323).
+- The two groups differ in hour, branch and load, so this count alone does not prove the cure. What shows the cause is kept
+  outside this repository.
+- `retries = 1` still turns one slow start into a pass on the second try; the logs still print the times.
+- Not covered: the time of `live_fc_share_link_semantics_and_installers` still varies (12 to 59 s) and is not explained.

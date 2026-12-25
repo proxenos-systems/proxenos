@@ -339,6 +339,12 @@ jobs:
     # (120) bounds it from above.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        run: |
+          addresses=$(hostname -I)
+          for address in $addresses; do echo "::add-mask::$address"; done
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
         # clippy/test/doc artifact; target/ is borderline on the runner's root
@@ -1610,6 +1616,12 @@ jobs:
     # plus growth; the self-hosted bound stays 45.
     timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        run: |
+          addresses=$(hostname -I)
+          for address in $addresses; do echo "::add-mask::$address"; done
       - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux
@@ -1816,6 +1828,12 @@ jobs:
     # plus growth; the self-hosted bound stays 45.
     timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        run: |
+          addresses=$(hostname -I)
+          for address in $addresses; do echo "::add-mask::$address"; done
       - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux

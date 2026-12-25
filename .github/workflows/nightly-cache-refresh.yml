@@ -116,6 +116,12 @@ jobs:
     # bounding a wedged box, not racing the build.
     timeout-minutes: 90
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        run: |
+          addresses=$(hostname -I)
+          for address in $addresses; do echo "::add-mask::$address"; done
       # Same trap as ci.yml's checkouts: the runner's _work checkout is shared
       # with the linux job, whose warm in-tree target/ a default clean's -x
       # would delete.
@@ -174,6 +180,12 @@ jobs:
     # Cold gate ~25 min + mesh lanes + the real base-image build; ~2x headroom.
     timeout-minutes: 90
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        run: |
+          addresses=$(hostname -I)
+          for address in $addresses; do echo "::add-mask::$address"; done
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
