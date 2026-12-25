@@ -44,8 +44,8 @@ too, after 47.0 s: its guest was up after 3.0 s, and one step then took 32.8 s.
 ## Candidate fix
 
 Done. The cause was found on 2026-12-24: it lies on the CI machines, outside this repository, and was cured there. Nothing
-in Proxenos, its guest image or Firecracker changed for it. Both waits are back at 15 s and 10 s, as rr-t13-199-wait-2 and
-rr-t13-199-limit-2 say, so a slow start can fail a test again. Counted by the notice test's first answer:
+in Proxenos, its guest image or Firecracker changed for it. Both waits are back at 15 s and 10 s (rr-t13-199-close-1), so a
+slow start can fail a test again. Counted by the notice test's first answer:
 
 - Before the cure, 4 of 16 `linux` jobs of 2026-12-24 took over 15 s, at most 108.8 s. In the 14 jobs since, at least two
   on each CI machine, it took at most 4.9 s, and no guest test missed a first try because its guest was slow. One missed
