@@ -1205,8 +1205,10 @@ mod tests {
         }
     }
 
-    /// The two minutes for the next request do not run while an answer is on its way:
-    /// a client that stops in the middle of one, or just before its end, gets it whole.
+    /// A client that stops for five minutes in the middle of an answer, or just before
+    /// its end, gets it whole. In the middle the two minutes for the next request do not
+    /// run. Just before the end they do, and close the connection; the client gets the
+    /// rest all the same, because it is in the pipe already.
     #[tokio::test(start_paused = true)]
     async fn a_client_that_reads_slowly_gets_its_whole_answer() {
         async fn whole() -> Body {

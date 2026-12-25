@@ -33,6 +33,9 @@ The recipe arc completes: plain **`claude-code`** is seeded against `proxenos://
 4. Streaming: byte-level SSE pass-through, client-disconnect cancels the backend request, `RouterState` increments/decrements balanced on every exit path (completion, cancel, error, each failover hop).
 5. Failover **before-first-byte only**, walking the ranked chain; flavor-correct `NoEligiblePool`/exhaustion errors naming `allow_hosted` when hosted near-misses exist.
 6. `route.decided` per request with the append-only requestor-context field (`sandbox:<id>` / `host-loopback`); kinds stay **43**.
+
+   *Dated note (2026-12-24, the review of #1075):* a request that is refused before it reaches routing leaves no `route.decided` row. Since #1074 (rr-operator-sandbox-bound-1) that includes a request over one sandbox's limits; before it, a body over the cap, one that is no JSON and one without a model. The same holds for acceptance item 5 and for the line on attribution in the list of invariants. The text stands as recorded.
+
 7. The per-sandbox inference channel: `Mount::InferenceSocket` (`/run/proxenos/inference.sock`, the `DaemonSocket` precedent), the third AVF vsock port (the control+egress pattern), the agent's guest-loopback byte pump — all injected by `resolve_launch` as platform plumbing (the fix-#6 principle), present iff the recipe's `endpoint_config` targets the broker.
 8. `proxenos://broker` sentinel: validated at registration, translated at launch per the flavor's `/v1`-suffix convention (the third translation site; translate-never-concatenate).
 9. The recipe re-convergence: seed **`claude-code`** (broker, anthropic flavor, `model_override: "proxenos/small"`); `-local`/`-api` kept as documented variants.

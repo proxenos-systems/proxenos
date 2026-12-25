@@ -162,9 +162,9 @@ Per request (`dispatch.rs`):
    `allow_hosted` comes **from the alias only** (no request-level widening
    surface exists over HTTP in v1, deliberately). A fresh registry snapshot
    per request.
-4. **`route.decided`** per request (warn-and-continue), carrying the
-   append-only `requestor_context` payload field and `actor_sandbox` on the
-   envelope (kinds stay 43 — a payload field, not a kind).
+4. **`route.decided`** per request that reaches routing (warn-and-continue),
+   carrying the append-only `requestor_context` payload field and
+   `actor_sandbox` on the envelope (kinds stay 43 — a payload field, not a kind).
 5. **The model rewrite — the only body mutation.** `model` becomes the
    selected pool's `model_variant_id`; everything else forwards verbatim. The
    body must be a JSON **object** (`[]`/`1`/`"x"`/`true`/`null` all parse and
