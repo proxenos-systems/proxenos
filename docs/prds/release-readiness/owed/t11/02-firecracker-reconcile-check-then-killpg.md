@@ -50,6 +50,13 @@ low. It is the same window `destroy` had before t11/01.
   Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan") describe the check and the signal as one guarantee. They are two
   steps.
+- Since #1076 (2026-12-24) an unreadable `/proc/<pid>/stat` no longer counts as
+  "no match". The row is still orphaned without a signal, but the VMM's folder
+  and its record stay, with a warning, and the next start looks again.
+- The start time counts from the machine's boot, and neither a row nor a record
+  says which boot that was. After a restart of the machine, one left from before
+  could match another process that has the same PID and the same start time. Read
+  from the code, not seen.
 
 ## Candidate fixes
 

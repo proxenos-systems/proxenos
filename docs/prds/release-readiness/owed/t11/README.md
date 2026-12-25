@@ -34,9 +34,9 @@
 
 **[15](./15-a-destroy-that-finds-its-sandbox-already-dead-can-still-be-audited-as-the-kill.md)** A destroy that finds its sandbox already dead can still be audited as the kill (AVF, native Linux) — Owed · defect · low · second-opinion.
 
-**[16](./16-a-restart-without-the-micro-vm-tier-leaves-its-sandboxes-listed-active-and-destroy-checks-nothing.md)** A restart without the micro-VM tier leaves its sandboxes listed active, and destroy reports success without checking — Owed · defect · low · later-phase.
+**[16](./16-a-restart-without-the-micro-vm-tier-leaves-its-sandboxes-listed-active-and-destroy-checks-nothing.md)** A restart without the micro-VM tier leaves its sandboxes listed active, and destroy reports success without checking — Fixed · defect · low · later-phase. Fixed: PR #1076 (2026-12-24) — shipped crates/proxenos-daemon/src/main.rs::reconcile_at_startup; deviation a start that fails before the pass, for example while it unpacks a guest image, ends no micro-VM; pin proxenos-daemon::a_start_without_the_vm_tier_ends_the_vms_of_the_run_before; run 20261225-070426Z-4097002-000000 MET 0/1; applies when proxd runs on Linux
 
-**[17](./17-a-micro-vm-create-has-no-deadline-on-firecracker-s-api-and-no-row-before-the-vm-starts.md)** A micro-VM create has no deadline on Firecracker's API, and no row before the VM starts — Owed · defect · low · later-phase.
+**[17](./17-a-micro-vm-create-has-no-deadline-on-firecracker-s-api-and-no-row-before-the-vm-starts.md)** A micro-VM create has no deadline on Firecracker's API, and no row before the VM starts — Fixed · defect · low · later-phase. Fixed: PR #1076 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker.rs::write_vmm_record; deviation only a proxd that dies before that record is written, or that cannot write it, can leave a VMM that no start finds; pin proxenos-sandbox::reconcile_ends_a_vmm_that_only_its_record_names; run 20261225-070214Z-4074285-000000 MET 0/1; applies when proxd runs on Linux
 
 <!-- owed/release-readiness/t11/18: unfiled -->
 

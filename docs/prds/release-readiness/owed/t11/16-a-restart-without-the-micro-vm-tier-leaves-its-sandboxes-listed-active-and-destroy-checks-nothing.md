@@ -1,11 +1,12 @@
 # owed/release-readiness/t11/16 — A restart without the micro-VM tier leaves its sandboxes listed active, and destroy reports success without checking
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Blocking:** After 1.0 (operator, 2026-12-24).
 > **Filed:** 2026-12-24 — a reading of the Firecracker backend, corrected by the arbiter
+> **Fixed:** PR #1076 (2026-12-24) — shipped crates/proxenos-daemon/src/main.rs::reconcile_at_startup; deviation a start that fails before the pass, for example while it unpacks a guest image, ends no micro-VM; pin proxenos-daemon::a_start_without_the_vm_tier_ends_the_vms_of_the_run_before; run 20261225-070426Z-4097002-000000 MET 0/1; applies when proxd runs on Linux
 
 ## The gap
 

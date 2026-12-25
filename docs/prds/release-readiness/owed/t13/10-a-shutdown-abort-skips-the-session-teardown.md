@@ -105,10 +105,10 @@ active, as its own finding and not as that destroy.
 - Almost no authority is reachable through the left-over SESSION-BOUND grants after the restart:
   a session id is only ever held by its live connection, and the sandboxes
   that could present the grants do not outlive the daemon with a way to
-  reach it (Linux reconcile orphans every survivor; without the micro-VM tier
-  no reconcile of its VMs runs, but one that runs on has lost its channel to
-  proxd, `owed/release-readiness/t11/16`; Windows reconcile shuts helper-owned
-  UVMs down; an AVF VM dies with proxd, `docs/future/0201`). There are two exceptions: a
+  reach it (Linux reconcile orphans every survivor, since #1076 also without
+  the micro-VM tier, and one that runs on has lost its channel to proxd;
+  Windows reconcile shuts helper-owned UVMs down; an AVF VM dies with proxd,
+  `docs/future/0201`). There are two exceptions: a
   user-bound grant whose mint the abort interrupted, above, and a credential
   handle that has not expired, which its owner can still name in a new
   sandbox (`owed/release-readiness/t13/183`).
