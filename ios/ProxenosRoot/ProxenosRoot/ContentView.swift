@@ -600,6 +600,9 @@ final class CeremonyModel {
 
     func importRequest(_ result: Result<URL, Error>) {
         do {
+            // Only ever raised here: a read that fails is not a missing root.
+            if SecureEnclaveSigner.rootExists { rootExists = true }
+
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {
                 throw CeremonyRequestError.unreadable
