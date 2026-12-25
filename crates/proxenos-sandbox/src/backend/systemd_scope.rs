@@ -20,8 +20,10 @@ use std::time::{Duration, Instant};
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How many threads may be opening a connection at once, those that no caller
-/// waits for any more included.
-const MAX_OPENERS: usize = 4;
+/// waits for any more included. Far more than the micro-VMs that start or stop
+/// together: on a slow bus, a caller without a place waits for another's opening,
+/// and a VM whose create runs out of time gets no limits.
+const MAX_OPENERS: usize = 32;
 
 /// The threads that open connections. On a bus with a full queue the kernel's
 /// `connect` waits without a limit and cannot be called off, so a caller leaves
@@ -497,6 +499,35 @@ mod tests {
         drop(stuck);
         assert_eq!(started, MAX_OPENERS);
         assert_eq!(open(Duration::from_secs(10)), "returned");
+    }
+
+    /// Creates that come together do not wait for each other's openings. Each
+    /// opening here returns only once all of them have started.
+    #[test]
+    fn creates_that_come_together_open_their_connections_at_once() {
+        const TOGETHER: usize = 12;
+        static OPENERS: Openers = Openers::new();
+        static STARTED: Mutex<usize> = Mutex::new(0);
+        static ONE_MORE: Condvar = Condvar::new();
+        let callers: Vec<_> = (0..TOGETHER)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let opened = OPENERS.open(Duration::from_secs(10), |left| {
+                        let mut started = STARTED.lock().unwrap();
+                        *started += 1;
+                        ONE_MORE.notify_all();
+                        let (started, _) = ONE_MORE
+                            .wait_timeout_while(started, left, |started| *started < TOGETHER)
+                            .unwrap();
+                        Err(format!("{} started", *started))
+                    });
+                    opened.err().unwrap()
+                })
+            })
+            .collect();
+        for caller in callers {
+            assert_eq!(caller.join().unwrap(), "12 started");
+        }
     }
 
     /// Only the bus's own "no such service" proves that systemd was not asked.

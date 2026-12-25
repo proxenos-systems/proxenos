@@ -4173,7 +4173,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   is made under the lock: one that gets no answer also holds up this user's
   other micro-VM creates for that time. A thread does the opening, since the
   kernel's `connect` to a bus with a full queue has no limit; there are never
-  more than 4 of these threads, and while all 4 wait, a create waits for a place
+  more than 32 of these threads, and while all 32 wait, a create waits for a place
   within its own 10 s. At startup, when the micro-VM tier is offered, proxd
   first kills every surviving VMM that it can still identify. Then it stops the
   slices left behind over ONE connection; without a connection, or at the first
@@ -4213,10 +4213,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   not install; `failed_child_wait_is_backend_error` pins every
   evidence/hint combination and its observed-status control.) The daemon stops
   the slice on every exit path (the supervisor task, after the sample, by
-  `StopUnit`); at startup reconcile stops the slice of every surviving
-  row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
-  never reached its stop (a shutdown or crash between the VMM's exit and the stop;
-  a test runtime dropped under a live supervisor). Never a non-empty one:
+  `StopUnit`); at startup reconcile stops, for as long as systemd answers (above),
+  the slice of every surviving row AND every EMPTY per-VM slice of the uid — the
+  slices whose supervisor never reached its stop (a shutdown or crash between the
+  VMM's exit and the stop; a test runtime dropped under a live supervisor). Never a
+  non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
