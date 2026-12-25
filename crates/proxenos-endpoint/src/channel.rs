@@ -63,8 +63,8 @@ where
             Some(io) => (io, ChannelAddr),
             None => {
                 // Sender side gone: no further connections can ever
-                // arrive. Fire the graceful shutdown and park — axum's
-                // serve loop selects on the shutdown future and exits.
+                // arrive. Fire the graceful shutdown and park —
+                // `http1::serve` selects on the shutdown and exits.
                 self.shutdown.cancel();
                 std::future::pending().await
             }

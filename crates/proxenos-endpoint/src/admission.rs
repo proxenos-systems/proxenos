@@ -11,7 +11,7 @@
 //! What this does not bound: all sandboxes together, and the answers of backends
 //! that are not streamed, which are held whole up to their own cap.
 
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
@@ -24,7 +24,7 @@ use futures_util::future::BoxFuture;
 use http_body::{Frame, SizeHint};
 use proxenos_routing::ApiFlavor;
 use proxenos_types::MAX_REQUEST_BODY_BYTES;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -63,7 +63,7 @@ pub(crate) struct Admission {
     /// Who the channel belongs to, for the log.
     requestor: String,
     requests: Arc<Semaphore>,
-    bytes: Arc<Semaphore>,
+    bytes: Arc<Room>,
     connections: Arc<Semaphore>,
     /// Ends the waiting when the channel does.
     shutdown: CancellationToken,
@@ -95,7 +95,10 @@ impl Admission {
         Arc::new(Self {
             requestor,
             requests: Arc::new(Semaphore::new(OPEN_REQUESTS)),
-            bytes: Arc::new(Semaphore::new(BODY_BYTES)),
+            bytes: Arc::new(Room {
+                free: Arc::new(Semaphore::new(BODY_BYTES)),
+                freed: Notify::new(),
+            }),
             connections: Arc::new(Semaphore::new(CONNECTIONS)),
             shutdown,
             turned_away: Mutex::default(),
@@ -127,17 +130,17 @@ impl Admission {
         });
         let room = async {
             let place = self.requests.clone().acquire_owned().await;
-            let bytes = self.bytes.clone().acquire_many_owned(first as u32).await;
-            place.and_then(|place| Ok((place, bytes?)))
+            let place = place.expect("the semaphore is never closed");
+            (place, self.bytes.clone().take(first as u32).await)
         };
         let (place, bytes) = tokio::select! {
             biased;
-            room = room => room.expect("the semaphores are never closed"),
+            room = room => room,
             () = self.shutdown.cancelled() => return stopping(flavor),
             () = tokio::time::sleep(WAIT) => return self.refuse(flavor),
         };
 
-        let share = Arc::new(Share(Mutex::new(bytes)));
+        let share = Arc::new(bytes);
         if let Some(gate) = request.extensions_mut().get_mut::<ParseGate>() {
             *gate = gate.with_share(share.clone());
         }
@@ -233,35 +236,82 @@ fn flavor_of(request: &Request) -> ApiFlavor {
     }
 }
 
+/// The [`BODY_BYTES`] of one sandbox. Whoever fits goes in: a semaphore's own queue
+/// would keep what is free for a large body that waits, and hold up every small one
+/// behind it.
+struct Room {
+    free: Arc<Semaphore>,
+    /// Wakes all who wait: some bytes are back.
+    freed: Notify,
+}
+
+impl Room {
+    async fn take(self: Arc<Self>, bytes: u32) -> Share {
+        loop {
+            let mut freed = pin!(self.freed.notified());
+            // Before the look, so that nothing given back after it is missed.
+            freed.as_mut().enable();
+            if let Ok(held) = self.free.clone().try_acquire_many_owned(bytes) {
+                return Share {
+                    held: Mutex::new(Some(held)),
+                    room: self.clone(),
+                };
+            }
+            freed.await;
+        }
+    }
+}
+
 /// One request's bytes in its sandbox's [`BODY_BYTES`]. They go back when the
 /// last holder is gone. The request holds them until proxd begins to answer the
 /// client: a backend's streamed answer passes at once, one that is not streamed is
 /// gathered first. A text that goes out to a backend (`ParseGate::rewrite_model`)
 /// holds them until that backend begins to answer.
-#[derive(Debug)]
-pub(crate) struct Share(Mutex<OwnedSemaphorePermit>);
+pub(crate) struct Share {
+    /// `None` only while it is dropped.
+    held: Mutex<Option<OwnedSemaphorePermit>>,
+    room: Arc<Room>,
+}
 
 impl Share {
-    fn grow(&self, more: OwnedSemaphorePermit) {
-        self.lock().merge(more);
+    fn grow(&self, more: Self) {
+        if let (Some(held), Some(more)) = (self.lock().as_mut(), more.lock().take()) {
+            held.merge(more);
+        }
     }
 
     /// Give back all but `read` bytes.
     fn shrink_to(&self, read: usize) {
-        let mut bytes = self.lock();
-        let spare = bytes.num_permits().saturating_sub(read);
-        drop(bytes.split(spare));
+        if let Some(held) = self.lock().as_mut() {
+            let spare = held.num_permits().saturating_sub(read);
+            drop(held.split(spare));
+        }
+        self.room.freed.notify_waiters();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, OwnedSemaphorePermit> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<OwnedSemaphorePermit>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        // First the bytes, then the word that they are back.
+        drop(self.lock().take());
+        self.room.freed.notify_waiters();
+    }
+}
+
+impl std::fmt::Debug for Share {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Share").finish_non_exhaustive()
     }
 }
 
 /// The body of a request that declares no length.
 struct Undeclared {
     body: Body,
-    all: Arc<Semaphore>,
+    all: Arc<Room>,
     share: Arc<Share>,
     read: usize,
     more: More,
@@ -273,7 +323,7 @@ struct Undeclared {
 /// The room beyond [`UNDECLARED_FIRST`].
 enum More {
     Unasked,
-    Waiting(BoxFuture<'static, Option<OwnedSemaphorePermit>>),
+    Waiting(BoxFuture<'static, Option<Share>>),
     Given,
 }
 
@@ -288,11 +338,11 @@ impl HttpBody for Undeclared {
         let this = &mut *self;
         if this.read > UNDECLARED_FIRST && matches!(this.more, More::Unasked) {
             let rest = (MAX_REQUEST_BODY_BYTES - UNDECLARED_FIRST) as u32;
-            let rest = this.all.clone().acquire_many_owned(rest);
+            let rest = this.all.clone().take(rest);
             let shutdown = this.shutdown.clone();
             this.more = More::Waiting(Box::pin(async move {
                 let rest = shutdown.run_until_cancelled_owned(rest);
-                tokio::time::timeout(WAIT, rest).await.ok()??.ok()
+                tokio::time::timeout(WAIT, rest).await.ok()?
             }));
         }
         if let More::Waiting(rest) = &mut this.more {
@@ -435,7 +485,6 @@ impl HttpBody for Held {
 mod tests {
     use std::convert::Infallible;
     use std::future::ready;
-    use std::pin::pin;
 
     use axum::Router;
     use axum::body::to_bytes;
@@ -467,7 +516,7 @@ mod tests {
         fn held(&self) -> (usize, usize, usize) {
             (
                 OPEN_REQUESTS - self.requests.available_permits(),
-                BODY_BYTES - self.bytes.available_permits(),
+                BODY_BYTES - self.bytes.free.available_permits(),
                 CONNECTIONS - self.connections.available_permits(),
             )
         }
@@ -925,6 +974,90 @@ mod tests {
         assert_eq!(answer(&mut half).await, "");
         tokio::time::sleep(Duration::from_secs(121)).await;
         channel.room.until_held((0, 0, 0)).await;
+        channel.end().await;
+    }
+
+    /// It is over the limit and they are not: what is free is not kept for it.
+    #[tokio::test(start_paused = true)]
+    async fn small_bodies_pass_a_large_one_that_waits() {
+        let (room, _) = room();
+        let mut gates = Vec::new();
+        for _ in 0..4 {
+            gates.push(open(&room, Body::new(Declared(50 * MIB))).await.1);
+        }
+        let started = Instant::now();
+        let mut large = pin!(open(&room, Body::new(Declared(64 * MIB))));
+        assert!(large.as_mut().now_or_never().is_none());
+        for _ in 0..3 {
+            let (small, _) = open(&room, Body::new(Declared(MIB))).await;
+            assert_eq!(small.status(), StatusCode::OK);
+        }
+        assert!(large.as_mut().now_or_never().is_none());
+        gates.pop();
+        assert_eq!(large.await.0.status(), StatusCode::OK);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// A body that turns out smaller than it could have been lets the next one in as soon
+    /// as it has ended, while its own request still runs.
+    #[tokio::test(start_paused = true)]
+    async fn what_a_body_did_not_need_lets_the_next_one_in() {
+        let (room, _) = room();
+        let mut gates = Vec::new();
+        for _ in 0..3 {
+            gates.push(open(&room, Body::new(Declared(64 * MIB))).await.1);
+        }
+        let started = Instant::now();
+        // One MiB a second, six in all: after the fifth it holds all that is left.
+        let body = stream::iter(0..6).then(|_| async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            Ok::<_, Infallible>(Bytes::from(vec![b'x'; MIB]))
+        });
+        let request = request("/v1/messages", Body::from_stream(body));
+        let runs_on = room.run(request, |request| async {
+            // It holds what the body took for as long as the request runs.
+            let _gate = request.extensions().get::<ParseGate>().cloned();
+            let _read = to_bytes(request.into_body(), usize::MAX).await;
+            std::future::pending().await
+        });
+        let next = async {
+            tokio::time::sleep(Duration::from_millis(5500)).await;
+            assert_eq!(room.held().1, 256 * MIB);
+            let _next = open(&room, Body::new(Declared(50 * MIB))).await;
+            assert_eq!(room.held().1, (192 + 6 + 50) * MIB);
+            started.elapsed()
+        };
+        tokio::select! {
+            _ = runs_on => panic!("it has no answer"),
+            waited = next => assert_eq!(waited, Duration::from_secs(6)),
+        }
+    }
+
+    /// The two minutes for the next request do not run while an answer is on its way:
+    /// a client that stops in the middle of one, or just before its end, gets it whole.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_reads_slowly_gets_its_whole_answer() {
+        async fn whole() -> Body {
+            Body::from(vec![b'x'; 4 * MIB])
+        }
+        async fn streamed() -> Body {
+            let piece = Ok::<_, Infallible>(Bytes::from(vec![b'x'; MIB]));
+            Body::from_stream(stream::iter(vec![piece; 4]))
+        }
+        let app = Router::new().route("/whole", post(whole));
+        let channel = Channel::over(app.route("/streamed", post(streamed)));
+        for path in ["/whole", "/streamed"] {
+            for stops_at in [1000, 4 * MIB - 1000] {
+                let mut slow = channel.send(path, 0, "").await;
+                let mut answer = vec![0; stops_at];
+                slow.read_exact(&mut answer).await.unwrap();
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                slow.read_to_end(&mut answer).await.unwrap();
+                // No head of an answer holds an x.
+                let got = answer.iter().filter(|byte| **byte == b'x').count();
+                assert_eq!(got, 4 * MIB, "{path}, stopped at {stops_at}");
+            }
+        }
         channel.end().await;
     }
 
