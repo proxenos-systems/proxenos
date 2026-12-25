@@ -17,7 +17,7 @@ This holds only if you share neither `~/.ssh` nor the state, runtime and program
 
 ## What we do not defend against yet
 
-- **Other accounts on the same computer.** The first releases are for a computer that one person uses; a service with its own account counts as another. The packaged app opens the local model port by default, without a sign-in: any account can use your models there, paid hosted ones that you allowed included. Turn it off on such a computer. Other gaps stay open.
+- **Other accounts on the same computer.** The first releases are for a computer that one person uses; a service with its own account counts as another. The local model port, which the packaged app opens by default, asks for a key that only your account can read. If you turn the key off, any account can use your models there, paid hosted ones that you allowed included. Other gaps stay open. (`user/local-endpoint.md`)
 - **A mesh member that you do not trust.** Any member can read the others' audit logs, with the hosts they connected to.
 - **A machine that was taken over, or whose keys were copied.** Mesh keys lie unencrypted on disk and in backups. Taking rights back is three things:
   - *Member list.* Each machine refuses the removed one only once it has the new list. Without a coordinator, copy it by hand. An unreadable list is skipped without a warning, so check.
