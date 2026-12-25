@@ -10,6 +10,7 @@
 //! `model` also reaches the backend as it was sent. The top level itself is
 //! written anew: its keys sorted, and of two alike the last.
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,8 +19,6 @@ use axum::body::Bytes;
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::value::{RawValue, to_raw_value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-
-use crate::admission::Share;
 
 /// The top level of a JSON object: each key, unescaped, and its value's text. Of
 /// a key that stands twice the last value counts, as in a `Value`.
@@ -126,9 +125,9 @@ pub(crate) struct Asked {
 #[derive(Clone, Debug)]
 pub struct ParseGate {
     one: Arc<Semaphore>,
-    /// The bytes that the request at hand holds in its sandbox's limit, on a
-    /// sandbox's channel.
-    share: Option<Arc<Share>>,
+    /// The place of the request at hand in its source's limit on bodies: a
+    /// sandbox's on its channel, or a mesh member's.
+    share: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Default for ParseGate {
@@ -143,7 +142,7 @@ impl Default for ParseGate {
 /// A text that goes out to a backend. Its request's share lives as long.
 struct Outgoing {
     text: Vec<u8>,
-    _share: Arc<Share>,
+    _share: Arc<dyn Any + Send + Sync>,
 }
 
 impl AsRef<[u8]> for Outgoing {
@@ -153,8 +152,9 @@ impl AsRef<[u8]> for Outgoing {
 }
 
 impl ParseGate {
-    /// The same gate, for one request that holds `share`.
-    pub(crate) fn with_share(&self, share: Arc<Share>) -> Self {
+    /// The same gate, for one request that holds `share`: what goes out to a backend
+    /// holds it too, for as long as there is a copy of the text.
+    pub fn with_share(&self, share: Arc<dyn Any + Send + Sync>) -> Self {
         Self {
             one: self.one.clone(),
             share: Some(share),

@@ -864,6 +864,91 @@ async fn cold_pool_serves_through_ensure_loaded() {
     assert_eq!(loaded.lock().unwrap().as_slice(), ["m-cold".to_string()]);
 }
 
+/// A cold model's load can take minutes, and a request that waits for it has the
+/// backend's place already: at a budget of 1 the next one is told so at once. The
+/// place is free again however the first one ends.
+#[tokio::test]
+async fn one_place_is_taken_once_while_a_model_loads() {
+    use proxenos_backends::{AdapterError, BackendAdapter, ProbeResult};
+    use proxenos_credentials::Secret;
+
+    /// Loads for as long as nobody says how the load ended.
+    struct SlowAdapter(tokio::sync::Mutex<tokio::sync::mpsc::Receiver<bool>>);
+
+    #[async_trait::async_trait]
+    impl BackendAdapter for SlowAdapter {
+        fn kind(&self) -> BackendKind {
+            BackendKind::LmStudio
+        }
+
+        async fn probe(
+            &self,
+            _endpoint_url: &str,
+            _credential: Option<&Secret>,
+        ) -> Result<ProbeResult, AdapterError> {
+            unreachable!("nobody probes here")
+        }
+
+        async fn ensure_loaded(
+            &self,
+            _endpoint_url: &str,
+            _credential: Option<&Secret>,
+            _model_variant_id: &str,
+        ) -> Result<(), AdapterError> {
+            match self.0.lock().await.recv().await {
+                Some(true) => Ok(()),
+                _ => Err(AdapterError::ClientInit("the load failed".to_string())),
+            }
+        }
+    }
+
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-cold",
+            (1.0, 1.0),
+            Residency::Evictable,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let (load_ends, loads) = tokio::sync::mpsc::channel(1);
+    let adapter = SlowAdapter(tokio::sync::Mutex::new(loads));
+    let adapters = Arc::from(vec![Box::new(adapter) as Box<dyn BackendAdapter>]);
+    let state = h.state_with_adapters(PolicyPreset::PreferLocal, adapters);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let (gate, headers) = (ParseGate::default(), HeaderMap::new());
+    let serve = || {
+        let body = body_bytes("m-cold", false);
+        let flavor = ApiFlavor::OpenAiCompatible;
+        serve_target(&state, &target, flavor, false, &headers, body, &gate)
+    };
+
+    // A load that fails is no refusal: the request goes to the backend anyway.
+    for end in [Some(true), Some(false), None] {
+        let mut first = Box::pin(serve());
+        assert!(first.as_mut().now_or_never().is_none(), "it loads");
+        assert_eq!(h.router_state.in_flight(&b), 1);
+        assert!(matches!(serve().await, Err(ServeError::Saturated)));
+        assert_eq!(h.router_state.in_flight(&b), 1);
+        match end {
+            Some(loaded) => {
+                load_ends.send(loaded).await.unwrap();
+                assert_eq!(first.await.unwrap().status, 200);
+            }
+            // The peer has gone.
+            None => drop(first),
+        }
+        assert_eq!(h.router_state.in_flight(&b), 0);
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn connect_failure_is_failover_eligible_and_balances() {
     let h = Harness::new().await;

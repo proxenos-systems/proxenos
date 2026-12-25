@@ -3230,6 +3230,7 @@ name = "proxenos-mesh"
 version = "0.31.1"
 dependencies = [
  "async-trait",
+ "futures-util",
  "iroh",
  "prost",
  "proxenos-ipc",

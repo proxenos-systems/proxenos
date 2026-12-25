@@ -1452,6 +1452,9 @@ pub(crate) struct SupervisorCore {
     /// by membership rather than by traffic, and a reconnecting peer finds
     /// the counter — and the TURN — its old connection's streams still hold.
     agent_slots: HashMap<MeshId, Arc<crate::ssh_agent::AgentPeerSlots>>,
+    /// What each member may have under way here in inference requests, over all the
+    /// connections it dialed.
+    inference_rooms: inference::MemberRooms,
     /// Cold agent dials: one in flight per peer, the rest parked behind it.
     agent_dial_flights: AgentDialFlights,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
@@ -3416,31 +3419,41 @@ impl SupervisorCore {
         // refusal: the excess connection is closed and never registered, and
         // the peer's existing connections and their streams are untouched.
         //
-        // Serving direction only. `WeDialed` is this seat's own dial leg,
-        // which the registry caches at exactly one entry per peer by
-        // construction.
-        if kind == ConnKind::SshAgent && direction == Direction::TheyDialed {
+        // Serving direction only. `WeDialed` is this seat's own dial leg: for the
+        // agent the registry caches it at exactly one entry per peer by
+        // construction, and an inference request of ours is the peer's to count.
+        let bound: Option<(usize, &'static [u8])> = match (kind, direction) {
+            (ConnKind::SshAgent, Direction::TheyDialed) => Some((
+                crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT,
+                b"agent-connection-limit",
+            )),
+            (ConnKind::Inference, Direction::TheyDialed) => Some((
+                inference::MEMBER_CONNECTION_LIMIT,
+                b"inference-connection-limit",
+            )),
+            _ => None,
+        };
+        if let Some((cap, reason)) = bound {
             let serving = self
                 .registry
                 .get(&conn.peer_id())
                 .map(|conns| {
                     conns
                         .iter()
-                        .filter(|c| {
-                            c.kind == ConnKind::SshAgent && c.direction == Direction::TheyDialed
-                        })
+                        .filter(|c| c.kind == kind && c.direction == Direction::TheyDialed)
                         .count()
                 })
                 .unwrap_or(0);
-            if serving >= crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT {
+            if serving >= cap {
                 tracing::warn!(
                     target: "mesh",
                     peer = %hex(&conn.peer_id()),
+                    kind = ?kind,
                     serving,
-                    cap = crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT,
-                    "agent connection over the per-peer bound; closing without registering"
+                    cap,
+                    "connection over the per-peer bound; closing without registering"
                 );
-                conn.close(CLOSE_PROTOCOL_ERROR, b"agent-connection-limit");
+                conn.close(CLOSE_PROTOCOL_ERROR, reason);
                 return false;
             }
         }
@@ -3527,10 +3540,12 @@ impl SupervisorCore {
                 self.serve(stoa::serve_conn(conn, handler.behind(gate)));
             }
             Serving::Inference(handler) => {
+                let room = self.inference_rooms.of(peer);
                 self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.serve(inference::serve_inference_conn(
                     conn,
                     handler.behind(gate),
+                    room,
                     inference::IDLE_CONNECTION_LINGER,
                 ));
             }
@@ -5685,6 +5700,7 @@ impl MeshSupervisor {
             ssh_handler: cfg.ssh_handler.map(Served::new),
             ssh_agent_handler: cfg.ssh_agent_handler.map(Served::new),
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             coord,
             coord_clients: HashMap::new(),
@@ -6707,12 +6723,30 @@ mod tests {
 
     #[async_trait::async_trait]
     impl InferenceHandler for StubInference {
+        async fn refused(
+            &self,
+            _peer: MeshId,
+            _header: &crate::inference::InfHeader,
+            reason: &'static str,
+        ) {
+            panic!("refused {reason}");
+        }
+
+        async fn admit(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _header: &crate::inference::InfHeader,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
         async fn serve(
             &self,
             _peer: MeshId,
             _set: AuthorizedSet,
             _header: crate::inference::InfHeader,
-            _body: Vec<u8>,
+            _body: crate::inference::RequestBody,
         ) -> crate::inference::InferenceOutcome {
             crate::inference::InferenceOutcome::Refused {
                 reason: "stub".into(),
@@ -7828,6 +7862,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
@@ -7968,6 +8003,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
@@ -9256,6 +9292,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
             capability_key_path: PathBuf::new(),
@@ -9404,6 +9441,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
@@ -9660,6 +9698,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
@@ -11216,6 +11255,7 @@ mod tests {
             ssh_handler: None,
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
+            inference_rooms: Default::default(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
@@ -19115,6 +19155,7 @@ mod tests {
                 ssh_handler: None,
                 ssh_agent_handler: None,
                 agent_slots: HashMap::new(),
+                inference_rooms: Default::default(),
                 agent_dial_flights: AgentDialFlights::default(),
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
@@ -19312,12 +19353,30 @@ mod tests {
 
         #[async_trait::async_trait]
         impl InferenceHandler for Scripted {
+            async fn refused(
+                &self,
+                _peer: MeshId,
+                _header: &crate::inference::InfHeader,
+                reason: &'static str,
+            ) {
+                panic!("refused {reason}");
+            }
+
+            async fn admit(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _header: &crate::inference::InfHeader,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+
             async fn serve(
                 &self,
                 _peer: MeshId,
                 _set: AuthorizedSet,
                 header: InfHeader,
-                _body: Vec<u8>,
+                _body: crate::inference::RequestBody,
             ) -> InferenceOutcome {
                 let (tx, rx) = mpsc::channel(4);
                 match header.pool_id.as_str() {
@@ -19642,6 +19701,36 @@ mod tests {
             }
         }
 
+        /// A member may have 288 connections here that it dialed. One more is closed and
+        /// never registered; a request of our own to it is not counted, and a
+        /// connection that goes makes room.
+        #[tokio::test]
+        async fn a_member_s_289th_connection_is_closed() {
+            let (mut core, _root, _id_self, peer) = registration_order::serving_core().await;
+            core.inference_handler = serve(Arc::new(StubInference));
+            let connect = |core: &mut SupervisorCore, direction| {
+                let conn = StubConn::with_alpn(peer, INFERENCE_ALPN);
+                let registered = core.register_stub(Arc::new(conn.clone()), direction);
+                (registered, conn.closes())
+            };
+            assert!(connect(&mut core, Direction::WeDialed).0);
+            for n in 1..=288 {
+                assert!(connect(&mut core, Direction::TheyDialed).0, "{n}");
+            }
+            let closed = vec![(CLOSE_PROTOCOL_ERROR, b"inference-connection-limit".to_vec())];
+            assert_eq!(connect(&mut core, Direction::TheyDialed), (false, closed));
+            assert_eq!(core.registry[&peer].len(), 289);
+            assert!(connect(&mut core, Direction::WeDialed).0);
+
+            let id = core.registry[&peer][1].id;
+            core.terminate(
+                ConnKey { peer, id },
+                Input::TransportError("gone".into()),
+                None,
+            );
+            assert!(connect(&mut core, Direction::TheyDialed).0);
+        }
+
         /// A pre-2026-10-01 requester, by hand: the request out on `stream`.
         async fn write_request(stream: &mut Box<dyn MeshStream>, exit: Exit) {
             let frames = [
@@ -19738,6 +19827,7 @@ mod tests {
                 tokio::spawn(serve_inference_conn(
                     accepted.clone(),
                     Served::new(handler.clone()).behind(CarrierGate::new(id_a, set.clone())),
+                    crate::inference::MemberRooms::default().of(id_a),
                     linger,
                 ));
                 (dialed.unwrap(), accepted)
@@ -21248,12 +21338,31 @@ mod tests {
 
         #[async_trait::async_trait]
         impl InferenceHandler for Counting {
+            async fn refused(
+                &self,
+                _peer: MeshId,
+                _header: &crate::inference::InfHeader,
+                reason: &'static str,
+            ) {
+                panic!("refused {reason}");
+            }
+
+            async fn admit(
+                &self,
+                peer: MeshId,
+                _set: AuthorizedSet,
+                _header: &InfHeader,
+            ) -> Result<(), String> {
+                assert_eq!(peer, self.peer, "the handler is told the connection's peer");
+                Ok(())
+            }
+
             async fn serve(
                 &self,
                 peer: MeshId,
                 set: AuthorizedSet,
                 header: InfHeader,
-                _body: Vec<u8>,
+                _body: crate::inference::RequestBody,
             ) -> InferenceOutcome {
                 self.record(peer, &set, header.envelope);
                 InferenceOutcome::Refused {
@@ -21754,9 +21863,9 @@ mod tests {
             let two_headers = inference_frames([header(), header()]);
             let mut over_cap = inference_frames([header()]);
             let chunk = inference_frames([inf_frame::Body::Chunk(InfChunk {
-                data: vec![0; 2 * 1024 * 1024],
+                data: vec![0; 1024 * 1024],
             })]);
-            let chunks = proxenos_types::MAX_REQUEST_BODY_BYTES / (2 * 1024 * 1024) + 1;
+            let chunks = proxenos_types::MAX_REQUEST_BODY_BYTES / (1024 * 1024) + 1;
             over_cap.extend(chunk.repeat(chunks));
             for request in [no_header, two_headers, over_cap] {
                 held_row(INFERENCE_ALPN, |_| request.clone(), |_| {}, "malformed", 0).await;

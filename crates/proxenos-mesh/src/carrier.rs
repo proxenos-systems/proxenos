@@ -49,7 +49,7 @@ use proxenos_ipc::MeshId;
 use proxenos_mesh_cert::AuthorizedSet;
 use zeroize::Zeroizing;
 
-use crate::inference::{InfHeader, InferenceHandler, InferenceOutcome};
+use crate::inference::{InfHeader, InferenceHandler, InferenceOutcome, RequestBody};
 use crate::presence::{GoneReason, Input};
 use crate::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use crate::ssh_agent::{
@@ -233,11 +233,21 @@ impl Gated<dyn StoaHandler> {
 }
 
 impl Gated<dyn InferenceHandler> {
+    /// Judge a request by its header; its reason, if it is refused.
+    pub(crate) async fn admit(&self, by: Admission, header: &InfHeader) -> Result<(), String> {
+        self.handler.admit(by.peer, by.set, header).await
+    }
+
+    /// Have a refusal of this crate's own audited.
+    pub(crate) async fn refused(&self, by: Admission, header: &InfHeader, reason: &'static str) {
+        self.handler.refused(by.peer, header, reason).await;
+    }
+
     pub(crate) async fn serve(
         &self,
         by: Admission,
         header: InfHeader,
-        body: Vec<u8>,
+        body: RequestBody,
     ) -> InferenceOutcome {
         self.handler.serve(by.peer, by.set, header, body).await
     }

@@ -8,7 +8,7 @@ use std::io::BufRead as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 #[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The real binary answers by its exit code and prints nothing: on Linux
 /// whether the machine's clock is synchronised, elsewhere that it cannot tell.
@@ -119,13 +119,26 @@ fn a_replaced_binary_still_gets_its_answer_about_the_clock() {
     assert!(line.contains("the box clock is "), "{line:?}");
 }
 
+/// An agora that a test started: killed on every way out of that test. One
+/// that has ended already is left alone.
+#[cfg(unix)]
+struct Started(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// A reload sent while agora reads its boot snapshot is caught by the run
 /// loop's own listener, in both modes. This test runs itself once more, as
-/// agora, whose snapshot is a named pipe: the reload is sent while agora reads
-/// it, then the pipe gives bytes that are no snapshot. So agora ends with its
-/// own error, before anything binds; a reload with no listener yet ends the
-/// process first. That process holds no listener of `main`'s, which would hide
-/// the difference.
+/// agora, whose snapshot is a named pipe with bytes that are no snapshot: the
+/// reload is sent while agora reads them, then the pipe is closed. So agora
+/// ends with its own error, before anything binds; a reload with no listener
+/// yet ends the process first. That process holds no listener of `main`'s,
+/// which would hide the difference.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_reload_while_the_boot_snapshot_is_read_does_not_end_agora() {
@@ -156,7 +169,7 @@ async fn a_reload_while_the_boot_snapshot_is_read_does_not_end_agora() {
             );
         }
         std::fs::write(at("agora.toml"), config).expect("config");
-        let mut agora = Command::new(std::env::current_exe().expect("this test binary"))
+        let agora = Command::new(std::env::current_exe().expect("this test binary"))
             .args(["--exact", "--nocapture"])
             .arg("clock::a_reload_while_the_boot_snapshot_is_read_does_not_end_agora")
             .env(AGORA, at("agora.toml"))
@@ -164,19 +177,38 @@ async fn a_reload_while_the_boot_snapshot_is_read_does_not_end_agora() {
             .stdout(Stdio::null())
             .spawn()
             .expect("agora");
-        // A pipe opens for writing once agora has opened it to read. On a
-        // thread of its own: an agora that ended before would hold it forever.
-        let (tell, opened) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tell.send(std::fs::File::options().write(true).open(pipe)));
-        let snapshot = opened.recv_timeout(Duration::from_secs(30));
-        let mut snapshot = snapshot.expect("agora reads the pipe").expect("open");
-        let reload = format!("kill -s HUP {}", agora.id());
+        let mut agora = Started(agora);
+        // More than any pipe holds, so agora reads by the time it is written.
+        // That the pipe is open is not enough: agora may still be in its own
+        // open, which the reload breaks off, and on macOS the repeated one
+        // waits for a writer that has gone by then. On a thread of its own: an
+        // agora that ended before would hold it forever.
+        let (tell, written) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let snapshot = std::fs::File::options().write(true).open(pipe);
+            tell.send(snapshot.and_then(|mut snapshot| {
+                let bytes = b"no snapshot".repeat(200_000);
+                std::io::Write::write_all(&mut snapshot, &bytes)?;
+                Ok(snapshot)
+            }))
+        });
+        let snapshot = written.recv_timeout(Duration::from_secs(30));
+        let snapshot = snapshot.expect("agora reads the pipe").expect("write");
+        let reload = format!("kill -s HUP {}", agora.0.id());
         let sent = Command::new("/bin/sh").args(["-c", &reload]).status();
         assert!(sent.expect("sh").success());
-        // Fails if the reload has ended agora; its end below says so.
-        let _ = std::io::Write::write_all(&mut snapshot, b"no snapshot");
         drop(snapshot);
-        let ended = agora.wait().expect("its end");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let ended = loop {
+            if let Some(ended) = agora.0.try_wait().expect("its end") {
+                break ended;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "hosted {hosted}: agora still runs 30 s after its snapshot's end; it is killed"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
         assert!(ended.success(), "hosted {hosted}: {ended:?}");
     }
 }

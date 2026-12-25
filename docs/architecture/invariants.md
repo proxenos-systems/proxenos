@@ -3328,9 +3328,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   connection failure **before the first response byte** only; once a response
   has begun — any status, mid-stream death included — it returns verbatim (a
   retry would duplicate tokens or splice streams).
-- **Attribution is structural; `route.decided` fires per request.** Requests
-  on sandbox S's channel are `sandbox:<S>`; host-listener requests are
-  `host-loopback`. The identity is the per-sandbox listener, never request
+- **Attribution is structural; `route.decided` fires per request that reaches
+  routing.** Requests on sandbox S's channel are `sandbox:<S>`; host-listener
+  requests are `host-loopback`. The identity is the per-sandbox listener, never request
   contents; `requestor_context` is an append-only field on the existing
   `route.decided` payload (kinds stay at the registered count — a field, not
   a kind), and channel requests set the envelope's `actor_sandbox`.
@@ -3355,20 +3355,24 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   connection carries one request at a time. A request over a limit waits, and
   proxd takes no more of its body than the connection's buffer holds. After 30 s
   it is refused with a 429; a body without a declared length may wait once more,
-  for the rest. A connection over the limit is closed without an answer, and so
-  is one that sends no whole request head for 120 s, from its start or its last
-  answer. A request that has begun has no such limit: it keeps its place until
+  for the rest. What is left of a refused request's body is read first and dropped,
+  for at most 64 MiB and 5 s, so that a client that is still sending sees the
+  answer; one that sent `Expect` is refused at once. A connection over the limit is
+  closed without an answer, and so is one that sends no whole request head for
+  120 s, from its start or its last answer. A request that has begun has no such limit: it keeps its place until
   it is answered or its client hangs up. Answers are not counted: one that is
   not streamed is held whole, up to the cap. Each sandbox counts for itself:
   there is no limit for all of them together. The host listener has none of
-  these limits. What is free goes to whoever fits, so smaller requests pass a
-  larger one that waits. Enough bodies without a declared length can block each
-  other until their wait ends. A refused request never reaches routing, so it has
+  these limits. What is free of the 256 MiB goes to whoever fits, so smaller
+  requests pass a larger one that waits. Enough bodies without a declared length
+  can block each other until their wait ends. A refused request never reaches routing, so it has
   no `route.decided` row, only its count in the log. Pinned by
   `the_257th_request_waits_30_s_and_is_refused`,
   `bodies_that_do_not_fit_together_wait`,
   `small_bodies_pass_a_large_one_that_waits`,
   `a_body_without_a_length_holds_what_it_may_become`,
+  `a_body_that_outgrows_the_room_is_refused_after_30_s`,
+  `what_a_body_did_not_need_lets_the_next_one_in`,
   `a_body_reaches_the_handler_in_large_pieces`,
   `an_outgoing_text_holds_the_bytes_until_the_answer_begins`,
   `each_way_out_gives_back_what_the_request_held`,
@@ -6222,6 +6226,29 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   envelope format, never a change to it. The fleet model namespace is
   native `model_variant_id` strings verbatim, union-merged, alias-mediated
   (ADR 0018 — no node qualifiers, no synthetic IDs).
+- **One member's inference requests have limits at the serving seat.** The
+  header is judged before the body is read: envelope, grant, pool, model and
+  saturation. The same checks run once more when the body is there, because
+  authority is never cached; a refusal leaves one `mesh.inference_denied` row,
+  whichever of the two made it. One member has at most 256 connections that are
+  served; more are told `saturated` or closed. Its request bodies together hold
+  at most 256 MiB. A body counts once, by its length, until its last copy is out
+  of memory; proxd may hold two copies of it. While a frame of a body is on its
+  way, the largest size of one counts. A body without room is refused
+  `saturated`; it does not wait. The header has 30 s and 256 KiB, each frame of
+  the body 60 s and 1 MiB plus 1 KiB. A request takes its place in the backend's
+  budget in one step, after its body is read, and keeps it while a cold model
+  loads. An answer ends when its requester does not take the next part of it
+  within 60 s, and the request's place is free. For its own requests a seat takes
+  response frames of at most 2 MiB. Pinned by
+  `a_header_is_judged_before_its_body_is_read`,
+  `a_grant_withdrawn_while_the_body_comes_is_refused`,
+  `one_request_leaves_one_row`,
+  `a_member_over_its_bytes_is_told_saturated`,
+  `a_member_over_its_connections_is_told_saturated`,
+  `a_silent_header_or_body_ends`,
+  `one_place_is_taken_once_while_a_model_loads` and
+  `a_response_frame_over_two_mib_is_a_broken_answer`.
 - **Fleet-aware routing is recorded-live as of byzantion/4.4**
   (`results/M4.4.jsonl`): the brokered flagship served cross-node under
   `Production` + the durable SE root — remote candidates ranked by the

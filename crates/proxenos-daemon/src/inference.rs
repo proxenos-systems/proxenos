@@ -11,7 +11,8 @@
 //!   check before the pool lookup so a bad wrap never probes pool
 //!   existence, the pattern check after it against the resolved
 //!   `model_variant_id`), then target validation + saturation through the
-//!   serve-core's typed rejects. On pass it constructs
+//!   serve-core's typed rejects. The gate runs over the header before the body is
+//!   read, and again when the body is there. On pass it constructs
 //!   [`Requestor::FleetPeer`], audits `mesh.inference_served` FAIL-CLOSED
 //!   (an append failure refuses the stream), and relays the backend bytes.
 //!   Denials audit `mesh.inference_denied` per event; internal faults
@@ -37,14 +38,18 @@ use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_endpoint::{
     ApiFlavor, EndpointState, MemberGates, MeshDialError, MeshInferenceDialer,
-    MeshInferenceRequest, MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+    MeshInferenceRequest, MeshInferenceResponse, ServeBody, ServeTarget, refuse_if_saturated,
+    resolve_serve_target, serve_target,
 };
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
 use proxenos_mesh::MeshCallError;
-use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest};
+use proxenos_mesh::inference::{
+    InfHeader, InferenceOutcome, MAX_HEADERS, RemoteInferenceRequest, RequestBody,
+};
 use proxenos_mesh::{
-    AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, verify_envelope,
+    AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, VerifiedEnvelope,
+    verify_envelope,
 };
 use proxenos_pools::PoolId;
 use proxenos_proto::audit as audit_proto;
@@ -221,7 +226,7 @@ impl KernelInferenceHandler {
     /// Refuse + audit `mesh.inference_denied` (all-`None` actors — the
     /// `mesh.envelope_denied` discipline). An append failure warns and
     /// still refuses.
-    async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> InferenceOutcome {
+    async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> String {
         if let Err(e) = self
             .audit
             .append(proxenos_audit::build_event(
@@ -239,43 +244,32 @@ impl KernelInferenceHandler {
         {
             tracing::warn!(target: "mesh", error = %e, reason, "failed to audit mesh.inference_denied");
         }
-        InferenceOutcome::Refused {
-            reason: reason.to_string(),
-        }
+        reason.to_string()
     }
 
     /// Refuse `internal` on the wire WITHOUT the denied audit (the phase-3
     /// rule: an internal fault is not a denial).
-    fn internal() -> InferenceOutcome {
-        InferenceOutcome::Refused {
-            reason: "internal".to_string(),
-        }
+    fn internal() -> String {
+        "internal".to_string()
     }
-}
 
-#[async_trait::async_trait]
-impl InferenceHandler for KernelInferenceHandler {
-    async fn serve(
+    /// The whole gate over one header. It runs twice for a request: before its body is
+    /// read, and when the body is there. A refusal is audited here, so it leaves one
+    /// row whichever run made it.
+    async fn judge(
         &self,
         peer: MeshId,
-        set: AuthorizedSet,
-        header: InfHeader,
-        body: Vec<u8>,
-    ) -> InferenceOutcome {
-        // The CLAIMED issuer for denial attribution (the stoa discipline).
-        let issuer_claim = header
-            .envelope
-            .as_ref()
-            .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
-            .map(|p| p.issuer_device_uuid)
-            .unwrap_or_default();
+        set: &AuthorizedSet,
+        header: &InfHeader,
+    ) -> Result<Judged, String> {
+        let issuer_claim = claimed_issuer(header);
         let Some(envelope) = header.envelope.as_ref() else {
-            return self.deny(peer, "", "malformed").await;
+            return Err(self.deny(peer, "", "malformed").await);
         };
         // Clauses 1–4, fail-closed, against the CURRENT installed set.
-        let verified = match verify_envelope(envelope, &self.local_endpoint_id, &set, now_unix()) {
+        let verified = match verify_envelope(envelope, &self.local_endpoint_id, set, now_unix()) {
             Ok(v) => v,
-            Err(e) => return self.deny(peer, &issuer_claim, e.reason()).await,
+            Err(e) => return Err(self.deny(peer, &issuer_claim, e.reason()).await),
         };
         // Clause 5a — the grant-KIND gate, BEFORE the pool lookup: a wrap
         // that could never authorize inference refuses without learning
@@ -285,20 +279,20 @@ impl InferenceHandler for KernelInferenceHandler {
         // split.)
         match proxenos_capabilities::decode_grant(verified.grant_payload()) {
             Err(_) => {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), "malformed")
-                    .await;
+                    .await);
             }
             Ok(CapabilityGrant::CapabilityIssue) => {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), "refused_grant_kind")
-                    .await;
+                    .await);
             }
             Ok(CapabilityGrant::MeshInference { .. }) => {}
             Ok(_) => {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), "insufficient_grant")
-                    .await;
+                    .await);
             }
         }
         // Request-shape parses (the stoa on_behalf_of discipline: a
@@ -308,30 +302,36 @@ impl InferenceHandler for KernelInferenceHandler {
             FLAVOR_ANTHROPIC => ApiFlavor::Anthropic,
             FLAVOR_OPENAI_COMPATIBLE => ApiFlavor::OpenAiCompatible,
             _ => {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), "malformed")
-                    .await;
+                    .await);
             }
         };
         let Ok(pool_uuid) = header.pool_id.parse::<uuid::Uuid>() else {
-            return self
+            return Err(self
                 .deny(peer, verified.issuer_device_uuid(), "malformed")
-                .await;
+                .await);
         };
         let Ok(on_behalf_of) = verified.on_behalf_of_session().parse::<uuid::Uuid>() else {
-            return self
+            return Err(self
                 .deny(peer, verified.issuer_device_uuid(), "malformed")
-                .await;
+                .await);
         };
+        // Past its own limit a `HeaderMap` panics.
+        if header.headers.len() > MAX_HEADERS {
+            return Err(self
+                .deny(peer, verified.issuer_device_uuid(), "malformed")
+                .await);
+        }
         let mut forward_headers = HeaderMap::new();
         for kv in &header.headers {
             let (Ok(name), Ok(value)) = (
                 HeaderName::from_bytes(kv.name.as_bytes()),
                 HeaderValue::from_bytes(&kv.value),
             ) else {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), "malformed")
-                    .await;
+                    .await);
             };
             forward_headers.append(name, value);
         }
@@ -342,13 +342,13 @@ impl InferenceHandler for KernelInferenceHandler {
         let target = match resolve_serve_target(&self.endpoint, &PoolId(pool_uuid)).await {
             Ok(t) => t,
             Err(e) if e.audit_as_denied() => {
-                return self
+                return Err(self
                     .deny(peer, verified.issuer_device_uuid(), e.wire_reason())
-                    .await;
+                    .await);
             }
             Err(e) => {
                 tracing::warn!(target: "mesh", error = %e, "inference serve: target resolution fault");
-                return Self::internal();
+                return Err(Self::internal());
             }
         };
         // Clause 5b — the pattern check against the RESOLVED model: the
@@ -360,8 +360,77 @@ impl InferenceHandler for KernelInferenceHandler {
         if let Err(reason) =
             proxenos_kernel::stoa::enforce_envelope_grant(verified.grant_payload(), &required)
         {
-            return self.deny(peer, verified.issuer_device_uuid(), reason).await;
+            return Err(self.deny(peer, verified.issuer_device_uuid(), reason).await);
         }
+        Ok(Judged {
+            verified,
+            target,
+            flavor,
+            on_behalf_of,
+            forward_headers,
+        })
+    }
+}
+
+/// The CLAIMED issuer for denial attribution (the stoa discipline).
+fn claimed_issuer(header: &InfHeader) -> String {
+    header
+        .envelope
+        .as_ref()
+        .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
+        .map(|p| p.issuer_device_uuid)
+        .unwrap_or_default()
+}
+
+/// A request that passed the gate.
+struct Judged {
+    verified: VerifiedEnvelope,
+    target: ServeTarget,
+    flavor: ApiFlavor,
+    on_behalf_of: uuid::Uuid,
+    forward_headers: HeaderMap,
+}
+
+#[async_trait::async_trait]
+impl InferenceHandler for KernelInferenceHandler {
+    async fn admit(
+        &self,
+        peer: MeshId,
+        set: AuthorizedSet,
+        header: &InfHeader,
+    ) -> Result<(), String> {
+        let judged = self.judge(peer, &set, header).await?;
+        // `serve_target` asks this again. Here it spares the peer its upload.
+        match refuse_if_saturated(&self.endpoint, &judged.target.backend) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let issuer = judged.verified.issuer_device_uuid();
+                Err(self.deny(peer, issuer, e.wire_reason()).await)
+            }
+        }
+    }
+
+    async fn refused(&self, peer: MeshId, header: &InfHeader, reason: &'static str) {
+        self.deny(peer, &claimed_issuer(header), reason).await;
+    }
+
+    async fn serve(
+        &self,
+        peer: MeshId,
+        set: AuthorizedSet,
+        header: InfHeader,
+        body: RequestBody,
+    ) -> InferenceOutcome {
+        let Judged {
+            verified,
+            target,
+            flavor,
+            on_behalf_of,
+            forward_headers,
+        } = match self.judge(peer, &set, &header).await {
+            Ok(judged) => judged,
+            Err(reason) => return InferenceOutcome::Refused { reason },
+        };
         // The verified foreign principal (nil `on_behalf_of` accepted — the
         // daemon-initiated dispatch sentinel, ledger entry 5, documented at
         // the payload). Attribution rides the mesh.inference_served payload
@@ -377,29 +446,33 @@ impl InferenceHandler for KernelInferenceHandler {
         // the backend produces them; the requester's edge buffers for its
         // own stream=false client), so `stream: true` here regardless of
         // the client flag; `header.stream` is the AUDITED value.
+        let gate = self.gates.of(peer).with_share(body.place);
         let reply = match serve_target(
             &self.endpoint,
             &target,
             flavor,
             true,
             &forward_headers,
-            Bytes::from(body),
-            &self.gates.of(peer),
+            Bytes::from(body.bytes),
+            &gate,
         )
         .await
         {
             Ok(r) => r,
             Err(e) if e.audit_as_denied() => {
-                return self
-                    .deny(peer, verified.issuer_device_uuid(), e.wire_reason())
-                    .await;
+                let reason = self.deny(peer, verified.issuer_device_uuid(), e.wire_reason());
+                return InferenceOutcome::Refused {
+                    reason: reason.await,
+                };
             }
             // Credential/connect/internal faults: `internal` on the wire,
             // no denied audit — still before-first-byte, so the requester
             // walks its chain.
             Err(e) => {
                 tracing::warn!(target: "mesh", error = %e, "inference serve: forward fault");
-                return Self::internal();
+                return InferenceOutcome::Refused {
+                    reason: Self::internal(),
+                };
             }
         };
 
@@ -426,7 +499,9 @@ impl InferenceHandler for KernelInferenceHandler {
             .await
         {
             tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.inference_served; refusing the stream");
-            return Self::internal();
+            return InferenceOutcome::Refused {
+                reason: Self::internal(),
+            };
         }
 
         // Relay: feed the outcome channel from the serve-core stream. The
@@ -1417,6 +1492,329 @@ mod tests {
         f.b.token.cancel();
     }
 
+    /// A's own transport, for requests that the test writes frame by frame.
+    struct RawTransport(Arc<proxenos_ipc::IrohTransport>);
+
+    impl Fleet {
+        async fn raw_transport(&self) -> RawTransport {
+            let key = load_or_create_transport_key(&self._dirs.0.path().join("mesh/transport.key"))
+                .unwrap();
+            let set = proxenos_mesh::AuthorizedSet::from_snapshot(
+                &proxenos_mesh_cert::SignedSnapshot::decode(self.snap1.as_slice()).unwrap(),
+                &self.root.root_public_sec1(),
+                now_unix(),
+                VerifierPolicy::AllowDevSoftware,
+            )
+            .unwrap();
+            let alpns = vec![proxenos_mesh::INFERENCE_ALPN.to_vec()];
+            let set = Arc::new(RwLock::new(set));
+            let bound = proxenos_mesh::endpoint::bind_endpoint_local(&key, alpns, set).await;
+            RawTransport(Arc::new(bound.unwrap().0))
+        }
+
+        /// An envelope of A's for B, over `grant`.
+        fn envelope(&self, grant: Vec<u8>) -> proxenos_mesh_cert::CapabilityEnvelope {
+            let now = now_unix();
+            mint_envelope(
+                &CapabilityKey::from_seed(&self.a_seed),
+                proxenos_mesh_cert::CapabilityEnvelopePayload {
+                    format_version: 0,
+                    grant_payload: grant,
+                    issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
+                    audience_device_uuid: "00000000-0000-4000-8000-0000000000db".to_string(),
+                    issued_at_unix: now,
+                    expires_at_unix: now + 300,
+                    on_behalf_of_session: uuid::Uuid::nil().to_string(),
+                },
+            )
+            .unwrap()
+        }
+
+        /// How many rows of `kind` B's chain has.
+        async fn rows_at_b(&self, kind: &str) -> usize {
+            let query = AuditQuery {
+                event_kind: Some(kind.to_string()),
+                ..Default::default()
+            };
+            self.b.audit.query(query).await.unwrap().len()
+        }
+    }
+
+    impl RawTransport {
+        async fn dial_b(&self, f: &Fleet) -> Arc<dyn proxenos_ipc::MeshConn> {
+            use proxenos_ipc::MeshTransport as _;
+            let dial = self
+                .0
+                .dial(f.b.local_id, &f.b.bound, proxenos_mesh::INFERENCE_ALPN);
+            let dialed = tokio::time::timeout(PATIENCE, dial).await;
+            Arc::from(
+                dialed
+                    .expect("dial timed out")
+                    .expect("member A must be admitted"),
+            )
+        }
+    }
+
+    fn raw_header(
+        envelope: Option<proxenos_mesh_cert::CapabilityEnvelope>,
+        pool: &str,
+    ) -> InfFrame {
+        InfFrame {
+            body: Some(inf_frame::Body::Header(
+                proxenos_mesh::inference::InfHeader {
+                    envelope,
+                    pool_id: pool.to_string(),
+                    flavor: "openai_compatible".to_string(),
+                    stream: false,
+                    headers: vec![],
+                },
+            )),
+        }
+    }
+
+    /// What B says to a request, heartbeats left out.
+    async fn said(stream: &mut Box<dyn proxenos_ipc::MeshStream>) -> inf_frame::Body {
+        loop {
+            let frame: InfFrame = tokio::time::timeout(PATIENCE, read_frame(stream))
+                .await
+                .expect("B says nothing")
+                .unwrap();
+            match frame.body.unwrap() {
+                inf_frame::Body::Progress(_) => {}
+                said => return said,
+            }
+        }
+    }
+
+    /// Everything that B can refuse from the header, it refuses from the header: no
+    /// byte of a body is sent here. Each refusal leaves one row, and so does a request
+    /// that is served, which the gate judges twice.
+    #[tokio::test]
+    async fn one_request_leaves_one_row() {
+        let f = fleet().await;
+        let (url, _received) = spawn_sse_backend(Duration::ZERO, b"data: ok\n\n").await;
+        let backend =
+            f.b.register_backend(&url, "b-model", 1, SovereigntyClass::Local)
+                .await;
+        let pool = f.b.pool_id_of(&backend).await.0.to_string();
+        let transport = f.raw_transport().await;
+        let conn = transport.dial_b(&f).await;
+        let wrong_kind = encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap();
+        let good = || Some(f.envelope(mesh_grant("b-model")));
+        let nowhere = uuid::Uuid::new_v4().to_string();
+
+        for (envelope, pool, busy, reason) in [
+            (None, &pool, 0, "malformed"),
+            (Some(f.envelope(wrong_kind)), &pool, 0, "insufficient_grant"),
+            (good(), &nowhere, 0, "unknown_pool"),
+            (
+                Some(f.envelope(mesh_grant("another"))),
+                &pool,
+                0,
+                "insufficient_grant",
+            ),
+            (good(), &pool, 1, "saturated"),
+        ] {
+            let before = f.rows_at_b("mesh.inference_denied").await;
+            f.b.router_state.set_in_flight(backend, busy);
+            let mut stream = conn.open_stream().await.unwrap();
+            write_frame(&mut stream, &raw_header(envelope, pool))
+                .await
+                .unwrap();
+            let said = said(&mut stream).await;
+            assert!(
+                matches!(&said, inf_frame::Body::Refused(r) if r.reason == reason),
+                "{reason}: {said:?}"
+            );
+            assert_eq!(f.rows_at_b("mesh.inference_denied").await, before + 1);
+        }
+        // As many headers as a request may have, then one more, then more names than a
+        // `HeaderMap` can hold. The budget is spent, so the first is refused later.
+        for (count, reason) in [
+            (1024, "saturated"),
+            (1025, "malformed"),
+            (30_000, "malformed"),
+        ] {
+            let before = f.rows_at_b("mesh.inference_denied").await;
+            let mut asked = raw_header(good(), &pool);
+            let Some(inf_frame::Body::Header(header)) = &mut asked.body else {
+                unreachable!()
+            };
+            header.headers = (0..count)
+                .map(|n| InfHeaderKv {
+                    name: format!("{n:x}"),
+                    value: vec![],
+                })
+                .collect();
+            let mut stream = conn.open_stream().await.unwrap();
+            write_frame(&mut stream, &asked).await.unwrap();
+            let said = said(&mut stream).await;
+            assert!(
+                matches!(&said, inf_frame::Body::Refused(r) if r.reason == reason),
+                "{count}: {said:?}"
+            );
+            assert_eq!(f.rows_at_b("mesh.inference_denied").await, before + 1);
+        }
+        f.b.router_state.set_in_flight(backend, 0);
+
+        let denied = f.rows_at_b("mesh.inference_denied").await;
+        let grant = mesh_grant("b-model");
+        let ask =
+            f.a.client
+                .serve_remote(remote_request(&pool, "b-model", grant, false));
+        let reply = tokio::time::timeout(PATIENCE, ask).await.unwrap().unwrap();
+        drain(reply.body).await;
+        assert_eq!(f.rows_at_b("mesh.inference_denied").await, denied);
+        assert_eq!(f.rows_at_b("mesh.inference_served").await, 1);
+
+        f.a.token.cancel();
+        f.b.token.cancel();
+    }
+
+    /// A body may take long, and authority is never cached: a request whose issuer
+    /// loses its key on the way is refused when the body is there.
+    #[tokio::test]
+    async fn a_grant_withdrawn_while_the_body_comes_is_refused() {
+        let f = fleet().await;
+        let (url, received) = spawn_sse_backend(Duration::ZERO, b"data: ok\n\n").await;
+        let backend =
+            f.b.register_backend(&url, "b-model", 4, SovereigntyClass::Local)
+                .await;
+        let pool = f.b.pool_id_of(&backend).await.0.to_string();
+        let transport = f.raw_transport().await;
+        let conn = transport.dial_b(&f).await;
+        let good = || raw_header(Some(f.envelope(mesh_grant("b-model"))), &pool);
+
+        let mut stream = conn.open_stream().await.unwrap();
+        write_frame(&mut stream, &good()).await.unwrap();
+        // More than a stream takes unread: once it is written, B reads the body, so it
+        // has admitted the header.
+        for _ in 0..8 {
+            let data = vec![b' '; 1024 * 1024];
+            let chunk = InfFrame {
+                body: Some(inf_frame::Body::Chunk(InfChunk { data })),
+            };
+            let written = tokio::time::timeout(PATIENCE, write_frame(&mut stream, &chunk)).await;
+            written.expect("B does not read the body").unwrap();
+        }
+        assert_eq!(f.rows_at_b("mesh.inference_denied").await, 0);
+
+        // Epoch 2 gives A another key. Its connections stay, its envelopes do not hold.
+        let member = |id, device: &str, seed: [u8; 32]| {
+            let key = CapabilityKey::from_seed(&seed).public_bytes().to_vec();
+            member_payload(id, device, key)
+        };
+        let members = [
+            member(
+                f.a.local_id,
+                "00000000-0000-4000-8000-0000000000da",
+                [3; 32],
+            ),
+            member(
+                f.b.local_id,
+                "00000000-0000-4000-8000-0000000000db",
+                [2; 32],
+            ),
+        ];
+        let next = snapshot_bytes(&f.root, 2, &members);
+        std::fs::write(f._dirs.1.path().join("snapshot.bin"), next).unwrap();
+        // B has it as soon as it refuses such a header.
+        let asked_since = std::time::Instant::now();
+        loop {
+            let conn = transport.dial_b(&f).await;
+            let mut probe = conn.open_stream().await.unwrap();
+            write_frame(&mut probe, &good()).await.unwrap();
+            let end = InfFrame {
+                body: Some(inf_frame::Body::End(InfEnd {})),
+            };
+            write_frame(&mut probe, &end).await.unwrap();
+            match said(&mut probe).await {
+                inf_frame::Body::Refused(r) if r.reason == "bad_signature" => break,
+                _ => assert!(asked_since.elapsed() < PATIENCE, "epoch 2 is not installed"),
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // The body is one that B would serve.
+        let data = br#"{"model":"b-model"}"#.to_vec();
+        for body in [
+            inf_frame::Body::Chunk(InfChunk { data }),
+            inf_frame::Body::End(InfEnd {}),
+        ] {
+            let frame = InfFrame { body: Some(body) };
+            write_frame(&mut stream, &frame).await.unwrap();
+        }
+        let said = said(&mut stream).await;
+        assert!(
+            matches!(&said, inf_frame::Body::Refused(r) if r.reason == "bad_signature"),
+            "{said:?}"
+        );
+        assert!(received.lock().unwrap().is_empty());
+
+        f.a.token.cancel();
+        f.b.token.cancel();
+    }
+
+    /// A body keeps its place among its member's until the backend begins to answer,
+    /// and a refusal that the mesh makes itself leaves its row.
+    #[tokio::test]
+    async fn a_body_keeps_its_place_until_the_backend_answers() {
+        let f = fleet().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let backend =
+            f.b.register_backend(&url, "b-model", 1, SovereigntyClass::Local)
+                .await;
+        let pool = f.b.pool_id_of(&backend).await.0.to_string();
+        let envelope = Some(f.envelope(mesh_grant("b-model")));
+        let Some(inf_frame::Body::Header(header)) = raw_header(envelope, &pool).body else {
+            unreachable!()
+        };
+        let set = proxenos_mesh::AuthorizedSet::from_snapshot(
+            &proxenos_mesh_cert::SignedSnapshot::decode(f.snap1.as_slice()).unwrap(),
+            &f.root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let handler = f.b.handler.as_ref().unwrap();
+
+        handler.refused(f.a.local_id, &header, "saturated").await;
+        assert_eq!(f.b.denied_reasons().await, ["saturated"]);
+
+        let place = Arc::new(());
+        let held = Arc::downgrade(&place);
+        let bytes = br#"{"model":"b-model"}"#.to_vec();
+        let body = RequestBody { bytes, place };
+        let serve = handler.serve(f.a.local_id, set, header, body);
+        let answer = async {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            read_full_request(&mut sock).await;
+            // The backend has it all, and may take long.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(held.strong_count() > 0);
+            let head = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n";
+            sock.write_all(head).await.unwrap();
+            sock
+        };
+        let (outcome, _sock) = tokio::join!(serve, answer);
+        assert!(matches!(
+            outcome,
+            InferenceOutcome::Response { status: 200, .. }
+        ));
+        // reqwest lets go of the text on a task of its own.
+        for _ in 0..250 {
+            if held.strong_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(held.strong_count(), 0);
+
+        f.a.token.cancel();
+        f.b.token.cancel();
+    }
+
     /// The envelope arms, presented raw (expired / audience mismatch) — the
     /// gate refuses at clauses 1–4 and audits the envelope reason.
     #[tokio::test]
@@ -1429,38 +1827,8 @@ mod tests {
         // A raw presenter on A's OWN transport key (A is a member; the
         // admission gate admits it) — frames written by hand so the
         // envelope window is ours to forge.
-        let a_transport_key =
-            load_or_create_transport_key(&f._dirs.0.path().join("mesh/transport.key")).unwrap();
-        let set = Arc::new(RwLock::new(
-            proxenos_mesh::AuthorizedSet::from_snapshot(
-                &proxenos_mesh_cert::SignedSnapshot::decode(f.snap1.as_slice()).unwrap(),
-                &f.root.root_public_sec1(),
-                now_unix(),
-                VerifierPolicy::AllowDevSoftware,
-            )
-            .unwrap(),
-        ));
-        let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_local(
-                &a_transport_key,
-                vec![proxenos_mesh::INFERENCE_ALPN.to_vec()],
-                set,
-            )
-            .await
-            .unwrap()
-            .0,
-        );
-        use proxenos_ipc::MeshTransport as _;
-        let b_id = f.b.local_id;
-        let conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
-            tokio::time::timeout(
-                PATIENCE,
-                transport.dial(b_id, &f.b.bound, proxenos_mesh::INFERENCE_ALPN),
-            )
-            .await
-            .expect("dial timed out")
-            .expect("member A must be admitted"),
-        );
+        let transport = f.raw_transport().await;
+        let conn = transport.dial_b(&f).await;
 
         let a_key = CapabilityKey::from_seed(&f.a_seed);
         let now = now_unix();

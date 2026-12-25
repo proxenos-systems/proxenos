@@ -122,7 +122,8 @@ only cross-cutting rules.
 - The app's ceremony composer is ceiling-only over unchanged membership; the
   phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
-  (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
+  (`proxenos/inference/1`, grant 25); hosted never offered cross-node; one
+  member has 256 connections and 256 MiB of request bodies, then `saturated`.
 - On Windows an `ssh/1` stream reaches only the running `sshd` service's
   process: its port's holders are checked before the spend, its connection
   before any byte; unreadable refuses, at every posture (`future/0284`).
