@@ -271,6 +271,7 @@ const FILE_ADD_FILE: u32 = 0x0002;
 /// On a directory, `FILE_APPEND_DATA`'s bit: create a subdirectory in it.
 const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
 const FILE_DELETE_CHILD: u32 = 0x0040;
+const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
 const DELETE: u32 = 0x0001_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const WRITE_OWNER: u32 = 0x0008_0000;
@@ -298,14 +299,15 @@ impl ProgramStep {
     /// as this one holds the next step. A directory above may let others create
     /// something new in it, as a root can: that replaces nothing on the path. In
     /// the program's own directory it counts, because Windows looks there for the
-    /// program's DLLs.
+    /// program's DLLs. On the program, writing its attributes counts too: it is not
+    /// known to be enough to change what runs, but nobody else needs that right.
     fn changing_rights(self) -> u32 {
         const ANY: u32 = WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
         ANY | match self {
             Self::Root => FILE_DELETE_CHILD,
             Self::DirectoryAbove => DELETE | FILE_DELETE_CHILD,
             Self::Directory => DELETE | FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
-            Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA,
+            Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES,
         }
     }
 }
