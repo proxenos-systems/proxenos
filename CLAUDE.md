@@ -238,9 +238,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - A captured exec keeps at most one IPC frame of output (less 64 KiB), a setup
   command's report 48 KiB: the end of each stream stays, the longer one gives
   way first, and the report says how many bytes were left out.
-- Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
-  reach its listeners (the dir, an ancestor, or a listener socket; read-only
-  included) WARN at create (N12), never refuse; lexical, no symlink
+- Writable ssh-hook binds, any `~/.ssh` or state-dir bind, and runtime-dir binds
+  that reach its listeners (the dir, an ancestor, or a listener socket;
+  read-only included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
 - A container starts only when its init is in the sandbox's own cgroup, read
   between create and start; another or an unreadable one: killed, and the create
@@ -320,8 +320,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
-  `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
-  at unpack.
+  `EROFS`, not in-guest landlock/seccomp; the guest image is unpacked again when
+  its SHA-256 changes.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
   registry pins (`=0.7.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
   ONE Virtualization.framework edge, `proxenos-avf`) are each a security review.

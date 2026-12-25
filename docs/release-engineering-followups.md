@@ -1013,8 +1013,8 @@ links here rather than carrying the detail inline.
        release images get the recipe fix (the machine-id and the initrd;
        `owed/release-readiness/t9/02`), not an arm64 runner.
      Consequence: the per-merge dev-bundle lane may trust emulated images —
-     each bundle's image is self-consistent and SHA-256-validated at runtime
-     unpack, and the functional proof above covers boot + exec — but **for a
+     each bundle's image is self-consistent, proxd unpacks it again when its
+     SHA-256 changes, and the functional proof above covers boot + exec — but **for a
      tagged release the byte-honesty half stays open**: the control has run
      (above), and `docs/build/base-image.md` now states the measured
      same-host, cache-warm contract; the recipe is fixed

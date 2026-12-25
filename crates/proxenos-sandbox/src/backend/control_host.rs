@@ -1377,16 +1377,18 @@ pub(crate) async fn read_bound_control_hello(
 
 /// Mark every supplied still-active row `Orphaned` with reason
 /// `"daemon_restart"` and audit each `sandbox.orphan_reconciled` —
-/// the shared reconcile body for the VM backends. For AVF / HCS the
+/// the shared reconcile body for the VM backends. A row whose write fails
+/// stays ACTIVE for the next start: it gets a WARN, no audit event, and is
+/// not counted. For AVF / HCS the
 /// rows are orphans by definition (the hypervisor references die with
 /// the daemon and no "list running VMs" recovery surface exists); the
 /// Firecracker backend (byzantion/8.1) runs its identity-checked
-/// `killpg` pass FIRST — a `firecracker` child survives a daemon
-/// crash (spike S5) — then hands the rows here. The caller lists its
-/// own kind's rows. The youki `reconcile_at_startup` stays
-/// platform-local — it probes `/proc` and performs cgroup-scoped
-/// kills, genuinely platform logic. cfg'd to the targets with a
-/// caller so ports without one carry no dead fn.
+/// `killpg` pass FIRST — a `firecracker` child can outlive proxd —
+/// then hands the rows here. The reason is the same for every row, so it
+/// does not say that a VM survived. The caller lists its own kind's rows.
+/// The youki `reconcile_at_startup` stays platform-local — it probes
+/// `/proc` and performs cgroup-scoped kills, genuinely platform logic.
+/// cfg'd to the targets with a caller so ports without one carry no dead fn.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) async fn orphan_active_rows(
     store: &SandboxStore,
@@ -1401,9 +1403,18 @@ pub(crate) async fn orphan_active_rows(
         let sandbox_id = record.sandbox.id;
         let owner = record.sandbox.owner_user;
         let when = time::OffsetDateTime::now_utc();
-        let _ = store
+        if let Err(error) = store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
-            .await;
+            .await
+        {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                %error,
+                "startup reconcile: the sandbox's row could not be closed; it stays active \
+                 until a later start closes it"
+            );
+            continue;
+        }
         let payload = proxenos_proto::audit::SandboxOrphanReconciledPayload {
             sandbox_id: sandbox_id.to_string(),
             reason: "daemon_restart".to_string(),
@@ -1572,6 +1583,63 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// A row that the startup pass cannot close is not reported as closed: no
+    /// audit event, not counted, still ACTIVE. The next pass closes it.
+    #[tokio::test]
+    async fn a_row_that_cannot_be_closed_is_neither_audited_nor_counted() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user, session) = seed_user_session(&th.pool).await;
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = th
+            .capabilities
+            .issue(
+                grant,
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "test.orphan".into(),
+            )
+            .await
+            .unwrap();
+        let id = SandboxId(Uuid::new_v4());
+        seed_sandbox_row(&th.pool, id, user, session, &cap.id.0.to_string()).await;
+        let store = SandboxStore::new(th.pool.clone());
+        let audited = async || {
+            th.host
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    event_kind: Some("sandbox.orphan_reconciled".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .len()
+        };
+
+        crate::test_support::refuse_sandbox_row_updates(&th.pool).await;
+        let row = store.get_sandbox(id).await.unwrap().unwrap();
+        let report = orphan_active_rows(&store, &th.host.audit, vec![row]).await;
+        assert_eq!((report.probed, report.orphaned_terminated), (1, 0));
+        assert_eq!(audited().await, 0, "nothing was closed");
+        let row = store.get_sandbox(id).await.unwrap().unwrap();
+        assert!(row.sandbox.terminated_at.is_none(), "the row stays active");
+
+        sqlx::query("DROP TRIGGER t7_refuse_terminate")
+            .execute(&th.pool)
+            .await
+            .unwrap();
+        let report = orphan_active_rows(&store, &th.host.audit, vec![row]).await;
+        assert_eq!((report.probed, report.orphaned_terminated), (1, 1));
+        assert_eq!(audited().await, 1);
+        let row = store.get_sandbox(id).await.unwrap().unwrap();
+        assert_eq!(
+            row.sandbox.termination_reason,
+            Some(TerminationReason::Orphaned)
+        );
     }
 
     /// A peer that connects to its per-sandbox control listener and then

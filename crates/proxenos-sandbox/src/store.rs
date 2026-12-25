@@ -224,7 +224,7 @@ impl SandboxStore {
     /// backend is `cfg`-gated off elsewhere) to enumerate
     /// `terminated_at IS NULL` rows surviving a previous daemon
     /// process. Unlike the AVF/HCS rows these may name a VMM process
-    /// that is STILL ALIVE (spike S5) — the caller identity-checks the
+    /// that is STILL ALIVE — the caller identity-checks the
     /// `fc_<pid>_<starttime>` handle and kills the group before
     /// orphaning (ledger 8).
     pub async fn list_active_native_linux_vm(&self) -> Result<Vec<SandboxRecord>, SandboxError> {

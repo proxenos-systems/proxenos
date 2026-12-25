@@ -246,6 +246,11 @@ guard), and reconcile identity-checks then **kills scoped** (`killpg`,
 S5-validated) before orphaning rows — the youki idiom (kills are never a raw
 `kill(pid)`) applied to the VMM process.
 
+*As-built note, 2026-12-24 (#1076): in spike S5 no guest was running. Measured
+2026-12-24 (`owed/release-readiness/t11/16`): the VM of an idle guest ends
+itself about a second after proxd; one whose guest is stuck runs on until the
+next start of proxd. The pass runs also when the tier is not offered.*
+
 **The rootless posture holds with zero privilege machinery.** Unprivileged
 `/dev/kvm` is the Fedora-family udev default (0666), and Firecracker needs
 no elevation, no helper, no group change on such hosts — the contrast with

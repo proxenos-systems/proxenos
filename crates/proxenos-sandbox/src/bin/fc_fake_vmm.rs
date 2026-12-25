@@ -36,6 +36,9 @@
 //! makes InstanceStart return 500. Before replying, the helper writes the
 //! sandbox ID to `fc-fake-vmm-refused-sandbox` there, outside the directory
 //! rollback removes, so the test can inspect cleanup of that exact ID.
+//!
+//! `--leader-exits` (Linux) ends the main thread and leaves another one
+//! running: `/proc/<pid>/stat` then says zombie, and the process is there.
 
 #[cfg(unix)]
 fn main() {
@@ -48,6 +51,17 @@ fn main() {
         // floor (a `-fake` suffix AT the floor would read as a pre-release).
         println!("Firecracker v1.19.0 (fc-fake-vmm)");
         return;
+    }
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--leader-exits") {
+        std::thread::spawn(|| {
+            loop {
+                std::thread::park();
+            }
+        });
+        // SAFETY: `exit(2)` ends the calling thread alone and touches no memory;
+        // the other thread borrows nothing from this one's stack.
+        unsafe { libc::syscall(libc::SYS_exit, 0) };
     }
 
     let api_sock = args

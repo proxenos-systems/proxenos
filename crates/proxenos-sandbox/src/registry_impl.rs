@@ -479,8 +479,9 @@ impl SandboxRegistry for SandboxRegistryImpl {
         let _kind = self.ensure_native(sandbox_id, "exec_in").await?;
         // byzantion/8.1: kind-keyed routing between the two resident
         // Linux backends. A `NativeLinuxVm` row on a tier-less daemon
-        // has no live channel by construction (reconcile orphaned it
-        // at startup), so `NotFound` is the honest answer there.
+        // has no live channel by construction (the startup reconcile ends
+        // its VMM, also where it could not close the row), so `NotFound`
+        // is the honest answer there.
         #[cfg(target_os = "linux")]
         if _kind == SandboxKind::NativeLinuxVm {
             return match &self.vm {
@@ -549,16 +550,24 @@ impl SandboxRegistry for SandboxRegistryImpl {
         // Kind-agnostic + idempotent per the trait contract; unknown
         // rows delegate to the host backend, which no-ops. On Linux a
         // `NativeLinuxVm` row routes to the Firecracker backend
-        // (byzantion/8.1); on a tier-less daemon nothing of its kind
-        // can be live (reconcile owned the rows at startup), so the
-        // idempotent Ok(()) stands.
+        // (byzantion/8.1). The startup reconcile closes the rows of its
+        // kind with or without the tier, so on a tier-less daemon a closed
+        // row keeps the idempotent Ok(()). A row that is still ACTIVE there
+        // is one the reconcile could not close: nothing here can stop or
+        // observe its VMM, so that is an error, never a success.
         #[cfg(target_os = "linux")]
         if let Some(record) = self.store.get_sandbox(sandbox_id).await?
             && record.sandbox.kind == SandboxKind::NativeLinuxVm
         {
             return match &self.vm {
                 Some(vm) => vm.destroy(pass, sandbox_id, reason).await,
-                None => Ok(()),
+                None if record.sandbox.terminated_at.is_some() => Ok(()),
+                None => Err(SandboxError::TierUnavailable(format!(
+                    "sandbox {sandbox_id} is still listed as active, and without the \
+                     micro-VM tier ({}) this daemon cannot stop it; restart proxd, which \
+                     ends it at startup",
+                    self.vm_absent_reason.as_deref().unwrap_or("not offered")
+                ))),
             };
         }
         self.native.destroy(pass, sandbox_id, reason).await

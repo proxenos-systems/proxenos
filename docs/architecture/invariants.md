@@ -463,8 +463,8 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
-- **A writable bind over an ssh hook path, or any bind over the daemon's
-  state directory or its runtime directory, WARNS, never refuses
+- **A writable bind over an ssh hook path, or any bind over `~/.ssh`, the
+  daemon's state directory or its runtime directory, WARNS, never refuses
   (threat-model N12, gortyn/2.2 P2-12; the third hook gortyn/3.2 S9; the
   fourth gortyn/4.4).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
@@ -476,7 +476,9 @@ See also `docs/architecture/capabilities.md`,
   executables a sandbox can have proxd run on demand, as the operator and
   outside every sandbox, by one signing request on a human-in-loop key — so
   the warning names them beside the client binary (the phase-6 security
-  review's S1; the gortyn/phase-7 code security review's S15). The third hook
+  review's S1; the gortyn/phase-7 code security review's S15). A read-only
+  bind over `~/.ssh` rewrites no hook, but the sandbox can read the private
+  keys that it covers, so it has a WARN of its own. The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -521,7 +523,8 @@ See also `docs/architecture/capabilities.md`,
   warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
   emits ONE `WARN` per writable ssh-hook bind or state- or
-  runtime-directory bind in either mode, AFTER the capability gates (an unauthorized caller leaves no
+  runtime-directory bind in either mode, and one more per read-only bind over
+  `~/.ssh`, AFTER the capability gates (an unauthorized caller leaves no
   log line). Advisory by decision: the bind is an explicit operator grant;
   `allow_writable_binds` authorizes filesystem writes and remains unchanged.
   The PRD's mitigation is visibility. The overlap rule is
@@ -558,7 +561,8 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds outside the state and runtime directories, tmpfs and platform
+  detected. Read-only binds that reach none of `~/.ssh`, the state directory and
+  the runtime directory, tmpfs and platform
   socket directives are skipped by this warning; the separate brokered
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
@@ -1072,8 +1076,8 @@ See also `docs/architecture/sandboxing.md`,
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
   libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
   the capability-scoped virtualized tier, ADR 0023), Apple Virtualization
-  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013), with
-  the daemon socket bind-mounted in as the only outbound surface. The
+  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013),
+  and reach proxd only through channels of their own (the next bullet). The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
   intact: recipes describe what a specific harness needs, but no daemon code path
   assumes a specific harness is the caller.
@@ -1832,9 +1836,11 @@ See also `docs/architecture/sandboxing.md`,
   records nothing on a refused target or an unobserved death, keeps the pidfd
   observer and retries (`future/0118`).
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
-  orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
-  crash (spike S5), unlike an in-process AVF VM whose reference dies with the
-  daemon. So
+  orphan (byzantion/8.1, ADR 0023).** An in-process AVF VM dies with the daemon;
+  a `firecracker` child need not. proxd ends no VMM when it stops: the VM of an
+  idle guest ends itself about a second later, and one whose guest is stuck runs
+  on until the next start of proxd ends it (measured 2026-12-24,
+  `owed/release-readiness/t11/16`). So
   `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
   VMM into its **own process group** and records `backend_handle =
   fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
@@ -1849,7 +1855,12 @@ See also `docs/architecture/sandboxing.md`,
   still signalled — a narrow window, `owed/release-readiness/t11/02` (the
   follow-on is the per-VM scope's identity-checked `cgroup.kill`). `destroy`
   signals through the pidfd it took at spawn instead (the reap split) and
-  leaves the reap to the supervisor's `wait()`.
+  leaves the reap to the supervisor's `wait()`. The pass runs at every start on
+  Linux, also when the micro-VM tier is not offered. A VMM whose create never
+  reached its row is found by the record `fc/<sandbox id>/vmm` in the state
+  directory, under the same identity check. Only a proxd that dies before that
+  record is written, or that cannot write it, can leave a VMM that no start
+  finds.
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
@@ -3118,7 +3129,7 @@ See also `docs/architecture/sandboxing.md`,
   probes one. The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker
   admission; this bounds the transport queue in front of it; the guest's own relay
   threads and dials remain the guest's (one root trust domain).
-- **Embedded macOS guest image is hash-validated at unpack.**
+- **The embedded macOS guest image is unpacked again when its hash changes.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.
   `${state_dir}/macos-guest/.hash` holds the SHA-256 of the embedded archive bytes;
@@ -3955,7 +3966,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
   (`linux-6.18.70` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
-  rootdisk are embedded together, SHA-256-validated at unpack (with the
+  rootdisk are embedded together and unpacked again when the archive's SHA-256
+  changes (with the
   `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
   (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with
   `root=/dev/sda ro`. The rootdisk is demand-paged — no RAM-resident initramfs
@@ -4212,19 +4224,19 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   become reusable, the recorded egress/inference handshake trigger fires
   (the no-nonce data planes assume non-reusable attribution).
 
-- **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
-  OOM, daemon crash/restart) ends with the VMM dead — never a raw `kill(pid)`
+- **The VMM is reaped, never leaked.** Destroy, wall-clock and OOM end with the
+  VMM dead, and after a daemon stop or crash the next start of proxd ends one
+  that still runs — never a raw `kill(pid)`
   at a possibly-recycled PID: the wall-clock arm, the create rollbacks before
   the sandbox is registered, and reconcile kill the process GROUP (`killpg`);
   `destroy`, and the `future/0155` rollback that runs its close, SIGKILL the
   VMM through the pidfd taken at spawn (the group is the VMM alone,
   live-guarded; a jailer re-opens it, `owed/release-readiness/t11/01`). The
-  tier's reconcile DIVERGES from the VM-twins' pure orphaning because the
-  firecracker child SURVIVES daemon death (spike S5): `reconcile_at_startup`
+  tier's reconcile DIVERGES from the VM-twins' pure orphaning because a
+  firecracker child can outlive the daemon: `reconcile_at_startup`
   identity-checks the persisted `backend_handle` (`fc_<pid>_<starttime>`,
   starttime = `/proc/<pid>/stat` field 22 — the PID-reuse guard) and `killpg`s
-  a live survivor before orphaning the row (reason `daemon_restart` — the
-  alive-survivor branch).
+  a live survivor before orphaning the row (reason `daemon_restart`).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
@@ -4271,13 +4283,13 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   other micro-VM creates for that time. A thread does the opening, since the
   kernel's `connect` to a bus with a full queue has no limit; there are never
   more than 32 of these threads, and while all 32 wait, a create waits for a place
-  within its own 10 s. At startup, when the micro-VM tier is offered, proxd
-  first kills every surviving VMM that it can still identify. Then it stops the
-  slices left behind over ONE connection; without a connection, or at the first
-  stop that systemd does not answer, it asks no further, WARNs, and leaves the
-  rest. The next start stops those that are empty by then. The rows are closed
-  whatever systemd answers. Once systemd is asked, every failure is fatal, a
-  timeout included, and so is a scope
+  within its own 10 s. At startup, also when the micro-VM tier is not offered,
+  proxd first kills every surviving VMM that it can still identify. Then it
+  stops the slices left behind over ONE connection; without a connection, or at
+  the first stop that systemd does not answer, it asks no further, WARNs, and
+  leaves the rest. The next start stops those that are empty by then. The rows
+  are closed whatever systemd answers. Once systemd is asked, every failure is
+  fatal, a timeout included, and so is a scope
   that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
   and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
   proxd only reads these files and writes none. Create kills/reaps the VMM, stops
@@ -4311,10 +4323,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   evidence/hint combination and its observed-status control.) The daemon stops
   the slice on every exit path (the supervisor task, after the sample, by
   `StopUnit`); at startup reconcile stops, for as long as systemd answers (above),
-  the slice of every surviving row AND every EMPTY per-VM slice of the uid — the
-  slices whose supervisor never reached its stop (a shutdown or crash between the
-  VMM's exit and the stop; a test runtime dropped under a live supervisor). Never a
-  non-empty one:
+  the slice of every surviving sandbox AND every EMPTY per-VM slice of the uid —
+  the slices whose supervisor never reached its stop (a shutdown or crash between
+  the VMM's exit and the stop; a test runtime dropped under a live supervisor).
+  Never a non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
@@ -4357,8 +4369,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   seeded `Any` alias, `resolution = alias`, `selected_pool_id =` the vLLM
   pool). Evidence: `docs/prds/byzantion/results/M8.5.jsonl` + the transcript
   block in the PRD §8.5 close text; coexistence (a youki sandbox concurrent,
-  execs served in both tiers), both typed refusals, and orphan-kill under a
-  real daemon SIGKILL (the surviving VMM identity-check-reaped,
+  execs served in both tiers), both typed refusals, and a real daemon
+  SIGKILL (the VMM gone after the restart, its row orphaned with
   `daemon_restart`) are recorded in the same run.
 
 ---

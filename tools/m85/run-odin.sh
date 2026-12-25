@@ -165,9 +165,10 @@ run_arm "refusals" "fc_vm_floor_launch_refusals_bad_request_and_unavailable" \
   "Bind × floor reached the tier check: unavailable" \
   "tier-less VM-floor launch refused: unavailable"
 
-# Arm (d): orphan-kill under a real daemon crash (the surviving VMM reaped).
+# Arm (d): a real daemon crash (the VMM is there after it, and gone after the
+# restart).
 run_arm "orphan_kill" "live_fc_daemon_restart_reconciles_orphan" \
-  "ORPHAN-KILL" \
+  "was there after the proxd SIGKILL and gone after the restart" \
   "reason=daemon_restart"
 
 # Arm (b): coexistence — micro-VM + youki container under one daemon.

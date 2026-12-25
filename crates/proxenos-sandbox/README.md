@@ -115,8 +115,8 @@ Supporting infrastructure:
   `docs/architecture/network-policy.md`.
 - `base_image.rs` / `macos_guest_image.rs` — the embedded Linux rootfs +
   macOS guest image; `build.rs` builds them from
-  `assets/{base-image,macos-guest}/` and SHA-256-validates the bytes at
-  unpack. What an unpack did is `unpack.rs`'s `UnpackOutcome`.
+  `assets/{base-image,macos-guest}/`, and proxd unpacks one again when its
+  SHA-256 changes. What an unpack did is `unpack.rs`'s `UnpackOutcome`.
 - `wasm.rs` — the `WasmRuntime` surface (deferred; the Wasmtime impl + its
   docs land in 4.6).
 - `src/bin/tmpfs_socket_smoke.rs` — the milestone-4.1 kernel-feature probe
