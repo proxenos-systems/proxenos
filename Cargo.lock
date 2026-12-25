@@ -5875,6 +5875,7 @@ dependencies = [
  "async-trait",
  "axum",
  "futures-util",
+ "http-body",
  "hyper-util",
  "prost",
  "proxenos-audit",

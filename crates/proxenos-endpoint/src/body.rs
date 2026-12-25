@@ -19,6 +19,8 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor}
 use serde_json::value::{RawValue, to_raw_value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::admission::Share;
+
 /// The top level of a JSON object: each key, unescaped, and its value's text. Of
 /// a key that stands twice the last value counts, as in a `Value`.
 type TopLevel<'a> = BTreeMap<String, &'a RawValue>;
@@ -122,20 +124,48 @@ pub(crate) struct Asked {
 /// The top level's keys still cost more than their bytes, about seven times for
 /// short ones, so a source that sends many such bodies at once pays for one.
 #[derive(Clone, Debug)]
-pub struct ParseGate(Arc<Semaphore>);
+pub struct ParseGate {
+    one: Arc<Semaphore>,
+    /// The bytes that the request at hand holds in its sandbox's limit, on a
+    /// sandbox's channel.
+    share: Option<Arc<Share>>,
+}
 
 impl Default for ParseGate {
     fn default() -> Self {
-        Self(Arc::new(Semaphore::new(1)))
+        Self {
+            one: Arc::new(Semaphore::new(1)),
+            share: None,
+        }
+    }
+}
+
+/// A text that goes out to a backend. Its request's share lives as long.
+struct Outgoing {
+    text: Vec<u8>,
+    _share: Arc<Share>,
+}
+
+impl AsRef<[u8]> for Outgoing {
+    fn as_ref(&self) -> &[u8] {
+        &self.text
     }
 }
 
 impl ParseGate {
+    /// The same gate, for one request that holds `share`.
+    pub(crate) fn with_share(&self, share: Arc<Share>) -> Self {
+        Self {
+            one: self.one.clone(),
+            share: Some(share),
+        }
+    }
+
     /// Hold the gate as a body that is being read does, until the permit is
     /// dropped. For tests.
     #[doc(hidden)]
     pub async fn hold(&self) -> OwnedSemaphorePermit {
-        let one = self.0.clone().acquire_owned().await;
+        let one = self.one.clone().acquire_owned().await;
         one.expect("a gate is never closed")
     }
 
@@ -144,14 +174,14 @@ impl ParseGate {
     /// refuses every body with [`RAW_TEXT_KEY`] as a key; a `Value` took some of
     /// those. The first thing that happens to a body, on either path.
     pub(crate) async fn check(&self, body: &[u8]) -> Result<(), serde_json::Error> {
-        let _one = self.0.acquire().await;
+        let _one = self.one.acquire().await;
         serde_json::from_slice::<Checked>(body).map(|Checked| ())
     }
 
     /// Read `model` and `stream` of a checked body. One that is JSON but no
     /// object has neither.
     pub(crate) async fn read_asked(&self, body: &[u8]) -> Result<Asked, serde_json::Error> {
-        let _one = self.0.acquire().await;
+        let _one = self.one.acquire().await;
         let top: TopLevel<'_> = match serde_json::from_slice(body) {
             Ok(top) => top,
             Err(e) if e.is_data() => return Ok(Asked::default()),
@@ -172,14 +202,17 @@ impl ParseGate {
         body: &[u8],
         model: &str,
     ) -> Result<Bytes, serde_json::Error> {
-        let _one = self.0.acquire().await;
+        let _one = self.one.acquire().await;
         let mut top: TopLevel<'_> = serde_json::from_slice(body)?;
         let model = to_raw_value(model)?;
         top.insert("model".to_string(), &model);
         // All the room at once: a `Vec` that grows holds up to three times it.
         let mut out = Vec::with_capacity(body.len() + model.get().len() + 16);
         serde_json::to_writer(&mut out, &top)?;
-        Ok(Bytes::from(out))
+        Ok(match self.share.clone() {
+            None => Bytes::from(out),
+            Some(_share) => Bytes::from_owner(Outgoing { text: out, _share }),
+        })
     }
 }
 
@@ -334,7 +367,7 @@ mod tests {
     #[tokio::test]
     async fn one_source_reads_one_body_at_a_time() {
         let (one, other) = (ParseGate::default(), ParseGate::default());
-        let held = one.0.acquire().await.unwrap();
+        let held = one.one.acquire().await.unwrap();
         let same = one.clone();
         assert!(same.check(b"{}").now_or_never().is_none());
         assert!(same.read_asked(b"{}").now_or_never().is_none());
@@ -348,7 +381,7 @@ mod tests {
     async fn a_member_has_one_gate_and_not_another_members() {
         let gates = MemberGates::default();
         let (first, again, other) = (gates.of([1; 32]), gates.of([1; 32]), gates.of([2; 32]));
-        let _held = first.0.acquire().await.unwrap();
+        let _held = first.one.acquire().await.unwrap();
         assert!(again.check(b"{}").now_or_never().is_none());
         assert!(other.check(b"{}").now_or_never().is_some());
     }
