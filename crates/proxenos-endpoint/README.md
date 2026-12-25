@@ -11,8 +11,9 @@ body mutation; responses pass through byte-for-byte (streaming included).
 
 The crate is **connection-source agnostic**: [`router`](src/lib.rs) is served
 over any accepted-connection source via [`serve_connections`](src/lib.rs),
-differing only in the [`Attribution`](src/attribution.rs) injected — `host-loopback`
-for the opt-in host listener, `sandbox:<id>` for a per-sandbox inference channel.
+differing in the [`Attribution`](src/attribution.rs) injected — `host-loopback`
+for the opt-in host listener, `sandbox:<id>` for a per-sandbox inference channel —
+and in the limits that only the second has ([`admission.rs`](src/admission.rs)).
 Attribution is **structural** (the ingress source, never request contents).
 
 ## Milestone status
