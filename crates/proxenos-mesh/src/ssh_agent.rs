@@ -39,10 +39,11 @@
 //! length, then the message. Two reasons the shared `coord` reader is not
 //! reused, either of which alone would be sufficient:
 //!
-//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]) and both
-//!    existing tenants call it verbatim. Following "the shared coord framing"
-//!    literally would hand this tenant a 16× cap on a plane ANY member
-//!    reaches before membership is resolved.
+//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]), and the
+//!    tenants that use it read under that cap; only `ssh.rs` holds one frame,
+//!    its open frame, to less, with a `take` around the read. Following "the
+//!    shared coord framing" literally would hand this tenant a 16× cap on a
+//!    plane ANY member reaches before membership is resolved.
 //! 2. **It is not cancellation-safe.** `read_exact` that loses a select race
 //!    drops the bytes it already consumed. This tenant's serving loop selects
 //!    a frame read against the progress cadence and against a pending
@@ -209,8 +210,8 @@ const GAP_TIMEOUT: Duration = Duration::from_secs(60);
 /// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH`, counting queued connections as
 /// streams; they are not, as M4.1's own `handed_to_4_3` records.) It also
 /// sits below the transport's own limit of 100 concurrent
-/// incoming bidirectional streams per CONNECTION (noq's `TransportConfig`
-/// default, which iroh does not override), which is why this bound is
+/// incoming bidirectional streams per CONNECTION
+/// (`proxenos_ipc::MESH_CONNECTION_STREAMS`), which is why this bound is
 /// load-bearing rather than decorative: the transport bounds one connection,
 /// this bounds a peer across all of them.
 ///
@@ -1050,8 +1051,9 @@ impl Drop for AgentStreamSlot {
 ///   judged first, as anywhere else — see `refuse_open`). It holds no
 ///   slot, because it will never serve.
 ///   That refusal population is bounded by the transport itself — at most
-///   100 concurrent incoming bidirectional streams per connection (noq's
-///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
+///   100 concurrent incoming bidirectional streams per connection
+///   (`proxenos_ipc::MESH_CONNECTION_STREAMS`) times
+///   [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
 ///   each living at most [`FIRST_FRAME_TIMEOUT`] and holding at most one
 ///   1 KiB buffer. A refusal still owes a peer the carrier check admits an
 ///   answer, so it cannot be an unread reset; it must not be able to

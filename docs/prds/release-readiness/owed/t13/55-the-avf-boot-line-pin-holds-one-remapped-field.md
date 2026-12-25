@@ -15,7 +15,8 @@ run-dir tmpfs (`GUEST_RUN_DIR_TMPFS_BYTES`, by the egress refusal notice's two p
 16,793,600 → 16,867,328 B), so the test now maps that one field of the recorded line to the new size, spelled
 as a LITERAL (never the constant, so a wrong constant still fails it). A live AVF guest has booted with the new
 token (the AVF leg's live egress-file test, `gate.sh avf`, 2026-11-04, the batch of panoptest run
-`20261104-235117Z-7283-000000`), but no full line has been re-captured from a live boot.
+`20261104-235117Z-7283-000000`), but no full line has been re-captured from a live boot. With the reason
+`mesh_target_stream_limit` (`future/0165`, 2026-12-24) the size is 16,875,520 B, and the test's literal follows.
 
 ## Bounds
 

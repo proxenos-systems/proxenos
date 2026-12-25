@@ -28,13 +28,12 @@ use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
-use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 use super::mesh::{
-    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
-    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MESH_TARGET_STREAM_LIMIT, MeshDialActor,
+    MeshDialFailure, MeshDialSeam, MeshDialSlot, MeshPrecheckRefusal, MeshStreamSlot, MeshTunnel,
 };
 use super::{EgressCapabilities, EgressProxy};
 use crate::attribution::Attribution;
@@ -112,7 +111,7 @@ impl ScriptedSeam {
 /// the real adapter keeps through `MeshSshDialer`'s guard.
 struct Slotted {
     inner: DuplexStream,
-    _slot: OwnedSemaphorePermit,
+    _slot: MeshStreamSlot,
 }
 
 impl tokio::io::AsyncRead for Slotted {
@@ -160,7 +159,7 @@ impl MeshDialSeam for ScriptedSeam {
         &self,
         seat: &str,
         actor: MeshDialActor,
-        slot: OwnedSemaphorePermit,
+        slot: MeshStreamSlot,
     ) -> Result<Box<dyn MeshTunnel>, MeshDialFailure> {
         self.dials.lock().unwrap().push((seat.to_owned(), actor));
         let hold = self.hold.lock().unwrap().clone();
@@ -961,6 +960,57 @@ async fn a_second_sandbox_is_unaffected_by_the_firsts_cap() {
     assert!(denial_reasons(&rig, b.sandbox).await.is_empty());
 }
 
+/// `future/0165`: four sandboxes at their own cap hold all 16 places to one
+/// target. A fifth, which holds none of its own, is refused with the reason that
+/// says so, never dialed, and keeps its own slot; the count is one for every proxy
+/// that shares the dial slot, and another target has its own. A close lets the
+/// fifth in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sandboxes_together_hold_at_most_sixteen_streams_to_one_target() {
+    let rig = rig(true).await;
+    let mut held = Vec::new();
+    for n in 1..=MESH_TARGET_STREAM_LIMIT / MESH_STREAM_LIMIT {
+        let a = arm(&rig, None).await;
+        for _ in 0..MESH_STREAM_LIMIT {
+            let (client, status, task) = connect_seat(&rig, a.sandbox).await;
+            assert!(status.contains("200"), "sandbox {n}: {status}");
+            held.push((client, rig.seam.take_far_end(), task));
+        }
+    }
+    assert_eq!(held.len(), 16);
+
+    let fifth = arm(&rig, None).await;
+    let (_refused, status, task) = connect_seat(&rig, fifth.sandbox).await;
+    assert!(
+        status.contains("403") && status.contains("mesh_target_stream_limit"),
+        "the 17th: {status}"
+    );
+    settled(task).await;
+    assert_eq!(
+        denial_reasons(&rig, fifth.sandbox).await,
+        ["mesh_target_stream_limit"]
+    );
+    assert_eq!(rig.seam.dials().len(), 16, "the 17th was never dialed");
+    assert_eq!(
+        free_slots(&rig, fifth.sandbox).await,
+        MESH_STREAM_LIMIT,
+        "the refused sandbox has its own slot back"
+    );
+
+    // What another proxy of this seat holds: a clone of the slot.
+    let another_proxys = rig.slot.clone();
+    assert!(another_proxys.target_place(SEAT).is_none());
+    let another_seat = "0b5f3a51-7c0e-4f0a-9d55-6c1f0a7be001";
+    assert!(another_proxys.target_place(another_seat).is_some());
+
+    let (client, far, task) = held.pop().unwrap();
+    drop(far);
+    drop(client);
+    settled(task).await;
+    let (_client, status, _task) = connect_seat(&rig, fifth.sandbox).await;
+    assert!(status.contains("200"), "after a close: {status}");
+}
+
 /// A sandbox destroyed while it holds a live `.mesh` stream strands no slot
 /// and panics nothing: the stream's slot is an OWNED permit, so it outlives
 /// the unregistered entry and returns to that entry's semaphore when the
@@ -1204,10 +1254,11 @@ fn every_branch_denial_reason_is_registered() {
         MeshPrecheckRefusal::PinStoreFault(String::new()),
     ]
     .map(|refusal| refusal.denial_reason());
-    for reason in local
-        .into_iter()
-        .chain(["mesh_unavailable", "mesh_stream_limit"])
-    {
+    for reason in local.into_iter().chain([
+        "mesh_unavailable",
+        "mesh_stream_limit",
+        "mesh_target_stream_limit",
+    ]) {
         assert!(
             proxenos_audit::NETWORK_DENIAL_REASONS.contains(&reason),
             "{reason} is not registered"

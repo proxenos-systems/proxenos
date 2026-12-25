@@ -1719,7 +1719,12 @@ each run failed exactly the tests it selected. The splices are scripted in
   cancelled before the enqueue. Differs from the spec: nothing; 4 stays a
   hypothesis until 5.4 measures `remote-gate`'s peak live, and the PRD's
   residuals stand (≥ 25 declaring sandboxes can still exhaust one target's
-  ~100 QUIC streams; a dead seat holds a slot up to ~60 s). Pinned by
+  ~100 QUIC streams; a dead seat holds a slot up to ~60 s).
+  *(Dated note, 2026-12-24: the first of these is closed: all sandboxes of a
+  seat together now hold at most 16 streams to one target. The second had other
+  times: a seat that does not answer holds a slot for up to about 40 s, one that
+  stalls after its handshake usually for up to about 100 s. See `future/0165`.)*
+  Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`
   (the 5th never dialed; ordinary egress unaffected; 6d wins where both
   refuse; a close frees a slot), `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
@@ -2076,6 +2081,10 @@ records'; this block re-derives none of them.*
 - **Residuals:** 25 or more declaring sandboxes can exhaust a target's
   ~100 QUIC streams, a dead seat holds a slot ~60 s, and `open_stream` and
   the loop enqueue have no timeout (`future/0165`).
+  *(Dated note, 2026-12-24: the first of these is closed: all sandboxes of a
+  seat together now hold at most 16 streams to one target. The second had other
+  times: a seat that does not answer holds a slot for up to about 40 s, one that
+  stalls after its handshake usually for up to about 100 s. See `future/0165`.)*
 - **Seat scope:**
   - a target admits a sandbox as its dialing seat and cannot tell the two
     apart (`future/0166`);

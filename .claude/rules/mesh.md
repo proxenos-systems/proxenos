@@ -44,6 +44,8 @@ only cross-cutting rules.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
   IPv4 address, an IPv6 /48); relayed dials uncounted by address.
+- A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
+  and not yet read, 100 streams both ways, no one-way stream, no datagram.
 - iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
