@@ -40,6 +40,15 @@ be written …; the next daemon start's reconcile closes it")`, which reaches th
 wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
 `sandbox_error_wire_code`).
 
+A supervisor has the same path: when a sandbox ends by itself, or at its wall
+clock, and that row write fails, the terminal event is appended but the row
+stays ACTIVE until the next daemon start. All four supervisors dropped the
+error; since 2026-12-25 they log one ERROR. The row and the order are as before.
+The container tier's start-up reconcile (`native_linux.rs`) still drops the same
+error and appends `sandbox.orphan_reconciled` all the same; the row then closes at
+the next start that can write it. That tier gets no more work before 1.0
+(rr-container-tier-1), so this gap stays open.
+
 ## The fix it wants (Option A)
 
 Keep the entry until the write lands. Claim, write the row, and only then tear

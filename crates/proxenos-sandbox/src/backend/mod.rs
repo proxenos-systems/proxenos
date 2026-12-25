@@ -137,7 +137,7 @@ pub use native_windows_vm::NativeWindowsVmBackend;
 
 use crate::error::SandboxError;
 use crate::exec::Signal;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::sandbox::TerminationReason;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
@@ -1067,6 +1067,25 @@ fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> Sa
         "sandbox {sandbox_id} is {state} but its terminal row could not be written ({err}); the \
          next daemon start's reconcile closes it"
     ))
+}
+
+/// The one ERROR a supervisor logs when the terminal-row write of an exit it
+/// owns fails (future/0238). It has no caller to tell, and the terminal event
+/// is appended all the same. ONE copy for the four backends.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn supervisor_row_write_failed(
+    sandbox_id: SandboxId,
+    reason: &TerminationReason,
+    error: &SandboxError,
+) {
+    tracing::error!(
+        sandbox_id = %sandbox_id,
+        reason = crate::codec::termination_reason_str(reason),
+        %error,
+        "sandbox ended and was released, but its terminal row write failed; the row stays \
+         ACTIVE until the next daemon start's reconcile orphans it — a destroy will not close \
+         it (future/0238)"
+    );
 }
 
 /// Build the `sandbox.destroyed` audit payload. Shared by all native backends.

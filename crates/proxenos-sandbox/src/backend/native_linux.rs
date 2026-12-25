@@ -5741,6 +5741,42 @@ mod tests {
         assert!(terminal_event_kinds(&backend).await.is_empty());
     }
 
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        supervisor_task::handle_exited_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            gate,
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
+        )
+        .await;
+        assert_eq!(events.row_write_errors(sandbox_id), 1);
+        assert_eq!(row_reason(&backend, sandbox_id).await, None, "row ACTIVE");
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+    }
+
     /// #607 P4 item 9 / future/0238: the native-Linux Unaddressable arm's
     /// row-write failure says what the row was claimed on — "orphaned
     /// (nothing addressable, no stop issued)", never "stopped" — logs one

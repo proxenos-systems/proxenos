@@ -4153,6 +4153,29 @@ mod tests {
         assert!(fixture.terminal_events().await.is_empty());
     }
 
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let fixture = destroy_fixture().await;
+        crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        fixture.sigkill_and_await_the_supervisor().await;
+        assert_eq!(events.row_write_errors(fixture.id), 1);
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert_eq!(
+            fixture.terminal_events().await,
+            vec!["sandbox.unexpected_termination"]
+        );
+    }
+
     /// No observation is never death: a pidfd the reactor cannot watch
     /// keeps the entry and the observer, and claims nothing. A regular file
     /// stands in — epoll refuses it (`EPERM`), and `pidfd_send_signal`
