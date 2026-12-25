@@ -58,6 +58,10 @@ mod file_acl;
 // the mesh key files and the state directory (both crates are `unsafe`-free).
 #[cfg(target_os = "macos")]
 mod macos_acl;
+// Owner-only custody of a small secret file (the mesh keys): the check before a
+// read, and the create that never replaces a file.
+#[cfg(any(unix, windows))]
+mod owner_only;
 // gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
 // platform-neutral comparison; the owner read is `pipe_security`'s.
 mod pipe_server;
@@ -144,6 +148,12 @@ pub use listener::{
 };
 #[cfg(target_os = "macos")]
 pub use macos_acl::has_extended_allow_entry;
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+pub use owner_only::check_unix;
+#[cfg(all(any(unix, windows), any(test, feature = "test-seams")))]
+pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
+#[cfg(any(unix, windows))]
+pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
