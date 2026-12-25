@@ -786,9 +786,11 @@ arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -o
 
 # A product id compiled anywhere else (a SwiftUI ProductView(id:), a second
 # Product.products(for:)) escapes the ring block. The one other
-# `systems.proxenos.` literal the app holds is the keychain service name.
+# `systems.proxenos.` literal the app holds is the keychain service name. It is
+# spelt like the production bundle id, so that id passes here too; the beta
+# id does not (the closing quote). The old name goes with owed/release-readiness/t13/98.
 stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
-  | grep -v ':"systems.proxenos.ProxenosRoot"$' || true)"
+  | grep -v -e ':"systems.proxenos.Root"$' -e ':"systems.proxenos.ProxenosRoot"$' || true)"
 [ -z "$stray_ids" ] \
   || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
 
