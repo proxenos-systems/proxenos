@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-mesh-target-bound-4 | 2026-12-24 | Spent. Operator: the list of tests under the rule on streams that are cut gets three more names, and owed t13/14 a dated note on the `closed` frame that a client which does not read may miss. The rule itself does not change. |
 | rr-operator-mesh-target-bound-3 | 2026-12-24 | Operator: after an ordinary end of an `ssh` the target's `sshd` has 5 s to read the last bytes; five texts say so, name when a client that does not read gets no last frame, and correct two old notes. [§](#rr-operator-mesh-target-bound-3--five-seconds-for-the-last-bytes) |
 | rr-operator-mesh-target-bound-2 | 2026-12-24 | Operator: two sentences of the passage on sandbox streams change: a target lets go of a stream whose dialer is gone, and how long a seat that does not answer holds a slot. [§](#rr-operator-mesh-target-bound-2--two-sentences-on-streams-that-are-cut-and-seats-that-do-not-answer) |
 | rr-operator-mesh-target-bound-1 | 2026-12-24 | Operator: all sandboxes of a seat together hold at most 16 SSH streams to one target seat, refused with the permanent reason `mesh_target_stream_limit`; eight texts say so. [§](#rr-operator-mesh-target-bound-1--sixteen-sandbox-streams-to-one-target) |

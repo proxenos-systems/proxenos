@@ -2180,8 +2180,11 @@ See also `docs/architecture/sandboxing.md`,
   `sandboxes_together_hold_at_most_sixteen_streams_to_one_target`,
   `a_tunnel_cut_short_resets_its_mesh_stream`,
   `a_target_lets_go_of_a_stream_whose_dialer_is_gone`,
-  `a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean` and
-  `a_destination_that_never_reads_is_let_go_after_the_dialer_has_left`.
+  `a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean`,
+  `a_destination_that_never_reads_is_let_go_after_the_dialer_has_left`,
+  `a_destination_that_writes_after_the_dialer_has_left_still_gets_every_byte`,
+  `only_a_refused_relay_drops_its_stream_without_an_end` and
+  `a_stream_that_is_cut_asks_for_a_reset`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
