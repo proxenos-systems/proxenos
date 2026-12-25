@@ -607,7 +607,8 @@ final class CeremonyModel {
                 try SecureEnclaveSigner.moveItems(
                     from: "systems.proxenos.ProxenosRoot", to: "systems.proxenos.Root")
             }
-            rootExists = SecureEnclaveSigner.rootExists
+            // Only ever raised here: a read that fails is not a missing root.
+            if SecureEnclaveSigner.rootExists { rootExists = true }
 
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {

@@ -189,6 +189,23 @@ struct KeychainMoveTests {
         #expect(model.rootExists)
         for account in Self.all { #expect(Self.read(Self.old, account) == nil) }
     }
+
+    /// The other direction: once a key is under the new name, an import does
+    /// not try the move.
+    @Test
+    func anImportWithAKeyUnderTheNewNameMovesNothing() throws {
+        Self.clear()
+        defer { Self.clear() }
+        try Self.seedTheOldName()
+        Self.add(Self.new, Self.key, Data("the moved key".utf8))
+        let model = CeremonyModel()
+
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+
+        #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
+        #expect(model.rootExists)
+        for account in Self.all { #expect(Self.read(Self.old, account) != nil) }
+    }
 }
 
 #endif
