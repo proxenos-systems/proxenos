@@ -44,7 +44,8 @@ Texts that say the opposite, corrected by the fix's PR and not before it (why th
 
 - Run the reconcile before the tier decision. It reads the rows and `/proc`, signals the group, removes the folder and
   asks systemd to stop slices; it runs no Firecracker binary and needs neither `/dev/kvm` nor a pidfd.
-- Let `destroy` without the tier return an error while the row is ACTIVE.
+- Let `destroy` without the tier return an error while the row is ACTIVE. Built so in `registry_impl.rs`:
+  `a_destroy_without_the_vm_tier_errs_on_an_active_row_only`, run 20261225-070104Z-4062711-000000 MET 0/1.
 - Pins: a start with an ACTIVE `native_linux_vm` row and no tier kills a live process and closes the row; a `destroy`
   without the tier does not return `Ok` on an ACTIVE row. The live test shows survival by the VMM's identity, not by
   the reason.

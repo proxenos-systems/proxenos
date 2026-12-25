@@ -33,30 +33,27 @@ The window is a few synchronous instructions with no `await` between the
 calls, and it needs the PID space to wrap inside it, so the severity is
 low. It is the same window `destroy` had before t11/01.
 
+A restart of the machine needs no such race. The start time counts from the
+machine's boot, and neither a row nor a record says which boot that was. One left
+from before the restart could match another process that leads a group and has the
+same PID and the same start time, to a hundredth of a second. That whole group
+would get the SIGKILL. Read from the code, not seen.
+
 ## Bounds
 
 - The identity check runs only once per surviving row, at daemon start.
 - A mismatch, a dead PID or an unparseable handle goes straight to orphan,
   with no signal.
-- An unreadable `/proc/<pid>/stat` does the same. Reconcile calls
-  `FcHandle::identity_matches`, which folds the read error of
-  `identity_matches_checked` into "no match". So a survivor whose identity
-  could not be read is orphaned while it may still be running, rather than
-  being reported as unobserved. This is the fail-safe direction for the
-  signal, since no process is wrongly killed, but not for the VMM, which is
-  left running. Found by #762's review (the status comment's
-  `identity_matches_checked` finding).
+- An unreadable `/proc/<pid>/stat` also gets no signal, and the row is
+  orphaned while the VMM may still be running. This is the fail-safe direction
+  for the signal, since no process is wrongly killed, but not for the VMM.
+  Until #1076 (2026-12-24) reconcile folded the read error into "no match" and
+  forgot the VMM (found by #762's review). Since then the VMM's folder and its
+  record stay, with a warning, and the next start looks again.
 - byzantion/phase-8 ledger 8 and `invariants.md` §Sandboxing ("The
   Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan") describe the check and the signal as one guarantee. They are two
   steps.
-- Since #1076 (2026-12-24) an unreadable `/proc/<pid>/stat` no longer counts as
-  "no match". The row is still orphaned without a signal, but the VMM's folder
-  and its record stay, with a warning, and the next start looks again.
-- The start time counts from the machine's boot, and neither a row nor a record
-  says which boot that was. After a restart of the machine, one left from before
-  could match another process that has the same PID and the same start time. Read
-  from the code, not seen.
 
 ## Candidate fixes
 
@@ -72,6 +69,12 @@ low. It is the same window `destroy` had before t11/01.
   - Trigger (ledger 8: "revisit at density alongside the jailer trigger"):
     take this together with a jailer, or whenever this window is judged
     worth closing.
+- **The boot's id with the handle.** Keep `/proc/sys/kernel/random/boot_id`
+  beside the PID and the start time, in the row and in the record, and signal
+  nothing that another boot left. This is for the restarted machine, which
+  `cgroup.kill` does not cover: the VM's cgroup is gone then, and the fallback
+  still checks and signals. The handle's form stands in `invariants.md`, so a
+  change to it needs the operator's words.
 - **A jailer** (ledger 9's density or security-review trigger) changes the
   VMM into more than one process. `destroy`'s pidfd signals one process,
   not the group, so a jailer is also the trigger to revisit `destroy`'s
