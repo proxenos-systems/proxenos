@@ -340,7 +340,7 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
-        # First, so that every later line is covered.
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
         if: runner.environment == 'self-hosted'
         run: |
           addresses=$(hostname -I)
@@ -1617,7 +1617,7 @@ jobs:
     timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
-        # First, so that every later line is covered.
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
         if: runner.environment == 'self-hosted'
         run: |
           addresses=$(hostname -I)
@@ -1829,7 +1829,7 @@ jobs:
     timeout-minutes: ${{ needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
-        # First, so that every later line is covered.
+        # First, so that the addresses `hostname -I` gives are masked in every later line.
         if: runner.environment == 'self-hosted'
         run: |
           addresses=$(hostname -I)
