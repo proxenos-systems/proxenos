@@ -17,6 +17,7 @@ export type EndpointListenStatus = {
 enabled: boolean, 
 /**
  * The configured loopback address when enabled (e.g. `127.0.0.1:8645`).
+ * Enabled without one: the value looks like a key and is not shown.
  */
 address: string | null, 
 /**

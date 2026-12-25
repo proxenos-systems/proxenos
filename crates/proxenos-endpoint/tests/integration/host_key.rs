@@ -319,9 +319,9 @@ async fn a_request_without_the_key_is_refused_without_its_body() {
     let head = "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n\
                 Content-Length: 40000000\r\n\r\n";
     stream.write_all(head.as_bytes()).await.unwrap();
-    // More than the socket's buffers hold: once it is written, the body is
-    // being read.
-    let part = vec![b'x'; 8 * 1024 * 1024];
+    // Far more than the buffers of a socket usually hold (on Linux up to 4 and
+    // 6 MiB): once it is written, the body is being read.
+    let part = vec![b'x'; 32_000_000];
     tokio::time::timeout(Duration::from_secs(20), stream.write_all(&part))
         .await
         .expect("the body is not read")

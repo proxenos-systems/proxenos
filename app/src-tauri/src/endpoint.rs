@@ -105,16 +105,12 @@ pub(crate) fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppEr
             refuse("http_listen_require_key must be true or false (the value is not shown)")
         })?,
     };
-    let address = parsed.http_listen.filter(|s| !s.trim().is_empty());
-    // The pane shows the address, and proxd does not start with this one.
-    if address.as_deref().is_some_and(proxenos_ipc::shows_a_key) {
-        return Err(refuse(
-            "http_listen holds what looks like a key (the value is not shown)",
-        ));
-    }
+    let configured = parsed.http_listen.filter(|s| !s.trim().is_empty());
     Ok(EndpointListenStatus {
-        enabled: address.is_some(),
-        address,
+        enabled: configured.is_some(),
+        // A key that was pasted here is not shown. It is no error either: the
+        // switch has to work, for it is what puts an address in its place.
+        address: configured.filter(|s| !proxenos_ipc::shows_a_key(s)),
         require_key,
     })
 }
@@ -474,7 +470,6 @@ http_listen = \"127.0.0.1:9999\"
         for (line, reads) in [
             (format!("http_listen_require_key = {KEY}"), false),
             (format!("log_level = {KEY}"), false),
-            (format!("http_listen = \"{KEY}\""), true),
             (format!("http_listen_require_key = \"{KEY}\""), true),
             (format!("http_listen_require_key = [\"{KEY}\"]"), true),
         ] {
@@ -498,6 +493,26 @@ http_listen = \"127.0.0.1:9999\"
         // shows the read's error, and its switch stays off.
         set_require_key_in_file(&path, false).unwrap();
         assert!(!status_for(dir.path()).unwrap().require_key);
+    }
+
+    /// A key that was pasted in place of the address is not shown, and the
+    /// switch repairs the file: off and on again writes the default address.
+    #[test]
+    fn a_key_in_place_of_the_address_is_hidden_and_can_be_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for pasted in ["pxk_0123456789abcdef", "127.0.0.1:pxk_0123456789abcdef"] {
+            std::fs::write(&path, format!("http_listen = \"{pasted}\"\n")).unwrap();
+            let shown = status_for(dir.path()).unwrap();
+            assert!(shown.enabled && shown.address.is_none(), "{shown:?}");
+
+            set_in_file(&path, false).unwrap();
+            assert!(!status_for(dir.path()).unwrap().enabled);
+            set_in_file(&path, true).unwrap();
+            let repaired = status_for(dir.path()).unwrap();
+            assert_eq!(repaired.address.as_deref(), Some(DEFAULT_HTTP_LISTEN));
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("pxk_"));
+        }
     }
 
     /// R36: the read and the write both act on the state dir they are GIVEN —
