@@ -135,7 +135,7 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
-          cargo nextest run -p proxenos-daemon --no-default-features --no-run
+          cargo nextest run -p proxenos-daemon --no-default-features --bin proxd --no-run
       - name: Report the cache outcome
         # Facts only: whether the restore was exact, the job's status so far
         # and the ref. rust-cache's post step decides the save itself.
