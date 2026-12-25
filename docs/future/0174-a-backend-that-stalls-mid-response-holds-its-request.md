@@ -47,6 +47,9 @@ While the response is stalled:
 - Cross-node, the request's mesh connection stays registered on both seats.
   Since 0.28.1 a connection closes when its request ends, and a stalled request
   has not ended.
+- On a sandbox's channel it also holds one of that sandbox's 256 open requests
+  (`docs/architecture/invariants.md`, "One sandbox's inference channel is bounded").
+  256 stalled ones stop that sandbox's inference, and no other's.
 
 ## Options
 
