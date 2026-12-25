@@ -326,7 +326,7 @@ protocol BaselineStore {
 /// id at the NEXT epoch; annoying, never unsafe). The reverse order would
 /// false-positive a regression whenever the baseline write failed.
 final class KeychainBaselineStore: BaselineStore {
-    private static let service = "systems.proxenos.ProxenosRoot"
+    private static let service = "systems.proxenos.Root"
     private static let account = "ceremony-baseline"
     private static let anchorAccount = "ceremony-baseline-anchor"
     /// The restore witness (session H): constant bytes under

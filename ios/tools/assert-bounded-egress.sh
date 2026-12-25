@@ -167,6 +167,10 @@ APPROVED_CHANGES=(
   "$APP_DIR/MeshCertFFI.swift 11808097e262a26bbffcda5256a47673056ae878 6620a74cba75cb9af302c53a1aa13e40640818ea d8a93fc23483dc945a2a05171c6c93b477ccef91"
   "$APP_DIR/CeremonyRequest.swift 2252f1adc7f08fb46873d1b3223896cfdc111187 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
   "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
+  # The keychain name becomes systems.proxenos.Root, approved by name
+  # (rr-operator-root-keychain-3).
+  "$APP_DIR/SecureEnclaveSigner.swift a95070e4984648daf4ad4656fa616ae0fc949fc9 b65e8dcceacb8c641ad663fb6a9fa772b7901726 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
+  "$APP_DIR/Baseline.swift 058c508557639ace5070b7cf0c839e54b27da850 472cdff447b1de75e231fb77f062058af2e5dcd0 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -786,9 +790,11 @@ arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -o
 
 # A product id compiled anywhere else (a SwiftUI ProductView(id:), a second
 # Product.products(for:)) escapes the ring block. The one other
-# `systems.proxenos.` literal the app holds is the keychain service name.
+# `systems.proxenos.` literal the app holds is the keychain service name. It is
+# spelt like the production bundle id, so that id passes here too; the beta
+# id does not (the closing quote). The old name goes with owed/release-readiness/t13/98.
 stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
-  | grep -v ':"systems.proxenos.ProxenosRoot"$' || true)"
+  | grep -v -e ':"systems.proxenos.Root"$' -e ':"systems.proxenos.ProxenosRoot"$' || true)"
 [ -z "$stray_ids" ] \
   || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
 

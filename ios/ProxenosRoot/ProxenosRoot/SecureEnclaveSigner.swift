@@ -71,10 +71,60 @@ final class SecureEnclaveSigner: RootSigner {
 
     // MARK: - Keychain persistence of the SE-encrypted blob
 
-    private static let service = "systems.proxenos.ProxenosRoot"
+    private static let service = "systems.proxenos.Root"
+    /// What earlier builds stored under. This, `moveItems` and `holds` go
+    /// once every device that used it has moved (owed/release-readiness/t13/98).
+    private static let oldService = "systems.proxenos.ProxenosRoot"
     private static let account = "mesh-root-se-key"
 
+    /// The stored root blob. While no key is under the current name, every
+    /// call first moves what an earlier build left under the old one.
     private static func loadBlob() throws -> Data? {
+        if let blob = try readBlob() { return blob }
+        try moveItems(from: oldService, to: service)
+        return try readBlob()
+    }
+
+    /// Rename the root key and its three records in place, one by one;
+    /// nothing is copied or deleted. The key goes LAST: a move cut short
+    /// leaves it under the old name, so the next call starts again, and the
+    /// key never stands under the new name without its records. An item held
+    /// under both names stops the move: neither is overwritten, and no root
+    /// is loaded or created. Its callers are on the main actor and it never
+    /// awaits, so two moves cannot overlap.
+    static func moveItems(from old: String, to new: String) throws {
+        for item in [
+            "ceremony-baseline", "ceremony-baseline-anchor", "ceremony-restore-witness", account,
+        ] where try holds(item, under: old) {
+            guard try !holds(item, under: new) else {
+                throw SecureEnclaveSignerError.underBothNames(item)
+            }
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: old,
+                kSecAttrAccount as String: item,
+            ]
+            let rename: [String: Any] = [kSecAttrService as String: new]
+            let status = SecItemUpdate(query as CFDictionary, rename as CFDictionary)
+            guard status == errSecSuccess else { throw SecureEnclaveSignerError.keychain(status) }
+        }
+    }
+
+    private static func holds(_ item: String, under name: String) throws -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: name,
+            kSecAttrAccount as String: item,
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        switch status {
+        case errSecSuccess: return true
+        case errSecItemNotFound: return false
+        default: throw SecureEnclaveSignerError.keychain(status)
+        }
+    }
+
+    private static func readBlob() throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -110,6 +160,7 @@ final class SecureEnclaveSigner: RootSigner {
 enum SecureEnclaveSignerError: Error, LocalizedError {
     case accessControl(String)
     case keychain(OSStatus)
+    case underBothNames(String)
 
     var errorDescription: String? {
         switch self {
@@ -117,6 +168,9 @@ enum SecureEnclaveSignerError: Error, LocalizedError {
             return "Could not create the Secure Enclave access control: \(detail)"
         case .keychain(let status):
             return "Keychain operation failed (OSStatus \(status))"
+        case .underBothNames(let item):
+            return "“\(item)” is stored under this app's old and new keychain names. "
+                + "Nothing was overwritten, and no root was loaded or created."
         }
     }
 }
