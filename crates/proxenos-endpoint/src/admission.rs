@@ -302,12 +302,6 @@ impl Drop for Share {
     }
 }
 
-impl std::fmt::Debug for Share {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Share").finish_non_exhaustive()
-    }
-}
-
 /// The body of a request that declares no length.
 struct Undeclared {
     body: Body,

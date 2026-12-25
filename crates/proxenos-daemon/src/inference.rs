@@ -44,7 +44,7 @@ use proxenos_endpoint::{
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
 use proxenos_mesh::MeshCallError;
-use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest};
+use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest, RequestBody};
 use proxenos_mesh::{
     AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, VerifiedEnvelope,
     verify_envelope,
@@ -260,13 +260,7 @@ impl KernelInferenceHandler {
         set: &AuthorizedSet,
         header: &InfHeader,
     ) -> Result<Judged, String> {
-        // The CLAIMED issuer for denial attribution (the stoa discipline).
-        let issuer_claim = header
-            .envelope
-            .as_ref()
-            .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
-            .map(|p| p.issuer_device_uuid)
-            .unwrap_or_default();
+        let issuer_claim = claimed_issuer(header);
         let Some(envelope) = header.envelope.as_ref() else {
             return Err(self.deny(peer, "", "malformed").await);
         };
@@ -370,6 +364,16 @@ impl KernelInferenceHandler {
     }
 }
 
+/// The CLAIMED issuer for denial attribution (the stoa discipline).
+fn claimed_issuer(header: &InfHeader) -> String {
+    header
+        .envelope
+        .as_ref()
+        .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
+        .map(|p| p.issuer_device_uuid)
+        .unwrap_or_default()
+}
+
 /// A request that passed the gate.
 struct Judged {
     verified: VerifiedEnvelope,
@@ -398,12 +402,16 @@ impl InferenceHandler for KernelInferenceHandler {
         }
     }
 
+    async fn refused(&self, peer: MeshId, header: &InfHeader, reason: &'static str) {
+        self.deny(peer, &claimed_issuer(header), reason).await;
+    }
+
     async fn serve(
         &self,
         peer: MeshId,
         set: AuthorizedSet,
         header: InfHeader,
-        body: Vec<u8>,
+        body: RequestBody,
     ) -> InferenceOutcome {
         let Judged {
             verified,
@@ -430,14 +438,15 @@ impl InferenceHandler for KernelInferenceHandler {
         // the backend produces them; the requester's edge buffers for its
         // own stream=false client), so `stream: true` here regardless of
         // the client flag; `header.stream` is the AUDITED value.
+        let gate = self.gates.of(peer).with_share(body.place);
         let reply = match serve_target(
             &self.endpoint,
             &target,
             flavor,
             true,
             &forward_headers,
-            Bytes::from(body),
-            &self.gates.of(peer),
+            Bytes::from(body.bytes),
+            &gate,
         )
         .await
         {
@@ -1674,9 +1683,8 @@ mod tests {
         let next = snapshot_bytes(&f.root, 2, &members);
         std::fs::write(f._dirs.1.path().join("snapshot.bin"), next).unwrap();
         // B has it as soon as it refuses such a header.
-        let mut asked = 0;
+        let asked_since = std::time::Instant::now();
         loop {
-            asked += 1;
             let conn = transport.dial_b(&f).await;
             let mut probe = conn.open_stream().await.unwrap();
             write_frame(&mut probe, &good()).await.unwrap();
@@ -1686,7 +1694,7 @@ mod tests {
             write_frame(&mut probe, &end).await.unwrap();
             match said(&mut probe).await {
                 inf_frame::Body::Refused(r) if r.reason == "bad_signature" => break,
-                _ => assert!(asked < 100, "epoch 2 is not installed"),
+                _ => assert!(asked_since.elapsed() < PATIENCE, "epoch 2 is not installed"),
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1706,6 +1714,66 @@ mod tests {
             "{said:?}"
         );
         assert!(received.lock().unwrap().is_empty());
+
+        f.a.token.cancel();
+        f.b.token.cancel();
+    }
+
+    /// A body keeps its place among its member's until the backend begins to answer,
+    /// and a refusal that the mesh makes itself leaves its row.
+    #[tokio::test]
+    async fn a_body_keeps_its_place_until_the_backend_answers() {
+        let f = fleet().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let backend =
+            f.b.register_backend(&url, "b-model", 1, SovereigntyClass::Local)
+                .await;
+        let pool = f.b.pool_id_of(&backend).await.0.to_string();
+        let envelope = Some(f.envelope(mesh_grant("b-model")));
+        let Some(inf_frame::Body::Header(header)) = raw_header(envelope, &pool).body else {
+            unreachable!()
+        };
+        let set = proxenos_mesh::AuthorizedSet::from_snapshot(
+            &proxenos_mesh_cert::SignedSnapshot::decode(f.snap1.as_slice()).unwrap(),
+            &f.root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let handler = f.b.handler.as_ref().unwrap();
+
+        handler.refused(f.a.local_id, &header, "saturated").await;
+        assert_eq!(f.b.denied_reasons().await, ["saturated"]);
+
+        let place = Arc::new(());
+        let held = Arc::downgrade(&place);
+        let bytes = br#"{"model":"b-model"}"#.to_vec();
+        let body = RequestBody { bytes, place };
+        let serve = handler.serve(f.a.local_id, set, header, body);
+        let answer = async {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            read_full_request(&mut sock).await;
+            // The backend has it all, and may take long.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(held.strong_count() > 0);
+            let head = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n";
+            sock.write_all(head).await.unwrap();
+            sock
+        };
+        let (outcome, _sock) = tokio::join!(serve, answer);
+        assert!(matches!(
+            outcome,
+            InferenceOutcome::Response { status: 200, .. }
+        ));
+        // reqwest lets go of the text on a task of its own.
+        for _ in 0..250 {
+            if held.strong_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(held.strong_count(), 0);
 
         f.a.token.cancel();
         f.b.token.cancel();

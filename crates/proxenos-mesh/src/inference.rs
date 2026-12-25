@@ -82,8 +82,10 @@
 //! "Keepalive vs the QUIC idle timeout" section describes and which this
 //! measurement does not touch.
 
+use std::any::Any;
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -91,11 +93,11 @@ use prost::Message;
 use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_TTL_SECS};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio_util::codec::{FramedRead, LengthDelimitedCodec};
 
 use crate::MeshCallError;
-use crate::carrier::{CarrierGate, Gated, SendAdmission};
+use crate::carrier::{Admission, CarrierGate, Gated, SendAdmission};
 use crate::coord::{FrameError, MAX_FRAME_LEN, write_frame};
 use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
@@ -143,6 +145,25 @@ const HEADER_MAX_LEN: usize = 256 * 1024;
 /// The largest frame of a request body: every build so far sends chunks of
 /// [`CHUNK_BYTES`].
 const REQUEST_FRAME_MAX_LEN: usize = CHUNK_BYTES + 1024;
+
+/// How many of one member's connections this seat serves at a time. One request is
+/// one connection.
+const MEMBER_CONNECTIONS_SERVED: usize = 256;
+
+/// How many it keeps at a time. The requests on those past
+/// [`MEMBER_CONNECTIONS_SERVED`] are only told `saturated`; one more is closed.
+pub(crate) const MEMBER_CONNECTION_LIMIT: usize = 288;
+
+/// The request bodies of one member together. Each counts by its length until its
+/// last copy is gone.
+const MEMBER_BODY_BYTES: usize = 256 * 1024 * 1024;
+
+/// A body is gathered in pieces of this size.
+const PIECE: usize = 64 * 1024;
+
+/// This member has as much under way here as it may; the requester's chain walks on.
+/// The word of a backend whose budget is spent.
+const SATURATED: &str = "saturated";
 
 /// How long the rest of a refused request is read and thrown away.
 const REST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -320,6 +341,100 @@ async fn next_frame<R: AsyncRead + Unpin>(frames: &mut Frames<R>) -> Result<InfF
 // The serving side
 // =============================================================================
 
+/// What one member may have under way at this seat, over all its connections.
+pub(crate) struct MemberRoom {
+    served: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+}
+
+impl MemberRoom {
+    fn new(served: usize, bytes: usize) -> Self {
+        Self {
+            served: Arc::new(Semaphore::new(served)),
+            bytes: Arc::new(Semaphore::new(bytes)),
+        }
+    }
+
+    /// Room for `bytes` more, or none. Nobody waits for it: the requester has other
+    /// seats to ask.
+    fn take(&self, bytes: usize) -> Option<OwnedSemaphorePermit> {
+        let bytes = u32::try_from(bytes).ok()?;
+        self.bytes.clone().try_acquire_many_owned(bytes).ok()
+    }
+}
+
+/// The [`MemberRoom`] of each member that has a connection or a body here. A member
+/// that comes back while an old body of its is still held finds the same one.
+#[derive(Default)]
+pub(crate) struct MemberRooms(HashMap<MeshId, Weak<MemberRoom>>);
+
+impl MemberRooms {
+    pub(crate) fn of(&mut self, peer: MeshId) -> Arc<MemberRoom> {
+        if let Some(room) = self.0.get(&peer).and_then(Weak::upgrade) {
+            return room;
+        }
+        self.0.retain(|_, room| room.strong_count() > 0);
+        let room = MemberRoom::new(MEMBER_CONNECTIONS_SERVED, MEMBER_BODY_BYTES);
+        let room = Arc::new(room);
+        self.0.insert(peer, Arc::downgrade(&room));
+        room
+    }
+}
+
+/// A request's body, whole.
+pub struct RequestBody {
+    /// What the requester sent.
+    pub bytes: Vec<u8>,
+    /// The body's place among its member's. Whoever keeps a copy of the bytes keeps
+    /// this as long; the place is free when the last holder has let go.
+    pub place: Arc<dyn Any + Send + Sync>,
+}
+
+/// What [`RequestBody::place`] is.
+struct Place {
+    _bytes: OwnedSemaphorePermit,
+    _room: Arc<MemberRoom>,
+}
+
+/// A body on its way in. It lies in pieces, so one that comes in many small frames
+/// takes no more than its length, and none is moved as it grows.
+struct Gathered {
+    pieces: Vec<Vec<u8>>,
+    held: OwnedSemaphorePermit,
+}
+
+impl Gathered {
+    fn len(&self) -> usize {
+        self.held.num_permits()
+    }
+
+    /// Keep `data`, and of the room for its frame as much as it needs.
+    fn push(&mut self, mut data: &[u8], mut frame: OwnedSemaphorePermit) {
+        let needed = frame.split(data.len());
+        self.held.merge(needed.expect("a frame holds its data"));
+        while !data.is_empty() {
+            match self.pieces.last_mut() {
+                Some(piece) if piece.len() < PIECE => {
+                    let (now, rest) = data.split_at(data.len().min(PIECE - piece.len()));
+                    piece.extend_from_slice(now);
+                    data = rest;
+                }
+                _ => self.pieces.push(Vec::with_capacity(PIECE)),
+            }
+        }
+    }
+
+    fn finish(self, room: Arc<MemberRoom>) -> RequestBody {
+        RequestBody {
+            bytes: self.pieces.concat(),
+            place: Arc::new(Place {
+                _bytes: self.held,
+                _room: room,
+            }),
+        }
+    }
+}
+
 /// What the serving-side handler produced for one stream.
 pub enum InferenceOutcome {
     /// Refused with an append-only reason string (written as `InfRefused` —
@@ -362,6 +477,10 @@ pub trait InferenceHandler: Send + Sync {
         header: &InfHeader,
     ) -> Result<(), String>;
 
+    /// Audit a refusal that this crate makes itself. `reason` is of the append-only
+    /// vocabulary.
+    async fn refused(&self, peer: MeshId, header: &InfHeader, reason: &'static str);
+
     /// Serve one stream from the TLS-verified `peer`. `set` is the seat's
     /// CURRENT installed [`AuthorizedSet`], snapshotted when the body is there
     /// (authority is never cached).
@@ -374,7 +493,7 @@ pub trait InferenceHandler: Send + Sync {
         peer: MeshId,
         set: AuthorizedSet,
         header: InfHeader,
-        body: Vec<u8>,
+        body: RequestBody,
     ) -> InferenceOutcome;
 }
 
@@ -382,13 +501,16 @@ pub trait InferenceHandler: Send + Sync {
 /// closes (peer close, the epoch sweep's teardown, transport loss — the
 /// registry watcher reports closure; this loop just exits) or sits with no
 /// stream in progress for `idle_linger` (production:
-/// [`IDLE_CONNECTION_LINGER`]), which this loop closes itself.
+/// [`IDLE_CONNECTION_LINGER`]), which this loop closes itself. `room` is the peer's.
 pub(crate) async fn serve_inference_conn(
     conn: Arc<dyn MeshConn>,
     handler: Gated<dyn InferenceHandler>,
+    room: Arc<MemberRoom>,
     idle_linger: Duration,
 ) {
     let peer = conn.peer_id();
+    // For the connection's whole life. Without it, its requests are only refused.
+    let served = room.served.clone().try_acquire_owned().ok();
     loop {
         // The linger runs only BETWEEN streams: once a request reached the
         // handler, `serve_one_stream` returns only after the requester has
@@ -408,7 +530,7 @@ pub(crate) async fn serve_inference_conn(
         // Per-stream errors drop THAT stream and keep accepting: a broken
         // stream is not a broken connection (conn death surfaces at the
         // accept above).
-        serve_one_stream(stream, peer, &handler).await;
+        serve_one_stream(stream, peer, &handler, &room, served.is_some()).await;
     }
 }
 
@@ -432,6 +554,8 @@ async fn serve_one_stream(
     stream: Box<dyn MeshStream>,
     peer: MeshId,
     handler: &Gated<dyn InferenceHandler>,
+    room: &Arc<MemberRoom>,
+    served: bool,
 ) {
     let (rd, mut wr) = tokio::io::split(stream);
     let mut inbound = frames(rd, HEADER_MAX_LEN);
@@ -458,6 +582,10 @@ async fn serve_one_stream(
     let Some(by) = handler.gate().admit("inference header") else {
         return;
     };
+    if !served {
+        refuse_saturated(inbound.into_inner(), wr, handler, by, &header).await;
+        return;
+    }
     let judged = tokio::time::timeout(JUDGE_TIMEOUT, handler.admit(by, &header)).await;
     // A fault of this seat, as the handler's own faults are.
     if let Err(reason) = judged.unwrap_or_else(|_| Err("internal".to_string())) {
@@ -465,12 +593,24 @@ async fn serve_one_stream(
         return;
     }
 
-    // Collect the request body. The size cap covers a runaway requester.
+    // Collect the request body. The size cap covers a runaway requester. Each frame has
+    // its room before it is read: the largest one's, for its length is not known yet.
     inbound
         .decoder_mut()
         .set_max_frame_length(REQUEST_FRAME_MAX_LEN);
-    let mut body: Vec<u8> = Vec::new();
+    let mut body = Gathered {
+        pieces: Vec::new(),
+        held: room.take(0).expect("no bytes always fit"),
+    };
     loop {
+        let Some(frame_room) = room.take(REQUEST_FRAME_MAX_LEN) else {
+            drop(body);
+            let Some(by) = handler.gate().admit("inference request") else {
+                return;
+            };
+            refuse_saturated(inbound.into_inner(), wr, handler, by, &header).await;
+            return;
+        };
         let frame = match tokio::time::timeout(BODY_FRAME_TIMEOUT, next_frame(&mut inbound)).await {
             Ok(Ok(f)) => f,
             Ok(Err(e)) => {
@@ -486,11 +626,11 @@ async fn serve_one_stream(
             Some(inf_frame::Body::Chunk(c))
                 if body.len().saturating_add(c.data.len()) <= MAX_REQUEST_BODY_BYTES =>
             {
-                body.extend_from_slice(&c.data);
+                body.push(&c.data, frame_room);
             }
             Some(inf_frame::Body::End(_)) => break,
             _ => {
-                drop(body);
+                drop((body, frame_room));
                 refuse_malformed(inbound.into_inner(), wr, handler.gate()).await;
                 return;
             }
@@ -523,7 +663,7 @@ async fn serve_one_stream(
     let Some(by) = handler.gate().admit("inference request") else {
         return;
     };
-    let handler_fut = handler.serve(by, header, body);
+    let handler_fut = handler.serve(by, header, body.finish(room.clone()));
     tokio::pin!(handler_fut);
     let mut ticker = tokio::time::interval(PROGRESS_INTERVAL);
     let outcome = loop {
@@ -625,6 +765,19 @@ async fn refuse(mut rd: RequestHalf, mut wr: AnswerHalf, reason: &str) {
         }
     };
     let _ = tokio::time::timeout(REST_TIMEOUT, answer_and_drain).await;
+}
+
+/// Refuse a request because its member has as much under way as it may.
+async fn refuse_saturated(
+    rd: RequestHalf,
+    wr: AnswerHalf,
+    handler: &Gated<dyn InferenceHandler>,
+    by: Admission,
+    header: &InfHeader,
+) {
+    // Whether or not the row could be written in time, as in the handler's own refusals.
+    let _ = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, header, SATURATED)).await;
+    refuse(rd, wr, SATURATED).await;
 }
 
 /// Answer a stream this layer refuses before the handler serves it. The answer is
@@ -1053,6 +1206,8 @@ mod tests {
             /// Never judges a header.
             stalls: bool,
             calls: Mutex<Vec<String>>,
+            /// Keeps the places of the bodies it gets, as a copy of one would.
+            keeps: Option<Mutex<Vec<Arc<dyn Any + Send + Sync>>>>,
         }
 
         #[async_trait::async_trait]
@@ -1075,15 +1230,24 @@ mod tests {
                 }
             }
 
+            async fn refused(&self, peer: MeshId, header: &InfHeader, reason: &'static str) {
+                assert_eq!(peer, PEER);
+                let call = format!("{reason} {}", header.pool_id);
+                self.calls.lock().unwrap().push(call);
+            }
+
             async fn serve(
                 &self,
                 _peer: MeshId,
                 _set: AuthorizedSet,
                 _header: InfHeader,
-                body: Vec<u8>,
+                body: RequestBody,
             ) -> InferenceOutcome {
-                let call = format!("body {}", body.len());
+                let call = format!("body {}", body.bytes.len());
                 self.calls.lock().unwrap().push(call);
+                if let Some(kept) = &self.keeps {
+                    kept.lock().unwrap().push(body.place);
+                }
                 if self.refuse_whole {
                     let reason = "late".to_string();
                     return InferenceOutcome::Refused { reason };
@@ -1098,23 +1262,48 @@ mod tests {
             }
         }
 
+        type Serving = (DuplexStream, Arc<Asked>, tokio::task::JoinHandle<()>);
+
+        fn gated(handler: &Arc<Asked>, set: AuthorizedSet) -> Gated<dyn InferenceHandler> {
+            let handler: Arc<dyn InferenceHandler> = handler.clone();
+            Served::new(handler).behind(testing::gate(PEER, Arc::new(RwLock::new(set))))
+        }
+
         /// The serving seat at work on one stream; the test has the other end. `set`
         /// is the installed one; an empty one admits [`PEER`].
-        fn serve_in(
-            set: AuthorizedSet,
-            handler: Asked,
-        ) -> (DuplexStream, Arc<Asked>, tokio::task::JoinHandle<()>) {
+        fn serve_in(set: AuthorizedSet, room: Arc<MemberRoom>, handler: Asked) -> Serving {
             let (theirs, ours) = tokio::io::duplex(64 * 1024);
             let handler = Arc::new(handler);
-            let served: Arc<dyn InferenceHandler> = handler.clone();
-            let gated = Served::new(served).behind(testing::gate(PEER, Arc::new(RwLock::new(set))));
+            let gated = gated(&handler, set);
             let stream = Box::new(PlainMeshStream::new(ours));
-            let task = tokio::spawn(async move { serve_one_stream(stream, PEER, &gated).await });
+            let task = tokio::spawn(async move {
+                serve_one_stream(stream, PEER, &gated, &room, true).await;
+            });
             (theirs, handler, task)
         }
 
-        fn serve(handler: Asked) -> (DuplexStream, Arc<Asked>, tokio::task::JoinHandle<()>) {
-            serve_in(AuthorizedSet::default(), handler)
+        fn serve_for(room: &Arc<MemberRoom>, handler: Asked) -> Serving {
+            serve_in(AuthorizedSet::default(), room.clone(), handler)
+        }
+
+        fn serve(handler: Asked) -> Serving {
+            serve_for(&MemberRooms::default().of(PEER), handler)
+        }
+
+        impl MemberRoom {
+            fn free(&self) -> usize {
+                self.bytes.available_permits()
+            }
+
+            async fn until_free(&self, wanted: usize) {
+                for _ in 0..1000 {
+                    if self.free() == wanted {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                panic!("{} free, wanted {wanted}", self.free());
+            }
         }
 
         fn frame(body: inf_frame::Body) -> InfFrame {
@@ -1250,7 +1439,8 @@ mod tests {
         #[tokio::test(start_paused = true)]
         async fn a_refused_carrier_s_header_is_not_judged() {
             let another = testing::keyed_set([7; 32]);
-            let (mut peer, handler, _task) = serve_in(another, Asked::default());
+            let room = MemberRooms::default().of(PEER);
+            let (mut peer, handler, _task) = serve_in(another, room, Asked::default());
             send_header(&mut peer).await;
             ends_unanswered(peer).await;
             assert!(handler.calls.lock().unwrap().is_empty());
@@ -1363,6 +1553,209 @@ mod tests {
             peer.write_all(&bytes).await.unwrap();
             ends_unanswered(peer).await;
             assert_eq!(*handler.calls.lock().unwrap(), ["header p"]);
+        }
+
+        /// The numbers that every member gets, and that each has its own.
+        #[test]
+        fn a_member_has_256_connections_and_256_mib() {
+            let mut rooms = MemberRooms::default();
+            let room = rooms.of(PEER);
+            assert_eq!(room.served.available_permits(), 256);
+            assert_eq!(room.free(), 256 * MIB);
+            assert_eq!(MEMBER_CONNECTION_LIMIT, 288);
+            assert!(Arc::ptr_eq(&room, &rooms.of(PEER)));
+            assert!(!Arc::ptr_eq(&room, &rooms.of([7; 32])));
+        }
+
+        /// Room for two frames: one that has come, and the next one's. A second request
+        /// finds none, and nobody waits; another member has its own.
+        #[tokio::test(start_paused = true)]
+        async fn a_member_over_its_bytes_is_told_saturated() {
+            let all = 2 * REQUEST_FRAME_MAX_LEN;
+            let room = Arc::new(MemberRoom::new(9, all));
+            let (mut first, first_handler, _task) = serve_for(&room, Asked::default());
+            send_header(&mut first).await;
+            send(&mut first, &chunk(MIB)).await;
+            room.until_free(all - MIB - REQUEST_FRAME_MAX_LEN).await;
+
+            let started = Instant::now();
+            let (mut second, handler, _task) = serve_for(&room, Asked::default());
+            send_header(&mut second).await;
+            assert_eq!(next(&mut second).await, refused("saturated"));
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            assert_eq!(*handler.calls.lock().unwrap(), ["header p", "saturated p"]);
+
+            let another = Arc::new(MemberRoom::new(9, all));
+            let (mut third, _, _task) = serve_for(&another, Asked::default());
+            send_header(&mut third).await;
+            send(&mut third, &chunk(MIB)).await;
+            send(&mut third, &end()).await;
+            let said = next(&mut third).await;
+            assert!(matches!(said, inf_frame::Body::RespHeader(_)), "{said:?}");
+
+            // The first one's next frame still fits, and the one after it does not.
+            send(&mut first, &chunk(MIB)).await;
+            assert_eq!(next(&mut first).await, refused("saturated"));
+            let calls = ["header p", "saturated p"];
+            assert_eq!(*first_handler.calls.lock().unwrap(), calls);
+            assert_eq!(room.free(), all, "its body is gone, though it still writes");
+        }
+
+        /// However a request ends, its member's room is whole again.
+        #[tokio::test(start_paused = true)]
+        async fn each_end_of_a_request_gives_its_room_back() {
+            for end_by in ["served", "refused", "malformed", "past", "silent", "gone"] {
+                let room = MemberRooms::default().of(PEER);
+                let (mut peer, _, task) = serve_for(
+                    &room,
+                    Asked {
+                        refuse_whole: end_by == "refused",
+                        ..Default::default()
+                    },
+                );
+                send_header(&mut peer).await;
+                send(&mut peer, &chunk(5)).await;
+                room.until_free(256 * MIB - 5 - REQUEST_FRAME_MAX_LEN).await;
+                match end_by {
+                    "served" | "refused" => {
+                        send(&mut peer, &end()).await;
+                        next(&mut peer).await;
+                    }
+                    "malformed" => {
+                        send_header(&mut peer).await;
+                        assert_eq!(next(&mut peer).await, refused("malformed"));
+                    }
+                    "past" => {
+                        send(&mut peer, &end()).await;
+                        send(&mut peer, &chunk(1)).await;
+                    }
+                    "silent" => ends_unanswered(peer).await,
+                    _ => drop(peer),
+                }
+                room.until_free(256 * MIB).await;
+                task.abort();
+            }
+        }
+
+        /// A copy of a body may outlive its request and its connection. It keeps its
+        /// place, also for a member that comes back.
+        #[tokio::test(start_paused = true)]
+        async fn a_body_keeps_its_place_while_somebody_holds_it() {
+            let mut rooms = MemberRooms::default();
+            let (mut peer, handler, task) = serve_for(
+                &rooms.of(PEER),
+                Asked {
+                    keeps: Some(Mutex::default()),
+                    ..Default::default()
+                },
+            );
+            send_header(&mut peer).await;
+            send(&mut peer, &chunk(MIB)).await;
+            send(&mut peer, &end()).await;
+            next(&mut peer).await;
+            drop(peer);
+            task.await.unwrap();
+            assert_eq!(rooms.of(PEER).free(), 255 * MIB);
+
+            handler.keeps.as_ref().unwrap().lock().unwrap().clear();
+            assert_eq!(rooms.of(PEER).free(), 256 * MIB);
+            // Who has nothing here takes no room in the map either.
+            rooms.of([7; 32]);
+            assert_eq!(rooms.0.len(), 1);
+        }
+
+        /// A connection that hands out one stream, and ends when the test says so.
+        struct OneStream {
+            stream: Mutex<Option<Box<dyn MeshStream>>>,
+            over: Semaphore,
+        }
+
+        #[async_trait::async_trait]
+        impl MeshConn for OneStream {
+            fn peer_id(&self) -> MeshId {
+                PEER
+            }
+            fn alpn(&self) -> Vec<u8> {
+                INFERENCE_ALPN.to_vec()
+            }
+            fn path(&self) -> proxenos_ipc::PathMetrics {
+                proxenos_ipc::PathMetrics::default()
+            }
+            fn rx_datagrams(&self) -> u64 {
+                0
+            }
+            async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+                unreachable!("a serving seat opens none")
+            }
+            async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
+                if let Some(stream) = self.stream.lock().unwrap().take() {
+                    return Ok(stream);
+                }
+                let _over = self.over.acquire().await;
+                Err(proxenos_ipc::MeshError::Stream("over".into()))
+            }
+            fn close(&self, _code: u32, _reason: &[u8]) {}
+            async fn closed(&self) -> proxenos_ipc::CloseCause {
+                std::future::pending().await
+            }
+        }
+
+        /// Past the connections that are served, a request is told so from its header,
+        /// and is not judged. A connection that ends makes room for the next.
+        #[tokio::test(start_paused = true)]
+        async fn a_member_over_its_connections_is_told_saturated() {
+            let room = Arc::new(MemberRoom::new(1, MEMBER_BODY_BYTES));
+            let handler = Arc::new(Asked::default());
+            let connect = || {
+                let (theirs, ours) = tokio::io::duplex(64 * 1024);
+                let conn = Arc::new(OneStream {
+                    stream: Mutex::new(Some(Box::new(PlainMeshStream::new(ours)))),
+                    over: Semaphore::new(0),
+                });
+                let task = tokio::spawn(serve_inference_conn(
+                    conn.clone(),
+                    gated(&handler, AuthorizedSet::default()),
+                    room.clone(),
+                    IDLE_CONNECTION_LINGER,
+                ));
+                (theirs, conn, task)
+            };
+            let (first, conn, task) = connect();
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let (mut second, ..) = connect();
+            send_header(&mut second).await;
+            assert_eq!(next(&mut second).await, refused("saturated"));
+            assert_eq!(*handler.calls.lock().unwrap(), ["saturated p"]);
+
+            drop(first);
+            conn.over.add_permits(1);
+            task.await.unwrap();
+            let (mut third, ..) = connect();
+            send_header(&mut third).await;
+            send(&mut third, &end()).await;
+            let said = next(&mut third).await;
+            assert!(matches!(said, inf_frame::Body::RespHeader(_)), "{said:?}");
+        }
+
+        /// A body in frames of one byte takes no more memory than its length and one
+        /// piece, and comes out as it went in.
+        #[test]
+        fn a_body_in_tiny_frames_takes_its_length() {
+            let room = MemberRooms::default().of(PEER);
+            let mut body = Gathered {
+                pieces: Vec::new(),
+                held: room.take(0).unwrap(),
+            };
+            let sent: Vec<u8> = (0..300_000u32).map(|n| n as u8).collect();
+            let (tiny, large) = sent.split_at(100_000);
+            for part in tiny.chunks(1).chain(large.chunks(150_000)) {
+                body.push(part, room.take(REQUEST_FRAME_MAX_LEN).unwrap());
+            }
+            assert_eq!(body.len(), sent.len());
+            assert_eq!(room.free(), 256 * MIB - sent.len());
+            let taken: usize = body.pieces.iter().map(Vec::capacity).sum();
+            assert!(taken < sent.len() + PIECE, "{taken}");
+            assert_eq!(body.finish(room).bytes, sent);
         }
 
         /// Our own request over a stream whose other end is the test.
