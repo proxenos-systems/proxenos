@@ -4,8 +4,9 @@
 > **Kind:** limitation
 > **Blocking:** Not blocking. Nothing in proxd ends a response whose backend
 > stops sending after its headers. The endpoint's dispatch client has a connect
-> timeout only, and the fleet inference plane has no application timeout after
-> `InfRespHeader` (by design). The QUIC idle timeout does not end it either:
+> timeout only. On the fleet inference plane the requester has no application
+> timeout after `InfRespHeader` (by design), and the serving seat limits only
+> what it writes. The QUIC idle timeout does not end it either:
 > iroh's 5 s transport keepalive stops it firing while the serving seat is
 > reachable. The request holds its in-flight slot, and, cross-node, its mesh
 > stream and connection on both seats, until the client gives up. Read from the
@@ -22,9 +23,10 @@
   read or total timeout. Relaying a backend's response waits for as long as the
   backend keeps its socket open.
 - **Fleet dispatch.** The serving seat relays that same response into the
-  `proxenos/inference/1` stream. The requester's reader in
-  `InferenceClient::serve_remote` has no timeout after `InfRespHeader` (the
-  module docs: "Post-header there is no application timeout"). iroh 1.x sets a
+  `proxenos/inference/1` stream. The requester's reader, in `exchange`
+  (`crates/proxenos-mesh/src/inference.rs`), has no timeout after
+  `InfRespHeader` (the module docs: "Post-header the requester has no
+  application timeout"). iroh 1.x sets a
   5 s transport keepalive on every connection, so the ~30 s QUIC idle timeout
   never fires while the peer is reachable. That was measured by
   `measure_a_silent_accepted_stream_against_the_quic_idle_timeout`

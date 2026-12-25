@@ -86,7 +86,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -95,6 +95,7 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_TTL_SECS};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::time::Instant;
 use tokio_util::codec::{FramedRead, LengthDelimitedCodec};
 
 use crate::MeshCallError;
@@ -132,7 +133,9 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the handler may take to judge a header. The body is not read meanwhile,
 /// and a requester that has written a small one waits [`FIRST_FRAME_TIMEOUT`] for the
-/// first answer, so it is told before that.
+/// first answer, so it is told before that: from here to the first answer nothing else
+/// waits but for the body's own frames, and the requester's wait starts when it has
+/// written the last of them. As long for the audit row of a refusal, beside the answer.
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long it has for each frame of the body: 1 MiB in that time is about
@@ -175,6 +178,9 @@ const PIECE: usize = 64 * 1024;
 /// This member has as much under way here as it may; the requester's chain walks on.
 /// The word of a backend whose budget is spent.
 const SATURATED: &str = "saturated";
+
+/// The least time between two log lines about one member's limits.
+const LOG_EVERY: Duration = Duration::from_secs(60);
 
 /// How long the rest of a refused request is read and thrown away.
 const REST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -356,6 +362,16 @@ async fn next_frame<R: AsyncRead + Unpin>(frames: &mut Frames<R>) -> Result<InfF
 pub(crate) struct MemberRoom {
     served: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
+    turned_away: Mutex<TurnedAway>,
+}
+
+/// What a member was refused since the last line about it in the log, by the limit that
+/// it had reached.
+#[derive(Default)]
+struct TurnedAway {
+    connections: u64,
+    bodies: u64,
+    logged: Option<Instant>,
 }
 
 impl MemberRoom {
@@ -363,7 +379,29 @@ impl MemberRoom {
         Self {
             served: Arc::new(Semaphore::new(served)),
             bytes: Arc::new(Semaphore::new(bytes)),
+            turned_away: Mutex::default(),
         }
+    }
+
+    /// Count one refusal. The counts for a line in the log, at most one a
+    /// [`LOG_EVERY`]: a member can cause as many refusals as it likes.
+    fn turn_away(&self, count: impl FnOnce(&mut TurnedAway)) -> Option<TurnedAway> {
+        let mut away = self
+            .turned_away
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        count(&mut away);
+        if away.logged.is_some_and(|last| last.elapsed() < LOG_EVERY) {
+            return None;
+        }
+        let logged = Some(Instant::now());
+        Some(std::mem::replace(
+            &mut *away,
+            TurnedAway {
+                logged,
+                ..Default::default()
+            },
+        ))
     }
 
     /// Room for `bytes` more, or none. Nobody waits for it: the requester has other
@@ -595,7 +633,8 @@ async fn serve_one_stream(
         return;
     };
     if !served {
-        refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header).await;
+        let away = room.turn_away(|away| away.connections += 1);
+        refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header, away).await;
         return;
     }
     let judged = tokio::time::timeout(JUDGE_TIMEOUT, handler.admit(by, &header)).await;
@@ -625,7 +664,8 @@ async fn serve_one_stream(
             let Some(by) = handler.gate().admit("inference request") else {
                 return;
             };
-            refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header).await;
+            let away = room.turn_away(|away| away.bodies += 1);
+            refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header, away).await;
             return;
         };
         let frame = match tokio::time::timeout(BODY_FRAME_TIMEOUT, next_frame(&mut inbound)).await {
@@ -797,14 +837,20 @@ async fn refuse_saturated(
     handler: &Gated<dyn InferenceHandler>,
     by: Admission,
     header: InfHeader,
+    away: Option<TurnedAway>,
 ) {
-    // Whether or not the row could be written in time, as in the handler's own refusals.
-    let row = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, &header, SATURATED)).await;
-    drop(header); // the drain takes up to a minute
-    if row.is_err() {
-        tracing::warn!(target: "mesh", peer = %hex(&peer), "the audit row of a refused inference request could not be written in 20 s; it may be missing");
+    if let Some(away) = away {
+        tracing::warn!(target: "mesh", peer = %hex(&peer), connections = away.connections, bodies = away.bodies, "a member has as much inference under way here as it may: requests refused since the last such line, by the limit they met");
     }
-    refuse(rd, wr, SATURATED).await;
+    let row = async move {
+        let row = handler.refused(by, &header, SATURATED);
+        if tokio::time::timeout(JUDGE_TIMEOUT, row).await.is_err() {
+            tracing::warn!(target: "mesh", peer = %hex(&peer), "the audit row of a refused inference request could not be written in 20 s; it may be missing");
+        }
+    };
+    // Side by side: the header may have taken [`JUDGE_TIMEOUT`] already, and the
+    // requester hears nothing while the row is written.
+    tokio::join!(row, refuse(rd, wr, SATURATED));
 }
 
 /// Answer a stream this layer refuses before the handler serves it. The answer is
@@ -1246,6 +1292,8 @@ mod tests {
             refuse_whole: bool,
             /// Never judges a header.
             stalls: bool,
+            /// Never gets a refusal's row written.
+            slow_row: bool,
             calls: Mutex<Vec<String>>,
             /// Answers without an end.
             talks: bool,
@@ -1277,6 +1325,9 @@ mod tests {
                 assert_eq!(peer, PEER);
                 let call = format!("{reason} {}", header.pool_id);
                 self.calls.lock().unwrap().push(call);
+                if self.slow_row {
+                    std::future::pending::<()>().await;
+                }
             }
 
             async fn serve(
@@ -1434,6 +1485,43 @@ mod tests {
             send_header(&mut peer).await;
             assert_eq!(next(&mut peer).await, refused("internal"));
             assert_eq!(started.elapsed(), Duration::from_secs(20));
+        }
+
+        /// Nor does it wait for the audit row of a refusal: judging the header may have
+        /// taken 20 s already.
+        #[tokio::test(start_paused = true)]
+        async fn a_refusal_does_not_wait_for_its_row() {
+            let slow = Asked {
+                slow_row: true,
+                ..Default::default()
+            };
+            let (mut peer, handler, task) = serve_for(&Arc::new(MemberRoom::new(9, 0)), slow);
+            let started = Instant::now();
+            send_header(&mut peer).await;
+            assert_eq!(next(&mut peer).await, refused("saturated"));
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            assert_eq!(*handler.calls.lock().unwrap(), ["header p", "saturated p"]);
+            // The row has its 20 s all the same.
+            drop(peer);
+            task.await.unwrap();
+            assert_eq!(started.elapsed(), JUDGE_TIMEOUT);
+        }
+
+        /// A member that is refused all the time gets one line a minute, which says how
+        /// often and by which limit.
+        #[tokio::test(start_paused = true)]
+        async fn the_log_has_one_line_a_minute_about_a_member() {
+            let room = MemberRoom::new(9, 9);
+            let counts = |away: TurnedAway| (away.connections, away.bodies);
+            let first = room.turn_away(|away| away.bodies += 1);
+            assert_eq!(first.map(counts), Some((0, 1)));
+            for _ in 0..59 {
+                tokio::time::advance(Duration::from_secs(1)).await;
+                assert!(room.turn_away(|away| away.connections += 1).is_none());
+            }
+            tokio::time::advance(Duration::from_secs(1)).await;
+            let next = room.turn_away(|away| away.bodies += 1);
+            assert_eq!(next.map(counts), Some((59, 1)));
         }
 
         /// What is admitted by its header is judged again with its body.
