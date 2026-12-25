@@ -17,12 +17,12 @@
 //! The engine, in order: the hosted-egress grant gate (the axum path only) →
 //! the ONE `model` rewrite (the serving seat's rewrite; a mesh requester
 //! forwards the body VERBATIM — one rewrite total across the fleet) → the
-//! budget once more (the mesh path only) → RE-run the ingress strip
+//! place in the backend's budget (the mesh path only) → RE-run the ingress strip
 //! (idempotent for the axum path — dispatch already stripped;
 //! defense-in-depth for the mesh path — a peer must never inject
 //! `authorization`/`x-api-key` under the serving seat's credential attach) →
 //! bind-time credential attach under the caller's consumer discriminant →
-//! advisory `ensure_loaded` → `RouterState::enter` → forward.
+//! advisory `ensure_loaded` → `RouterState::enter` (the axum path only) → forward.
 
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -337,7 +337,7 @@ pub async fn resolve_serve_target(
 /// Serve ONE resolved local target — the mesh serving seat's forwarding
 /// half. Runs the saturation fast-reject (pre-`enter`, so a parked stream
 /// on a budget-1 seat refuses), checks the body (`malformed`), then the
-/// shared engine (`serve_resolved`), which asks for the budget once more. A
+/// shared engine (`serve_resolved`), which takes the place in the budget. A
 /// cold pool serves THROUGH `ensure_loaded` — residency never rejects on any
 /// path.
 ///
@@ -390,7 +390,7 @@ pub async fn serve_target(
 
 /// The saturation fast-reject, for the mesh path only: saturation admission is a
 /// mesh-gate concept, and the local axum path never refuses by it. It reads the
-/// SAME counter the serve raises (`enter` in `serve_resolved`), so mesh serves
+/// SAME counter the serve raises (in `serve_resolved`), so mesh serves
 /// feed the serving seat's own headroom. budget == 0 is unbounded and never
 /// fast-rejects (the contract).
 fn refuse_if_saturated(state: &EndpointState, backend: &BackendInstance) -> Result<(), ServeError> {
@@ -442,8 +442,8 @@ async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String> 
 /// The shared serving engine over an already-resolved `(pool, backend)`
 /// pair. The local axum path calls this with SNAPSHOT references and no
 /// admission check, bit-preserving the pre-4.3 per-candidate behavior; the
-/// mesh path arrives through [`serve_target`], which ran them. Of those only
-/// the saturation check runs here again, for the mesh path alone.
+/// mesh path arrives through [`serve_target`], which ran them. Of those the
+/// budget is asked for here again, for the mesh path alone, as it takes its place.
 ///
 /// The gortyn/1.1 hosted-egress gate at the very top is not an admission check
 /// on the caller but an authorization check on the SEAT's own off-box spending,
@@ -513,12 +513,19 @@ pub(crate) async fn serve_resolved(
         .rewrite_model(&body, &pool.model_variant_id)
         .await
         .map_err(|_| ServeError::MalformedBody)?;
-    // This request may have waited at the gate while others of its member took
-    // the backend's last places. Not later than here: a peer that has waited
-    // for a cold model's load is served.
-    if matches!(consumer, ServeConsumer::MeshDispatch) {
-        refuse_if_saturated(state, backend)?;
-    }
+    // A peer's request takes its place in the backend's budget here, because it
+    // may have waited at the gate while others took the last ones, and keeps it
+    // while a cold model loads: who has waited for that is served. The local path
+    // is never refused by the budget, and counts from the forward on.
+    let place = match consumer {
+        ServeConsumer::MeshDispatch => Some(
+            state
+                .router_state
+                .try_enter(pool.backend_instance, backend.concurrency_budget)
+                .ok_or(ServeError::Saturated)?,
+        ),
+        ServeConsumer::EndpointDispatch { .. } => None,
+    };
     // Before a cold model's load: on the mesh path this is the last hold on the
     // peer's body, so one copy waits for the load, not two. The local path keeps
     // the client's body for a failover.
@@ -607,7 +614,7 @@ pub(crate) async fn serve_resolved(
     // reply: it drops (decrementing) when the buffered response is read, or —
     // for a stream — when the streamed body completes or the consumer
     // disconnects. On a failover hop it drops at the early return below.
-    let guard = state.router_state.enter(pool.backend_instance);
+    let guard = place.unwrap_or_else(|| state.router_state.enter(pool.backend_instance));
     let url = inference_url(&backend.endpoint_url, flavor);
     let req = build_request(
         &state.http,

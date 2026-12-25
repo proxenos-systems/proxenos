@@ -186,9 +186,10 @@ Per request (`dispatch.rs`):
 8. **Streaming** (`stream: true`): the backend's SSE bytes forward as a byte
    stream — no SSE parsing, no buffering beyond transport chunks. Client
    disconnect drops the body → the reqwest request aborts → the backend sees
-   cancellation. `RouterState` increments before the forward and decrements
-   on **every** exit path (completion, cancel, error, each failover hop) via
-   an RAII guard.
+   cancellation. `RouterState` increments before the forward (for a mesh
+   peer's request before a cold model's load, in one step with the look at the
+   backend's budget) and decrements on **every** exit path (completion, cancel,
+   error, each failover hop) via an RAII guard.
 
 `RouterState` (the per-backend in-flight counters the scorer weighs as
 headroom) is **fed by this dispatch path** since 7.2 — the 6.3 bare-`Arc`
