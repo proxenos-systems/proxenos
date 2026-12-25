@@ -237,10 +237,11 @@ outside user reaches runs a build that holds it.
   unchecked.
 
 - **DIST-14** `owed/release-readiness/t13/85` holds, before any outside
-  tester's mesh is composed, hand-held first testers included: the
-  coordinator's capability key is made and destroyed on the tester's own
-  machine and never reaches a company machine. It does not gate internal
-  testing or W3 (rr-compose-path-3; listed by rr-owed-dist-lines-1117-1).
+  tester's mesh is composed, hand-held first testers included: the relay's
+  coordinator is a member with no capability key from the mesh's first member
+  list on. It does not gate internal testing or W3
+  (rr-operator-coord-keyless-1, rr-compose-path-3; listed by
+  rr-owed-dist-lines-1117-1).
 - **DIST-15** `owed/release-readiness/t13/98` is done, before any outside
   tester gets a build: the root app's stored keychain items have moved to the
   new name, and the moving code is out again (rr-root-keychain-name-1,

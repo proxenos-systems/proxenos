@@ -1069,7 +1069,7 @@ Field meanings:
 | rr-join-idea-3 | 2026-11-12 | Operator: the join plan weighs both ways of getting join files to the phone (a networked companion app, and a direct device-to-device transfer), and says for each how many apps a person needs. [§](#rr-join-idea-3--the-join-plan-weighs-both-carriers-and-counts-the-apps) | #853 |
 | rr-join-idea-2 | 2026-11-12 | Spent. Operator: distributing the join files gets a dedicated design track of its own, plan first, after W3. | #853 |
 | rr-compose-path-4 | 2026-11-12 | Spent. Operator: owed t13/85's Blocking line, as recommended: Gate BETA for outside distribution: no outside tester's mesh is composed, hand-held first testers included, unless the coordinator's capability key is made and destroyed on the tester's own machine and never reaches a company machine; internal testing is not gated. | #853 |
-| rr-compose-path-3 | 2026-11-12 | Operator: until the compose design's questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine (owed t13/85). [§](#rr-compose-path-3--no-outside-testers-mesh-while-a-company-machine-could-hold-its-coordinators-key) | #853 |
+| rr-compose-path-3 | 2026-11-12 | Partly superseded by rr-operator-coord-keyless-1. Operator: until the compose design's questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine (owed t13/85). [§](#rr-compose-path-3--no-outside-testers-mesh-while-a-company-machine-could-hold-its-coordinators-key) | #853 |
 | rr-w3-model-1 | 2026-11-12 | Spent. Operator: set W3 to run on Opus 5.5 at high effort with a Fable advisor. | #853 |
 | rr-sleep-refresh-1 | 2026-11-12 | Spent. Operator: approved owed t13/88's Blocking line as recommended; the line lives in t13/88. | #853 |
 | rr-w3-gate-1 | 2026-11-12 | Spent. Operator: W3 pinned a beta-branch head with every CI lane green that held both a sync PR from main and W2's docs PR, which carried the runbook; no order between the two was set. | #853 |
@@ -8241,7 +8241,7 @@ Field meanings:
 
 - **Date:** 2026-11-12
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** The phone-side compose design noted how the system works as built, not a defect: a relay's coordinator is an ordinary member of a tester's mesh; a member holding a capability key can sign requests in its own name, which a seat serves (an audit-log read among them); and today the composing machine creates that key. No outside tester's mesh exists yet. What rule applies until the compose design's questions are ruled?
 - **Decision:** Until those questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine. Owed t13/85 tracks it, as a privacy item gated on the first outside tester's mesh.
 - **Why:** The operator agreed with the arbiter's recommendation, and confirmed that the agreement covers the clause about a company machine.
