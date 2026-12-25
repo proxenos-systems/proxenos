@@ -141,12 +141,14 @@ client's loopback request still reaches the pump directly.
 
 Per request (`dispatch.rs`):
 
-1. **Ingress strip, before anything can observe the headers** (decision 4):
-   client-supplied auth (`authorization` / `x-api-key` — usually the
-   recipe-injected keyless placeholder) is removed — never logged, never
-   forwarded, never compared. Hop-by-hop/entity headers go too. The
-   channel/listener is the authorization; the key header is
-   client-must-have-a-value ceremony.
+1. **Ingress strip, before dispatch can observe the headers** (decision 4):
+   client-supplied auth (`authorization` / `x-api-key`) is removed — never
+   logged, never forwarded. Nothing compares it but the host listener's key
+   check, which runs before the strip (`docs/future/0179`). Hop-by-hop/entity
+   headers go too. Attribution comes from the channel or the listener, never
+   from a header; on a sandbox's channel the key header is
+   client-must-have-a-value ceremony (usually the recipe-injected keyless
+   placeholder).
 2. **Lenient parse** — exactly `{model, stream}` is read; the body is
    otherwise opaque. It is checked as JSON whole, but only its top level is
    kept, never a tree of it (`body.rs`), and each sandbox, the host listener

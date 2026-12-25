@@ -3218,10 +3218,12 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   — keep it that way: a bug that points at the proxy gets fixed elsewhere
   (the NO_PROXY bullet below is the worked example).
 - **Client-supplied credentials die at ingress** — `authorization` /
-  `x-api-key` are stripped from the header map *before anything else can
-  observe it*: never logged, never forwarded, never compared. The
-  channel/listener is the authorization (attribution is structural); the key
-  header is client-must-have-a-value ceremony (the recipe-injected
+  `x-api-key` are stripped from the header map *before dispatch can observe
+  it*: never logged, never forwarded. Nothing compares them but the host
+  listener's key check (`future/0179`), which runs before the strip.
+  Attribution is structural: it comes from the channel or the listener, never
+  from a header. On a sandbox's channel the key header is
+  client-must-have-a-value ceremony (usually the recipe-injected
   `proxenos-keyless-local` placeholder). Backend credentials attach only via
   the resolver's bind-time narrowing — never caller-chosen — under the
   consumer discriminant **`"endpoint_dispatch"`**; the `credential.resolved`

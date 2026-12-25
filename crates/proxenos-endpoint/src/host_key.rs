@@ -32,7 +32,8 @@ const REFUSAL: &str =
 const LOG_EVERY: Duration = Duration::from_secs(60);
 
 /// Who may use the host listener. A state that was never told
-/// ([`crate::EndpointState::with_host_access`]) refuses everybody.
+/// ([`crate::EndpointState::with_host_access`]) refuses every request but
+/// `/healthz`.
 #[derive(Clone, Default)]
 pub struct HostAccess(Rule);
 

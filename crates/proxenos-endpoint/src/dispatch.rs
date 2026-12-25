@@ -132,10 +132,12 @@ async fn dispatch(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    // The ingress strip (decision 4) happens HERE, before anything else can
-    // observe the map: client auth dies at the daemon — never logged, never
-    // forwarded, never compared. Hop-by-hop + entity headers go too (reqwest
-    // owns the new hop's transport headers; `build_request` sets content-type).
+    // The ingress strip (decision 4) happens HERE, before the rest of dispatch
+    // can observe the map: client auth dies at the daemon — never logged, never
+    // forwarded. Only the host listener's key check (`host_key.rs`), a layer
+    // around the router, has compared it. Hop-by-hop + entity headers go too
+    // (reqwest owns the new hop's transport headers; `build_request` sets
+    // content-type).
     // The serve-core re-runs the strip per candidate (idempotent here; the
     // mesh serving seat's defense-in-depth).
     let forward_headers = strip_ingress_headers(headers);

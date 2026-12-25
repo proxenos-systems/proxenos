@@ -24,8 +24,8 @@
 - **Status:** in force
 - **Question:** The loopback port for inference asked for nothing, so any account on the computer could use the owner's models (`future/0179`). It now asks
   for one key, unless the owner turns that off. The binding texts said that the port has no caller authentication, on purpose. May they say the new
-  rule, in the words shown: the host-listener and seat-boundary invariants, the lists of settings and of the app's write surface, the Windows custody
-  rule, ADR 0002's bound 3, what a stored recipe and its audit rows hold, and two comments in `proto/audit_events.proto`?
+  rule, in the words shown: the host-listener, seat-boundary and client-credential invariants, the lists of settings and of the app's write surface,
+  the Windows custody rule, ADR 0002's bound 3, what a stored recipe and its audit rows hold, and two comments in `proto/audit_events.proto`?
 - **Decision:** Yes to all, in the words shown. The one key names no caller. A second key, a key that names a caller, and seat or RBAC logic stay
   forbidden on this port.
 - **Why:** The operator gave no reason for the words. Shown with them: the key keeps other accounts out, administrators aside, and it cannot tell seats
