@@ -45,6 +45,8 @@ The flavor is a **new routing hard-filter stage** (a `RouteRequest` field; the f
 
 The daemon parses the request body **leniently** for exactly two fields — `model` and `stream` — routes on `model` (aliases resolve here: `proxenos/small` is now a *usable model name* for any harness, which retires the `model_override`-names-a-served-model friction from 4.7), rewrites `model` to the selected pool's `model_variant_id`, and forwards everything else **verbatim**. No other field is read, validated, normalized, or rewritten. Unknown fields pass through untouched (the backend owns its own validation).
 
+*Dated note (2026-12-24, the review of #1069):* since then one key is an exception: a body with the key `$serde_json::private::RawValue`, at any depth, is refused as if it were no valid JSON (`docs/architecture/invariants.md`, the bullet on the model rewrite). The text above stands as recorded.
+
 ## Decision 4 — Credentials at the endpoint: the client's key dies at the daemon
 
 - Client-supplied auth (`x-api-key` / `Authorization` — the recipe-injected dummy placeholder, or anything else) is **stripped at ingress**: never logged, never forwarded, never compared. The channel/listener is the authorization (decision 5); the key header is Claude-Code-must-have-a-value ceremony.

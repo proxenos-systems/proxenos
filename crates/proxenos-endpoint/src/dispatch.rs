@@ -3,7 +3,7 @@
 
 //! The non-streaming inference dispatch path (v1.0/7.2).
 //!
-//! Per request: lenient-parse `{model, stream}` → route through the phase-6
+//! Per request: read `{model, stream}` off the top level → route through the phase-6
 //! engine (flavor-filtered) → emit `route.decided` → **rewrite `model`** (the
 //! only body mutation) → forward to the selected backend with the backend's
 //! bind-time credential (the client's key died at ingress) → pass the response
@@ -35,10 +35,10 @@ use proxenos_routing::{
     decide, flavor_admits_kind, route_decided_payload,
 };
 use proxenos_types::{MAX_REQUEST_BODY_BYTES, Requestor, SessionId};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::attribution::Attribution;
+use crate::body::ParseGate;
 use crate::error::EndpointError;
 use crate::mesh_dialer::MeshInferenceRequest;
 use crate::serve::{
@@ -51,6 +51,7 @@ use crate::state::EndpointState;
 pub async fn messages(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
+    Extension(gate): Extension<ParseGate>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
@@ -58,13 +59,22 @@ pub async fn messages(
         Ok(b) => b,
         Err(e) => return e.into_response(),
     };
-    dispatch(state, attribution, ApiFlavor::Anthropic, headers, body).await
+    dispatch(
+        state,
+        attribution,
+        gate,
+        ApiFlavor::Anthropic,
+        headers,
+        body,
+    )
+    .await
 }
 
 /// `POST /v1/chat/completions` (OpenAI-compatible flavor).
 pub async fn chat_completions(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
+    Extension(gate): Extension<ParseGate>,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
@@ -75,6 +85,7 @@ pub async fn chat_completions(
     dispatch(
         state,
         attribution,
+        gate,
         ApiFlavor::OpenAiCompatible,
         headers,
         body,
@@ -116,6 +127,7 @@ fn body_or_error(
 async fn dispatch(
     state: EndpointState,
     attribution: Attribution,
+    gate: ParseGate,
     flavor: ApiFlavor,
     headers: HeaderMap,
     body: Bytes,
@@ -123,11 +135,11 @@ async fn dispatch(
     // The ingress strip (decision 4) happens HERE, before anything else can
     // observe the map: client auth dies at the daemon — never logged, never
     // forwarded, never compared. Hop-by-hop + entity headers go too (reqwest
-    // owns the new hop's transport headers; `.json()` sets content-type).
+    // owns the new hop's transport headers; `build_request` sets content-type).
     // The serve-core re-runs the strip per candidate (idempotent here; the
     // mesh serving seat's defense-in-depth).
     let forward_headers = strip_ingress_headers(headers);
-    match dispatch_inner(&state, &attribution, flavor, &forward_headers, &body).await {
+    match dispatch_inner(&state, &attribution, &gate, flavor, &forward_headers, &body).await {
         Ok(resp) => resp,
         Err(e) => e.into_response(),
     }
@@ -136,28 +148,23 @@ async fn dispatch(
 async fn dispatch_inner(
     state: &EndpointState,
     attribution: &Attribution,
+    gate: &ParseGate,
     flavor: ApiFlavor,
     forward_headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<Response, EndpointError> {
     // 1. Lenient parse — only `model` + `stream` are read; the rest is opaque
     //    and forwarded verbatim.
-    let parsed: Value = serde_json::from_slice(body)
-        .map_err(|_| EndpointError::bad_request(flavor, "request body is not valid JSON"))?;
-    let model = parsed
-        .get("model")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            EndpointError::bad_request(flavor, "request is missing a string `model` field")
-        })?
-        .to_string();
+    let not_json = |_| EndpointError::bad_request(flavor, "request body is not valid JSON");
+    gate.check(body).await.map_err(not_json)?;
+    let asked = gate.read_asked(body).await.map_err(not_json)?;
+    let model = asked.model.ok_or_else(|| {
+        EndpointError::bad_request(flavor, "request is missing a string `model` field")
+    })?;
     // The client's `stream` flag drives how we relay the response: streamed
     // byte-for-byte (7.3) vs buffered (7.2). It is also forwarded verbatim in the
     // body, so the backend produces the matching shape.
-    let stream = parsed
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let stream = asked.stream;
 
     // 2. Route. Session-less — structural attribution rides the audit envelope +
     //    route.decided's requestor_context; `allow_hosted` is the alias's call
@@ -244,7 +251,7 @@ async fn dispatch_inner(
         stream,
         forward_headers,
         body,
-        &parsed,
+        gate,
         attribution,
     )
     .await
@@ -265,7 +272,7 @@ async fn forward_chain(
     stream: bool,
     forward_headers: &HeaderMap,
     body_bytes: &Bytes,
-    parsed: &Value,
+    gate: &ParseGate,
     attribution: &Attribution,
 ) -> Result<Response, EndpointError> {
     let mut last_err: Option<LastFailure> = None;
@@ -326,7 +333,8 @@ async fn forward_chain(
             flavor,
             stream,
             forward_headers,
-            parsed,
+            body_bytes.clone(),
+            gate,
             ServeConsumer::EndpointDispatch {
                 requester: attribution.sandbox(),
             },

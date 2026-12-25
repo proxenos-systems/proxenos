@@ -637,8 +637,8 @@ pub(crate) async fn handle_sandbox_exec(
 /// connection downstream adds none (the client can express only
 /// terminal bytes + resizes, and never names an exec). On success the
 /// OK response is sent and the connection becomes the PTY relay until
-/// the session ends; returns `Ok(true)` iff that switch happened (the
-/// caller must then exit the dispatch loop). Every refusal answers an
+/// the session ends; returns `Ok(true)` once the door has begun to send
+/// that OK (the caller must then exit the dispatch loop). Every refusal answers an
 /// Error frame BEFORE any switch and returns `Ok(false)` with the
 /// connection still in RPC mode.
 pub(crate) async fn handle_sandbox_attach(
@@ -688,6 +688,9 @@ pub(crate) async fn handle_sandbox_attach(
     let required = CapabilityGrant::SandboxExec {
         sandbox_patterns: vec![sandbox.name.clone()],
     };
+    // Subscribed BEFORE the check (owed/release-readiness/t13/219, the ssh
+    // door's order): see `HeldCapability`.
+    let mut revocations = kernel.capabilities.revocations();
     let Some(pass) = check_supplied_capability(
         kernel,
         conn,
@@ -702,6 +705,13 @@ pub(crate) async fn handle_sandbox_attach(
     else {
         return Ok(false);
     };
+    let held = HeldCapability::new(
+        kernel,
+        &pass,
+        required,
+        session_id,
+        "sandbox_attach re-check",
+    );
 
     // Literal env only (KEY=VALUE, split on the first '='); entries
     // without '=' are dropped. Credentials never ride this surface.
@@ -733,18 +743,85 @@ pub(crate) async fn handle_sandbox_attach(
         }
     };
 
-    // The mode switch: after this frame, the connection carries
-    // AttachClientFrame / AttachServerFrame until close.
-    conn.send(&proto::ServerFrame {
+    // A revocation or expiry that landed during the start is judged before
+    // the switch, so the client never types a byte under it and the refusal
+    // keeps the connection in RPC mode. The program has started: its hang-up
+    // goes first, so a client that is gone and cannot be answered leaves no
+    // terminal behind.
+    if let Err(e) = held.check_if_due(&mut revocations).await {
+        hang_up_detached(session);
+        map_capability_error_to_wire(conn, request_id, e).await?;
+        return Ok(false);
+    }
+
+    let refused = async {
+        let refusal = held.refusal(revocations).await;
+        let reason = refusal.map_or_else(
+            || "the capability engine is gone".to_owned(),
+            |e| e.to_string(),
+        );
+        tracing::warn!(
+            sandbox = %sandbox_id.0,
+            capability = %held.capability().0,
+            reason,
+            "a live attach lost its SandboxExec capability; hanging the terminal up"
+        );
+    };
+    switch_to_attach_relay(conn, request_id, session, shutdown, refused).await?;
+    Ok(true)
+}
+
+/// The mode switch, then the relay: after the OK frame, the connection carries
+/// AttachClientFrame / AttachServerFrame until close. The program has started
+/// already, so every way out without a relay hangs it up. The OK waits for as
+/// long as a client that does not read leaves no room for it: a refusal or a
+/// shutdown ends that wait too, and the connection then closes, because a part
+/// of the OK may be out.
+async fn switch_to_attach_relay(
+    conn: &mut Connection,
+    request_id: u64,
+    session: proxenos_sandbox::AttachSession,
+    shutdown: &CancellationToken,
+    refused: impl std::future::Future<Output = ()>,
+) -> Result<(), KernelError> {
+    tokio::pin!(refused);
+    let ok = proto::ServerFrame {
         request_id,
         body: Some(proto::server_frame::Body::SandboxAttach(
             proto::SandboxAttachResponse {},
         )),
-    })
-    .await?;
+    };
+    let sent = tokio::select! {
+        biased;
+        sent = conn.send(&ok) => Some(sent),
+        _ = shutdown.cancelled() => None,
+        () = &mut refused => None,
+    };
+    match sent {
+        Some(Ok(())) => {
+            run_attach_relay(conn, session, shutdown, refused).await;
+            Ok(())
+        }
+        // The client left during the start.
+        Some(Err(e)) => {
+            hang_up_detached(session);
+            Err(e.into())
+        }
+        None => {
+            hang_up_detached(session);
+            Ok(())
+        }
+    }
+}
 
-    run_attach_relay(conn, session, shutdown).await;
-    Ok(true)
+/// Release `session`, then queue its hang-up on a task of its own, for a door
+/// that must not wait: the hang-up can wait for room in the sandbox's outgoing
+/// FIFO (owed/release-readiness/t13/155). The task ends once the hang-up is
+/// queued or the control channel is gone.
+fn hang_up_detached(session: proxenos_sandbox::AttachSession) {
+    let input = session.input();
+    drop(session);
+    tokio::spawn(async move { input.close().await });
 }
 
 /// The post-switch duplex relay: session events → `AttachServerFrame`s
@@ -754,7 +831,11 @@ pub(crate) async fn handle_sandbox_attach(
 /// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
 /// dies (event stream ends, once the downstream loop is not waiting to
 /// send to a client that does not read: owed/release-readiness/t13/155),
-/// or the daemon shuts down.
+/// the daemon shuts down, or `refused` resolves: the attach's capability was
+/// refused on a check after a revocation or at its expiry
+/// (owed/release-readiness/t13/219). A refusal ends both directions and
+/// returns at once, so the connection closes even while the hang-up waits
+/// for room in the FIFO ([`hang_up_detached`]).
 ///
 /// Each direction is its own loop over the connection's split halves, in
 /// this one task, with shutdown first and the first loop to end ending
@@ -777,8 +858,10 @@ pub(crate) async fn run_attach_relay(
     conn: &mut Connection,
     mut session: proxenos_sandbox::AttachSession,
     shutdown: &CancellationToken,
+    refused: impl std::future::Future<Output = ()>,
 ) {
     let input = session.input();
+    // `None` = refused.
     let hang_up = {
         let (mut client_tx, mut client_rx) = conn.split();
         let downstream = async {
@@ -834,13 +917,18 @@ pub(crate) async fn run_attach_relay(
                 }
             }
         };
-        tokio::pin!(downstream, upstream);
+        tokio::pin!(downstream, upstream, refused);
         tokio::select! {
             biased;
-            _ = shutdown.cancelled() => true,
-            hang_up = &mut downstream => hang_up,
-            hang_up = &mut upstream => hang_up,
+            _ = shutdown.cancelled() => Some(true),
+            () = &mut refused => None,
+            hang_up = &mut downstream => Some(hang_up),
+            hang_up = &mut upstream => Some(hang_up),
         }
+    };
+    let Some(hang_up) = hang_up else {
+        hang_up_detached(session);
+        return;
     };
     // The session, and with it the attach's event receiver, goes before the
     // hang-up is queued (t13/155): the hang-up can wait on a full outgoing
@@ -1142,7 +1230,7 @@ mod tests {
             let shutdown = shutdown.clone();
             async move {
                 let mut conn = Connection::from_uds_server(relay_side).unwrap();
-                run_attach_relay(&mut conn, session, &shutdown).await;
+                run_attach_relay(&mut conn, session, &shutdown, std::future::pending()).await;
             }
         });
 
@@ -1208,6 +1296,8 @@ mod tests {
         guest: tokio::net::UnixStream,
         client: Connection,
         shutdown: CancellationToken,
+        /// Resolves the relay's `refused`.
+        refuse: CancellationToken,
         relay: tokio::task::JoinHandle<()>,
     }
 
@@ -1225,7 +1315,24 @@ mod tests {
 
     #[cfg(unix)]
     impl Rig {
+        /// The relay alone, past its OK.
         async fn start() -> Rig {
+            let (relay_side, client_side) = tokio::net::UnixStream::pair().unwrap();
+            Rig::start_over(relay_side, client_side, false).await
+        }
+
+        /// The OK and the relay, toward a client that reads nothing
+        /// ([`full_client_socket`]).
+        async fn start_with_a_full_client() -> Rig {
+            let (relay_side, client_side) = full_client_socket();
+            Rig::start_over(relay_side, client_side, true).await
+        }
+
+        async fn start_over(
+            relay_side: tokio::net::UnixStream,
+            client_side: tokio::net::UnixStream,
+            with_ok: bool,
+        ) -> Rig {
             use proxenos_sandbox::backend::control_channel::LiveControlChannel;
 
             let tmp = tempfile::TempDir::new().unwrap();
@@ -1253,13 +1360,19 @@ mod tests {
                 )
                 .await
                 .expect("start_attach");
-            let (relay_side, client_side) = tokio::net::UnixStream::pair().unwrap();
             let shutdown = CancellationToken::new();
+            let refuse = CancellationToken::new();
             let relay = tokio::spawn({
                 let shutdown = shutdown.clone();
+                let refused = refuse.clone().cancelled_owned();
                 async move {
                     let mut conn = Connection::from_uds_server(relay_side).unwrap();
-                    run_attach_relay(&mut conn, session, &shutdown).await;
+                    if with_ok {
+                        let _ =
+                            switch_to_attach_relay(&mut conn, 1, session, &shutdown, refused).await;
+                    } else {
+                        run_attach_relay(&mut conn, session, &shutdown, refused).await;
+                    }
                 }
             });
             Rig {
@@ -1269,6 +1382,7 @@ mod tests {
                 guest,
                 client: Connection::from_uds_server(client_side).unwrap(),
                 shutdown,
+                refuse,
                 relay,
             }
         }
@@ -1584,5 +1698,71 @@ mod tests {
             matches!(hung_up, Ok(Ok(true))),
             "shutdown with the FIFO full must still hang the PTY up, got {hung_up:?}"
         );
+    }
+
+    /// t13/219: the same when the attach's capability is refused, the client
+    /// still connected and not reading. The relay ends at once, without the
+    /// hang-up having found room.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attach_relay_hangs_up_a_full_fifo_on_a_refusal() {
+        let rig = Rig::start().await;
+        let refuse = rig.refuse.clone();
+        let (guest, typing, _shutdown, relay, _channel, sent) =
+            fill_fifo_with_the_guest_blocked(rig).await;
+        assert!(
+            !sent.load(std::sync::atomic::Ordering::Relaxed),
+            "the guest finished sending before the refusal: the test means nothing"
+        );
+        refuse.cancel();
+        let ended = tokio::time::timeout(HANG_UP_DEADLINE, relay).await;
+        assert!(
+            matches!(ended, Ok(Ok(()))),
+            "a refusal must end the relay, got {ended:?}"
+        );
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest).await;
+        typing.abort();
+        assert!(
+            matches!(hung_up, Ok(Ok(true))),
+            "a refusal with the FIFO full must still hang the PTY up, got {hung_up:?}"
+        );
+    }
+
+    /// t13/219: the attach's OK waits for a client that does not read. `end`
+    /// must end that wait, and the program that was started is hung up.
+    #[cfg(unix)]
+    async fn ends_while_the_ok_waits(end: fn(&Rig)) {
+        let rig = Rig::start_with_a_full_client().await;
+        // Time for the door to park on the OK.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            !rig.relay.is_finished(),
+            "the door did not wait on the OK: the test means nothing"
+        );
+        end(&rig);
+        let mut guest = Connection::from_uds_server(rig.guest).unwrap();
+        let hung_up = tokio::time::timeout(HANG_UP_DEADLINE, guest_sees_hang_up(&mut guest)).await;
+        assert!(
+            matches!(hung_up, Ok(true)),
+            "the PTY must be hung up while the OK waits, got {hung_up:?}"
+        );
+        let ended = tokio::time::timeout(HANG_UP_DEADLINE, rig.relay).await;
+        assert!(
+            matches!(ended, Ok(Ok(()))),
+            "the door must end while the OK waits, got {ended:?}"
+        );
+        drop(rig.client);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refusal_ends_an_attach_whose_ok_waits_for_the_client() {
+        ends_while_the_ok_waits(|rig| rig.refuse.cancel()).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_ends_an_attach_whose_ok_waits_for_the_client() {
+        ends_while_the_ok_waits(|rig| rig.shutdown.cancel()).await;
     }
 }

@@ -36,8 +36,8 @@ use prost::Message as _;
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_endpoint::{
-    ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+    ApiFlavor, EndpointState, MemberGates, MeshDialError, MeshInferenceDialer,
+    MeshInferenceRequest, MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
 };
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
@@ -202,6 +202,8 @@ pub(crate) struct KernelInferenceHandler {
     /// Serialized audit appends for served streams (the chain append is
     /// already serial in SQLite; this keeps the fail-closed check simple).
     _reserved: Mutex<()>,
+    /// Each member's bodies are read one at a time.
+    gates: MemberGates,
 }
 
 impl KernelInferenceHandler {
@@ -212,6 +214,7 @@ impl KernelInferenceHandler {
             audit,
             local_endpoint_id,
             _reserved: Mutex::new(()),
+            gates: MemberGates::default(),
         }
     }
 
@@ -380,7 +383,8 @@ impl InferenceHandler for KernelInferenceHandler {
             flavor,
             true,
             &forward_headers,
-            &Bytes::from(body),
+            Bytes::from(body),
+            &self.gates.of(peer),
         )
         .await
         {
@@ -609,6 +613,8 @@ mod tests {
         token: CancellationToken,
         _run: tokio::task::JoinHandle<()>,
         bound: Vec<std::net::SocketAddr>,
+        /// What serves the peers' requests, on a seat that serves.
+        handler: Option<Arc<KernelInferenceHandler>>,
     }
 
     async fn inf_seat(
@@ -686,6 +692,8 @@ mod tests {
         let local_id = load_or_create_transport_key(&transport_key_path)
             .unwrap()
             .endpoint_id();
+        let handler = serve_inference
+            .then(|| Arc::new(KernelInferenceHandler::new(endpoint.clone(), local_id)));
         let cfg = MeshConfig {
             root_pub_path: dir.join("root-pub.sec1"),
             snapshot_path: dir.join("snapshot.bin"),
@@ -711,10 +719,7 @@ mod tests {
             events: None,
             stoa_handler: None,
             advertise_inference: serve_inference,
-            inference_handler: serve_inference.then(|| {
-                Arc::new(KernelInferenceHandler::new(endpoint.clone(), local_id))
-                    as Arc<dyn InferenceHandler>
-            }),
+            inference_handler: handler.clone().map(|h| h as Arc<dyn InferenceHandler>),
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
             ssh_agent_handler: None,
@@ -740,6 +745,7 @@ mod tests {
             token,
             _run: run,
             bound,
+            handler,
         }
     }
 
@@ -1367,6 +1373,44 @@ mod tests {
         // Six refusals and one served stream: seven dialed connections,
         // every one closed — a refusal is a request's end too.
         assert_inference_conns_released(&f).await;
+
+        f.a.token.cancel();
+        f.b.token.cancel();
+    }
+
+    /// A member's bodies are read one at a time, and another member's do not wait
+    /// for them.
+    #[tokio::test]
+    async fn a_member_s_requests_are_read_through_its_one_gate() {
+        let f = fleet().await;
+        let (url, received) = spawn_sse_backend(Duration::ZERO, b"data: ok\n\n").await;
+        let backend =
+            f.b.register_backend(&url, "b-model", 4, SovereigntyClass::Local)
+                .await;
+        let pool = f.b.pool_id_of(&backend).await.0.to_string();
+        let ask = || {
+            let grant = mesh_grant("b-model");
+            f.a.client
+                .serve_remote(remote_request(&pool, "b-model", grant, false))
+        };
+        let gates = &f.b.handler.as_ref().unwrap().gates;
+
+        let _another = gates.of([9; 32]).hold().await;
+        let reply = tokio::time::timeout(PATIENCE, ask()).await;
+        let reply = reply.expect("another member's body holds this one up");
+        drain(reply.unwrap().body).await;
+        assert_eq!(received.lock().unwrap().len(), 1);
+
+        let held = gates.of(f.a.local_id).hold().await;
+        let mut waiting = std::pin::pin!(ask());
+        let early = tokio::time::timeout(Duration::from_secs(1), &mut waiting).await;
+        assert!(early.is_err(), "served while the member's gate was held");
+        assert_eq!(received.lock().unwrap().len(), 1);
+
+        drop(held);
+        let reply = tokio::time::timeout(PATIENCE, waiting).await;
+        drain(reply.expect("the gate is free").unwrap().body).await;
+        assert_eq!(received.lock().unwrap().len(), 2);
 
         f.a.token.cancel();
         f.b.token.cancel();

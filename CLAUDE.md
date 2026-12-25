@@ -233,7 +233,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Tag 50 is reserved permanently; `SandboxControlFrame.body` tags are
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
-  BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
+  BEFORE the mode switch; a revoke, an expiry or a failed re-check ends a live
+  one; no reattach in v1.0 (`docs/future/0019`).
 - A captured exec keeps at most one IPC frame of output (less 64 KiB), a setup
   command's report 48 KiB: the end of each stream stays, the longer one gives
   way first, and the report says how many bytes were left out.

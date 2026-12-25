@@ -26,6 +26,7 @@ use proxenos_recipes::{
     ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime,
     MountRole, RecipeEnvEntry, RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
 };
+use proxenos_sandbox::backend::control_channel::LiveControlChannel;
 use proxenos_sandbox::{
     EgressCapabilities, EnvValue, ExecCommand, ExecutionReport, Mount, NetworkConnectionRow,
     NetworkingMode, ResourceLimits, Sandbox, SandboxError, SandboxKind, SandboxKindRequest,
@@ -125,7 +126,24 @@ pub(crate) struct FakeSandboxRegistry {
     /// `exec_in_until` calls made with the caller's stop already fired
     /// (`owed/release-readiness/t13/03`: a stopped launch never tries again).
     pub(crate) execs_after_stop: std::sync::atomic::AtomicU32,
+    /// When set, `attach_in` starts a real attach on this control channel
+    /// (`owed/release-readiness/t13/219`), whose far end the test holds.
+    attaches: Mutex<Option<AttachSeam>>,
 }
+
+/// What the fake starts its attaches on ([`FakeSandboxRegistry::serve_attaches`]).
+#[derive(Clone)]
+struct AttachSeam {
+    channel: LiveControlChannel,
+    audit: Arc<dyn AuditLog>,
+    /// Holds an attach that has started, before its session is handed back:
+    /// `(entered, release)`.
+    hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+}
+
+/// The exec id of every attach the fake starts.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) const FAKE_ATTACH_EXEC_ID: i64 = 91;
 
 impl FakeSandboxRegistry {
     pub(crate) fn new(exec_exit_code: i32) -> Self {
@@ -144,7 +162,25 @@ impl FakeSandboxRegistry {
             exec_hold: Mutex::new(None),
             fail_get: Mutex::new(false),
             execs_after_stop: std::sync::atomic::AtomicU32::new(0),
+            attaches: Mutex::new(None),
         }
+    }
+
+    /// Serve every attach from now on over `channel`; with `hold`, park each
+    /// one after its program was started and before the door has its session.
+    /// (Its callers are the `cfg(unix)` wire tests.)
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn serve_attaches(
+        &self,
+        channel: LiveControlChannel,
+        audit: Arc<dyn AuditLog>,
+        hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    ) {
+        *self.attaches.lock().unwrap() = Some(AttachSeam {
+            channel,
+            audit,
+            hold,
+        });
     }
 
     /// Hold the next exec until its `stop` is cancelled, then until the
@@ -360,17 +396,32 @@ impl SandboxRegistry for FakeSandboxRegistry {
 
     async fn attach_in(
         &self,
-        _pass: CapabilityCheckPass,
-        _sandbox_id: SandboxId,
-        _command: proxenos_sandbox::AttachCommand,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: proxenos_sandbox::AttachCommand,
     ) -> Result<proxenos_sandbox::AttachSession, SandboxError> {
-        // A modeled transport failure: this fake builds no
-        // `AttachSession`, so the relay success path is out of scope here
-        // (the in-crate unit pin over a real control channel reaches it,
-        // owed/release-readiness/t13/151). Every REFUSAL path stays testable.
-        Err(SandboxError::FeatureUnsupported(
-            "attach success is not modeled by the fake".into(),
-        ))
+        // Without a channel to serve attaches on, a modeled transport
+        // failure: the refusal paths need no session.
+        let Some(seam) = self.attaches.lock().unwrap().clone() else {
+            return Err(SandboxError::FeatureUnsupported(
+                "attach success is not modeled by the fake".into(),
+            ));
+        };
+        let session = seam
+            .channel
+            .start_attach(
+                sandbox_id,
+                FAKE_ATTACH_EXEC_ID,
+                &command,
+                seam.audit,
+                pass.capability_id().to_string(),
+            )
+            .await?;
+        if let Some((entered, release)) = seam.hold {
+            entered.notify_one();
+            release.notified().await;
+        }
+        Ok(session)
     }
 
     async fn invoke_wasm(
