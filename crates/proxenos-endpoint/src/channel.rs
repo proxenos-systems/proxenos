@@ -7,10 +7,10 @@
 //! pushed by a sandbox backend's accept loop (Linux: the per-sandbox
 //! `inference.sock` UDS; macOS: the per-VM vsock listener) — into the
 //! [`axum::serve::Listener`] seam, so the per-sandbox channel is served by
-//! the exact same [`serve_connections`](crate::serve_connections) path as
-//! the host listener, differing only in the
-//! [`Attribution`](crate::Attribution) injected. The widening 7.1's seam
-//! comment promised.
+//! the same [`serve_connections`](crate::serve_connections) and the same
+//! router as the host listener. It differs in the
+//! [`Attribution`](crate::Attribution) injected and in its accept loop, which
+//! speaks HTTP/1 only (`http1.rs`). The widening 7.1's seam comment promised.
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -63,8 +63,8 @@ where
             Some(io) => (io, ChannelAddr),
             None => {
                 // Sender side gone: no further connections can ever
-                // arrive. Fire the graceful shutdown and park — axum's
-                // serve loop selects on the shutdown future and exits.
+                // arrive. Fire the graceful shutdown and park —
+                // `http1::serve` selects on the shutdown and exits.
                 self.shutdown.cancel();
                 std::future::pending().await
             }

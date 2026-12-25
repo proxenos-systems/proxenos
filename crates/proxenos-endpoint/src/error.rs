@@ -106,6 +106,17 @@ impl EndpointError {
         )
     }
 
+    /// `429` — the sandbox already holds as much as it may (`admission.rs`).
+    /// Clients try a 429 again after a pause.
+    pub fn too_many_requests(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+        Self::new(
+            flavor,
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_error",
+            message,
+        )
+    }
+
     /// `502` — every candidate backend was unreachable (the failover chain was
     /// walked to exhaustion before the first response byte).
     pub fn bad_gateway(flavor: ApiFlavor, message: impl Into<String>) -> Self {

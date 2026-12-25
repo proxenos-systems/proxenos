@@ -57,8 +57,9 @@ a down backend on a peer that is unreachable.
 
 `serve_connections(listener, attribution, state, shutdown)` is generic over
 `axum::serve::Listener` — the connection-source-agnostic seam. Both ingress
-sources serve the **same router**, differing only in the
-[`Attribution`](#attribution-is-structural) injected:
+sources serve the **same router**, differing in the
+[`Attribution`](#attribution-is-structural) injected and in the limits that only
+the second has:
 
 1. **The host listener** (`PROXENOS_HTTP_LISTEN`): loopback-only, refused
    otherwise — validated at daemon startup (fail-fast), again at bind, and a
@@ -81,7 +82,9 @@ sources serve the **same router**, differing only in the
    `axum::serve::Listener` over an mpsc of already-accepted byte streams —
    tagged `Attribution::Sandbox(id)`. When the sender side drops (sandbox
    destroyed, accept loop ended) the listener cancels its shutdown token and
-   the server drains gracefully.
+   the server drains gracefully. It speaks HTTP/1 only, and it has limits on
+   open requests, request bodies and connections (`admission.rs`, `http1.rs`):
+   [`invariants.md`](invariants.md), "One sandbox's inference channel is bounded".
 
 ## The per-sandbox channel
 
