@@ -17,7 +17,8 @@
 //! key-ABSENT — restoring it REMOVES the key rather than enumerating the
 //! ceiling, so the transparency default survives future ceremonies. The
 //! comments above the key, back to the key or header before, and the one
-//! behind its value go with it.
+//! behind its value go with it. A changed selection is written as a new
+//! list: the comments inside the old one are lost.
 //!
 //! Both commands target the CONNECTED daemon's state dir (the session's
 //! resolved dir, not `default_state_dir()` blindly) — the same daemon
@@ -225,9 +226,9 @@ pub async fn fleet_selection_status(
 }
 
 /// Write the selection (`None` = remove the key = the all-authorized
-/// default; `[]` = the explicit opt-out). Key-scoped + format-preserving;
-/// refuses a malformed file or a missing `[mesh]` table. Applies at the
-/// daemon's next restart.
+/// default; `[]` = the explicit opt-out). Key-scoped (the module doc says
+/// what a write keeps); refuses a malformed file or a missing `[mesh]`
+/// table. Applies at the daemon's next restart.
 ///
 /// Guarded (release-readiness T4 E): `expected_config_path` is the
 /// `config_path` the caller's review was read from and `expected_revision`

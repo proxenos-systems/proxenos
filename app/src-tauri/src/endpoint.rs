@@ -35,9 +35,10 @@
 //! comments, other keys, a `[mesh]` table — keeps what it says. Its layout can
 //! change, for example: `toml_edit` writes line ends as LF, except inside a
 //! multi-line string, and puts the dotted keys of one table together. The
-//! comments above a top-level key that is
-//! removed stay in the file, above its first table or at its end; the one behind
-//! the key's value goes with it.
+//! comments above a top-level key that is removed stay in the file, above its
+//! first table or at its end; the one behind the key's value goes with it.
+//! One write reaches into `[mesh]`: the repair of a leftover `http_listen` there,
+//! which takes that key out with the comments above it.
 //! The predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
@@ -277,8 +278,8 @@ fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
     })
 }
 
-/// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)
-/// the **top-level** `http_listen` assignment. `None` input is the fresh-file
+/// The key-scoped edit: set (`true`) or remove (`false`) the **top-level**
+/// `http_listen` assignment. `None` input is the fresh-file
 /// case (enable-only by the caller's early return) and gets the friendly
 /// header. Refuses a malformed file rather than clobbering it.
 ///
