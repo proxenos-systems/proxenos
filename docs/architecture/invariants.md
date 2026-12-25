@@ -5443,7 +5443,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
   FINs the mesh stream. A client that does not read gets none either when its OK still
-  waits, as at tag 91, or when `closed` cannot be sent within 10 s. The relay runs
+  waits, as at tag 91, or when `closed` cannot be sent within 10 s. The door resets
+  the mesh stream instead when a refusal ends the relay, or when an admitted stream is
+  dropped before the relay starts, also for a client that has vanished. The relay runs
   INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
   before the daemon's connection drain reaches the flow-audit pump; the
