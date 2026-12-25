@@ -18,7 +18,8 @@ We ship no file of Microsoft's. README's "Getting started" tells Windows users t
 ## Bounds
 
 - Not measured: whether a clean Windows 11 has the file, and what a user sees there without it. Many machines have it, because other programs often install the package.
-- A copy beside the exe does not do. Our Windows programs take DLLs from the Windows system folder only: the helper since `t9/156`'s fix, the others since `t9/168`'s (2026-12-23, in the code: its runs on Windows are still to come).
+- On one PC, freshly reinstalled from its maker's image and with nothing added but Windows updates, Windows 11 Home 26H2 had the files in the system folder (14.38.33135.0), though no Visual C++ package was listed as installed, and all four programs started (2026-12-24). Whether the image or an update brought them is not known, so this does not answer the question for a plain Windows.
+- A copy beside the exe does not do. Our Windows programs take DLLs from the Windows system folder only: the helper since `t9/156`'s fix, the others since `t9/168`'s (2026-12-24).
 - A seat that builds from source has the file, since Microsoft's build tools bring it.
 - `proxenos-doctor` is not shipped and was not looked at.
 
