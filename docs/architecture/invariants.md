@@ -3342,7 +3342,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   DNS-rebinding-via-browser vector. Then the **key** (`host_key.rs`,
   `future/0179`): every route but `/healthz`, an unknown path and any later
   route included, answers `401` unless `Authorization: Bearer <key>` or
-  `x-api-key: <key>` matches; one match is enough. proxd makes the key at the
+  `x-api-key: <key>` matches; one match is enough. The body of a refused request
+  is read and dropped before the `401`, for at most 64 MiB and 5 s in all: an
+  answer to a client that is still sending can reset the connection, and the
+  client then never sees the answer. A request that carries `Expect` is refused
+  at once. proxd makes the key at the
   first start with the listener and the check on, in
   `<state_dir>/http-listen.key`, owner-only from creation. With the check on, a
   key file that is loose, unreadable or malformed keeps the listener shut with a
@@ -3355,6 +3359,7 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   Capabilities, and `docs/future/0021`). Pinned by
   `every_route_but_the_health_check_asks_for_the_key`,
   `the_browser_guard_comes_before_the_key`,
+  `a_refused_body_is_read_within_two_limits`,
   `without_a_word_on_the_key_the_port_serves_nobody`,
   `a_sandbox_channel_does_not_ask_for_the_key`,
   `a_key_file_that_cannot_be_used_keeps_the_port_shut` and

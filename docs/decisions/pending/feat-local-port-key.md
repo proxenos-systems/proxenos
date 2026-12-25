@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-operator-http-key-1 | 2026-12-24 | Operator: the local model port asks every caller for one key that only the owner's account can read, on by default; the binding texts say so in the words shown. [§](#rr-operator-http-key-1--the-local-model-port-asks-for-one-key) |
+| rr-operator-http-key-2 | 2026-12-24 | Operator: the host-listener invariant says that a refused request's body is read and dropped first, within two limits. [§](#rr-operator-http-key-2--a-refused-requests-body-is-read-within-two-limits) |
 | rr-operator-recipe-secrets-1 | 2026-12-24 | Operator: Principles 3 and 8 say that the owner may choose to put a secret in a sandbox, by naming it in a recipe, and ADR 0027 notes that its rule on the harness role is retired. [§](#rr-operator-recipe-secrets-1--a-secret-in-a-recipe-is-the-owners-choice) |
 
 ### rr-operator-recipe-secrets-1 — a secret in a recipe is the owner's choice
@@ -31,4 +32,17 @@
 - **Why:** The operator gave no reason for the words. Shown with them: the key keeps other accounts out, administrators aside, and it cannot tell seats
   apart, so the seat boundary stays at the mesh ingress. Shown as open: an account that takes the port before proxd starts gets what clients send,
   the key included.
+- **Supersedes:** none
+
+### rr-operator-http-key-2 — a refused request's body is read within two limits
+
+- **Date:** 2026-12-24
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A request without the local port's key gets its `401` after its body was read and dropped, for at most 64 MiB and 5 s in all; one that
+  carries `Expect` gets it at once. The host-listener invariant said only that such a request is refused. May it say this, in the words shown, and
+  name the test `a_refused_body_is_read_within_two_limits`?
+- **Decision:** Yes, in the words shown.
+- **Why:** The operator gave no reason for the words. The review of #1075 asked for them: without them a later change could take the read out, or
+  raise its limits, and nothing normative would speak against it.
 - **Supersedes:** none

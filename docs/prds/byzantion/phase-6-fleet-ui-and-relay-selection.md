@@ -1069,6 +1069,8 @@ sentence):*
 > re-read (`future/0045` records the live-reload upgrade + its
 > triggers).
 
+*(2026-12-24, rr-operator-http-key-1: the app also writes `http_listen_require_key`.)*
+
 *At byzantion/6.4 close — invariants.md, the ceremony-request block
 gains:*
 
