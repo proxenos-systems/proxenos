@@ -44,7 +44,9 @@ use proxenos_endpoint::{
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
 use proxenos_mesh::MeshCallError;
-use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest, RequestBody};
+use proxenos_mesh::inference::{
+    InfHeader, InferenceOutcome, MAX_HEADERS, RemoteInferenceRequest, RequestBody,
+};
 use proxenos_mesh::{
     AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, VerifiedEnvelope,
     verify_envelope,
@@ -315,6 +317,12 @@ impl KernelInferenceHandler {
                 .deny(peer, verified.issuer_device_uuid(), "malformed")
                 .await);
         };
+        // Past its own limit a `HeaderMap` panics.
+        if header.headers.len() > MAX_HEADERS {
+            return Err(self
+                .deny(peer, verified.issuer_device_uuid(), "malformed")
+                .await);
+        }
         let mut forward_headers = HeaderMap::new();
         for kv in &header.headers {
             let (Ok(name), Ok(value)) = (
@@ -1617,6 +1625,33 @@ mod tests {
             assert!(
                 matches!(&said, inf_frame::Body::Refused(r) if r.reason == reason),
                 "{reason}: {said:?}"
+            );
+            assert_eq!(f.rows_at_b("mesh.inference_denied").await, before + 1);
+        }
+        // As many headers as a request may have, then one more, then more names than a
+        // `HeaderMap` can hold. The budget is spent, so the first is refused later.
+        for (count, reason) in [
+            (1024, "saturated"),
+            (1025, "malformed"),
+            (30_000, "malformed"),
+        ] {
+            let before = f.rows_at_b("mesh.inference_denied").await;
+            let mut asked = raw_header(good(), &pool);
+            let Some(inf_frame::Body::Header(header)) = &mut asked.body else {
+                unreachable!()
+            };
+            header.headers = (0..count)
+                .map(|n| InfHeaderKv {
+                    name: format!("{n:x}"),
+                    value: vec![],
+                })
+                .collect();
+            let mut stream = conn.open_stream().await.unwrap();
+            write_frame(&mut stream, &asked).await.unwrap();
+            let said = said(&mut stream).await;
+            assert!(
+                matches!(&said, inf_frame::Body::Refused(r) if r.reason == reason),
+                "{count}: {said:?}"
             );
             assert_eq!(f.rows_at_b("mesh.inference_denied").await, before + 1);
         }

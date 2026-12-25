@@ -143,6 +143,11 @@ const BODY_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
 /// headers are in it.
 const HEADER_MAX_LEN: usize = 256 * 1024;
 
+/// How many HTTP headers a request or an answer may have. A `HeaderMap` panics when it
+/// is given more names than it can hold. No seat sends as many as this: its HTTP server
+/// and client take at most 100, or 16 KiB of them over HTTP/2.
+pub const MAX_HEADERS: usize = 1024;
+
 /// The largest frame of a request body: every build so far sends chunks of
 /// [`CHUNK_BYTES`].
 const REQUEST_FRAME_MAX_LEN: usize = CHUNK_BYTES + 1024;
@@ -579,6 +584,7 @@ async fn serve_one_stream(
         }
     };
     let Some(inf_frame::Body::Header(header)) = first.body else {
+        drop(first); // the drain takes up to a minute
         refuse_malformed(inbound.into_inner(), wr, handler.gate()).await;
         return;
     };
@@ -589,7 +595,7 @@ async fn serve_one_stream(
         return;
     };
     if !served {
-        refuse_saturated(inbound.into_inner(), wr, peer, handler, by, &header).await;
+        refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header).await;
         return;
     }
     let judged = tokio::time::timeout(JUDGE_TIMEOUT, handler.admit(by, &header)).await;
@@ -599,6 +605,7 @@ async fn serve_one_stream(
         Err("internal".to_string())
     });
     if let Err(reason) = judged {
+        drop(header); // the drain takes up to a minute
         refuse(inbound.into_inner(), wr, &reason).await;
         return;
     }
@@ -618,7 +625,7 @@ async fn serve_one_stream(
             let Some(by) = handler.gate().admit("inference request") else {
                 return;
             };
-            refuse_saturated(inbound.into_inner(), wr, peer, handler, by, &header).await;
+            refuse_saturated(inbound.into_inner(), wr, peer, handler, by, header).await;
             return;
         };
         let frame = match tokio::time::timeout(BODY_FRAME_TIMEOUT, next_frame(&mut inbound)).await {
@@ -640,7 +647,9 @@ async fn serve_one_stream(
             }
             Some(inf_frame::Body::End(_)) => break,
             _ => {
-                drop((body, frame_room));
+                // The frame too: its room is given back here, and the drain below takes
+                // up to a minute.
+                drop((body, frame, frame_room));
                 refuse_malformed(inbound.into_inner(), wr, handler.gate()).await;
                 return;
             }
@@ -787,10 +796,11 @@ async fn refuse_saturated(
     peer: MeshId,
     handler: &Gated<dyn InferenceHandler>,
     by: Admission,
-    header: &InfHeader,
+    header: InfHeader,
 ) {
     // Whether or not the row could be written in time, as in the handler's own refusals.
-    let row = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, header, SATURATED)).await;
+    let row = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, &header, SATURATED)).await;
+    drop(header); // the drain takes up to a minute
     if row.is_err() {
         tracing::warn!(target: "mesh", peer = %hex(&peer), "the audit row of a refused inference request could not be written in 20 s; it may be missing");
     }
@@ -1017,6 +1027,9 @@ async fn exchange(
     };
     let status = u16::try_from(resp_header.status)
         .map_err(|_| MeshCallError::Protocol("response status out of range".into()))?;
+    if resp_header.headers.len() > MAX_HEADERS {
+        return Err(MeshCallError::Protocol("too many response headers".into()));
+    }
 
     // After the header everything is verbatim: a reader task feeds the
     // channel until InfEnd (clean) or an error (truncation — no retry,
@@ -1924,6 +1937,29 @@ mod tests {
             let got = got.expect("it waits for the rest of the frame");
             assert!(matches!(got, Some(Err(_))), "{got:?}");
             assert_eq!(body.recv().await, None);
+        }
+
+        /// An answer may have 1024 headers. With one more the request has failed.
+        #[tokio::test(start_paused = true)]
+        async fn an_answer_with_too_many_headers_is_a_broken_one() {
+            for (count, taken) in [(1024, true), (1025, false)] {
+                let (mut peer, asked) = ask(header(), 0);
+                next(&mut peer).await;
+                next(&mut peer).await;
+                let one = InfHeaderKv {
+                    name: "x".into(),
+                    value: vec![],
+                };
+                let answer = inf_frame::Body::RespHeader(InfRespHeader {
+                    status: 200,
+                    headers: vec![one; count],
+                });
+                send(&mut peer, &frame(answer)).await;
+                match asked.await.unwrap() {
+                    Ok(reply) => assert!(taken && reply.headers.len() == count),
+                    Err(e) => assert!(!taken && matches!(e, MeshCallError::Protocol(_)), "{e:?}"),
+                }
+            }
         }
 
         /// Headers that no seat would read are not sent.
