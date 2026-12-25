@@ -695,7 +695,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0331](./0331-on-macos-and-linux-the-ssh-bridge-does-not-ask-who-holds-the-target-seats-ssh-port.md)** On macOS and Linux the SSH bridge does not ask who holds the target seat's SSH port — Open · hardening. Not blocking the first Windows build (operator, 2026-12-23, rr-ssh-port-owner-1). On Windows a target seat connects an admitted SSH stream only to the `sshd` service ([future/0284](0284-the-ssh-bridge-splices-to-whatever-holds-the-target-seats-loopback-port.md)). On macOS and Linux it connects to whatever listens on `127.0.0.1:<target port>`. Another local account that holds the port there receives the stream, sees the client's banner and key exchange, and costs the dialer one use of a counted grant. The dialer's ssh client still checks the host key against its pins, and stops before it logs in. Accepted for now and named in `docs/security-posture.md` (rr-ssh-port-owner-4).
 
-<!-- future/0332: unfiled -->
+**[0332](./0332-should-proxenos-keep-secrets-out-of-recipes-or-warn.md)** Should Proxenos keep secrets out of recipes, or warn about them? — Open · design-input. Not blocking. An open question. Putting a secret into a sandbox is the owner's decision, like pasting it into that sandbox's terminal (rr-operator-threat-model-1's page says so to users). Trigger: a recipe is shared or exported, somebody other than the owner may read recipes, or a tester pastes a key into one.
 
 <!-- future/0333: unfiled -->
 
