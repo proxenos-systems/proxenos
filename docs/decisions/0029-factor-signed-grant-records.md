@@ -466,6 +466,8 @@ file-based ceremony I/O as a load-bearing isolation property.
    no-caller-auth invariant is untouched; `mesh_dispatch` never serves
    hosted pools, `backend_probe` is non-generative, and `pool_calibrate`
    cannot reach hosted adapters).
+   *(2026-12-24, rr-operator-http-key-1: the host listener now asks every
+   caller for one key. The key names no caller. See `future/0179`.)*
    - *Amended 2026-08-11 (the typed-principal decision).* The per-class
      `…-v2\0` label path is the sanctioned mechanism for the acting-principal
      dimension: the label map is keyed on class AND version precisely so an

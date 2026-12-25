@@ -111,6 +111,7 @@ The Linux mount + AVF port + agent pump + sentinel translation + the `claude-cod
 
 - **The egress proxy is not on the inference path and is not modified.** The channel is dedicated per-sandbox plumbing; CONNECT-only stands.
 - **Client-supplied credentials die at ingress** — stripped, never logged, never forwarded, never compared. Backend credentials attach only via the bind-time resolver narrowing (consumers now `["backend_probe","pool_calibrate","endpoint_dispatch"]`, append-only).
+  *(2026-12-24, rr-operator-http-key-1: the host listener now asks every caller for one key. The key names no caller. See `future/0179`.)*
 - **The model rewrite is the only body mutation**; everything else forwards verbatim, both directions.
 - **No mid-stream failover, ever.** Before-first-byte chain-walking only.
 - **Attribution is structural** (the channel is the identity); `route.decided` fires per request.
