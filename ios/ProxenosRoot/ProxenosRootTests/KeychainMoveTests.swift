@@ -206,6 +206,21 @@ struct KeychainMoveTests {
         #expect(model.rootExists)
         for account in Self.all { #expect(Self.read(Self.old, account) != nil) }
     }
+
+    /// The look finds no key here, as it does when the keychain gives an
+    /// error, and what the screen already knew stays.
+    @Test
+    func anImportNeverTurnsRootExistsOff() {
+        Self.clear()
+        defer { Self.clear() }
+        let model = CeremonyModel()
+        model.rootExists = true
+
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+
+        #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
+        #expect(model.rootExists)
+    }
 }
 
 #endif
