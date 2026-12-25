@@ -28,17 +28,21 @@ The operator chose the new string and the method on 2026-12-24 (rr-operator-root
    again as long as no key is under the new string, and it stops with an error at a record held under
    both. A key already under the new string is used as it is.
 2. **Owed.** Once every device that used the old string has moved, a second change takes the moving
-   code out, before an outside tester gets a build. That is `oldService`, `moveItems`, `holds` and
-   the `underBothNames` error in `SecureEnclaveSigner.swift`, the second try at the top of
-   `importRequest` in `ContentView.swift`, `KeychainMoveTests.swift`, and the old string in the
-   guard's stray-literal check.
+   code out, before an outside tester gets a build. That is `oldService`, `moveItems`, `holds`, the
+   move and the second read in `loadBlob` and the `underBothNames` error in
+   `SecureEnclaveSigner.swift`, the second try at the top of `importRequest` in `ContentView.swift`,
+   `KeychainMoveTests.swift`, and the old string in the guard's stray-literal check. The guard also
+   needs an entry for the new content of `SecureEnclaveSigner.swift`. The exact lines of the guarded
+   files and of the guard are approved (rr-operator-root-keychain-3).
 
 ## Constraints on the change
 
 - Both files are guarded: `ios/tools/assert-bounded-egress.sh` lists them among the signing files
-  whose bytes are its claim (`SIGNING_FILES`, `:98-112`), and its stray-literal check (`:787-793`)
-  admits this one `systems.proxenos.` literal outside the purchase code. Any edit is a plan by name
-  with its exact lines (rr-compose-q3-1), and the guard's allowance changes with the string.
+  whose bytes are its claim (`SIGNING_FILES`, `:98-112` at the anchor), and its stray-literal check
+  (`:787-793` at the anchor) admits no other `systems.proxenos.` literal than the keychain string
+  outside the purchase code. Since the first change it admits both strings, until the second takes the
+  old one out. Any edit is a plan by name with its exact lines (rr-compose-q3-1), and the guard's
+  allowance changes with the string.
 - A build that does not see the old items offers to create a root. It makes none by itself: signing
   and the purchase bind are blocked until the button is pressed. A press makes a second root beside
   the old one. The same holds for an older build put back after the move.
