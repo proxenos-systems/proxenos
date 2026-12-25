@@ -165,10 +165,11 @@ pub(crate) async fn guard(access: HostAccess, request: Request, next: Next) -> R
 }
 
 /// Read `body` and keep nothing of it, until it ends or fails (the client went
-/// away), for at most [`MAX_REQUEST_BODY_BYTES`] and [`DROP_BODY_WITHIN`]: the
-/// caller has no key, and may not hold the connection for longer. Past a limit
-/// the answer goes out at once and the connection closes.
-async fn drop_body(body: Body) {
+/// away), for at most [`MAX_REQUEST_BODY_BYTES`] and [`DROP_BODY_WITHIN`]: a
+/// request that is refused may not hold the connection for longer. Past a limit
+/// the answer goes out at once and the connection closes. Also for what a sandbox's
+/// channel refuses (`admission.rs`).
+pub(crate) async fn drop_body(body: Body) {
     let mut chunks = body.into_data_stream();
     let mut bytes = 0;
     let read = async {

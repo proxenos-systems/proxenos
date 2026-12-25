@@ -12,13 +12,13 @@
 //! that are not streamed, which are held whole up to their own cap.
 
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use http_body::{Frame, SizeHint};
@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::body::ParseGate;
 use crate::error::EndpointError;
+use crate::host_key::drop_body;
 
 /// Requests of one sandbox that are open at once, each until proxd has handed the
 /// last of its answer to the connection.
@@ -133,18 +134,26 @@ impl Admission {
             let place = place.expect("the semaphore is never closed");
             (place, self.bytes.clone().take(first as u32).await)
         };
-        let (place, bytes) = tokio::select! {
+        let room = tokio::select! {
             biased;
-            room = room => room,
-            () = self.shutdown.cancelled() => return stopping(flavor),
-            () = tokio::time::sleep(WAIT) => return self.refuse(flavor),
+            room = room => Some(room),
+            () = self.shutdown.cancelled() => None,
+            () = tokio::time::sleep(WAIT) => None,
+        };
+        let Some((place, bytes)) = room else {
+            // A client that sent `Expect` waits for a word before it sends its body,
+            // and to read is to give it.
+            if !request.headers().contains_key(header::EXPECT) {
+                drop_body(request.into_body()).await;
+            }
+            return self.refuse(flavor);
         };
 
         let share = Arc::new(bytes);
         if let Some(gate) = request.extensions_mut().get_mut::<ParseGate>() {
             *gate = gate.with_share(share.clone());
         }
-        let ran_out = Arc::new(AtomicBool::new(false));
+        let ran_out = RanOut::default();
         let (head, mut body) = request.into_parts();
         if declared.is_none() {
             body = Body::new(Undeclared {
@@ -158,13 +167,15 @@ impl Admission {
             });
         }
         let body = Body::new(Gathered::new(body));
-        let response = handler(Request::from_parts(head, body)).await;
-        if ran_out.load(Ordering::Relaxed) {
-            return if self.shutdown.is_cancelled() {
-                stopping(flavor)
-            } else {
-                self.refuse(flavor)
-            };
+        let mut response = handler(Request::from_parts(head, body)).await;
+        let rest = ran_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(rest) = rest {
+            // The handler is done, so the bytes it held are back already.
+            drop_body(rest).await;
+            response = self.refuse(flavor);
         }
         response.map(|body| {
             Body::new(Held {
@@ -174,7 +185,15 @@ impl Admission {
         })
     }
 
+    /// The answer to a request that got no room: in time, or before the channel ended.
+    /// What was left of its body has been read, else the connection would close on
+    /// unread bytes, and a client that is still sending would see a reset and not the
+    /// answer.
     fn refuse(&self, flavor: ApiFlavor) -> Response {
+        if self.shutdown.is_cancelled() {
+            let why = "the inference endpoint is stopping";
+            return EndpointError::service_unavailable(flavor, why).into_response();
+        }
         self.log(|away| away.requests += 1);
         EndpointError::too_many_requests(
             flavor,
@@ -206,9 +225,9 @@ impl Admission {
     }
 }
 
-fn stopping(flavor: ApiFlavor) -> Response {
-    EndpointError::service_unavailable(flavor, "the inference endpoint is stopping").into_response()
-}
+/// What is left of a body when there is no room for it, for [`Admission::run`] to read
+/// off.
+type RanOut = Arc<Mutex<Option<Body>>>;
 
 impl TurnedAway {
     /// The counts for a line in the log, which starts them anew. `None` while the
@@ -309,8 +328,9 @@ struct Undeclared {
     share: Arc<Share>,
     read: usize,
     more: More,
-    /// Set when there was no room for the rest in time, or before the channel ended.
-    ran_out: Arc<AtomicBool>,
+    /// Gets what is left when there was no room for it in time, or before the channel
+    /// ended.
+    ran_out: RanOut,
     shutdown: CancellationToken,
 }
 
@@ -335,13 +355,20 @@ impl HttpBody for Undeclared {
             let rest = this.all.clone().take(rest);
             let shutdown = this.shutdown.clone();
             this.more = More::Waiting(Box::pin(async move {
-                let rest = shutdown.run_until_cancelled_owned(rest);
-                tokio::time::timeout(WAIT, rest).await.ok()?
+                // The room first: a channel that ends lets what runs come to its end.
+                tokio::select! {
+                    biased;
+                    rest = rest => Some(rest),
+                    () = shutdown.cancelled() => None,
+                    () = tokio::time::sleep(WAIT) => None,
+                }
             }));
         }
         if let More::Waiting(rest) = &mut this.more {
             let Some(rest) = ready!(rest.as_mut().poll(cx)) else {
-                this.ran_out.store(true, Ordering::Relaxed);
+                let rest = std::mem::take(&mut this.body);
+                let mut ran_out = this.ran_out.lock().unwrap_or_else(PoisonError::into_inner);
+                *ran_out = Some(rest);
                 let why = "no room for the rest of the body";
                 return Poll::Ready(Some(Err(axum::Error::new(why))));
             };
@@ -479,12 +506,13 @@ impl HttpBody for Held {
 mod tests {
     use std::convert::Infallible;
     use std::future::ready;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::Router;
     use axum::body::to_bytes;
     use axum::extract::DefaultBodyLimit;
     use axum::extract::rejection::BytesRejection;
-    use axum::http::{StatusCode, header};
+    use axum::http::{HeaderValue, StatusCode};
     use axum::routing::post;
     use futures_util::{FutureExt, StreamExt, stream};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -754,6 +782,156 @@ mod tests {
         let (answer, ()) = tokio::join!(waiting, async { shutdown.cancel() });
         assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// A body whose first `mib` MiB come at once and the rest never.
+    fn stops_after(mib: usize) -> Body {
+        let piece = Ok::<_, Infallible>(Bytes::from(vec![b'x'; MIB]));
+        Body::from_stream(stream::iter(vec![piece; mib]).chain(stream::pending()))
+    }
+
+    /// The rest of a refused body is read for 5 s at most, also when the channel ends;
+    /// proxd does not wait for a channel's task. Meanwhile the request holds no bytes.
+    /// Its place it keeps, if it got one.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_body_is_read_for_five_seconds_and_holds_no_bytes() {
+        let (seconds, full) = (Duration::from_secs, 4 * 50 * MIB);
+        for (mib, ends, answered, status) in [
+            (0, false, 35, StatusCode::TOO_MANY_REQUESTS),
+            (5, false, 35, StatusCode::TOO_MANY_REQUESTS),
+            (5, true, 5, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let (room, shutdown) = room();
+            let mut gates = Vec::new();
+            for _ in 0..4 {
+                gates.push(open(&room, Body::new(Declared(50 * MIB))).await.1);
+            }
+            if mib == 0 {
+                gates.push(open(&room, Body::new(Declared(56 * MIB))).await.1);
+            }
+            let full = if mib == 0 { full + 56 * MIB } else { full };
+            let started = Instant::now();
+            let request = request("/v1/messages", stops_after(mib));
+            let waiting = room.run(request, |request| async {
+                let read = to_bytes(request.into_body(), usize::MAX).await;
+                assert!(read.is_err());
+                StatusCode::BAD_REQUEST.into_response()
+            });
+            let look = async {
+                if ends {
+                    shutdown.cancel();
+                }
+                tokio::time::sleep(seconds(answered - 1)).await;
+                let held = (usize::from(mib > 0), full, 0);
+                assert_eq!(room.held(), held, "{mib} {ends}");
+            };
+            let (answer, ()) = tokio::join!(waiting, look);
+            assert_eq!(answer.status(), status);
+            assert_eq!(started.elapsed(), seconds(answered), "{mib} {ends}");
+        }
+    }
+
+    /// A client that sent `Expect` has not sent its body: it is refused at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_waits_for_a_word_is_refused_without_its_body() {
+        let (room, _shutdown) = room();
+        let mut gates = Vec::new();
+        for _ in 0..4 {
+            gates.push(open(&room, Body::new(Declared(64 * MIB))).await.1);
+        }
+        let started = Instant::now();
+        let mut request = request("/v1/messages", stops_after(0));
+        let expect = HeaderValue::from_static("100-continue");
+        request.headers_mut().insert(header::EXPECT, expect);
+        let ran = |_| async { panic!("the handler ran") };
+        let refused = room.run(request, ran).await;
+        assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(started.elapsed(), WAIT);
+    }
+
+    /// Many clients write their whole body before they read. Over TCP, 32 MiB, far more
+    /// than the sockets' buffers hold: refused before the body is read, in the middle of
+    /// it, and because the channel ends. Each client gets its answer.
+    #[tokio::test]
+    async fn a_client_that_still_sends_gets_its_refusal() {
+        for (chunked, ends, status) in [(false, false, 429), (true, false, 429), (false, true, 503)]
+        {
+            let (room, shutdown) = room();
+            let mut gates = Vec::new();
+            for mib in [64, 64, 64, if chunked { 1 } else { 64 }] {
+                gates.push(open(&room, Body::new(Declared(mib * MIB))).await.1);
+            }
+            let read = Arc::new(AtomicUsize::new(0));
+            let counted = read.clone();
+            let count = move |request: Request| async move {
+                let mut pieces = request.into_body().into_data_stream();
+                while let Some(Ok(piece)) = pieces.next().await {
+                    counted.fetch_add(piece.len(), Ordering::Relaxed);
+                }
+            };
+            let app = Router::new().route("/", post(count));
+            let (who, gate) = (Attribution::HostLoopback, ParseGate::default());
+            let app = crate::with_room(app, who, gate, room.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = crate::http1::serve(listener, app, room.clone(), shutdown.clone());
+            let server = tokio::spawn(server);
+
+            let client = tokio::spawn(async move {
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                let (length, body) = if chunked {
+                    ("Transfer-Encoding: chunked", b"100000\r\n".to_vec())
+                } else {
+                    ("Content-Length: 33554432", Vec::new())
+                };
+                let head = format!("POST / HTTP/1.1\r\nHost: x\r\n{length}\r\n\r\n");
+                client.write_all(head.as_bytes()).await?;
+                let mut part = body;
+                part.extend(vec![b'x'; MIB]);
+                if chunked {
+                    part.extend(b"\r\n");
+                }
+                for _ in 0..32 {
+                    client.write_all(&part).await?;
+                }
+                if chunked {
+                    client.write_all(b"0\r\n\r\n").await?;
+                }
+                let mut answer = [0; 12];
+                client.read_exact(&mut answer).await?;
+                std::io::Result::Ok(String::from_utf8_lossy(&answer).into_owned())
+            });
+            // It waits: for its bytes, or for the rest of them.
+            while room.held().0 == 0 || (chunked && read.load(Ordering::Relaxed) < 4 * MIB) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if ends {
+                shutdown.cancel();
+            } else {
+                tokio::time::pause();
+                tokio::time::advance(WAIT).await;
+                tokio::time::resume();
+            }
+            let answer = tokio::time::timeout(LONG, client).await.unwrap().unwrap();
+            assert_eq!(answer.unwrap(), format!("HTTP/1.1 {status}"));
+            shutdown.cancel();
+            tokio::time::timeout(LONG, server).await.unwrap().unwrap();
+        }
+    }
+
+    /// But a body for which there is room is read to its end: what runs may finish.
+    #[tokio::test(start_paused = true)]
+    async fn a_channel_that_ends_lets_a_running_body_have_free_room() {
+        let (room, shutdown) = room();
+        let request = request("/v1/messages", undeclared(6));
+        let answer = room.run(request, |request| async {
+            shutdown.cancel();
+            let read = to_bytes(request.into_body(), usize::MAX).await;
+            assert_eq!(read.unwrap().len(), 6 * MIB);
+            Response::default()
+        });
+        assert_eq!(answer.await.status(), StatusCode::OK);
     }
 
     /// Three connections too many at once: one line at the first, and one for the
