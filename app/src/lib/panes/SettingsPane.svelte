@@ -387,7 +387,7 @@
     stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
     onchange={(next) => setEndpoint(next)}
   />
-  <!-- One always-present explainer slot, four branches. The slot is
+  <!-- One always-present explainer slot, five branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
        and pushed everything below it down (no-CLS). Same class in every
@@ -400,6 +400,10 @@
       Connect to a daemon to read or change this — the switch edits the
       connected daemon's <span class="mono">config.toml</span>, never some
       other daemon's.
+    {:else if endpoint.enabled && endpoint.address === null}
+      The address in <span class="mono">config.toml</span> looks like a key, so
+      it isn't shown, and the daemon won't start with it. Turn this off and on
+      again to go back to the usual address.
     {:else if endpoint.enabled}
       The daemon listens on <span class="mono">{endpoint.address}</span>
       (loopback only; browser requests refused). Changes apply the next time the

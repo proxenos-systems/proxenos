@@ -32,8 +32,12 @@
 //! There is no runtime reload: a change applies when the daemon next (re)starts.
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level key that is asked for is touched, so an operator-owned config —
-//! comments, other keys, a `[mesh]` table — is preserved byte-for-byte. The
-//! predecessor line-strip-and-append idiom appended the key at EOF, where a
+//! comments, other keys, a `[mesh]` table — keeps what it says. Its layout can
+//! change: `toml_edit` writes every line end as LF, for one, and puts the dotted
+//! keys of one table together. The comments above a top-level key that is
+//! removed stay in the file, above its first table or at its end; the one behind
+//! the key's value goes with it.
+//! The predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
@@ -105,16 +109,12 @@ pub(crate) fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppEr
             refuse("http_listen_require_key must be true or false (the value is not shown)")
         })?,
     };
-    let address = parsed.http_listen.filter(|s| !s.trim().is_empty());
-    // The pane shows the address, and proxd does not start with this one.
-    if address.as_deref().is_some_and(proxenos_ipc::shows_a_key) {
-        return Err(refuse(
-            "http_listen holds what looks like a key (the value is not shown)",
-        ));
-    }
+    let configured = parsed.http_listen.filter(|s| !s.trim().is_empty());
     Ok(EndpointListenStatus {
-        enabled: address.is_some(),
-        address,
+        enabled: configured.is_some(),
+        // A key that was pasted here is not shown. It is no error either: the
+        // switch has to work, for it is what puts an address in its place.
+        address: configured.filter(|s| !proxenos_ipc::shows_a_key(s)),
         require_key,
     })
 }
@@ -170,8 +170,8 @@ pub async fn endpoint_listen_status(
 
 /// Turn the CONNECTED daemon's launch-default loopback inference listener on or
 /// off by editing the top-level `http_listen` key in ITS
-/// `<state_dir>/config.toml`. Comments and other keys are preserved; the change
-/// applies on that daemon's next (re)start.
+/// `<state_dir>/config.toml`. Other keys and comments are preserved, bar the one
+/// behind a removed value; the change applies on that daemon's next (re)start.
 #[tauri::command]
 pub async fn endpoint_listen_set(
     state: tauri::State<'_, DaemonState>,
@@ -253,7 +253,7 @@ fn edit_require_key(existing: Option<&str>, require: bool) -> Result<String, Str
     const KEY: &str = "http_listen_require_key";
     let mut doc = parse_document(existing)?;
     if require {
-        doc.remove(KEY);
+        config_write::remove_keeping_comments(&mut doc, KEY);
     } else {
         let item = toml_edit::value(false);
         match doc.get_mut(KEY) {
@@ -305,7 +305,7 @@ fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, Str
             }
         }
     } else {
-        doc.remove("http_listen");
+        config_write::remove_keeping_comments(&mut doc, "http_listen");
     }
 
     Ok(with_header(existing, doc.to_string()))
@@ -385,9 +385,8 @@ http_listen = \"127.0.0.1:8645\"
         assert!(parsed.get("http_listen").is_none());
     }
 
-    /// Disabling removes only the top-level key (with its own attached
-    /// decor); other keys' comments, other keys, and the `[mesh]` table
-    /// round-trip byte-for-byte.
+    /// Disabling removes only the top-level key; other keys' comments, other
+    /// keys, and the `[mesh]` table round-trip byte-for-byte.
     #[test]
     fn disabling_removes_only_the_top_level_key() {
         let config = "\
@@ -404,6 +403,46 @@ listen_port = 7411
         assert!(edited.contains("pool_probe_interval_secs = 30"));
         assert!(edited.contains("[mesh]"));
         assert!(edited.contains("listen_port = 7411"));
+    }
+
+    /// The comments above a removed key stay in the file, at the top level: above
+    /// its first header, or at its end. The one behind the value goes.
+    #[test]
+    fn the_comments_above_a_removed_key_stay_out_of_every_table() {
+        let mine = "# top\n\n# log_level = \"debug\"\n";
+        for (above, below, kept) in [
+            ("", "", ""),
+            ("\n", "a = 1\n", "a = 1\n"),
+            (mine, "", "{mine}"),
+            (mine, "# end\n", "{mine}# end\n"),
+            ("# in\n  ", "# end", "# in\n# end"),
+            ("# in\n\t", "[mesh]\n", "# in\n[mesh]\n"),
+            (mine, "# a\na = 1\n", "# a\na = 1\n{mine}"),
+            (mine, "a.b = 1\nc = 2\n", "a.b = 1\nc = 2\n{mine}"),
+            (
+                mine,
+                "a = 1\n\n# m\n[mesh]\nb = 2\n",
+                "a = 1\n{mine}\n# m\n[mesh]\nb = 2\n",
+            ),
+            (mine, "[z.y]\n\n[mesh]\n", "{mine}[z.y]\n\n[mesh]\n"),
+            (mine, "[mesh.x]\n\n[mesh]\n", "{mine}[mesh.x]\n\n[mesh]\n"),
+            (
+                mine,
+                "[[mesh.peers]]\n\n[z]\n",
+                "{mine}[[mesh.peers]]\n\n[z]\n",
+            ),
+        ] {
+            let kept = kept.replace("{mine}", mine);
+            let port = format!("{above}http_listen = \"127.0.0.1:8645\" # goes\n{below}");
+            assert_eq!(edit_http_listen(Some(&port), false).unwrap(), kept);
+            let check = format!("{above}http_listen_require_key = false # goes\n{below}");
+            assert_eq!(edit_require_key(Some(&check), true).unwrap(), kept);
+
+            let on = edit_http_listen(Some(&kept), true).unwrap();
+            let read: EndpointConfigFile = toml::from_str(&on).unwrap();
+            assert_eq!(read.http_listen.as_deref(), Some(DEFAULT_HTTP_LISTEN));
+            assert!(on.contains(above.trim()), "{on}");
+        }
     }
 
     /// The fresh-file case writes the same friendly header the launchd flow
@@ -474,7 +513,6 @@ http_listen = \"127.0.0.1:9999\"
         for (line, reads) in [
             (format!("http_listen_require_key = {KEY}"), false),
             (format!("log_level = {KEY}"), false),
-            (format!("http_listen = \"{KEY}\""), true),
             (format!("http_listen_require_key = \"{KEY}\""), true),
             (format!("http_listen_require_key = [\"{KEY}\"]"), true),
         ] {
@@ -498,6 +536,26 @@ http_listen = \"127.0.0.1:9999\"
         // shows the read's error, and its switch stays off.
         set_require_key_in_file(&path, false).unwrap();
         assert!(!status_for(dir.path()).unwrap().require_key);
+    }
+
+    /// A key that was pasted in place of the address is not shown, and the
+    /// switch repairs the file: off and on again writes the default address.
+    #[test]
+    fn a_key_in_place_of_the_address_is_hidden_and_can_be_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for pasted in ["pxk_0123456789abcdef", "127.0.0.1:pxk_0123456789abcdef"] {
+            std::fs::write(&path, format!("http_listen = \"{pasted}\"\n")).unwrap();
+            let shown = status_for(dir.path()).unwrap();
+            assert!(shown.enabled && shown.address.is_none(), "{shown:?}");
+
+            set_in_file(&path, false).unwrap();
+            assert!(!status_for(dir.path()).unwrap().enabled);
+            set_in_file(&path, true).unwrap();
+            let repaired = status_for(dir.path()).unwrap();
+            assert_eq!(repaired.address.as_deref(), Some(DEFAULT_HTTP_LISTEN));
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("pxk_"));
+        }
     }
 
     /// R36: the read and the write both act on the state dir they are GIVEN —

@@ -924,6 +924,7 @@ pub struct EndpointListenStatus {
     /// value is present and non-empty).
     pub enabled: bool,
     /// The configured loopback address when enabled (e.g. `127.0.0.1:8645`).
+    /// Enabled without one: the value looks like a key and is not shown.
     pub address: Option<String>,
     /// Whether it asks every caller for its key (`http_listen_require_key`;
     /// absent means yes). The key itself is never in here.

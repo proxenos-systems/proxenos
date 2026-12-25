@@ -697,7 +697,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0332](./0332-should-proxenos-keep-secrets-out-of-recipes-or-warn.md)** Should Proxenos keep secrets out of recipes, or warn about them? — Open · design-input. Not blocking. An open question. Putting a secret into a sandbox is the owner's decision, like pasting it into that sandbox's terminal (rr-operator-threat-model-1's page says so to users). Trigger: a recipe is shared or exported, somebody other than the owner may read recipes, or a tester pastes a key into one.
 
-<!-- future/0333: unfiled -->
+**[0333](./0333-another-local-account-can-take-the-inference-listeners-port-before-proxd-starts.md)** Another local account can take the inference listener's port before proxd starts — Open · hardening. Not blocking on a single-user machine.
 
 <!-- future/0334: unfiled -->
 
