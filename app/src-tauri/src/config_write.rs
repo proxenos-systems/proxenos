@@ -44,6 +44,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use toml_edit::visit_mut::{VisitMut, visit_table_like_mut, visit_table_mut};
 
 /// The revision of a config file that does not exist.
 pub(crate) const ABSENT_REVISION: &str = "absent";
@@ -59,6 +60,55 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
     match bytes {
         None => ABSENT_REVISION.to_string(),
         Some(b) => format!("sha256:{:x}", sha2::Sha256::digest(b)),
+    }
+}
+
+/// Remove a top-level key and the comment behind its value. The comments above
+/// it stay in the file, above its first table or at its end: the library alone
+/// drops them, back to the key before or the top of the file. They stay out of
+/// every table, where a commented-out setting would be another one.
+pub(crate) fn remove_keeping_comments(doc: &mut toml_edit::DocumentMut, key: &str) {
+    let above = doc.key(key).and_then(|k| k.leaf_decor().prefix()?.as_str());
+    let above = above.unwrap_or_default().to_string();
+    doc.remove(key);
+    if above.trim().is_empty() {
+        return;
+    }
+    let mut header = FirstHeader::default();
+    visit_table_like_mut(&mut header, doc.as_table_mut());
+    if header.at.is_some() {
+        header.above = Some(above);
+        visit_table_like_mut(&mut header, doc.as_table_mut());
+    } else {
+        let end = doc.trailing().as_str().unwrap_or_default();
+        doc.set_trailing(format!("{above}{end}"));
+    }
+}
+
+/// Finds the first header in the file, `[a]`, `[a.b]` or `[[a.b]]`; then, with a
+/// text to put `above` it, puts it there.
+#[derive(Default)]
+struct FirstHeader {
+    at: Option<isize>,
+    above: Option<String>,
+}
+
+impl VisitMut for FirstHeader {
+    fn visit_table_mut(&mut self, table: &mut toml_edit::Table) {
+        let has_header = !table.is_implicit() && !table.is_dotted();
+        if let Some(at) = table.position().filter(|_| has_header) {
+            match &self.above {
+                None => self.at = Some(self.at.map_or(at, |first| first.min(at))),
+                Some(above) if self.at == Some(at) => {
+                    let decor = table.decor_mut();
+                    let own = decor.prefix().and_then(|p| p.as_str());
+                    let text = format!("{above}{}", own.unwrap_or_default());
+                    decor.set_prefix(text);
+                }
+                Some(_) => {}
+            }
+        }
+        visit_table_mut(self, table);
     }
 }
 
