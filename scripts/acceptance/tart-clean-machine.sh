@@ -99,7 +99,7 @@ cmd_verify() {
     ssh_vm 'launchctl print gui/$(id -u)/systems.proxenos.daemon >/dev/null 2>&1 \
         && echo "  loaded" || echo "  not loaded (enable launch-at-login in the app)"'
     echo "==> inference endpoint:"
-    ssh_vm 'curl -fsS -m 3 http://127.0.0.1:8645/v1/models >/dev/null 2>&1 \
+    ssh_vm 'curl -fsS -m 3 http://127.0.0.1:8645/healthz >/dev/null 2>&1 \
         && echo "  responding on 127.0.0.1:8645" || echo "  not responding"'
 }
 

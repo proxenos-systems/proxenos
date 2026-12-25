@@ -531,7 +531,8 @@ pub(crate) async fn serve_resolved(
     let forward_headers = strip_ingress_headers(headers.clone());
 
     // Resolve the backend's bind-time credential iff it has one. The client's
-    // key already died at ingress (never read, never forwarded, never compared).
+    // key already died at ingress: only the host listener's key check
+    // (`host_key.rs`) read it, before the strip, and it is never forwarded.
     let secret = match &backend.credential {
         Some(cid) => {
             let resolve_consumer = match consumer {

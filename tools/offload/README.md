@@ -41,6 +41,9 @@ broker `:52002`, same code.
    route_policy = "prefer_local"
    ```
    (or `PROXENOS_HTTP_LISTEN=127.0.0.1:8645`, or `proxd --http-listen 127.0.0.1:8645`).
+   The endpoint asks for a key. offload reads it from `PROXENOS_HTTP_KEY_FILE`, else
+   from `http-listen.key` in the state folder of `tools/selfhost`, else in proxd's own,
+   and sends it to a loopback address only.
 2. **An oMLX backend registered + reachable.** Check `proxenos-test-client backend list`;
    if absent:
    ```

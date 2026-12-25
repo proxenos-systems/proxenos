@@ -15,7 +15,9 @@ after it (the clause the operator approved, rr-856-f1-sentence-1 and
 rr-856-key-sentence-1). The rule is not carried everywhere a creation
 removes a file, and the clause has two homes:
 
-- **After a successful link** (crates/proxenos-mesh/src/keyfile.rs:438-441):
+- **After a successful link** (crates/proxenos-ipc/src/owner_only.rs:357-360;
+  the creation moved there from crates/proxenos-mesh/src/keyfile.rs with
+  `future/0179`, whose key file goes through it too):
   when the temp's removal fails, the creation fails with the removal's bare
   error ("mesh key io at <key>.key.tmp: <OS error>"), without the clause,
   although the key is now at its name. The next start loads the key; the
@@ -24,27 +26,28 @@ removes a file, and the clause has two homes:
   to change between the link and the removal (the race class of owed
   t9/61); on `main` the key was renamed into place, which leaves no temp to
   remove. Not measured.
-- **The shared Windows primitive** (crates/proxenos-ipc/src/file_acl.rs:511-531,
+- **The shared Windows primitive** (crates/proxenos-ipc/src/file_acl.rs:555-578,
   `create_protected_file`, unchanged from `main`): after a failed DACL set
-  it drops a failed removal (`let _ =`, :530). Both the mesh key's temp
+  it drops a failed removal (`let _ =`, :574). Both the mesh key's temp
   (`create_owner_only_file`) and the join's custody temps
   (`create_custody_file`) go through it. A temp left there is named on the
   next try, where create-new fails AlreadyExists at its path, but not as a
   file to delete.
-- **The step's error is rebuilt** (keyfile.rs:454, `left_behind`): when the
+- **The step's error is rebuilt** (owner_only.rs:369, `left_behind`): when the
   removal fails too, the step's error becomes `io::Error::new(kind,
   message)`, which keeps the kind and the OS text but not `raw_os_error()`
   or the source. No caller reads either today; before #856's scoped-review
   round the double failure returned the removal's error instead.
-- **One clause, two literals** (keyfile.rs:457 and
-  crates/proxenos-daemon/src/join/install.rs:528, `remove_after_failure`),
+- **One clause, two literals** (owner_only.rs:376 and
+  crates/proxenos-daemon/src/join/install.rs:581, `remove_after_failure`),
   in two crates, with two copies of the write-and-sync and of the tests'
   mode-restoring guard. The text is the same today; an edit to one would
   split the join's sentence from the key's, and no shared test would see it.
-- **A second order kept for an unreachable arm** (keyfile.rs:434-437): the
+- **A second order in one arm** (owner_only.rs:353-356): the
   `Err(other)` arm returns the removal's error first, the order the round
-  removed elsewhere. It cannot run today: every error that reaches it is
-  `KeyfileError::Io`.
+  removed elsewhere. When this was filed it could not run. Since #948 it is
+  for `InheritedAllowEntry` on macOS, by reading: only from the write in place,
+  after the temp in the same directory passed the same check.
 
 ## Bounds
 
@@ -57,7 +60,7 @@ refuses: each case is about what the error says, or where the text lives.
 Candidates, not a design:
 
 - (a) one home for the clause and the cleanup: `create_protected_file`
-  names a failed removal, and keyfile.rs and join/install.rs share one
+  names a failed removal, and owner_only.rs and join/install.rs share one
   helper and one write-and-sync;
 - (b) the arm after a successful link names a temp it could not remove with
   the clause, and a decision on whether a key that was placed still fails

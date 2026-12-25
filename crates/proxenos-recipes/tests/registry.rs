@@ -908,6 +908,53 @@ async fn an_update_refuses_a_base_url_carrying_userinfo() {
     assert_eq!(updated_rows(&audit).await.len(), admitted);
 }
 
+/// A key can stand in the address's query or fragment: the row has the address
+/// without them, and a change of only that part is still recorded as a change.
+#[tokio::test]
+async fn an_update_records_a_base_url_without_its_query() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let mut loaded = registered(&reg, actor, "cc").await;
+    let start = loaded.endpoint_config.base_url.clone();
+    let steps = [
+        (
+            "https://api.example/v1?key=SECRET-1",
+            "https://api.example/v1",
+        ),
+        (
+            "https://api.example/v1?key=SECRET-2#SECRET",
+            "https://api.example/v1",
+        ),
+        (" https://api.example/v1#SECRET ", "https://api.example/v1"),
+        ("https://api.example/v1", "https://api.example/v1"),
+        (
+            "https://other.example/v1?a=SECRET",
+            "https://other.example/v1",
+        ),
+    ];
+    let mut before = start;
+    for (step, (url, recorded)) in steps.into_iter().enumerate() {
+        let hash = proxenos_recipes::content_hash(&loaded).unwrap();
+        loaded.endpoint_config.base_url = url.into();
+        reg.update_recipe(loaded.clone(), &hash, actor)
+            .await
+            .unwrap();
+        let got = reg.get_recipe(&loaded.id).await.unwrap().unwrap();
+        assert_eq!(got.endpoint_config.base_url, url, "the recipe keeps it all");
+        let rows = updated_rows(&audit).await;
+        assert_eq!(rows.len(), step + 1);
+        let row = &rows[step];
+        assert!(!format!("{row:?}").contains("SECRET"), "{url}: {row:?}");
+        assert_eq!(
+            row.changed_fields,
+            vec!["endpoint_config.base_url"],
+            "{url}"
+        );
+        assert_eq!(row.changes[0].old_value, before, "{url}");
+        assert_eq!(row.changes[0].new_value, recorded, "{url}");
+        before = recorded.into();
+    }
+}
+
 #[tokio::test]
 async fn an_update_of_an_unknown_id_is_not_found() {
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;

@@ -27,6 +27,7 @@ mod down_warned;
 mod egress_grant;
 mod error;
 mod handlers;
+mod host_key;
 mod http1;
 mod mesh_dialer;
 mod models;
@@ -55,6 +56,7 @@ pub use down_warned::DownWarned;
 // does not evaluate.
 pub use egress_grant::{EgressAuthorizer, EgressOp, EgressVerdict};
 pub use error::EndpointError;
+pub use host_key::HostAccess;
 pub use mesh_dialer::{
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse,
 };
@@ -107,12 +109,13 @@ pub fn router(state: EndpointState) -> Router {
 /// endpoint never listens off-box in v1 — no TLS, no remote exposure; the daemon
 /// also validates this at startup so a bad `PROXENOS_HTTP_LISTEN` fails fast).
 ///
-/// **Caller auth (v1.0/8r, Finding A):** the host listener performs *no* caller
-/// authentication — by design, not omission. It is the one ingress a browser
-/// origin or a DNS-rebinding request can physically reach, so it is gated by an
-/// Origin/Host allow-list (`host_loopback_guard`, added in [`serve_connections`])
-/// and an accept-time loopback filter (`LoopbackOnly`). A possession token would
-/// be the *wrong* primitive: a secret readable on a loopback socket proves only
+/// **Caller auth (v1.0/8r, Finding A; `future/0179`):** it is the one ingress a
+/// browser origin or a DNS-rebinding request can physically reach, so it is
+/// gated by an Origin/Host allow-list (`host_loopback_guard`, added in
+/// [`serve_connections`]) and an accept-time loopback filter (`LoopbackOnly`).
+/// Behind the allow-list it asks for one key (`host_key.rs`), as
+/// [`EndpointState::with_host_access`] says. The key keeps other OS accounts
+/// out and names no caller: a secret readable on a loopback socket proves only
 /// "the local operator", never a specific seat — per-principal authentication
 /// lives at the (v2) mesh ingress, never here (see `docs/future/0021`).
 pub async fn serve_host_listener(
@@ -178,6 +181,7 @@ where
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
     let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
+    let host_access = state.host_access.clone();
     let app = router(state);
     if !is_host_loopback {
         let room = Admission::new(attribution.context_str(), shutdown.clone());
@@ -185,7 +189,7 @@ where
         http1::serve(listener, app, room, shutdown).await;
         return Ok(());
     }
-    let mut app = app
+    let app = app
         .layer(axum::Extension(attribution))
         .layer(axum::Extension(gate));
     // The host TCP listener is the one ingress a browser origin or a
@@ -193,7 +197,12 @@ where
     // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox
     // channel (`Attribution::Sandbox`) is never browser-reachable and is left
     // untouched — its requests carry no browser `Origin`.
-    app = app.layer(axum::middleware::from_fn(host_loopback_guard));
+    // Then the key: inside the allow-list, so a browser gets the 403 first.
+    let app = app
+        .layer(axum::middleware::from_fn(move |request, next| {
+            host_key::guard(host_access.clone(), request, next)
+        }))
+        .layer(axum::middleware::from_fn(host_loopback_guard));
     axum::serve(listener, app)
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await
@@ -360,6 +369,7 @@ mod tests {
             Arc::from(Vec::new()),
             None,
         )
+        .with_host_access(HostAccess::without_key())
     }
 
     /// While one body is read, a listener reads no other. What has no body is

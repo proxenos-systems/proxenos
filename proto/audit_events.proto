@@ -492,7 +492,8 @@ message RecipeUpdatedPayload {
 // One field's change inside a RecipeUpdatedPayload.
 message RecipeFieldChange {
   string field = 1;                 // the vocabulary name
-  // Scalar fields: canonical text, "" = absent.
+  // Scalar fields: canonical text, "" = absent. The endpoint address is
+  // recorded without its query, fragment, user name and password.
   string old_value = 2;
   string new_value = 3;
   // Set-valued fields: canonical member texts, each sorted. A member text is
@@ -921,7 +922,7 @@ message GrantSetRejectedPayload {
 // All-None actors, the MeshInferenceDeniedPayload discipline: attribution is
 // IN-PAYLOAD. Per point: ssh admission carries the dialing peer's device uuid;
 // ssh signing carries the requester's when it is a peer; inference egress
-// carries "" — the host listener has no caller authentication BY DESIGN
+// carries "" — the host listener's one key names no caller, BY DESIGN
 // (future/0021), and `route.decided` already records `actor_sandbox` one row
 // away on the same chain.
 message GrantAllowedPayload {

@@ -331,6 +331,7 @@ impl Harness {
     /// given default preset and a fresh dispatch HTTP client (short connect
     /// timeout so a dead backend fails over fast). No backend adapters — dispatch
     /// `ensure_loaded` is a no-op (the default for most tests).
+    /// The host listener asks for no key here: `host_key.rs` tests the key.
     pub fn state(&self, default_preset: PolicyPreset) -> EndpointState {
         self.state_with_adapters(default_preset, Arc::from(Vec::new()))
     }
@@ -356,6 +357,7 @@ impl Harness {
             adapters,
             None,
         )
+        .with_host_access(proxenos_endpoint::HostAccess::without_key())
     }
 
     /// Like [`Self::state`], with a fleet view merged into every snapshot —
@@ -376,6 +378,7 @@ impl Harness {
             Arc::from(Vec::new()),
             Some(fleet),
         )
+        .with_host_access(proxenos_endpoint::HostAccess::without_key())
     }
 }
 

@@ -448,7 +448,7 @@ pub async fn recipes_list(
 /// cannot even detect them), and nothing on the wire versions the
 /// descriptor, so exact equality is the only citeable rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WriteRefusal {
+pub(crate) enum WriteRefusal {
     /// The daemon reported no version (`None`, or the proto3 empty string).
     Unknown,
     DaemonOlder,
@@ -466,7 +466,7 @@ fn plain_version(v: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// Exact-version equality. `daemon` is `None` when no session reported one.
-fn write_guard(app: &str, daemon: Option<&str>) -> Result<(), WriteRefusal> {
+pub(crate) fn write_guard(app: &str, daemon: Option<&str>) -> Result<(), WriteRefusal> {
     let daemon = daemon.map(str::trim).filter(|d| !d.is_empty());
     let Some(daemon) = daemon else {
         return Err(WriteRefusal::Unknown);

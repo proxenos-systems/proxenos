@@ -250,6 +250,8 @@ unneeded. Ties Finding A's listener scope to the Option-B architecture
 explicitly. Enforcement: no token/seat/RBAC logic on the host listener path;
 multi-seat attribution code targets the (future) mesh ingress; the listener's
 only access control is the Origin/Host browser guard (Finding A).
+*(2026-12-24, rr-operator-http-key-1: the host listener now asks every caller
+for one key. The key names no caller. See `future/0179`.)*
 
 ### 4.4 — preserve harness-neutrality under refactor (reaffirm line 187) [Capabilities]
 No change to the rule; **add a one-line note** that the dispatch-module split

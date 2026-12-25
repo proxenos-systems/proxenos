@@ -202,13 +202,14 @@ guidelines the code tries to honor.
    Unix-domain sockets, a named pipe on Windows — with no TCP control listener
    anywhere, which makes the whole class of
    browser-hijacks-your-localhost-daemon attacks structurally impossible. The inference
-   endpoint adds at most a loopback-only, Origin/Host-guarded HTTP listener — off by
-   default from source, on by default in the packaged app, where the Origin/Host guard
-   (not its on/off state) is the protection and Settings exposes the switch. Secrets
-   live in the OS credential store. The mesh, when you enable it, connects only machines
-   your phone-held root key has signed into membership, over membership-enforced
-   relays that you or Proxenos run — never iroh's public relays, and no third-party
-   rendezvous service in the path. It runs on your machines.
+   endpoint adds at most a loopback-only HTTP listener behind an Origin/Host guard and a
+   key that only your account can read — off by default from source, on by default in
+   the packaged app, where guard and key (not its on/off state) are the protection and
+   Settings exposes the switches. Secrets live in the OS credential store. The mesh,
+   when you enable it, connects only machines your phone-held root key has signed into
+   membership, over membership-enforced relays that you or Proxenos run — never iroh's
+   public relays, and no third-party rendezvous service in the path. It runs on your
+   machines.
 
 ### Audit guarantees and limits
 
@@ -458,9 +459,10 @@ installing the app brings up the node.
 
 Since Byzantion the app is also the fleet's operator surface: a read-only **Fleet pane**
 (peers and presence, direct-vs-relay path attribution, membership epoch, relays,
-coordinator state), a **relay-selection editor** — one of exactly two daemon-config keys
-the app may write (the endpoint's `http_listen` is the other; key-scoped,
-format-preserving, applied through a real in-app daemon restart) — and an in-app
+coordinator state), a **relay-selection editor** — one of exactly three daemon-config keys
+the app may write (the endpoint's `http_listen` and `http_listen_require_key` are the
+others; key-scoped, format-preserving, applied through a real in-app daemon restart) —
+and an in-app
 **ceremony composer** for relay changes, where the phone remains the only signer.
 Recipe launch is isolation-tier-aware: container vs micro-VM labels, and on the Linux
 micro-VM tier sharing a workspace folder is optional — pick one and the sandbox edits

@@ -136,7 +136,7 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   plane's VERDICT kinds, all-`None` actors with attribution IN-PAYLOAD (the
   `mesh.inference_denied` discipline: two of the three enforcement points act
   for a foreign principal the actor columns cannot express, and the third sits
-  on a listener with no caller auth by design) (since gortyn/5.3 P5-4 and
+  on a listener whose one key names no caller) (since gortyn/5.3 P5-4 and
   `future/0150`, a verdict a local sandbox's request drew carries that sandbox
   in `actor_sandbox`; see §grant plane); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
@@ -302,6 +302,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     file, and a refused grant set appends `grant.set_rejected` (reason
     `custody_refused`); if that append fails, a later poll that still
     refuses the file WARNs and appends it.
+  - `http-listen.key`, the key of the host listener (`future/0179`), is judged
+    by the file rule on the handle it is read through. A refusal keeps that
+    listener shut with a WARN and does not refuse startup; no start replaces the
+    file.
   - The relay voucher's cache is checked too, but never refused: a loose file
     is replaced and a WARN says so, because the voucher opens nothing in the
     seat. If it cannot be replaced, it is deleted, and the WARN says that
@@ -845,16 +849,17 @@ See also `docs/architecture/capabilities.md`,
   Finding A). Per-principal authentication for shared / multi-seat deployments
   lives at the (v2) mesh ingress — a verified `Requestor::FleetPeer` carried by
   the signed envelope of `docs/future/0022` — NEVER at the host inference
-  listener. The host listener performs no caller authentication *because no
-  listener-local primitive can*: a token/secret on a loopback socket proves only
-  "a process that could read it" = the local operator, never a specific seat, so
-  per-seat attribution is structurally impossible at that layer. The host
-  listener must therefore never gain token / seat / RBAC logic; multi-seat
-  infrastructure disables it in favour of mesh / UDS channels. This forecloses
+  listener. The host listener's one key (`future/0179`) names no caller,
+  *because no listener-local primitive can*: a token/secret on a loopback socket
+  proves only "a process that could read it" = the local operator, never a
+  specific seat, so per-seat attribution is structurally impossible at that
+  layer. The host listener must therefore never gain a second key, a key that
+  names a caller, or seat / RBAC logic; multi-seat infrastructure disables it in
+  favour of mesh / UDS channels. This forecloses
   the IMDSv1 trap (a single-tenant-adequate local endpoint inherited into a
-  seat-serving role it cannot attribute) and the recurring "just add a token to
-  the listener" suggestion. See the host-listener invariant (Inference endpoint)
-  and `docs/future/0021`.
+  seat-serving role it cannot attribute) and the recurring "just give each
+  caller its own token" suggestion. See the host-listener invariant (Inference
+  endpoint) and `docs/future/0021`.
 
 ---
 
@@ -2946,8 +2951,10 @@ See also `docs/architecture/sandboxing.md`,
   credential entry. The `*_BASE_URL` / `*_MODEL` vars stay endpoint-controlled: a
   credential entry targeting them, or a duplicate `env_name` within `credential_handles`,
   is a validation error. An `extra_env` literal can never carry a key past the placeholder
-  — real keys go through the broker, so a recipe row (and a `recipe get` dump) never holds
-  plaintext. (Pinned by the `launch.rs` four-corner precedence tests + the kernel
+  — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
+  holds only the credential's id. Text that the owner types into `extra_env`,
+  `setup_command`, `entrypoint` or the endpoint address is stored and shown as typed.
+  (Pinned by the `launch.rs` four-corner precedence tests + the kernel
   `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
   assertion rides the 5.5 flagship live run.)
 - **The interactive-broker variant is the ONE scoped exception to "a brokered recipe takes
@@ -2974,8 +2981,9 @@ See also `docs/architecture/sandboxing.md`,
   issued capability ids). `recipe.updated` is the DIFF of one in-place update (`UpdateRecipe`,
   tag 104; the id never changes): the prior and new content hash, every changed descriptor
   field named from an append-only vocabulary, and old → new values for the fields classified
-  value-recorded — set fields as added/removed member texts, one-to-one; `extra_env` by NAME
-  only. It carries no verdict on whether the edit widened anything; one may be added later as
+  value-recorded — set fields as added/removed member texts, one-to-one; `extra_env` by
+  NAME only, the endpoint address without its query, fragment, user name and password.
+  It carries no verdict on whether the edit widened anything; one may be added later as
   append-only fields. Every descriptor field is classified value-recorded or changed-only,
   and a field without a classification fails the build. Parity with the `sandbox.*` /
   `network.*` / `backend.*` / `pool.*` kind rules; these four are the recipe slice of the
@@ -3236,10 +3244,12 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   — keep it that way: a bug that points at the proxy gets fixed elsewhere
   (the NO_PROXY bullet below is the worked example).
 - **Client-supplied credentials die at ingress** — `authorization` /
-  `x-api-key` are stripped from the header map *before anything else can
-  observe it*: never logged, never forwarded, never compared. The
-  channel/listener is the authorization (attribution is structural); the key
-  header is client-must-have-a-value ceremony (the recipe-injected
+  `x-api-key` are stripped from the header map *before dispatch can observe
+  it*: never logged, never forwarded. Nothing compares them but the host
+  listener's key check (`future/0179`), which runs before the strip.
+  Attribution is structural: it comes from the channel or the listener, never
+  from a header. On a sandbox's channel the key header is
+  client-must-have-a-value ceremony (usually the recipe-injected
   `proxenos-keyless-local` placeholder). Backend credentials attach only via
   the resolver's bind-time narrowing — never caller-chosen — under the
   consumer discriminant **`"endpoint_dispatch"`**; the `credential.resolved`
@@ -3353,20 +3363,39 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   `a_client_that_hangs_up_on_a_silent_backend_gives_its_place_back`,
   `only_the_sandbox_that_is_full_waits` and
   `a_sandbox_channel_speaks_http_1_only`.
-- **The host listener is loopback-only and performs NO caller authentication —
-  by design, not omission** (`PROXENOS_HTTP_LISTEN`; non-loopback refused at
-  startup AND at bind, with an accept-time loopback filter as a third barrier).
-  No TLS, no off-box exposure in v1. It is **enabled-and-visible by default**
+- **The host listener is loopback-only and asks for one key, on by default**
+  (`PROXENOS_HTTP_LISTEN`; non-loopback refused at startup AND at bind, with an
+  accept-time loopback filter as a third barrier). No TLS, no off-box exposure in v1. It is **enabled-and-visible by default**
   for packaged installs (the launchd flow writes `http_listen`; the Settings
   pane discloses it with an OFF switch — v1.0/8r, Finding A), *safe by default*
-  because its only access control is an **Origin/Host allow-list** on the
-  `HostLoopback` path (`host_loopback_guard`): a request carrying a browser
-  `Origin`, or a non-loopback `Host`, is `403`'d **before dispatch**, closing
-  the DNS-rebinding-via-browser vector. A possession token is deliberately NOT
-  added: the per-principal boundary is the (v2) mesh ingress
-  (`Requestor::FleetPeer`), never a loopback socket — a listener-local secret
-  proves only "the local operator", never a seat (see the seat-boundary
-  invariant under Capabilities, and `docs/future/0021`). The guard is scoped to
+  because two checks run **before dispatch** on the `HostLoopback` path, in this
+  order. First an **Origin/Host allow-list** (`host_loopback_guard`): a request
+  carrying a browser `Origin`, or a non-loopback `Host`, is `403`'d, closing the
+  DNS-rebinding-via-browser vector. Then the **key** (`host_key.rs`,
+  `future/0179`): every route but `/healthz`, an unknown path and any later
+  route included, answers `401` unless `Authorization: Bearer <key>` or
+  `x-api-key: <key>` matches; one match is enough. The body of a refused request
+  is read and dropped before the `401`, for at most 64 MiB and 5 s in all: an
+  answer to a client that is still sending can reset the connection, and the
+  client then never sees the answer. A request that carries `Expect` is refused
+  at once. proxd makes the key at the
+  first start with the listener and the check on, in
+  `<state_dir>/http-listen.key`, owner-only from creation. With the check on, a
+  key file that is loose, unreadable or malformed keeps the listener shut with a
+  WARN; no start replaces it, only a person does (`proxd http-key renew`, or the
+  app). A listener that was not told who may use it refuses every request but
+  `/healthz`. The key is never logged and never forwarded.
+  `http_listen_require_key = false` turns off the key check only. The key keeps
+  other OS accounts out, administrators aside; it proves "a process that could
+  read the operator's file", never a seat (see the seat-boundary invariant under
+  Capabilities, and `docs/future/0021`). Pinned by
+  `every_route_but_the_health_check_asks_for_the_key`,
+  `the_browser_guard_comes_before_the_key`,
+  `a_refused_body_is_read_within_two_limits`,
+  `without_a_word_on_the_key_the_port_serves_nobody`,
+  `a_sandbox_channel_does_not_ask_for_the_key`,
+  `a_key_file_that_cannot_be_used_keeps_the_port_shut` and
+  `the_port_asks_for_the_key_that_the_command_shows`. Both checks are scoped to
   `HostLoopback`; the per-sandbox channel (`Attribution::Sandbox`) is never
   browser-reachable and is untouched.
 - **NO_PROXY is injected, not assumed** (live-found at the 7.4 flagship —
@@ -3460,7 +3489,10 @@ Capabilities above; this section covers the app + the distribution build.)
   `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
   `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
   (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = launch
-  defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
+  defaults ONLY. Top level: `http_listen`, `http_listen_require_key`
+  (`future/0179`: a bool, absent ⇒ `true`; anything else refuses startup without
+  repeating the value; an older proxd refuses a file that contains it, so a
+  rollback removes it first), `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
   file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
@@ -3534,10 +3566,10 @@ Capabilities above; this section covers the app + the distribution build.)
   construction. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a
   state-dir file — chicken-and-egg). The app's config-file write surface is
-  KEY-SCOPED and enumerated: `http_listen` (v1.0/8.6) and
-  `[mesh].relay_selection` (byzantion/6.3, ADR 0021 — format-preserving via
-  `toml_edit`, app core only; refuses a malformed file; never touches another
-  key). Both are launch-defaults semantics — "applies at daemon restart" is
+  KEY-SCOPED and enumerated: `http_listen` (v1.0/8.6), `http_listen_require_key`
+  (`future/0179`) and `[mesh].relay_selection` (byzantion/6.3, ADR 0021 —
+  format-preserving via `toml_edit`, app core only; refuses a malformed file;
+  never touches another key). All are launch-defaults semantics — "applies at daemon restart" is
   stated in the UI, and the daemon gains no write RPC and no config re-read
   (`future/0045` records the live-reload upgrade + its triggers). No new
   authority, no audit kind. Join, leave and daemon startup share exclusion
@@ -6772,8 +6804,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   the local path still carries none, because that seam receives none, and on
   an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither in-payload; a per-sandbox
   channel's request carries its `actor_sandbox` on the envelope, and a
-  host-loopback request carries no actor, because the host listener has no
-  caller auth BY DESIGN. gortyn/phase-6 appended fields and no kind:
+  host-loopback request carries no actor, because the host listener's one key
+  names no caller. gortyn/phase-6 appended fields and no kind:
   `grant.allowed` 7–13 and `grant.denied` 8–19 (`human_in_loop`, the factor's
   `factor_kind` / `factor_policy` / `factor_key_fp` / `factor_registration`,
   `approval_wait_ms`, `approval_timeout_secs`, and on the denial `grant_id`,

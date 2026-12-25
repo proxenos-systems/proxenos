@@ -50,6 +50,7 @@ The daemon parses the request body **leniently** for exactly two fields — `mod
 ## Decision 4 — Credentials at the endpoint: the client's key dies at the daemon
 
 - Client-supplied auth (`x-api-key` / `Authorization` — the recipe-injected dummy placeholder, or anything else) is **stripped at ingress**: never logged, never forwarded, never compared. The channel/listener is the authorization (decision 5); the key header is Claude-Code-must-have-a-value ceremony.
+  *(2026-12-24, rr-operator-http-key-1: the host listener now asks every caller for one key. The key names no caller. See `future/0179`.)*
 - Backend-bound auth attaches the backend's **bind-time credential** via the phase-5 resolver — the calibrate narrowing extended verbatim: never caller-chosen, plaintext never returned to the caller, consumer discriminant **`"endpoint_dispatch"`** appended to the `credential.resolved` set (third member; tripwire updated).
 
 ## Decision 5 — Attribution is structural

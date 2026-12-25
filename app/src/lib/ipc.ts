@@ -324,6 +324,30 @@ export function endpointListenSet(
   return invoke<EndpointListenStatus>("endpoint_listen_set", { enabled });
 }
 
+/** Turn the listener's key check on/off (`http_listen_require_key` in the
+ * CONNECTED daemon's config.toml); applies on that daemon's next restart. */
+export function endpointRequireKeySet(
+  require: boolean,
+): Promise<EndpointListenStatus> {
+  return invoke<EndpointListenStatus>("endpoint_require_key_set", { require });
+}
+
+/** The listener's key. Only for a person who asked to see it: the pane drops
+ * it again when they hide it. */
+export function endpointKeyShow(): Promise<string> {
+  return invoke<string>("endpoint_key_show");
+}
+
+/** Copy the listener's key; the app's core puts it on the clipboard. */
+export function endpointKeyCopy(): Promise<void> {
+  return invoke<void>("endpoint_key_copy");
+}
+
+/** Make a new key; the daemon asks for it from its next restart. */
+export function endpointKeyRenew(): Promise<void> {
+  return invoke<void>("endpoint_key_renew");
+}
+
 /** The route-alias table, name-ordered. */
 export function routeAliasesList(): Promise<RouteAlias[]> {
   return invoke<RouteAlias[]>("route_aliases_list");

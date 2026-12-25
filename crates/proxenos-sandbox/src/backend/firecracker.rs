@@ -186,6 +186,12 @@ pub enum TierDecision {
     Absent(String),
 }
 
+/// The reason that takes the place of one whose path would show a key of the
+/// local model port: the reasons go into the log and into a refusal.
+const KEY_IN_A_PATH_REASON: &str = "the path of firecracker or of the state directory holds what \
+    looks like a key, and is not shown: take the key out of firecracker_binary in config.toml, \
+    PROXENOS_FIRECRACKER_BINARY or --state-dir";
+
 /// The tier decision over the five startup checks. Pure, so every
 /// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
 /// `/dev/kvm` opens read-write AND the pinned binary answers AND the host
@@ -203,6 +209,10 @@ pub fn tier_decision(
         .into_iter()
         .flatten()
         .map(|e| e.to_string())
+        .map(|reason| match proxenos_ipc::shows_a_key(&reason) {
+            true => KEY_IN_A_PATH_REASON.to_string(),
+            false => reason,
+        })
         .collect();
     if !image_ready {
         reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
@@ -2332,6 +2342,19 @@ mod tests {
                  image_ready={image_ready}"
             );
         }
+        // A key of the local model port in a path goes with its own reason, and
+        // the others stay.
+        let with_a_key = Err(FirecrackerProbeError::Binary {
+            path: "pxk_0a0a".into(),
+            detail: "No such file or directory (os error 2)".into(),
+        });
+        assert_eq!(
+            tier_decision(Err(kvm_err()), with_a_key, Ok(()), Ok(()), true),
+            absent(format!(
+                "2 prerequisites missing: (1) {kvm} | (2) {KEY_IN_A_PATH_REASON}"
+            ))
+        );
+        assert!(!KEY_IN_A_PATH_REASON.contains("pxk_"));
     }
 
     /// owed/release-readiness/t7/07: a state directory of 54 bytes leaves room
