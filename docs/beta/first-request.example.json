@@ -1,0 +1,30 @@
+{
+  "version": 5,
+  "ceremony_id": "example-first-request",
+  "installed_epoch": 0,
+  "existing": [],
+  "new": [
+    {
+      "endpoint_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "capability_pubkey": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "proposed_petname": "desk"
+    },
+    {
+      "endpoint_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "capability_pubkey": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "proposed_petname": "laptop"
+    },
+    {
+      "endpoint_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "proposed_petname": "relay-coordinator"
+    }
+  ],
+  "relays": [
+    {
+      "name": "example",
+      "url": "https://relay.example.invalid",
+      "region": "example"
+    }
+  ],
+  "grants": { "op": "none" }
+}
