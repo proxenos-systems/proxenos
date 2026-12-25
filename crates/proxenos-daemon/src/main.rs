@@ -88,7 +88,7 @@ mod ssh_listener;
 mod wildcard_egress;
 
 use anyhow::Context;
-use clap::{CommandFactory, FromArgMatches};
+use clap::FromArgMatches;
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, AuditLogExt as _, SqliteAuditLog};
 use proxenos_backends::{
@@ -135,7 +135,8 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .expect("Failed building the Runtime");
-    run_then_shut_down(runtime, daemon_main()).inspect_err(log_file::keep_last_error)
+    let ended = run_then_shut_down(runtime, daemon_main()).map_err(http_key::without_keys);
+    ended.inspect_err(log_file::keep_last_error)
 }
 
 /// How long the process waits at exit for the runtime's blocking jobs, once
@@ -284,9 +285,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
-    let matches = cli::Args::command().get_matches();
+    let matches = cli::matches_or_exit();
     let args = cli::Args::from_arg_matches(&matches)
-        .expect("from_arg_matches after a successful get_matches cannot fail");
+        .expect("from_arg_matches after a successful parse cannot fail");
 
     // Resolve the state dir before anything else: the launch-defaults
     // config file lives at `<state_dir>/config.toml`, so we need the dir
@@ -1925,9 +1926,14 @@ async fn daemon_main() -> anyhow::Result<()> {
     // 7.4; 7.2 wired live non-streaming dispatch behind these surfaces.
     if let Some(listen) = &launch.http_listen {
         let addr: std::net::SocketAddr = listen.parse().with_context(|| {
+            let value = if proxenos_ipc::shows_a_key(listen) {
+                "the value is left out, it would show a key".to_string()
+            } else {
+                format!("{listen:?}")
+            };
             format!(
                 "parse --http-listen / PROXENOS_HTTP_LISTEN / config.toml http_listen \
-                 ({listen:?}) as an IP:port socket address"
+                 ({value}) as an IP:port socket address"
             )
         })?;
         if !addr.ip().is_loopback() {
@@ -3494,13 +3500,17 @@ mod runtime_shutdown_tests {
         assert_eq!(code.matches(start).count(), 1, "one synchronous main");
         let body = code.split_once(start).unwrap().1;
         let body = body.split_once("\n}\n").expect("main is unclosed").0;
-        assert_eq!(
-            body.lines().map(str::trim).next_back(),
-            Some(concat!(
-                "run_then_shut_down(",
-                "runtime, daemon_main()).inspect_err(log_file::keep_last_error)"
-            )),
-            "main ends in the bounded run, keeps its error and returns its result: {body}"
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        assert!(
+            lines.ends_with(&[
+                concat!(
+                    "let ended = run_then_shut_down(",
+                    "runtime, daemon_main()).map_err(http_key::without_keys);"
+                ),
+                "ended.inspect_err(log_file::keep_last_error)",
+            ]),
+            "main ends in the bounded run, takes a key out of its error, keeps the error and \
+             returns its result: {body}"
         );
         assert_eq!(
             code.matches(concat!(".block_on", "(")).count(),

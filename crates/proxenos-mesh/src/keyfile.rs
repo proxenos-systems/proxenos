@@ -591,9 +591,11 @@ mod tests {
     /// mode check first (owed release-readiness/t9/103). The rule is read
     /// through `check_unix` on values, since a test cannot make a file owned
     /// by another user; the first row is a real file's mode and owner. Not
-    /// pinned here: that `check_permissions` passes the process's real
-    /// effective user (its one `geteuid` call); the load tests above load
-    /// keys this process wrote, which a wrong user there would refuse.
+    /// pinned here: that `check_owner_only` and `check_open_file`
+    /// (`proxenos-ipc`'s `owner_only.rs`) pass the process's real effective
+    /// user; the load tests above load keys this process wrote, which a wrong
+    /// user in the first would refuse, as the key tests of `proxenos-ipc` do
+    /// for the second.
     #[cfg(unix)]
     #[test]
     fn a_key_file_owned_by_another_user_is_refused() {

@@ -103,8 +103,11 @@
       .then((s) => {
         if (!cancelled && daemon.status.session_id === sessionId) endpoint = s;
       })
-      .catch(() => {
-        if (!cancelled && daemon.status.session_id === sessionId) endpoint = null;
+      .catch((e) => {
+        if (!cancelled && daemon.status.session_id === sessionId) {
+          endpoint = null;
+          endpointError = describeError(e);
+        }
       });
     return () => {
       cancelled = true;
@@ -384,14 +387,16 @@
     stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
     onchange={(next) => setEndpoint(next)}
   />
-  <!-- One always-present explainer slot, three branches. The slot is
+  <!-- One always-present explainer slot, four branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
        and pushed everything below it down (no-CLS). Same class in every
        branch — `.sub.warn` would be a 5px shift of its own (margin-top 0 vs
        5px). -->
   <span class="sub">
-    {#if endpoint === null}
+    {#if endpoint === null && endpointError}
+      {endpointError}
+    {:else if endpoint === null}
       Connect to a daemon to read or change this — the switch edits the
       connected daemon's <span class="mono">config.toml</span>, never some
       other daemon's.
@@ -420,7 +425,7 @@
     {/if}
   </span>
   <EndpointKey disabled={!endpoint?.enabled || !endpoint.require_key} />
-  {#if endpointError}
+  {#if endpoint !== null && endpointError}
     <p class="error">{endpointError}</p>
   {/if}
 </section>

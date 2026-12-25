@@ -93,24 +93,6 @@ pub(crate) fn create_if_absent(path: &Path, body: &str) -> Result<(), AppError> 
     })
 }
 
-/// A parse error of `config.toml` as its message and the number of its line. The
-/// library's own text prints the whole line, and what stands there can be a key
-/// that was pasted into the wrong place; proxd says it the same way.
-pub(crate) fn without_the_line(
-    text: &str,
-    span: Option<std::ops::Range<usize>>,
-    message: &str,
-) -> String {
-    match span {
-        None => message.to_string(),
-        Some(span) => {
-            let before = &text.as_bytes()[..span.start.min(text.len())];
-            let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
-            format!("line {line}: {message}")
-        }
-    }
-}
-
 /// A path as error text shows it: without Windows' `\\?\` verbatim prefix,
 /// which `canonicalize` adds. Display only; the paths used stay verbatim.
 fn shown(path: &Path) -> String {

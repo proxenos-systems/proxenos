@@ -110,7 +110,7 @@ async fn every_route_but_the_health_check_asks_for_the_key() {
 
     let mut other = KEY.to_string();
     other.replace_range(KEY.len() - 1.., "0");
-    let refused: [(&str, Vec<(&'static str, String)>); 12] = [
+    let refused: [(&str, Vec<(&'static str, String)>); 17] = [
         ("no key", vec![]),
         ("another key", vec![bearer(&other)]),
         ("another key, bare", vec![bare(&other)]),
@@ -130,8 +130,25 @@ async fn every_route_but_the_health_check_asks_for_the_key() {
             vec![("authorization", format!("Basic {KEY}"))],
         ),
         (
-            "the scheme in small letters",
-            vec![("authorization", format!("bearer {KEY}"))],
+            "another scheme of the same length",
+            vec![("authorization", format!("Digest {KEY}"))],
+        ),
+        (
+            "the scheme in small letters, another key",
+            vec![("authorization", format!("bearer {other}"))],
+        ),
+        (
+            "two spaces after the scheme",
+            vec![("authorization", format!("bearer  {KEY}"))],
+        ),
+        (
+            "shorter than the scheme",
+            vec![("authorization", "Bear".into())],
+        ),
+        ("the scheme alone", vec![("authorization", "bearer".into())]),
+        (
+            "not ASCII where the scheme ends",
+            vec![("authorization", format!("Beareré{KEY}"))],
         ),
         ("another header", vec![("api-key", KEY.into())]),
         (
@@ -151,8 +168,16 @@ async fn every_route_but_the_health_check_asks_for_the_key() {
     assert_eq!(mock.received_requests().await.unwrap().len(), 0);
     assert_eq!(rows().await, before, "a refusal wrote an audit row");
 
-    let admitted: [(&str, Vec<(&'static str, String)>); 5] = [
+    let admitted: [(&str, Vec<(&'static str, String)>); 7] = [
         ("bearer", vec![bearer(KEY)]),
+        (
+            "the scheme in small letters",
+            vec![("authorization", format!("bearer {KEY}"))],
+        ),
+        (
+            "the scheme in capitals",
+            vec![("authorization", format!("BEARER {KEY}"))],
+        ),
         ("bare", vec![bare(KEY)]),
         ("both, one right", vec![bearer("sk-other"), bare(KEY)]),
         ("both, the other right", vec![bearer(KEY), bare("sk-other")]),
@@ -217,10 +242,39 @@ async fn the_refusal_is_in_the_form_of_the_api_that_was_called() {
     }
 }
 
-/// The key does not wait for a body: a request that announces one and sends
-/// none is answered.
+/// A client that sends its whole request before it reads gets the refusal and
+/// its words, and no reset, however large the body is.
 #[tokio::test]
-async fn a_request_without_the_key_is_refused_before_its_body() {
+async fn a_refusal_reaches_a_client_that_sends_a_large_body_first() {
+    let h = Harness::new().await;
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_host_access(HostAccess::with_key(KEY));
+    let (addr, _stop) = serve(state, Attribution::HostLoopback).await;
+    for bytes in [1_000, 1_000_000, 8_000_000] {
+        for _ in 0..5 {
+            let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            let head = format!(
+                "POST /v1/messages HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+                 x-api-key: another\r\nContent-Length: {bytes}\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            let sent = stream.write_all(&vec![b'x'; bytes]).await;
+            assert!(sent.is_ok(), "{bytes} bytes: {sent:?}");
+            let mut answer = String::new();
+            let read = stream.read_to_string(&mut answer).await;
+            assert!(read.is_ok(), "{bytes} bytes: {read:?}, {answer:?}");
+            assert!(answer.starts_with("HTTP/1.1 401"), "{bytes}: {answer:?}");
+            assert!(answer.contains("needs its key"), "{bytes}: {answer:?}");
+        }
+    }
+}
+
+/// A caller without the key does not hold the port up: one that announces a
+/// body and sends none is answered, and one that goes away in the middle of its
+/// body leaves nothing that a shutdown waits for.
+#[tokio::test]
+async fn a_request_without_the_key_is_refused_without_its_body() {
     let h = Harness::new().await;
     let state = h
         .state(PolicyPreset::PreferLocal)
@@ -236,6 +290,29 @@ async fn a_request_without_the_key_is_refused_before_its_body() {
         .expect("it waited for the body")
         .unwrap();
     assert_eq!(&start, b"HTTP/1.1 401");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let state = h
+        .state(PolicyPreset::PreferLocal)
+        .with_host_access(HostAccess::with_key(KEY));
+    let served = tokio::spawn(serve_connections(
+        listener,
+        Attribution::HostLoopback,
+        state,
+        shutdown.clone(),
+    ));
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&[b'x'; 1000]).await.unwrap();
+    drop(stream);
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(20), served)
+        .await
+        .expect("the connection was held")
+        .unwrap()
+        .unwrap();
 }
 
 /// The key opens nothing to a browser, and a browser is not told about it: the

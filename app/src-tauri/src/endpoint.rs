@@ -95,13 +95,8 @@ pub(crate) fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppEr
     };
     let refuse =
         |why: &str| AppError::local("bad_request", format!("parse {}: {why}", path.display()));
-    let parsed: EndpointConfigFile = toml::from_str(&text).map_err(|e| {
-        refuse(&config_write::without_the_line(
-            &text,
-            e.span(),
-            e.message(),
-        ))
-    })?;
+    let parsed: EndpointConfigFile = toml::from_str(&text)
+        .map_err(|e| refuse(&proxenos_ipc::config_error(&text, e.span(), e.message())))?;
     // proxd's own rule: absent means yes, and anything but a boolean stops its
     // next start.
     let require_key = match parsed.http_listen_require_key {
@@ -202,17 +197,27 @@ fn set_require_key_for(
     app: &str,
     daemon: &str,
 ) -> Result<EndpointListenStatus, AppError> {
-    let knows_it = daemon.trim() != VERSION_WITH_AND_WITHOUT_THE_SETTING
-        && matches!(
+    if !require {
+        let may_not_know = if daemon.trim() == VERSION_WITH_AND_WITHOUT_THE_SETTING {
+            Some(
+                "a daemon of version 0.31.1 may not know this setting, and then it would not \
+                 start again: if yours already asks for a key, write http_listen_require_key = \
+                 false into its config.toml yourself",
+            )
+        } else if matches!(
             write_guard(app, Some(daemon)),
             Ok(()) | Err(WriteRefusal::AppOlder)
-        );
-    if !require && !knows_it {
-        return Err(AppError::local(
-            "bad_request",
-            "this daemon may not know this setting, and then it would not start again: update \
-             the daemon, or write http_listen_require_key = false into its config.toml yourself",
-        ));
+        ) {
+            None
+        } else {
+            Some(
+                "this daemon may not know this setting, and then it would not start again: \
+                 update the daemon first",
+            )
+        };
+        if let Some(why) = may_not_know {
+            return Err(AppError::local("bad_request", why));
+        }
     }
     set_require_key_in_file(&state_dir.join("config.toml"), require)?;
     status_for(state_dir)
@@ -263,7 +268,7 @@ fn edit_require_key(existing: Option<&str>, require: bool) -> Result<String, Str
 fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
     let text = existing.unwrap_or("");
     text.parse().map_err(|e: toml_edit::TomlError| {
-        let why = config_write::without_the_line(text, e.span(), e.message());
+        let why = proxenos_ipc::config_error(text, e.span(), e.message());
         format!("parse: {why}")
     })
 }
@@ -487,7 +492,8 @@ http_listen = \"127.0.0.1:9999\"
                 assert!(!format!("{error:?}").contains("pxk_"), "{line}: {error:?}");
             }
         }
-        // A wrong value is repaired by the switch.
+        // A write puts a wrong value right. The pane does not offer one then: it
+        // shows the read's error, and its switch stays off.
         set_require_key_in_file(&path, false).unwrap();
         assert!(!status_for(dir.path()).unwrap().require_key);
     }

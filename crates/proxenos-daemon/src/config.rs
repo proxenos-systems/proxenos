@@ -425,21 +425,12 @@ fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<Fil
         .with_context(|| format!("parse daemon config at {}", path.display()))
 }
 
-/// A parse error as the number of its line, its message and the setting's name.
-/// The error's own text prints the whole line too, and what stands there can be
-/// a key that was pasted into the wrong place.
+/// A parse error as the number of its line, its message and the setting's name
+/// ([`proxenos_ipc::config_error`]).
 fn without_the_line(text: &str, mut error: toml::de::Error) -> String {
-    let line = error.span().map(|span| {
-        let before = &text.as_bytes()[..span.start.min(text.len())];
-        1 + before.iter().filter(|byte| **byte == b'\n').count()
-    });
     // Without the text it prints the name instead of the line.
     error.set_input(None);
-    let error = error.to_string();
-    match line {
-        None => error.trim_end().to_string(),
-        Some(line) => format!("line {line}: {}", error.trim_end()),
-    }
+    proxenos_ipc::config_error(text, error.span(), &error.to_string())
 }
 
 /// `[mesh].serve_ssh_agent` refuses STARTUP when this seat cannot honour it
@@ -1560,13 +1551,14 @@ mod tests {
         }
     }
 
-    /// A parse error names the line by its number and never shows it, for every
-    /// setting; and a value of `http_listen_require_key` that is not a boolean
-    /// is not repeated either.
+    /// A parse error names the line by its number and shows no key that stands
+    /// in it, whichever setting it was pasted into; and a value of
+    /// `http_listen_require_key` that is not a boolean is not repeated at all.
     #[test]
     fn a_parse_error_does_not_show_what_the_file_holds() {
         const KEY: &str = "pxk_0123456789abcdef";
         let after = "http_listen_require_key must be true or false";
+        let left_out = "the message is left out, it would show a key";
         for (line, says) in [
             (format!("http_listen_require_key = {KEY}"), ""),
             (format!("http_listen_require_key = '{KEY}"), ""),
@@ -1584,6 +1576,11 @@ mod tests {
             (format!("http_listen_require_key = false {KEY}"), ""),
             (format!("log_level = {KEY}"), ""),
             (KEY.to_string(), ""),
+            (format!("pool_probe_interval_secs = \"{KEY}\""), left_out),
+            (format!("{KEY} = 1"), left_out),
+            // Without a key the message says what is wrong.
+            ("pool_probe_interval_secs = \"often\"".into(), "often"),
+            ("bogus = 1".into(), "bogus"),
         ] {
             let text = format!("# one\r\nbackend = \"memory\"\n{line}\n");
             let error = parse_read(Path::new("/state/config.toml"), Ok(text.into())).unwrap_err();

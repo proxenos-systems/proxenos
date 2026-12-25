@@ -3,8 +3,9 @@
 
 //! Command-line argument parsing for `proxd`.
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
+use std::io::Write as _;
 use std::path::PathBuf;
 
 /// Storage backend for credential secret material.
@@ -23,6 +24,20 @@ pub enum BackendChoice {
     /// `proxenos-credentials/test-memory-backend` feature; otherwise
     /// the daemon refuses to start with this choice.
     Memory,
+}
+
+/// What the command line and the environment say. Where clap answers itself
+/// (the help, the version, an error), that answer and the exit. It repeats
+/// values, and one that would show a key of the local model port is left out.
+pub fn matches_or_exit() -> clap::ArgMatches {
+    let parsed = Args::command().try_get_matches();
+    parsed.unwrap_or_else(|answer| {
+        if proxenos_ipc::shows_a_key(&answer.to_string()) {
+            let _ = writeln!(std::io::stderr(), "error: {}", crate::http_key::LEFT_OUT);
+            std::process::exit(2);
+        }
+        answer.exit()
+    })
 }
 
 /// `proxd` command-line arguments.

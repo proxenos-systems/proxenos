@@ -133,8 +133,8 @@ pub use file_acl::{
 };
 #[cfg(any(unix, windows))]
 pub use http_listen_key::{
-    HTTP_LISTEN_KEY_FILE, HttpListenKey, HttpListenKeyError, http_listen_key_path,
-    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key,
+    HTTP_LISTEN_KEY_FILE, HttpListenKey, HttpListenKeyError, config_error, http_listen_key_path,
+    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key, shows_a_key,
 };
 #[cfg(any(unix, windows))]
 pub use listener::Listener;

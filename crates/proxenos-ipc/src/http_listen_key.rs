@@ -86,12 +86,58 @@ pub enum HttpListenKeyError {
         /// The key file's path.
         path: String,
     },
+    /// The state directory is another account's than the one that asked for a
+    /// new key, so the daemon would refuse the file that this one makes.
+    #[cfg_attr(
+        unix,
+        error(
+            "{dir} belongs to another account, and proxd would refuse a key that this one makes: \
+             run it without sudo, as the account that runs proxd. Nothing was changed"
+        )
+    )]
+    #[cfg_attr(
+        windows,
+        error(
+            "{dir} belongs to another account, and proxd would refuse a key that this one makes: \
+             run it as the account that runs proxd. Nothing was changed"
+        )
+    )]
+    OtherAccount {
+        /// The state directory.
+        dir: String,
+    },
     /// The file does not hold one whole key (a write cut short included).
     #[error("{path} does not hold a whole key")]
     Malformed {
         /// The key file's path.
         path: String,
     },
+}
+
+/// Whether `text` holds what looks like a key of the host listener, so that an
+/// error or a log line leaves it out. A key that was pasted into the wrong place
+/// can stand in any setting.
+pub fn shows_a_key(text: &str) -> bool {
+    text.contains(PREFIX)
+}
+
+/// An error about the `text` of a config.toml, as the number of its line and the
+/// parser's `message`: the parser's own form prints the whole line. The message
+/// can repeat a value or a setting's name; one that would show a key is left out.
+pub fn config_error(text: &str, at: Option<std::ops::Range<usize>>, message: &str) -> String {
+    let message = if shows_a_key(message) {
+        "the message is left out, it would show a key"
+    } else {
+        message.trim_end()
+    };
+    match at {
+        None => message.to_string(),
+        Some(at) => {
+            let before = &text.as_bytes()[..at.start.min(text.len())];
+            let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
+            format!("line {line}: {message}")
+        }
+    }
 }
 
 /// Where the key of the daemon with this state directory is.
@@ -139,8 +185,10 @@ pub fn read_or_make_http_listen_key(
 /// who asked for one: also the way out of a file that is refused. The new file
 /// is complete and owner-only before it takes the name, and a failure before
 /// that leaves the old one as it was. A running daemon goes on with the key it
-/// has read.
+/// has read. Another account than the state directory's is refused before
+/// anything is touched.
 pub fn renew_http_listen_key(state_dir: &Path) -> Result<HttpListenKey, HttpListenKeyError> {
+    check_account(state_dir)?;
     let path = http_listen_key_path(state_dir);
     let next = path.with_extension("next");
     let io = |path: &Path, e| HttpListenKeyError::Custody(OwnerOnlyError::io(path, e));
@@ -162,6 +210,40 @@ pub fn renew_http_listen_key(state_dir: &Path) -> Result<HttpListenKey, HttpList
     // What the next start will read, so what the person is told: with two
     // renewals at the same time it can be the other one's key.
     read_http_listen_key(state_dir)?.ok_or_else(|| io(&path, std::io::ErrorKind::NotFound.into()))
+}
+
+/// Refuse to make a key in the state directory of another account (`sudo`).
+#[cfg(unix)]
+fn check_account(state_dir: &Path) -> Result<(), HttpListenKeyError> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::metadata(state_dir).map_err(|e| OwnerOnlyError::io(state_dir, e))?;
+    if meta.uid() == rustix::process::geteuid().as_raw() {
+        return Ok(());
+    }
+    Err(HttpListenKeyError::OtherAccount {
+        dir: state_dir.display().to_string(),
+    })
+}
+
+/// The rule by which the daemon will judge the directory when it reads the key.
+#[cfg(windows)]
+fn check_account(state_dir: &Path) -> Result<(), HttpListenKeyError> {
+    let io = |e| OwnerOnlyError::io(state_dir, e);
+    let account = crate::current_process_user_sid().map_err(io)?;
+    let read = crate::read_object_security(state_dir).map_err(io)?;
+    match crate::absent_file_custody(Some(read.security()), &account) {
+        Ok(()) => Ok(()),
+        Err(crate::CustodyViolation::Owner(_)) => Err(HttpListenKeyError::OtherAccount {
+            dir: state_dir.display().to_string(),
+        }),
+        Err(violation) => Err(io(crate::CustodyRefusal {
+            path: state_dir.to_path_buf(),
+            found: read.describe(&violation),
+            account,
+        }
+        .into())
+        .into()),
+    }
 }
 
 /// The file's bytes, once custody admits the handle they are read from;
@@ -481,6 +563,69 @@ mod tests {
         let (started, new) = read_or_make_http_listen_key(&dir).unwrap();
         assert!(!new);
         assert_eq!(started.expose(), key.expose());
+    }
+
+    /// A renewal by another account than the directory's (`sudo`) is refused
+    /// before anything is touched. The directory is one that every unix has and
+    /// that is root's; the control is every other test here.
+    #[cfg(unix)]
+    #[test]
+    fn a_renewal_in_another_accounts_directory_is_refused() {
+        if rustix::process::geteuid().is_root() {
+            eprintln!("skipped: root owns the directory that this test asks about");
+            return;
+        }
+        let error = renew_http_listen_key(Path::new("/")).unwrap_err();
+        assert!(
+            matches!(&error, HttpListenKeyError::OtherAccount { dir } if dir == "/"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("without sudo"), "{error}");
+    }
+
+    /// The Windows twin: a directory that the daemon would refuse is refused
+    /// before the old key goes. (Another owner needs a privilege that a test
+    /// does not have, so the row is a grant.)
+    #[cfg(windows)]
+    #[test]
+    fn a_renewal_in_a_directory_out_of_custody_changes_nothing() {
+        let (_root, dir) = state_dir();
+        let (key, _) = read_or_make_http_listen_key(&dir).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&dir)
+            .args(["/grant", "*S-1-1-0:(M)"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "INSTRUMENT: icacls: {out:?}");
+        renew_http_listen_key(&dir).unwrap_err();
+        let kept = std::fs::read_to_string(http_listen_key_path(&dir)).unwrap();
+        assert_eq!(kept, key.expose());
+        assert_eq!(names(&dir), [HTTP_LISTEN_KEY_FILE]);
+    }
+
+    /// An error about config.toml gives the line's number and the parser's
+    /// words, unless they show a key.
+    #[test]
+    fn a_config_error_leaves_out_a_message_that_shows_a_key() {
+        let text = "one = 1\ntwo = 2\nthree = 3\n";
+        for (at, message, says) in [
+            (Some(8..11), "wrong type\n", "line 2: wrong type"),
+            (Some(0..1), "wrong type", "line 1: wrong type"),
+            (Some(900..901), "at the end", "line 4: at the end"),
+            (None, "no place", "no place"),
+            (
+                Some(16..17),
+                "unknown field `pxk_0a`",
+                "line 3: the message is left out, it would show a key",
+            ),
+            (
+                None,
+                "a string \"pxk_0a\"",
+                "the message is left out, it would show a key",
+            ),
+        ] {
+            assert_eq!(config_error(text, at, message), says);
+        }
     }
 
     /// A renewal that cannot take the name leaves what is there, and no file

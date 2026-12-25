@@ -290,7 +290,7 @@ fn root_pub_path(state_dir: &Path) -> Result<PathBuf, String> {
         Err(e) => return Err(format!("read {}: {e}", config.display())),
     };
     let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
-        let why = crate::config_write::without_the_line(&text, e.span(), e.message());
+        let why = proxenos_ipc::config_error(&text, e.span(), e.message());
         format!("{} didn't parse: {why}", config.display())
     })?;
     let configured = doc
@@ -300,16 +300,20 @@ fn root_pub_path(state_dir: &Path) -> Result<PathBuf, String> {
         .and_then(|v| v.as_str());
     match configured {
         None => Ok(default),
-        Some(p) => {
-            let p = PathBuf::from(p);
+        Some(value) => {
+            let p = PathBuf::from(value);
             if p.is_absolute() {
                 Ok(p)
             } else {
+                let shown = if proxenos_ipc::shows_a_key(value) {
+                    "the value is left out, it would show a key"
+                } else {
+                    value
+                };
                 Err(format!(
-                    "config.toml sets a RELATIVE root_pub_path ({}) — the daemon resolves \
+                    "config.toml sets a RELATIVE root_pub_path ({shown}) — the daemon resolves \
                      it against its own working directory, which the app cannot know; \
-                     compare the fingerprint from a terminal instead",
-                    p.display()
+                     compare the fingerprint from a terminal instead"
                 ))
             }
         }
@@ -1035,6 +1039,15 @@ mod tests {
             "[mesh]\nroot_pub_path = \"mesh/root.pub\"\n",
         )
         .unwrap();
-        assert!(root_pub_path(dir.path()).unwrap_err().contains("RELATIVE"));
+        let refused = root_pub_path(dir.path()).unwrap_err();
+        assert!(refused.contains("RELATIVE") && refused.contains("(mesh/root.pub)"));
+        // A key of the local model port, pasted here, is not shown.
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\nroot_pub_path = \"pxk_0a0a\"\n",
+        )
+        .unwrap();
+        let refused = root_pub_path(dir.path()).unwrap_err();
+        assert!(refused.contains("RELATIVE") && !refused.contains("pxk_"));
     }
 }

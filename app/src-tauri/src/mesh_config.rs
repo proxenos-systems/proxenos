@@ -42,7 +42,7 @@ struct FileSelection {
 /// `relay_selection` that isn't an array of strings.
 fn read_selection(text: &str) -> Result<FileSelection, String> {
     let doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
-        let why = config_write::without_the_line(text, e.span(), e.message());
+        let why = proxenos_ipc::config_error(text, e.span(), e.message());
         format!("TOML parse failed: {why}")
     })?;
     let Some(mesh_item) = doc.get("mesh") else {

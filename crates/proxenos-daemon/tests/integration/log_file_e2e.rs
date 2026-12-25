@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use proxenos_store::EarlyLock;
 
-use crate::isolated::{ReapOnDrop, isolated_proxd, new_state_dir, state_tempdir};
+use crate::isolated::{ReapOnDrop, isolated_daemon, isolated_proxd, new_state_dir, state_tempdir};
 
 /// The limit of one file, as the user page and the changelog state it.
 const LIMIT: u64 = 25 * 1024 * 1024;
@@ -44,7 +44,7 @@ async fn run_until_ready(
 ) -> Result<String> {
     let stdout_path = scratch.join("stdout");
     let stderr_path = scratch.join("stderr");
-    let mut cmd = isolated_proxd(state_dir, scratch);
+    let mut cmd = isolated_daemon(state_dir, scratch)?;
     cmd.args(["--backend", "memory"])
         .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
         .stdin(Stdio::null())
@@ -142,7 +142,7 @@ async fn a_log_that_nothing_can_take_does_not_stop_the_daemon() -> Result<()> {
     fs::create_dir_all(&log)?;
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    let mut cmd = isolated_proxd(state_dir.path(), scratch.path());
+    let mut cmd = isolated_daemon(state_dir.path(), scratch.path())?;
     cmd.args(["--backend", "memory"])
         .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
         .env(LOG_FILE, &log)

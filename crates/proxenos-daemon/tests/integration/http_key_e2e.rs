@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::isolated::{ReapOnDrop, isolated_proxd, new_state_dir};
+use crate::isolated::{ReapOnDrop, isolated_daemon, isolated_proxd, new_state_dir};
 
 const REQUIRE: &str = "PROXENOS_HTTP_LISTEN_REQUIRE_KEY";
 const BOUND: &str = "inference endpoint host listener bound";
@@ -49,6 +49,11 @@ impl Rig {
         isolated_proxd(&self.state_dir, &self.root.path().join("scratch"))
     }
 
+    /// `proxd` as a daemon.
+    fn daemon(&self) -> Result<std::process::Command> {
+        isolated_daemon(&self.state_dir, &self.root.path().join("scratch"))
+    }
+
     fn key_file(&self) -> PathBuf {
         self.state_dir.join("http-listen.key")
     }
@@ -69,7 +74,7 @@ impl Rig {
     async fn start(&self, set: impl FnOnce(&mut std::process::Command)) -> Result<Daemon> {
         let log = self.root.path().join("log");
         let port = free_port()?;
-        let mut command = self.proxd();
+        let mut command = self.daemon()?;
         command
             .args(["--backend", "memory", "--http-listen"])
             .arg(format!("127.0.0.1:{port}"))
@@ -282,7 +287,7 @@ async fn the_key_can_be_turned_off() -> Result<()> {
 fn a_wrong_value_stops_the_start_and_is_not_repeated() -> Result<()> {
     const KEY: &str = "pxk_0123456789abcdef";
     type Set = fn(&mut std::process::Command);
-    let ways: [(&str, Set); 4] = [
+    let ways: [(&str, Set); 15] = [
         (
             "http_listen_require_key = \"pxk_0123456789abcdef\"\n",
             |_| {},
@@ -294,14 +299,47 @@ fn a_wrong_value_stops_the_start_and_is_not_repeated() -> Result<()> {
         ("", |c| {
             c.env(REQUIRE, KEY);
         }),
+        // Pasted into a neighbour.
+        ("", |c| {
+            c.args(["--http-listen", KEY]);
+        }),
+        ("backend = \"pxk_0123456789abcdef\"\n", |_| {}),
+        // Where clap answers itself, the help among it.
+        ("", |c| {
+            c.args(["--pool-probe-interval-secs", KEY]);
+        }),
+        ("", |c| {
+            c.env("PROXENOS_POOL_PROBE_INTERVAL", KEY);
+        }),
+        ("", |c| {
+            c.arg(KEY);
+        }),
+        ("", |c| {
+            c.arg("--help").env("PROXENOS_HTTP_LISTEN", KEY);
+        }),
+        // Into a setting that is judged after the file has parsed.
+        ("route_policy = \"pxk_0123456789abcdef\"\n", |_| {}),
+        ("", |c| {
+            c.env("PROXENOS_ROUTE_POLICY", KEY);
+        }),
+        ("[grants]\nenforce = \"pxk_0123456789abcdef\"\n", |_| {}),
+        (
+            "[mesh]\nverifier_policy = \"pxk_0123456789abcdef\"\n",
+            |_| {},
+        ),
+        (
+            "ssh_agent_forward_seat = \"pxk_0123456789abcdef\"\n",
+            |_| {},
+        ),
     ];
     for (row, (file, set)) in ways.into_iter().enumerate() {
         let rig = Rig::new()?;
         fs::write(rig.state_dir.join("config.toml"), file)?;
         let log = rig.root.path().join("logs").join("proxd.log");
-        let mut command = rig.proxd();
+        let mut command = rig.daemon()?;
         command
-            .args(["--backend", "memory", "--http-listen", "127.0.0.1:0"])
+            .args(["--backend", "memory"])
+            .env("PROXENOS_HTTP_LISTEN", "127.0.0.1:0")
             .env("PROXENOS_LOG_FILE", &log);
         set(&mut command);
         let output = command.output()?;
@@ -312,9 +350,40 @@ fn a_wrong_value_stops_the_start_and_is_not_repeated() -> Result<()> {
             said.push_str(&fs::read_to_string(kept).unwrap_or_default());
         }
         assert!(!said.contains("pxk_"), "row {row}: {said}");
-        let names_it = said.contains("true or false") || said.contains("line 1: ");
+        let names_it = ["true or false", "line 1: ", "it would show a key"]
+            .iter()
+            .any(|words| said.contains(words));
         assert!(names_it, "row {row}: {said}");
-        assert!(!rig.key_file().exists(), "row {row}");
+        // The mesh is judged after the port's key was made.
+        let late = file.starts_with("[mesh]");
+        assert_eq!(rig.key_file().exists(), late, "row {row}");
+    }
+    Ok(())
+}
+
+/// What does not end the start: a log file that can't be opened, and on Linux
+/// a `firecracker` that does not run, whose path the daemon logs as the reason
+/// that it has no micro-VMs.
+#[tokio::test]
+async fn a_key_in_a_path_that_does_not_work_is_not_logged() -> Result<()> {
+    let rig = Rig::new()?;
+    let folder = rig.root.path().join("logs");
+    let log = folder.join("pxk_0a0a.log");
+    fs::create_dir_all(&log)?;
+    let daemon = rig
+        .start(|c| {
+            c.env("PROXENOS_LOG_FILE", &log)
+                .env("PROXENOS_FIRECRACKER_BINARY", "pxk_0a0a");
+        })
+        .await?;
+    let said = daemon.text();
+    let kept = fs::read_to_string(folder.join("pxk_0a0a.last-error.log"))?;
+    for text in [&said, &kept] {
+        ensure!(text.contains("the log file can't be opened"), "{text}");
+        ensure!(!text.contains("pxk_"), "{text}");
+    }
+    if cfg!(target_os = "linux") {
+        ensure!(said.contains("holds what looks like a key"), "{said}");
     }
     Ok(())
 }

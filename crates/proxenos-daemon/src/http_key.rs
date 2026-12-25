@@ -9,7 +9,9 @@ use std::path::Path;
 
 use anyhow::Context;
 use proxenos_endpoint::HostAccess;
-use proxenos_ipc::{read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key};
+use proxenos_ipc::{
+    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key, shows_a_key,
+};
 
 use crate::cli::{HttpKey, HttpKeyAction};
 
@@ -45,6 +47,29 @@ pub fn access_at_start(state_dir: &Path, require_key: bool) -> Option<HostAccess
     }
 }
 
+/// What stands in the place of a message that would show a key of this port.
+pub const LEFT_OUT: &str = "the message is left out, it would show a key: take the key out of \
+                            config.toml, the environment or the command line";
+
+/// `error` with each message that would show a key of this port left out; one
+/// without a key is returned as it is. Many settings repeat their value in the
+/// error that ends the start, and a key can be pasted into any of them.
+pub fn without_keys(error: anyhow::Error) -> anyhow::Error {
+    let mut messages: Vec<String> = error.chain().map(ToString::to_string).collect();
+    if !messages.iter().any(|message| shows_a_key(message)) {
+        return error;
+    }
+    for message in &mut messages {
+        if shows_a_key(message) {
+            *message = LEFT_OUT.to_string();
+        }
+    }
+    messages.dedup();
+    let mut inside_out = messages.into_iter().rev();
+    let cause = anyhow::Error::msg(inside_out.next().unwrap_or_default());
+    inside_out.fold(cause, |error, message| error.context(message))
+}
+
 /// `proxd http-key`. It takes no lock: it reads, or puts one whole file in the
 /// place of another, and a running daemon has read its key already.
 pub fn run(command: &HttpKey, state_dir: &Path, out: &mut impl Write) -> anyhow::Result<()> {
@@ -75,4 +100,35 @@ pub fn run(command: &HttpKey, state_dir: &Path, out: &mut impl Write) -> anyhow:
     };
     writeln!(out, "{before}{}", key.expose())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_keys;
+    use anyhow::anyhow;
+
+    /// Only the messages with a key go; an error without one keeps its type.
+    #[test]
+    fn an_error_that_ends_proxd_shows_no_key() {
+        let error = without_keys(
+            anyhow!("unknown policy `pxk_0a0a`")
+                .context("invalid route_policy: \"pxk_0a0a\"")
+                .context("start the router"),
+        );
+        let said: Vec<String> = error.chain().map(ToString::to_string).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[0], "start the router");
+        for place in ["config.toml", "the environment", "the command line"] {
+            assert!(said[1].contains(place), "{said:?}");
+        }
+        assert!(
+            !format!("{error:?} {error:#}").contains("pxk_"),
+            "{error:?}"
+        );
+
+        let error = anyhow::Error::from(std::io::Error::other("cause")).context("open the store");
+        let same = without_keys(error);
+        assert_eq!(format!("{same:#}"), "open the store: cause");
+        assert!(same.downcast_ref::<std::io::Error>().is_some());
+    }
 }
