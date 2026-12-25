@@ -1098,6 +1098,72 @@ mod tests {
         }
     }
 
+    /// owed/release-readiness/t13/85: nobody can speak for a member whose
+    /// capability slot is empty, as a relay's coordinator's is. An audit read
+    /// issued in its name is refused by that reason, whoever signs it. The
+    /// control puts the signing key's public half into the slot, and the same
+    /// request is served: that is the exposure an empty slot removes. A keyed
+    /// member presents both requests, because the issuer is not tied to the
+    /// connection (owed/release-readiness/t13/89).
+    #[tokio::test]
+    async fn a_request_in_a_keyless_coordinators_name_is_refused_whoever_signs_it() {
+        const SEAT: &str = "00000000-0000-4000-8000-0000000000da";
+        const CARRIER: &str = "00000000-0000-4000-8000-0000000000db";
+        const COORDINATOR: &str = "00000000-0000-4000-8000-0000000000dc";
+        let (id_seat, id_carrier, id_coordinator) = ([0x51u8; 32], [0x52u8; 32], [0x53u8; 32]);
+        // The key a holder of the coordinator's endpoint would sign with.
+        let held = CapabilityKey::from_seed(&[0x85; 32]);
+        let root = MeshRoot::generate();
+        let root_pub = root.root_public_sec1();
+        let list = |coordinator_slot: Vec<u8>| {
+            let key = |seed: u8| {
+                CapabilityKey::from_seed(&[seed; 32])
+                    .public_bytes()
+                    .to_vec()
+            };
+            let members = [
+                member_payload(id_seat, SEAT, key(1)),
+                member_payload(id_carrier, CARRIER, key(2)),
+                member_payload(id_coordinator, COORDINATOR, coordinator_slot),
+            ];
+            set_from(&snapshot_bytes(&root, 1, &members), &root_pub)
+        };
+        let now = now_unix();
+        let request = || StoaRequest {
+            envelope: Some(
+                mint_envelope(
+                    &held,
+                    CapabilityEnvelopePayload {
+                        format_version: 0,
+                        grant_payload: encode_delegated_grant(&CapabilityGrant::SystemMetadata)
+                            .unwrap(),
+                        issuer_device_uuid: COORDINATOR.to_string(),
+                        audience_device_uuid: SEAT.to_string(),
+                        issued_at_unix: now - 60,
+                        expires_at_unix: now + 3600,
+                        on_behalf_of_session: uuid::Uuid::from_u128(85).to_string(),
+                    },
+                )
+                .unwrap(),
+            ),
+            op: query_op(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (kernel, _store) = build_kernel(dir.path()).await;
+        let handler = KernelStoaHandler::new(kernel, id_seat, false);
+
+        let refused = handler.handle(id_carrier, list(vec![]), request()).await;
+        assert_eq!(refused_reason(&refused), "issuer_has_no_capability_key");
+
+        let keyed = list(held.public_bytes().to_vec());
+        let served = handler.handle(id_carrier, keyed, request()).await;
+        assert!(
+            matches!(served.body, Some(stoa_response::Body::QueryAudit(_))),
+            "the control: with the key's public half in the slot, the same request is served: \
+             {served:?}"
+        );
+    }
+
     /// The outbound pre-check's two arms (byzantion/3.2): a keyless seat
     /// refuses naming the keyfile BEFORE any dial; a keyed one passes. The
     /// kernel's dispatch-arm test pins the seam with a fake dialer — this
