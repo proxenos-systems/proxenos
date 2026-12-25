@@ -74,8 +74,9 @@ pub use proxenos_routing::ApiFlavor;
 /// Build the endpoint router over the shared [`EndpointState`].
 ///
 /// Connection-source agnostic: the host listener and (in 7.4) the per-sandbox
-/// channel both serve this same router, differing only in the [`Attribution`]
-/// the serve path injects.
+/// channel both serve this same router, differing in the [`Attribution`] the
+/// serve path injects and in the limits that only the channel has
+/// (`admission.rs`).
 pub fn router(state: EndpointState) -> Router {
     Router::new()
         .route("/v1/messages", post(dispatch::messages))
@@ -146,7 +147,8 @@ pub async fn serve_host_listener(
 /// the listener type to any [`axum::serve::Listener`] and serves each
 /// per-sandbox channel through a [`ChannelListener`] with
 /// [`Attribution::Sandbox`] — same router, same dispatch, structurally
-/// different identity.
+/// different identity. A sandbox's channel also speaks HTTP/1 only (`http1.rs`)
+/// and has limits (`admission.rs`); the host listener has neither.
 pub async fn serve_connections<L>(
     listener: L,
     attribution: Attribution,

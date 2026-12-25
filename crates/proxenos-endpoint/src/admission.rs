@@ -31,8 +31,8 @@ use tokio_util::sync::CancellationToken;
 use crate::body::ParseGate;
 use crate::error::EndpointError;
 
-/// Requests of one sandbox that are open at once, each until its answer has been
-/// sent to the end.
+/// Requests of one sandbox that are open at once, each until proxd has handed the
+/// last of its answer to the connection.
 const OPEN_REQUESTS: usize = 256;
 /// Bytes of request bodies that one sandbox holds at once. Each body counts once,
 /// by its length, until the last copy of it is out of memory. There can be two: what
@@ -46,9 +46,11 @@ const WAIT: Duration = Duration::from_secs(30);
 /// What a body that declares no length gets at first. Once more has come, it gets
 /// the rest of [`MAX_REQUEST_BODY_BYTES`] at once.
 const UNDECLARED_FIRST: usize = 4 * 1024 * 1024;
+/// A body is kept in pieces of this size, whatever the size of the parts it came in.
+const PIECE: usize = 64 * 1024;
 /// `Retry-After` of a refusal.
 const RETRY_AFTER_SECS: u32 = 5;
-/// At most one WARN in this time for each sandbox.
+/// At most one WARN in this time for each sandbox, and one more when its channel ends.
 const LOG_EVERY: Duration = Duration::from_secs(60);
 
 // Some requests can wait, and the largest body fits.
@@ -110,7 +112,8 @@ impl Admission {
     }
 
     /// Run one request once there is room for it. Its place goes back when the
-    /// answer's body is dropped: sent to the end, or given up.
+    /// answer's body is dropped: the last of it is handed to the connection, or the
+    /// request is given up.
     pub(crate) async fn run<F: Future<Output = Response>>(
         &self,
         mut request: Request,
@@ -139,9 +142,9 @@ impl Admission {
             *gate = gate.with_share(share.clone());
         }
         let ran_out = Arc::new(AtomicBool::new(false));
+        let (head, mut body) = request.into_parts();
         if declared.is_none() {
-            let (head, body) = request.into_parts();
-            let body = Undeclared {
+            body = Body::new(Undeclared {
                 body,
                 all: self.bytes.clone(),
                 share,
@@ -149,10 +152,10 @@ impl Admission {
                 more: More::Unasked,
                 ran_out: ran_out.clone(),
                 shutdown: self.shutdown.clone(),
-            };
-            request = Request::from_parts(head, Body::new(body));
+            });
         }
-        let response = handler(request).await;
+        let body = Body::new(Gathered::new(body));
+        let response = handler(Request::from_parts(head, body)).await;
         if ran_out.load(Ordering::Relaxed) {
             return if self.shutdown.is_cancelled() {
                 stopping(flavor)
@@ -319,6 +322,89 @@ impl HttpBody for Undeclared {
     }
 }
 
+/// A request's body in pieces of [`PIECE`] bytes; only the last may be smaller. The
+/// extractor keeps each part that arrives until the body is whole, at 32 bytes and a
+/// hold on the buffer it was read into, so a body in parts of one byte would take
+/// about 38 times its length (measured on macOS). A large part is copied too: its
+/// buffer may be several times as large.
+struct Gathered {
+    body: Body,
+    piece: Vec<u8>,
+    /// What came with the last part and is in no piece yet.
+    left: Bytes,
+    ended: bool,
+}
+
+impl Gathered {
+    fn new(body: Body) -> Self {
+        Self {
+            body,
+            piece: Vec::new(),
+            left: Bytes::new(),
+            ended: false,
+        }
+    }
+
+    fn take_piece(&mut self) -> Bytes {
+        let mut piece = std::mem::take(&mut self.piece);
+        piece.shrink_to_fit();
+        piece.into()
+    }
+}
+
+impl HttpBody for Gathered {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let this = &mut *self;
+        loop {
+            if !this.left.is_empty() {
+                if this.piece.capacity() == 0 {
+                    this.piece.reserve_exact(PIECE);
+                }
+                let room = PIECE - this.piece.len();
+                let part = this.left.split_to(room.min(this.left.len()));
+                this.piece.extend_from_slice(&part);
+                if this.piece.len() == PIECE {
+                    return Poll::Ready(Some(Ok(Frame::data(this.take_piece()))));
+                }
+                continue;
+            }
+            if this.ended {
+                if this.piece.is_empty() {
+                    return Poll::Ready(None);
+                }
+                return Poll::Ready(Some(Ok(Frame::data(this.take_piece()))));
+            }
+            match ready!(Pin::new(&mut this.body).poll_frame(cx)) {
+                // Nobody reads a request's trailers.
+                Some(Ok(frame)) => this.left = frame.into_data().unwrap_or_default(),
+                Some(Err(error)) => return Poll::Ready(Some(Err(error))),
+                None => this.ended = true,
+            }
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left.is_empty() && self.piece.is_empty() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let held = (self.piece.len() + self.left.len()) as u64;
+        let rest = self.body.size_hint();
+        let mut hint = SizeHint::new();
+        hint.set_lower(rest.lower() + held);
+        if let Some(upper) = rest.upper() {
+            hint.set_upper(upper + held);
+        }
+        hint
+    }
+}
+
 /// An answer's body, with the place of its request.
 struct Held {
     body: Body,
@@ -365,6 +451,8 @@ mod tests {
     use crate::{Attribution, ChannelListener};
 
     const MIB: usize = 1024 * 1024;
+    /// For what must happen: no slow machine fails this.
+    const LONG: Duration = Duration::from_secs(20);
 
     fn room() -> (Arc<Admission>, CancellationToken) {
         let shutdown = CancellationToken::new();
@@ -385,7 +473,7 @@ mod tests {
         }
 
         async fn until_held(&self, wanted: (usize, usize, usize)) {
-            for _ in 0..500 {
+            for _ in 0..2000 {
                 if self.held() == wanted {
                     return;
                 }
@@ -507,11 +595,12 @@ mod tests {
                 let mut pieces = request.into_body().into_data_stream();
                 let (room, most) = (&room, &mut most);
                 async move {
+                    let mut read = 0;
                     while let Some(piece) = pieces.next().await {
-                        assert_eq!(piece.unwrap().len(), MIB);
+                        read += piece.unwrap().len();
                         *most = room.held().1.max(*most);
                     }
-                    assert_eq!(room.held().1, mib * MIB);
+                    assert_eq!((read, room.held().1), (mib * MIB, mib * MIB));
                     Response::default()
                 }
             });
@@ -520,6 +609,52 @@ mod tests {
             drop(kept);
             assert_eq!(room.held(), (0, 0, 0));
         }
+    }
+
+    /// Whatever the size of the parts it came in, and with every byte in its place.
+    #[tokio::test]
+    async fn a_body_reaches_the_handler_in_large_pieces() {
+        let (room, _) = room();
+        let sent: Vec<u8> = (0..PIECE * 3 + 5).map(|i| (i % 251) as u8).collect();
+        for size in [1, 1000, PIECE - 1, PIECE + 1, sent.len()] {
+            let parts = sent.chunks(size).map(Bytes::copy_from_slice);
+            let parts: Vec<_> = parts.map(Ok::<_, Infallible>).collect();
+            let body = Body::from_stream(stream::iter(parts));
+            let answer = room.run(request("/v1/messages", body), |request| async {
+                let pieces = request.into_body().into_data_stream();
+                let pieces: Vec<Bytes> = pieces.map(Result::unwrap).collect().await;
+                assert!(pieces.concat() == sent, "parts of {size}");
+                let (_, all_but_last) = pieces.split_last().unwrap();
+                assert!(all_but_last.iter().all(|piece| piece.len() == PIECE));
+                Response::default()
+            });
+            assert_eq!(answer.await.status(), StatusCode::OK);
+        }
+    }
+
+    /// The same over a connection that hands over one byte at a time, with a declared
+    /// length and without.
+    #[tokio::test]
+    async fn a_body_that_trickles_in_is_one_piece() {
+        let pieces = |request: Request| async {
+            let pieces = request.into_body().into_data_stream().count().await;
+            format!("{pieces} piece")
+        };
+        let channel = Channel::over(Router::new().route("/", post(pieces)));
+        let declared = format!("Content-Length: 3000\r\n\r\n{}", "x".repeat(3000));
+        let chunks = "1\r\nx\r\n".repeat(3000);
+        let undeclared = format!("Transfer-Encoding: chunked\r\n\r\n{chunks}0\r\n\r\n");
+        for rest in [declared, undeclared] {
+            let (mut ours, theirs) = tokio::io::duplex(1);
+            channel.connect.send(theirs).await.unwrap();
+            let request = format!("POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{rest}");
+            ours.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            let read = tokio::time::timeout(LONG, ours.read_to_string(&mut answer));
+            read.await.expect("no end of the answer").unwrap();
+            assert!(answer.ends_with("\r\n\r\n1 piece"), "{answer}");
+        }
+        channel.end().await;
     }
 
     /// One that needs more room than there is reads a refusal, whatever the handler
@@ -680,8 +815,7 @@ mod tests {
 
         async fn end(self) {
             drop(self.connect);
-            let limit = Duration::from_secs(5);
-            tokio::time::timeout(limit, self.server)
+            tokio::time::timeout(LONG, self.server)
                 .await
                 .unwrap()
                 .unwrap();
@@ -691,7 +825,7 @@ mod tests {
     /// What the server sends next; empty if it has closed the connection.
     async fn answer(connection: &mut DuplexStream) -> String {
         let mut text = vec![0; 1024];
-        let read = tokio::time::timeout(Duration::from_secs(5), connection.read(&mut text));
+        let read = tokio::time::timeout(LONG, connection.read(&mut text));
         let read = read.await.expect("neither an answer nor an end").unwrap();
         String::from_utf8_lossy(&text[..read]).into_owned()
     }

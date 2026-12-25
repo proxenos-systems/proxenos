@@ -312,7 +312,7 @@ async fn http2_greeting<S: AsyncReadExt + AsyncWriteExt + Unpin>(mut stream: S) 
     let greeting = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00";
     stream.write_all(greeting).await.unwrap();
     let mut answer = vec![0u8; 64];
-    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut answer))
+    let read = tokio::time::timeout(Duration::from_secs(20), stream.read(&mut answer))
         .await
         .expect("the server answers or closes")
         .unwrap_or(0);
@@ -363,24 +363,11 @@ async fn a_sandbox_channel_speaks_http_1_only() {
 /// connection that is kept open without one is closed.
 #[tokio::test]
 async fn a_channel_that_ends_answers_what_runs_and_closes_what_idles() {
-    let mock = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"type": "message"}))
-                .set_delay(Duration::from_secs(1)),
-        )
-        .mount(&mock)
-        .await;
+    // A backend that answers when the test says so, and not after a time.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let h = Harness::new().await;
-    let backend = h
-        .register_backend(
-            &format!("{}/v1", mock.uri()),
-            BackendKind::Mlx,
-            "m",
-            (0.0, 0.0),
-        )
+    h.register_backend(&url, BackendKind::Mlx, "m", (0.0, 0.0))
         .await;
     let sandbox = h.seed_sandbox().await;
     let (tx, rx) = mpsc::channel::<DuplexStream>(8);
@@ -407,14 +394,18 @@ async fn a_channel_that_ends_answers_what_runs_and_closes_what_idles() {
         let body = serde_json::json!({"model": "m", "messages": []});
         raw_http_roundtrip(running, "POST /v1/messages HTTP/1.1", Some(&body)).await
     });
-    while h.router_state.in_flight(&backend) == 0 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let (mut backend, _) = listener.accept().await.unwrap();
+    let mut asked = [0u8; 1024];
+    assert_ne!(backend.read(&mut asked).await.unwrap(), 0);
 
     drop(tx);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!server.is_finished(), "the server waits for what runs");
-    let limit = Duration::from_secs(10);
+    backend
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        .await
+        .unwrap();
+    let limit = Duration::from_secs(20);
     let (status, _) = tokio::time::timeout(limit, running).await.unwrap().unwrap();
     assert!(status.contains("200"), "got: {status}");
     tokio::time::timeout(limit, server)
