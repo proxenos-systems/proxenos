@@ -68,6 +68,18 @@ pub(crate) struct Admission {
     turned_away: Mutex<TurnedAway>,
 }
 
+/// What was turned away in the last minute has its line too.
+impl Drop for Admission {
+    fn drop(&mut self) {
+        let away = self.turned_away.get_mut();
+        let away = away.unwrap_or_else(PoisonError::into_inner);
+        let (requests, connections) = (away.requests, away.connections);
+        if (requests, connections) != (0, 0) {
+            self.warn(requests, connections);
+        }
+    }
+}
+
 /// What was turned away since the last WARN.
 #[derive(Default)]
 struct TurnedAway {
@@ -118,10 +130,7 @@ impl Admission {
         let (place, bytes) = tokio::select! {
             biased;
             room = room => room.expect("the semaphores are never closed"),
-            () = self.shutdown.cancelled() => {
-                return EndpointError::service_unavailable(flavor, "the inference endpoint is stopping")
-                    .into_response();
-            }
+            () = self.shutdown.cancelled() => return stopping(flavor),
             () = tokio::time::sleep(WAIT) => return self.refuse(flavor),
         };
 
@@ -139,12 +148,17 @@ impl Admission {
                 read: 0,
                 more: More::Unasked,
                 ran_out: ran_out.clone(),
+                shutdown: self.shutdown.clone(),
             };
             request = Request::from_parts(head, Body::new(body));
         }
         let response = handler(request).await;
         if ran_out.load(Ordering::Relaxed) {
-            return self.refuse(flavor);
+            return if self.shutdown.is_cancelled() {
+                stopping(flavor)
+            } else {
+                self.refuse(flavor)
+            };
         }
         response.map(|body| {
             Body::new(Held {
@@ -172,14 +186,22 @@ impl Admission {
             .unwrap_or_else(PoisonError::into_inner);
         count(&mut away);
         if let Some((requests, connections)) = away.due() {
-            tracing::warn!(
-                requestor = %self.requestor,
-                requests,
-                connections,
-                "inference channel full: refused since the last such line"
-            );
+            self.warn(requests, connections);
         }
     }
+
+    fn warn(&self, requests: u64, connections: u64) {
+        tracing::warn!(
+            requestor = %self.requestor,
+            requests,
+            connections,
+            "inference channel full: refused since the last such line"
+        );
+    }
+}
+
+fn stopping(flavor: ApiFlavor) -> Response {
+    EndpointError::service_unavailable(flavor, "the inference endpoint is stopping").into_response()
 }
 
 impl TurnedAway {
@@ -240,8 +262,9 @@ struct Undeclared {
     share: Arc<Share>,
     read: usize,
     more: More,
-    /// Set when there was no room for the rest in time.
+    /// Set when there was no room for the rest in time, or before the channel ended.
     ran_out: Arc<AtomicBool>,
+    shutdown: CancellationToken,
 }
 
 /// The room beyond [`UNDECLARED_FIRST`].
@@ -263,8 +286,10 @@ impl HttpBody for Undeclared {
         if this.read > UNDECLARED_FIRST && matches!(this.more, More::Unasked) {
             let rest = (MAX_REQUEST_BODY_BYTES - UNDECLARED_FIRST) as u32;
             let rest = this.all.clone().acquire_many_owned(rest);
+            let shutdown = this.shutdown.clone();
             this.more = More::Waiting(Box::pin(async move {
-                tokio::time::timeout(WAIT, rest).await.ok()?.ok()
+                let rest = shutdown.run_until_cancelled_owned(rest);
+                tokio::time::timeout(WAIT, rest).await.ok()??.ok()
             }));
         }
         if let More::Waiting(rest) = &mut this.more {
@@ -531,6 +556,47 @@ mod tests {
         let (answer, ()) = tokio::join!(waiting, async { shutdown.cancel() });
         assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// The wait for the rest of a body without a length too.
+    #[tokio::test(start_paused = true)]
+    async fn a_channel_that_ends_ends_the_wait_for_the_rest() {
+        let (room, shutdown) = room();
+        let mut gates = Vec::new();
+        for _ in 0..4 {
+            gates.push(open(&room, Body::new(Declared(50 * MIB))).await.1);
+        }
+        let started = Instant::now();
+        let request = request("/v1/messages", undeclared(5));
+        let waiting = room.run(request, |request| async {
+            let read = to_bytes(request.into_body(), usize::MAX).await;
+            assert!(read.is_err());
+            StatusCode::BAD_REQUEST.into_response()
+        });
+        let (answer, ()) = tokio::join!(waiting, async { shutdown.cancel() });
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// Three connections too many at once: one line at the first, and one for the
+    /// other two when the channel ends.
+    #[test]
+    fn the_last_refusals_have_a_line_when_the_channel_ends() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Arc::new(log.reopen().unwrap()))
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let (room, _) = room();
+            let held: Vec<_> = (0..291).map_while(|_| room.connection()).collect();
+            assert_eq!(held.len(), 288);
+            assert!(room.connection().is_none() && room.connection().is_none());
+        });
+        let log = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(log.matches("inference channel full").count(), 2, "{log}");
+        assert!(log.contains("connections=1"), "{log}");
+        assert!(log.contains("connections=2"), "{log}");
     }
 
     #[tokio::test(start_paused = true)]
