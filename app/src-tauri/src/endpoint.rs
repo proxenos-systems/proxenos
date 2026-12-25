@@ -32,8 +32,10 @@
 //! There is no runtime reload: a change applies when the daemon next (re)starts.
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level key that is asked for is touched, so an operator-owned config —
-//! comments, other keys, a `[mesh]` table — is preserved byte-for-byte. The
-//! predecessor line-strip-and-append idiom appended the key at EOF, where a
+//! comments, other keys, a `[mesh]` table — is preserved byte-for-byte. A key
+//! that is removed takes its comments with it: every one between it and the key
+//! before it, or the top of the file, and the one behind its value.
+//! The predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
@@ -166,8 +168,9 @@ pub async fn endpoint_listen_status(
 
 /// Turn the CONNECTED daemon's launch-default loopback inference listener on or
 /// off by editing the top-level `http_listen` key in ITS
-/// `<state_dir>/config.toml`. Comments and other keys are preserved; the change
-/// applies on that daemon's next (re)start.
+/// `<state_dir>/config.toml`. Other keys and their comments are preserved, and
+/// "off" removes the key's comments with it (the module docs say which); the
+/// change applies on that daemon's next (re)start.
 #[tauri::command]
 pub async fn endpoint_listen_set(
     state: tauri::State<'_, DaemonState>,
@@ -387,7 +390,10 @@ http_listen = \"127.0.0.1:8645\"
     #[test]
     fn disabling_removes_only_the_top_level_key() {
         let config = "\
-http_listen = \"127.0.0.1:8645\"
+# goes too
+
+# goes too
+http_listen = \"127.0.0.1:8645\" # goes too
 # keep me
 pool_probe_interval_secs = 30
 
@@ -396,6 +402,7 @@ listen_port = 7411
 ";
         let edited = edit_http_listen(Some(config), false).unwrap();
         assert!(!edited.contains("http_listen"));
+        assert!(!edited.contains("goes too"), "{edited}");
         assert!(edited.contains("# keep me"));
         assert!(edited.contains("pool_probe_interval_secs = 30"));
         assert!(edited.contains("[mesh]"));
