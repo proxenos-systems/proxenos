@@ -427,10 +427,17 @@ fn default_state_dir_linux() -> Option<std::path::PathBuf> {
 
 /// `firecracker_binary` from a config.toml body. `Ok(None)` when the key is
 /// absent; `Err` when the file does not parse or the key is not a string —
-/// the daemon refuses to start on either, so the doctor reports it.
+/// the daemon refuses to start on either, so the doctor reports it. Like the
+/// daemon's, a parse error leaves out the line itself, which can hold a key
+/// that was pasted into the wrong place.
 #[cfg(target_os = "linux")]
 fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
-    let table: toml::Table = toml::from_str(body).context("parse config.toml")?;
+    let table: toml::Table = toml::from_str(body)
+        .map_err(|mut e: toml::de::Error| {
+            e.set_input(None);
+            e
+        })
+        .context("parse config.toml")?;
     match table.get("firecracker_binary") {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
@@ -956,6 +963,13 @@ mod tests {
         );
         assert!(firecracker_binary_from_config("firecracker_binary = 7\n").is_err());
         assert!(firecracker_binary_from_config("not = [toml").is_err());
+        for body in ["pxk_0a0a\n", "http_listen = pxk_0a0a\n"] {
+            let error = firecracker_binary_from_config(body).unwrap_err();
+            assert!(
+                !format!("{error:#} {error:?}").contains("pxk_"),
+                "{error:#}"
+            );
+        }
     }
 
     /// `future/0185`: the doctor and the daemon give one remedy per failure.

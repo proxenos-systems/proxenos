@@ -53,7 +53,7 @@ pub fn run(command: &HttpKey, state_dir: &Path, out: &mut impl Write) -> anyhow:
         writeln!(
             out,
             "The local model port has a new key. It applies when proxd starts again; until then \
-             the old one does. `proxd http-key` shows it."
+             the port stays as it is. `proxd http-key` shows it."
         )?;
         return Ok(());
     }

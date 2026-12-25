@@ -40,6 +40,8 @@
 use crate::config_write;
 use crate::daemon::DaemonState;
 use crate::mesh_config::connected_state_dir;
+use crate::recipes::{WriteRefusal, write_guard};
+use crate::settings::app_version;
 use crate::types::{AppError, EndpointListenStatus};
 use serde::Deserialize;
 use std::path::Path;
@@ -185,6 +187,32 @@ pub async fn endpoint_listen_set(
     .map_err(|e| AppError::local("io", format!("http_listen write task: {e}")))?
 }
 
+/// [`set_require_key_in_file`], but the line is not written for a daemon whose
+/// version is older than the app's, or does not order: a proxd from before the
+/// setting refuses a file that contains it, and would not start again. The
+/// version is all that a daemon says of itself, so a build from before the
+/// setting with the app's own version is not told apart.
+fn set_require_key_for(
+    state_dir: &Path,
+    require: bool,
+    app: &str,
+    daemon: &str,
+) -> Result<EndpointListenStatus, AppError> {
+    let not_older = matches!(
+        write_guard(app, Some(daemon)),
+        Ok(()) | Err(WriteRefusal::AppOlder)
+    );
+    if !require && !not_older {
+        return Err(AppError::local(
+            "bad_request",
+            "the daemon may be older than this app, and then it would not start with this \
+             setting: update the daemon first",
+        ));
+    }
+    set_require_key_in_file(&state_dir.join("config.toml"), require)?;
+    status_for(state_dir)
+}
+
 /// Turn the key check of the CONNECTED daemon's listener on or off, as
 /// [`endpoint_listen_set`] does for the listener itself.
 #[tauri::command]
@@ -192,10 +220,17 @@ pub async fn endpoint_require_key_set(
     state: tauri::State<'_, DaemonState>,
     require: bool,
 ) -> Result<EndpointListenStatus, AppError> {
-    let state_dir = connected_state_dir(&state).await?;
+    // One look at the session: the version is of the daemon whose file it is.
+    let (state_dir, daemon) = {
+        let slot = state.lock().await;
+        let session = slot
+            .as_ref()
+            .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+        let version = session.daemon_version().to_string();
+        (session.state_dir().to_path_buf(), version)
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        set_require_key_in_file(&state_dir.join("config.toml"), require)?;
-        status_for(&state_dir)
+        set_require_key_for(&state_dir, require, &app_version(), &daemon)
     })
     .await
     .map_err(|e| AppError::local("io", format!("http_listen_require_key write task: {e}")))?
@@ -498,6 +533,33 @@ http_listen = \"127.0.0.1:9999\"
                 .unwrap()
                 .contains("http_listen")
         );
+    }
+
+    /// A proxd from before the setting would not start with it, so the line is
+    /// not written for an older version. Taking it out is always right.
+    #[test]
+    fn the_key_check_is_not_turned_off_for_an_older_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let line = "http_listen_require_key = false\n";
+        for (daemon, written) in [
+            ("0.32.0", true),
+            ("0.33.0", true),
+            ("0.31.9", false),
+            ("0.32.0-dev", false),
+            ("", false),
+        ] {
+            std::fs::write(&path, "log_level = \"info\"\n").unwrap();
+            let off = set_require_key_for(dir.path(), false, "0.32.0", daemon);
+            assert_eq!(off.is_ok(), written, "{daemon}: {off:?}");
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text.contains(line), written, "{daemon}: {text}");
+
+            std::fs::write(&path, line).unwrap();
+            let on = set_require_key_for(dir.path(), true, "0.32.0", daemon);
+            assert!(on.unwrap().require_key, "{daemon}");
+            assert!(!std::fs::read_to_string(&path).unwrap().contains(line));
+        }
     }
 
     /// Disabling against a state dir with no config.toml is already-off and

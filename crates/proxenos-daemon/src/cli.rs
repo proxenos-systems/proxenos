@@ -101,6 +101,7 @@ pub struct Args {
     #[arg(
         long,
         env = "PROXENOS_HTTP_LISTEN_REQUIRE_KEY",
+        hide_env_values = true,
         value_name = "true|false",
         value_parser = TrueOrFalse
     )]

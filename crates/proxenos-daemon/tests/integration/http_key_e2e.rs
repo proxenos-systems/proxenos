@@ -318,3 +318,18 @@ fn a_wrong_value_stops_the_start_and_is_not_repeated() -> Result<()> {
     }
     Ok(())
 }
+
+/// The help shows the variables, and not what this one holds.
+#[test]
+fn the_help_does_not_show_what_the_variable_holds() -> Result<()> {
+    let rig = Rig::new()?;
+    let output = rig
+        .proxd()
+        .arg("--help")
+        .env(REQUIRE, "pxk_0123456789abcdef")
+        .output()?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && said.contains(REQUIRE), "{said}");
+    assert!(!said.contains("pxk_"), "{said}");
+    Ok(())
+}
