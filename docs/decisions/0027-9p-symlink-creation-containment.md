@@ -179,6 +179,10 @@ audit-kind change; kinds stay 51. Two new `unsafe` blocks
 the four-crate `unsafe` rule governs authored workspace crates (the
 arcbox-vz precedent already carries `unsafe`); named here, not slid past.
 
+> **Since 2026-10-20:** the harness role on this tier is the recipe's harness
+> image, kept for later launches (ADR 0026, decision 6 as amended). The rule
+> above is retired.
+
 ## Consequences
 
 - **`npm install` works in a shared `/workspace`** on the Firecracker tier
