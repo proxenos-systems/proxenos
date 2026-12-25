@@ -9,10 +9,11 @@
 //! design (`[mesh]` is file-only config, read once at startup into the
 //! mesh supervisor), so the app edits the file and offers the restart
 //! that applies it. Writes are KEY-SCOPED (`toml_edit`): every other key
-//! and its comments keep what they say. The layout can change: `toml_edit`
-//! writes every line end as LF, for one, and puts the dotted keys of one
-//! table together. A file that fails to parse refuses the write outright
-//! (surface the error, never clobber). The all-authorized default is
+//! and its comments keep what they say. The layout can change, for example:
+//! `toml_edit` writes line ends as LF, except inside a multi-line string, and
+//! puts the dotted keys of one table together. A file that fails to parse
+//! refuses the write outright (surface the error, never clobber). The
+//! all-authorized default is
 //! key-ABSENT — restoring it REMOVES the key rather than enumerating the
 //! ceiling, so the transparency default survives future ceremonies. The
 //! comments above the key, back to the key or header before, and the one

@@ -33,8 +33,9 @@
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level key that is asked for is touched, so an operator-owned config —
 //! comments, other keys, a `[mesh]` table — keeps what it says. Its layout can
-//! change: `toml_edit` writes every line end as LF, for one, and puts the dotted
-//! keys of one table together. The comments above a top-level key that is
+//! change, for example: `toml_edit` writes line ends as LF, except inside a
+//! multi-line string, and puts the dotted keys of one table together. The
+//! comments above a top-level key that is
 //! removed stay in the file, above its first table or at its end; the one behind
 //! the key's value goes with it.
 //! The predecessor line-strip-and-append idiom appended the key at EOF, where a
