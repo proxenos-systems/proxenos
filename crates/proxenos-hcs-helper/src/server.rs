@@ -121,10 +121,12 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
     // back from the document itself, never trusted from its builder, and a
     // document HCS could read differently (a repeated key, a device proxd
     // never emits) is refused outright. So is any other setting proxd does not
-    // write, at every level (owed release-readiness/t6/02).
+    // write, at every level (owed release-readiness/t6/02), and a RAM disk, which
+    // the document's types admit and proxd never sends.
     let attachments =
         proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
     proxenos_hcs::check_document_keys(&document).map_err(|e| anyhow::anyhow!(e))?;
+    proxenos_hcs::check_no_ram_disk(&document).map_err(|e| anyhow::anyhow!(e))?;
     let peer_sid = peer.sid.clone();
     // HcsCreateComputeSystem is blocking and needs the elevated token the helper
     // holds; spawn_blocking keeps the accept loop responsive. The owner reads
@@ -232,6 +234,38 @@ mod tests {
         assert!(!response.ok);
         assert!(
             response.error.contains("unknown field `GuestState`"),
+            "{}",
+            response.error
+        );
+        assert!(vms.lock().unwrap().is_empty());
+    }
+
+    /// The same for a RAM disk: the helper's own answer names it, and no VM is held.
+    #[tokio::test]
+    async fn a_create_with_a_ram_disk_is_refused_before_hcs() {
+        let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: None,
+        };
+        let request = HelperRequest {
+            request_id: 8,
+            body: Some(helper_request::Body::Create(CreateUvm {
+                sandbox_id: "test".to_string(),
+                vm_id: Guid::from_bytes([0x5c; 16]).to_string(),
+                document_json: proxenos_hcs::ComputeSystemDocument::new("proxenos")
+                    .initrd(r"C:\i")
+                    .to_json(),
+            })),
+        };
+        let response = process(request, &vms, peer).await;
+        assert!(!response.ok);
+        assert!(
+            response.error.contains("RAM disk (InitRdPath)"),
             "{}",
             response.error
         );

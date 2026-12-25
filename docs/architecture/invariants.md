@@ -1853,7 +1853,10 @@ See also `docs/architecture/sandboxing.md`,
   Reconcile's kill is group-scoped (`killpg`), never a raw `kill(pid)`; its
   identity check and its signal are two steps, so a PID reused between them is
   still signalled — a narrow window, `owed/release-readiness/t11/02` (the
-  follow-on is the per-VM scope's identity-checked `cgroup.kill`). `destroy`
+  follow-on is the per-VM scope's identity-checked `cgroup.kill`). The start
+  time counts from the machine's boot, so after a restart of the machine a row or
+  a record from before it could match an unrelated process with the same PID and
+  start time (the same item). `destroy`
   signals through the pidfd it took at spawn instead (the reap split) and
   leaves the reap to the supervisor's `wait()`. The pass runs at every start on
   Linux, also when the micro-VM tier is not offered. A VMM whose create never
@@ -3885,7 +3888,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **Privilege split: the per-user daemon never runs as SYSTEM/elevated for HCS.**
   The elevated HCS lifecycle is confined to a narrow privileged helper
   (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
-  `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
+  `ShutdownUvm`; it refuses a VM document that names a RAM disk), driven by the
+  authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
   `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
   for the service), so the daemon's `connect_pipe` owner check (W1) admits it; a

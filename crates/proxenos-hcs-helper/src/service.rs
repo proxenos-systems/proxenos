@@ -663,8 +663,15 @@ fn judge_program(
         matches!(part, Component::Normal(name)
             if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
     });
-    // First, so that the advice below names a path that has just passed.
-    judge(resolved)?;
+    let leads = format!("{} leads to {}", given.display(), resolved.display());
+    // First, so that the advice below names a path that has just passed. A refusal
+    // here says how the path as given led to this one, and gives no advice.
+    judge(resolved).map_err(|refusal| {
+        if given == resolved {
+            return refusal;
+        }
+        refusal.context(leads.clone())
+    })?;
     let as_given = if trimmed {
         Err(anyhow::anyhow!("a name on it ends in a dot or a space"))
     } else {
@@ -675,9 +682,7 @@ fn judge_program(
             return refusal;
         }
         refusal.context(format!(
-            "{} leads to {}. If that is the program you mean, start it or name it by that path",
-            given.display(),
-            resolved.display()
+            "{leads}. If that is the program you mean, start it or name it by that path"
         ))
     })?;
     // Nobody else can change either path now. But a link may have been on the
@@ -719,9 +724,9 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
         return Ok(());
     }
     anyhow::bail!(
-        "another account can change what runs from {}:\n{}\nThey may have changed it already. Get it \
-         again, into a folder that only you can change, such as one under your user folder, and \
-         use that one.",
+        "another account may be able to change what runs from {}:\n{}\nThey may have changed it \
+         already. Get it again, into a folder that only you can change, such as one under your \
+         user folder, and use that one.",
         program.display(),
         found.join("\n")
     )
@@ -1295,7 +1300,8 @@ mod tests {
     }
 
     /// The advice to name a program by its own path is not given when that path is
-    /// refused as well. Here it differs from the one given only in the letters' case.
+    /// refused as well, but the path as given is named. Here the two differ only in
+    /// the letters' case.
     #[test]
     fn a_program_that_is_refused_by_its_own_path_gets_no_advice_to_use_it() {
         let root = Folder::new("proxenos-t9-156-advice");
@@ -1307,11 +1313,11 @@ mod tests {
             "{:#}",
             daemon_task(Some(&given), &account()).expect_err("refused")
         );
-        let own = format!(
-            "another account can change what runs from {}:",
-            proxd.display()
+        let own = proxd.display();
+        let both = format!(
+            "{given} leads to {own}: another account may be able to change what runs from {own}:"
         );
-        assert!(refusal.starts_with(&own), "{refusal}");
+        assert!(refusal.starts_with(&both), "{refusal}");
     }
 
     /// The root is a step of its own, unless the program lies in it.
