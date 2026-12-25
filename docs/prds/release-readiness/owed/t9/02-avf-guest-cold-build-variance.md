@@ -61,7 +61,7 @@ this recipe fix, not an arm64 runner, since native cold builds differ the
 same way. After the fix, re-run the control and compare an emulated CI build
 with a native one; if they still differ, the runner question returns with
 that measurement. The per-merge bundles are unaffected in function: each
-image is SHA-256-validated at unpack.
+carries its own image.
 
 **2026-12-22: the comparison has run.** At
 b4fb577cae7114d4e1d6d35cb7806c2d0e316ce8, with the same 144 packages, CI's
