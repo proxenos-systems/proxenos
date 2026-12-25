@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-dist-15-1 | 2026-12-25 | Operator: before an outside tester gets a build, DIST-15 of the release plan now asks that the root app's stored keychain items have moved to the new name and that the moving code is out again. [§](#rr-operator-dist-15-1--dist-15-asks-for-the-whole-keychain-change) |
 | rr-operator-root-keychain-3 | 2026-12-24 | Operator: approved by name the exact lines of the two changes to the root app's guarded files and its guard script: the first moves the keychain items, the second takes the moving code out. The merge and the installs come back to the operator. [§](#rr-operator-root-keychain-3--the-exact-lines-of-the-two-changes) |
 | rr-operator-root-keychain-2 | 2026-12-24 | Operator: LLM Root's stored keychain items move once, inside the app, to the name `systems.proxenos.Root`; the moving code comes out again before outside testers get a build. [§](#rr-operator-root-keychain-2--the-root-apps-keychain-name-and-how-it-changes) |
+
+### rr-operator-dist-15-1 — DIST-15 asks for the whole keychain change
+
+- **Date:** 2026-12-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** DIST-15 in the release plan's "Before outside distribution" list asks only that the root app's keychain service string is renamed, and says that the method is still open. The method is chosen (rr-operator-root-keychain-2). Shall the line ask instead that the stored keychain items have moved to the new name and that the moving code is out again?
+- **Decision:** Yes, in the words shown.
+- **Why:** The reasons shown: the line asked for the rename only, and the moving code has to be out again too before an outside tester gets a build.
+- **Supersedes:** none
 
 ### rr-operator-root-keychain-3 — the exact lines of the two changes
 
