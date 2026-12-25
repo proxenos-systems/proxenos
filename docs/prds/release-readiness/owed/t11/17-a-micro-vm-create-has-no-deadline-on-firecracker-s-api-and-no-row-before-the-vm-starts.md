@@ -1,11 +1,12 @@
 # owed/release-readiness/t11/17 — A micro-VM create has no deadline on Firecracker's API, and no row before the VM starts
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Blocking:** After 1.0 (operator, 2026-12-24).
 > **Filed:** 2026-12-24 — a reading of the Firecracker backend, corrected by the arbiter
+> **Fixed:** PR #1076 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker.rs::write_vmm_record; deviation only a proxd that dies before that record is written, or that cannot write it, can leave a VMM that no start finds; pin proxenos-sandbox::reconcile_ends_a_vmm_that_only_its_record_names; run 20261225-070214Z-4074285-000000 MET 0/1; applies when proxd runs on Linux
 
 ## The gap
 
@@ -40,6 +41,8 @@ Read from the code, not reproduced. Two parts, both in `FirecrackerBackend::crea
   `future/0090` names for Windows.
 - Pin for part 1: a fake VMM that accepts and never answers; the create fails within the limit, the process is gone,
   the image's lock is free, and there is one `create_failed` event.
+- Built so, with 60 s for the whole of `configure`: `a_vmm_that_never_answers_fails_the_create_at_the_deadline`,
+  run 20261225-070124Z-4066332-000000 MET 0/1. After a kill, a create waits at most 5 s for the VMM to end.
 
 Related: `future/0090`, `owed/release-readiness/t6/06`, `owed/release-readiness/t7/32`,
 `owed/release-readiness/t11/13`.
