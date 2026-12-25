@@ -150,16 +150,16 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   attribution to "the local operator" or assumes one user. `UserId` is the
   seat abstraction; multi-seat is additive, zero-migration.
 - `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
-  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
-  config write surface is KEY-SCOPED and enumerated: `http_listen` +
-  `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
+  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's config
+  write surface is KEY-SCOPED and enumerated: `http_listen`, `http_listen_require_key`
+  + `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
 - Join, leave and daemon startup share exclusion before reads or mutations;
   base join refuses installed roots and uses default trust paths; leave
   removes only proven join-owned files and proxd's own kept member list.
 - Windows state-dir custody: the state dir and store files (by name), and
-  `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
-  handle) are judged (owner + DACL) before use; only NotFound is absent; a
-  loose relay voucher cache is replaced or deleted, never refused.
+  `config.toml`, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on
+  the read handle) are judged (owner + DACL) before use; only NotFound is
+  absent; a loose relay voucher cache is replaced or deleted, never refused.
 - Only the account proxd runs as creates an empty store's owner; a proxd that
   runs as LocalSystem creates none, and any other peer is only looked up
   (`future/0301`).
@@ -196,8 +196,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 - The seat boundary is the mesh ingress, NOT the host listener: per-principal
-  auth is the `Requestor::FleetPeer` signed envelope; the host listener never
-  gains token/seat/RBAC logic (the IMDSv1 trap).
+  auth is the `Requestor::FleetPeer` signed envelope; the host listener has one
+  key that names no caller, and never gains seat/RBAC logic (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access;
@@ -367,10 +367,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   inference; client auth dies at ingress; the model rewrite is the ONLY body
   mutation; NO mid-stream failover; `RouterState` counters balance on every
   exit path.
-- The per-sandbox inference channel exists iff the recipe targets
-  `proxenos://broker` (fail-closed on both backends); the host listener is
-  loopback-only, no caller auth by design, gated only by the Origin/Host
-  allow-list (`future/0021`); NO_PROXY is injected, never assumed.
+- The per-sandbox inference channel exists iff the recipe targets `proxenos://broker`
+  (fail-closed on both backends); the host listener is loopback-only, gated by the
+  Origin/Host allow-list, then by one key that only the operator can read (on by default;
+  every route but `/healthz`; `future/0179`); NO_PROXY is injected, never assumed.
 - `route.decided` attribution is structural (an append-only payload field, not
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
@@ -472,8 +472,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `sqlx::migrate!` is fine). `Store::open` (and `Store::open_prepared`, its
   startup form) is the only migrations path; startup and every `proxd`
   subcommand that changes the state dir take the early lock beside the state
-  dir first, then `daemon.lock` (tests: `tempfile::TempDir`); never bypass
-  `SqliteAuditLog::open` (the genesis-hash check).
+  dir first, then `daemon.lock` (tests: `tempfile::TempDir`), bar
+  `proxd http-key renew`, which puts one whole file in place beside a running
+  daemon; never bypass `SqliteAuditLog::open` (the genesis-hash check).
 - **Property tests** live in `crates/<name>/tests/*_proptest.rs` (case count in
   code, `ProptestConfig::cases`; `PROPTEST_CASES` overrides; commit
   `proptest-regressions/`); table-driven twins live in `*_table.rs`. Both kinds
