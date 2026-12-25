@@ -6014,6 +6014,7 @@ dependencies = [
  "tracing-subscriber",
  "vsock",
  "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]

@@ -4,8 +4,7 @@
 //! Owner-only custody of a small secret file: the check before it is read, and
 //! the create that never replaces one. The mesh keys (`proxenos-mesh`
 //! `keyfile.rs`, whose module docs state the custody equivalence between unix
-//! and Windows) are its callers; it lives here so that a crate without that
-//! one can hold a secret file under the same rule.
+//! and Windows) and the host listener's key (`http_listen_key`) are its callers.
 
 use std::io::Write;
 use std::path::Path;
@@ -122,7 +121,7 @@ pub enum OwnerOnlyError {
 }
 
 impl OwnerOnlyError {
-    fn io(path: &Path, source: std::io::Error) -> Self {
+    pub(crate) fn io(path: &Path, source: std::io::Error) -> Self {
         Self::Io {
             path: path.display().to_string(),
             source,
@@ -187,6 +186,22 @@ pub fn check_owner_only(path: &Path, meta: &std::fs::Metadata) -> Result<(), Own
     Ok(())
 }
 
+/// [`check_owner_only`]'s rule on an open file, judged on the handle that its
+/// bytes are then read from.
+#[cfg(unix)]
+pub(crate) fn check_open_file(path: &Path, file: &std::fs::File) -> Result<(), OwnerOnlyError> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().map_err(|e| OwnerOnlyError::io(path, e))?;
+    check_unix(path, meta.mode(), meta.uid(), rustix::process::geteuid())?;
+    #[cfg(target_os = "macos")]
+    if crate::has_extended_allow_entry(file).map_err(|e| OwnerOnlyError::io(path, e))? {
+        return Err(OwnerOnlyError::ExtendedAllowEntry {
+            path: path.display().to_string(),
+        });
+    }
+    Ok(())
+}
+
 /// The unix rule on a file's `mode` and `owner` for a process whose
 /// effective user is `euid`: no group/world bit (checked first), and the
 /// owner is `euid` itself. Root is not also accepted: a root process's
@@ -230,6 +245,32 @@ pub fn create_owner_only(path: &Path, bytes: &[u8]) -> Result<bool, OwnerOnlyErr
     )
 }
 
+/// [`create_owner_only`] for a file that a trusted-file read
+/// (`read_trusted_file_and_dir`) must admit later. On Windows it grants this
+/// process's ACCOUNT, not the file's owner, which for an elevated process is
+/// `BUILTIN\\Administrators` and would be refused ([`crate::create_custody_file`]).
+/// Elsewhere the two are the same.
+pub(crate) fn create_custody(path: &Path, bytes: &[u8]) -> Result<bool, OwnerOnlyError> {
+    #[cfg(windows)]
+    let open: Open<'_> = &|path| crate::create_custody_file(path);
+    #[cfg(not(windows))]
+    let open: Open<'_> = &open_owner_only;
+    create_by(
+        path,
+        bytes,
+        open,
+        &|from, to| std::fs::hard_link(from, to),
+        &write_and_sync,
+    )
+}
+
+/// The sibling that a file's bytes are written to before it takes `path`.
+pub(crate) fn temporary(path: &Path) -> std::path::PathBuf {
+    path.with_extension("key.tmp")
+}
+
+/// The create-new open of an owner-only file.
+type Open<'a> = &'a dyn Fn(&Path) -> std::io::Result<std::fs::File>;
 /// The hard link that puts the finished file at its name.
 pub type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
 /// The write and sync of all the bytes.
@@ -244,12 +285,22 @@ pub fn create_owner_only_seams(
     link: Link<'_>,
     write: WriteAll<'_>,
 ) -> Result<bool, OwnerOnlyError> {
+    create_by(path, bytes, &open_owner_only, link, write)
+}
+
+fn create_by(
+    path: &Path,
+    bytes: &[u8],
+    open: Open<'_>,
+    link: Link<'_>,
+    write: WriteAll<'_>,
+) -> Result<bool, OwnerOnlyError> {
     // Custody at creation: `<path>.tmp` is written owner-only before the
     // first secret byte lands (unix 0600 at open(2); Windows a share-nothing
     // handle with the protected owner-only DACL), then hard-linked to `path`,
     // which never replaces a file and is the same file, DACL included.
-    let tmp = path.with_extension("key.tmp");
-    write_new_owner_only(&tmp, path, bytes, write)?;
+    let tmp = temporary(path);
+    write_new_owner_only(&tmp, path, bytes, open, write)?;
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
@@ -277,7 +328,7 @@ pub fn create_owner_only_seams(
         // No hard link here: create the key at its name directly,
         // create-new, so still never a replace. A write cut short leaves a
         // file the load path refuses as malformed.
-        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, path, bytes, write) {
+        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, path, bytes, open, write) {
             Err(OwnerOnlyError::Io { source, .. })
                 if source.kind() == std::io::ErrorKind::AlreadyExists =>
             {
@@ -329,6 +380,19 @@ fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -
     }
 }
 
+/// Create `path` (it must not exist) for its owner only, from the open itself.
+fn open_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        opts.open(path)
+    }
+    #[cfg(windows)]
+    crate::create_owner_only_file(path)
+}
+
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`
 /// and sync. On a failed write the file this call created is removed, and a
 /// removal that fails too is named on the error ([`left_behind`]). `key` is
@@ -337,20 +401,13 @@ fn write_new_owner_only(
     path: &Path,
     key: &Path,
     bytes: &[u8],
+    open: Open<'_>,
     write: WriteAll<'_>,
 ) -> Result<(), OwnerOnlyError> {
     // Only the macOS ACL refusal names it.
     #[cfg(not(target_os = "macos"))]
     let _ = key;
-    #[cfg(unix)]
-    let mut file = {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        opts.open(path).map_err(|e| OwnerOnlyError::io(path, e))?
-    };
-    #[cfg(windows)]
-    let mut file = crate::create_owner_only_file(path).map_err(|e| OwnerOnlyError::io(path, e))?;
+    let mut file = open(path).map_err(|e| OwnerOnlyError::io(path, e))?;
     // The mode is 0600 from the open, but on macOS the new file also takes a
     // copy of each inheritable entry of its directory, allow entries
     // included (measured: module docs of `macos_acl`). So it is judged here,

@@ -58,6 +58,10 @@ mod file_acl;
 // the mesh key files and the state directory (both crates are `unsafe`-free).
 #[cfg(target_os = "macos")]
 mod macos_acl;
+// The host inference listener's key file (`future/0179`): one rule for the
+// daemon, which makes it, and the app's core and `proxd http-key`, which read it.
+#[cfg(any(unix, windows))]
+mod http_listen_key;
 // Owner-only custody of a small secret file (the mesh keys): the check before a
 // read, and the create that never replaces a file.
 #[cfg(any(unix, windows))]
@@ -126,6 +130,11 @@ pub use file_acl::{
 pub use file_acl::{
     acl_grants_beyond_owner, create_custody_file, create_owner_only_file, file_owner_refused,
     set_owner_only_acl,
+};
+#[cfg(any(unix, windows))]
+pub use http_listen_key::{
+    HTTP_LISTEN_KEY_FILE, HttpListenKey, HttpListenKeyError, http_listen_key_path,
+    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key,
 };
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
