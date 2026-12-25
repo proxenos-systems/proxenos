@@ -37,6 +37,11 @@ Two rules are near it. An endpoint address with a user name or password is refus
 `extra_env` value for the endpoint's own API key variable does not reach the sandbox; it is still stored, and nothing
 says that it was left out.
 
+**What the app says:** since 2026-12-25 its recipe editor shows two fixed notes, beside the entrypoint and setup command
+and beside the extra environment. They ask for no passwords or keys there and say that the text is saved as plain text.
+Still open: recipes that are stored already, and a recipe that another program registers with proxd, where nobody sees
+the notes.
+
 ## The choices, for each case
 
 - **Nothing:** it stays the owner's decision, and the guide says which way keeps the secret out of the recipe.
@@ -48,5 +53,5 @@ says that it was left out.
 
 - What a warning or a refusal in case 2 goes by. Recognising a secret in free text would be a hand-written scanner, and
   that needs the operator's approval before any work on it. It would also miss some keys and flag other text.
-- Without a scanner: a fixed sentence beside the three fields, or a mark that the owner sets on a value.
+- Without a scanner: whether the app's fixed notes are enough, or the owner can also set a mark on a value.
 - What happens to recipes that are stored already.

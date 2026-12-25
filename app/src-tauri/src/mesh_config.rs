@@ -8,12 +8,17 @@
 //! The daemon gains nothing here: selection is launch-default policy by
 //! design (`[mesh]` is file-only config, read once at startup into the
 //! mesh supervisor), so the app edits the file and offers the restart
-//! that applies it. Writes are KEY-SCOPED and format-preserving
-//! (`toml_edit`): comments, layout, and every other key round-trip
-//! byte-for-byte; a file that fails to parse refuses the write outright
-//! (surface the error, never clobber). The all-authorized default is
+//! that applies it. Writes are KEY-SCOPED (`toml_edit`): every other key
+//! and its comments keep what they say. The layout can change, for example:
+//! `toml_edit` writes line ends as LF, except inside a multi-line string, and
+//! puts the dotted keys of one table together. A file that fails to parse
+//! refuses the write outright (surface the error, never clobber). The
+//! all-authorized default is
 //! key-ABSENT — restoring it REMOVES the key rather than enumerating the
-//! ceiling, so the transparency default survives future ceremonies.
+//! ceiling, so the transparency default survives future ceremonies. The
+//! comments above the key, back to the key or header before, and the one
+//! behind its value go with it. A changed selection is written as a new
+//! list: the comments inside the old one are lost.
 //!
 //! Both commands target the CONNECTED daemon's state dir (the session's
 //! resolved dir, not `default_state_dir()` blindly) — the same daemon
@@ -79,11 +84,12 @@ fn read_selection(text: &str) -> Result<FileSelection, String> {
     })
 }
 
-/// The key-scoped, format-preserving edit: set the array (`Some`) or
-/// REMOVE the key (`None` — the all-authorized default is key-ABSENT,
-/// never an enumerated array). Refuses a malformed file and an absent
-/// `[mesh]` table (mesh-off is not this surface's business to change);
-/// everything outside the one key round-trips byte-for-byte.
+/// The key-scoped edit: set the array (`Some`) or REMOVE the key (`None` —
+/// the all-authorized default is key-ABSENT, never an enumerated array),
+/// with the comments above it and the one behind its value.
+/// Refuses a malformed file and an absent `[mesh]` table (mesh-off is not
+/// this surface's business to change); every other key keeps what it says,
+/// though the file's layout can change (the module doc says how).
 //
 // future/0045 (A′, the recorded upgrade): a capability-gated RPC telling
 // the daemon to re-read this key and reconcile live — the file stays the
@@ -220,9 +226,9 @@ pub async fn fleet_selection_status(
 }
 
 /// Write the selection (`None` = remove the key = the all-authorized
-/// default; `[]` = the explicit opt-out). Key-scoped + format-preserving;
-/// refuses a malformed file or a missing `[mesh]` table. Applies at the
-/// daemon's next restart.
+/// default; `[]` = the explicit opt-out). Key-scoped (the module doc says
+/// what a write keeps); refuses a malformed file or a missing `[mesh]`
+/// table. Applies at the daemon's next restart.
 ///
 /// Guarded (release-readiness T4 E): `expected_config_path` is the
 /// `config_path` the caller's review was read from and `expected_revision`

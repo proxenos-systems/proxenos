@@ -115,8 +115,8 @@ impl VisitMut for FirstHeader {
 }
 
 /// Replace a key's value in place, keeping the old value's decor (the
-/// space before it and a same-line trailing comment), so a key-scoped edit
-/// stays format-preserving. The sanctioned keys' edits use it.
+/// space before it and a same-line trailing comment). Comments inside the
+/// old value are not kept. The sanctioned keys' edits use it.
 pub(crate) fn replace_keeping_decor(existing: &mut toml_edit::Item, new: toml_edit::Item) {
     let decor = existing.as_value().map(|v| v.decor().clone());
     *existing = new;
