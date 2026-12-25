@@ -669,7 +669,7 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
 
     // Hard crash: SIGKILL proxd, fresh proxd on the same state dir;
     // reconcile_at_startup runs before the IPC listener binds. From here the
-    // reap is the reconcile under test. If it fails, the VMM can survive:
+    // VMM ends itself or the reconcile ends it. If neither does, it survives:
     // test code has no cgroup-scoped, identity-checked kill to fall back on.
     d.kill().await?;
     let outlived = handle.identity_matches();

@@ -111,7 +111,8 @@ pub(super) struct Context {
     pub egress: Option<Arc<EgressProxy>>,
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::firecracker::ActiveVm>>>,
     /// The per-sandbox socket dir (`<state_dir>/fc/<id>`), removed
-    /// best-effort on supervisor-owned termination.
+    /// best-effort on supervisor-owned termination, once the VMM was seen
+    /// to end.
     pub sandbox_dir: PathBuf,
     /// The placed per-VMM cgroup (byzantion/8.4) — the OOM
     /// observation point, removed here on EVERY exit path. `None`

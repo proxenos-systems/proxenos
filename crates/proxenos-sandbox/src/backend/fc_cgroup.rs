@@ -215,8 +215,9 @@ pub(super) enum PlacementError {
 /// Stop the per-VM slices that an earlier daemon left behind: at startup, once
 /// every surviving VMM was killed. Two kinds:
 ///
-/// - the slice of each `surviving` row, whose supervisor died with the daemon.
-///   Row-scoped on purpose: every rootless daemon of one uid shares
+/// - the slice of each `surviving` sandbox, whose supervisor died with the
+///   daemon: one that a row names, or one that only the record in its folder
+///   names. Scoped to these on purpose: every rootless daemon of one uid shares
 ///   `proxenos-vm.slice`, so stopping every slice there would stop the live VMs
 ///   of a concurrently running daemon (the integration suites run many);
 /// - every EMPTY slice under this uid's `proxenos-vm.slice`, whose row is no

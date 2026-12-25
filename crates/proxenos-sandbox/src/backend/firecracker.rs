@@ -328,12 +328,24 @@ impl FcHandle {
         Ok(read_proc_stat(self.pid)?.is_some_and(|stat| stat.starttime == self.starttime))
     }
 
-    /// [`Self::identity_matches_checked`], and the process has not ended: a
-    /// zombie holds no memory and no lock, it only waits to be reaped.
+    /// [`Self::identity_matches_checked`], and the process has not ended. A
+    /// zombie only waits to be reaped, but the state is the main thread's alone:
+    /// while another thread is stuck, the process keeps its memory and its locks.
     fn still_runs(&self) -> std::io::Result<bool> {
-        Ok(read_proc_stat(self.pid)?.is_some_and(|stat| {
-            stat.starttime == self.starttime && !matches!(stat.state, b'Z' | b'X')
-        }))
+        let Some(stat) = read_proc_stat(self.pid)? else {
+            return Ok(false);
+        };
+        if stat.starttime != self.starttime {
+            return Ok(false);
+        }
+        if !matches!(stat.state, b'Z' | b'X') {
+            return Ok(true);
+        }
+        match std::fs::read_dir(format!("/proc/{}/task", self.pid)) {
+            Ok(threads) => Ok(threads.count() > 1),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -376,8 +388,8 @@ async fn reap_killed_vmm(child: &mut tokio::process::Child, sandbox_id: SandboxI
             sandbox_id = %sandbox_id,
             pid = ?child.id(),
             "create: the killed VMM was not seen to end within {}s; until it does, it keeps \
-             its memory and the lock on its harness image. Its folder stays, so that the \
-             next start of proxd finds it",
+             its memory and the lock on its harness image. Its folder stays: the next start \
+             of proxd finds it by the record there, if that could be written",
             DESTROY_KILL_BOUND.as_secs()
         );
     }
@@ -425,6 +437,23 @@ fn read_vmm_record(dir: &Path) -> std::io::Result<FcHandle> {
     FcHandle::parse(&text).ok_or_else(|| invalid("not a VMM handle"))
 }
 
+/// Make sure that `dir` holds a record of a VMM that the startup pass did not
+/// see end. Its row is closed all the same, and a proxd from before these
+/// records wrote none.
+fn keep_vmm_record(dir: &Path, handle: FcHandle, sandbox_id: SandboxId) {
+    if read_vmm_record(dir).is_ok() {
+        return;
+    }
+    if let Err(error) = write_vmm_record(dir, handle) {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = handle.pid,
+            %error,
+            "firecracker reconcile: could not record the VMM; no later start looks for it"
+        );
+    }
+}
+
 /// Remove a sandbox's folder once its VMM is known to have ended.
 fn remove_sandbox_dir(dir: &Path, sandbox_id: SandboxId) {
     if let Err(error) = std::fs::remove_dir_all(dir)
@@ -435,7 +464,7 @@ fn remove_sandbox_dir(dir: &Path, sandbox_id: SandboxId) {
             dir = %dir.display(),
             %error,
             "firecracker: could not remove the sandbox's folder; the next start of proxd \
-             tries again"
+             tries again if the record of the VMM is still in it"
         );
     }
 }
@@ -2118,13 +2147,16 @@ impl FirecrackerBackend {
                         );
                     }
                 }
-                Err(error) => tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    pid = handle.pid,
-                    %error,
-                    "firecracker reconcile: could not read whether the VMM still runs; its \
-                     folder stays for the next start"
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        pid = handle.pid,
+                        %error,
+                        "firecracker reconcile: could not read whether the VMM still runs; its \
+                         folder stays for the next start"
+                    );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
+                }
             }
         }
         // A folder goes only once its VMM was seen to end. One bound for all.
@@ -2143,6 +2175,7 @@ impl FirecrackerBackend {
                          folder stays for the next start",
                         DESTROY_KILL_BOUND.as_secs()
                     );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -3590,33 +3623,42 @@ mod tests {
 
     /// A VMM that the startup pass does not see end keeps its folder, also when
     /// a row named it: the row is closed, so the next start has only the record
-    /// to find it by, and does. The process here leads no group, so the kill of
-    /// its group misses it the first time.
+    /// to find it by, and does. The pass writes that record if the proxd that
+    /// started the VMM was from before these records. The process here leads no
+    /// group, so the kill of its group misses it the first time.
     #[tokio::test]
     async fn a_vmm_that_outlives_the_startup_pass_is_found_by_the_next() {
-        let BackendRig {
-            backend,
-            tmp: _tmp,
-            pass,
-            user,
-            session,
-        } = backend_rig().await;
-        let id = SandboxId(Uuid::new_v4());
-        let dir = backend.sandbox_dir(id);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (mut child, handle) = stand_in_vmm(false);
-        write_vmm_record(&dir, handle).unwrap();
-        insert_active_row(&backend, id, handle, user, session, &pass).await;
+        for recorded_at_create in [true, false] {
+            let BackendRig {
+                backend,
+                tmp: _tmp,
+                pass,
+                user,
+                session,
+            } = backend_rig().await;
+            let id = SandboxId(Uuid::new_v4());
+            let dir = backend.sandbox_dir(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (mut child, handle) = stand_in_vmm(false);
+            if recorded_at_create {
+                write_vmm_record(&dir, handle).unwrap();
+            }
+            insert_active_row(&backend, id, handle, user, session, &pass).await;
 
-        let report = backend.reconcile_with(|_| 0).await.unwrap();
-        assert_eq!((report.probed, report.orphaned_terminated), (1, 1));
-        assert!(handle.still_runs().unwrap(), "premise: the kill missed it");
-        assert_eq!(read_vmm_record(&dir).unwrap().format(), handle.format());
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!((report.probed, report.orphaned_terminated), (1, 1));
+            assert!(handle.still_runs().unwrap(), "premise: the kill missed it");
+            assert_eq!(
+                read_vmm_record(&dir).ok().map(|found| found.format()),
+                Some(handle.format()),
+                "recorded at create: {recorded_at_create}"
+            );
 
-        child.kill().await.unwrap();
-        let report = backend.reconcile_with(|_| 0).await.unwrap();
-        assert_eq!(report.probed, 0, "its row is closed");
-        assert!(!dir.exists(), "the next start finds it by its record");
+            child.kill().await.unwrap();
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!(report.probed, 0, "its row is closed");
+            assert!(!dir.exists(), "the next start finds it by its record");
+        }
     }
 
     /// A VMM that takes a request and never answers fails the create at the
