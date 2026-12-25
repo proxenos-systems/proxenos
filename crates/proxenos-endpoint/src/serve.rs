@@ -393,7 +393,13 @@ pub async fn serve_target(
 /// SAME counter the serve raises (in `serve_resolved`), so mesh serves
 /// feed the serving seat's own headroom. budget == 0 is unbounded and never
 /// fast-rejects (the contract).
-fn refuse_if_saturated(state: &EndpointState, backend: &BackendInstance) -> Result<(), ServeError> {
+///
+/// The mesh handler asks it from a request's header alone, before the body is read;
+/// [`serve_target`] asks it again.
+pub fn refuse_if_saturated(
+    state: &EndpointState,
+    backend: &BackendInstance,
+) -> Result<(), ServeError> {
     let budget = backend.concurrency_budget;
     if budget > 0 && state.router_state.in_flight(&backend.id) >= budget {
         return Err(ServeError::Saturated);

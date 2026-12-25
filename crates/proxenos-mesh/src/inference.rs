@@ -15,9 +15,17 @@
 //! [`InferenceHandler`] (the daemon, wrapping its serve-core) runs the whole
 //! gate and writes the seat's audit chain.
 //!
+//! The header is judged before the body is read ([`InferenceHandler::admit`]),
+//! and the whole gate runs again once the body is there: authority is never
+//! cached. A refusal goes out at once. An older requester writes its whole body
+//! before it reads, so what still comes is read and thrown away, for at most a
+//! minute; a requester of this build listens while it writes, and stops.
+//!
 //! Frame protocol (chunked-SYMMETRIC — vision request bodies routinely
-//! exceed one frame; tags append-only from birth; per-frame cap =
-//! [`crate::coord::MAX_FRAME_LEN`], the shared framing): request
+//! exceed one frame; tags append-only from birth; the shared framing of
+//! [`crate::coord`], read with a limit that is checked before room is made for a
+//! frame: 256 KiB for the header, 1 MiB and 1 KiB for a request's other frames, and
+//! [`crate::coord::MAX_FRAME_LEN`] for a response's): request
 //! `InfHeader · InfChunk* · InfEnd`; response `InfProgress* · (InfRefused |
 //! InfRespHeader · InfChunk* · InfEnd)`. ONE request per bidi stream; a
 //! connection may carry sequential streams (in practice the requester dials
@@ -78,15 +86,17 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use prost::Message;
 use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_TTL_SECS};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::codec::{FramedRead, LengthDelimitedCodec};
 
 use crate::MeshCallError;
 use crate::carrier::{CarrierGate, Gated, SendAdmission};
-use crate::coord::{read_frame, write_frame};
+use crate::coord::{FrameError, MAX_FRAME_LEN, write_frame};
 use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
@@ -113,6 +123,29 @@ const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 /// Outbound chunk size — well under [`crate::coord::MAX_FRAME_LEN`] with
 /// prost framing overhead to spare.
 const CHUNK_BYTES: usize = 1024 * 1024;
+
+/// How long a requester has for its header, from the moment its stream is accepted.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the handler may take to judge a header. The body is not read meanwhile,
+/// and a requester that has written a small one waits [`FIRST_FRAME_TIMEOUT`] for the
+/// first answer, so it is told before that.
+const JUDGE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long it has for each frame of the body: 1 MiB in that time is about
+/// 140 kbit/s.
+const BODY_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The largest header frame, without its length prefix. The requester's HTTP
+/// headers are in it.
+const HEADER_MAX_LEN: usize = 256 * 1024;
+
+/// The largest frame of a request body: every build so far sends chunks of
+/// [`CHUNK_BYTES`].
+const REQUEST_FRAME_MAX_LEN: usize = CHUNK_BYTES + 1024;
+
+/// How long the rest of a refused request is read and thrown away.
+const REST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long the serving seat keeps an accepted connection with no stream in
 /// progress — before its first stream, and after the requester ended its
@@ -265,6 +298,24 @@ pub struct InfRespHeader {
     pub headers: Vec<InfHeaderKv>,
 }
 
+/// Reads the wire's frames. The length is checked before room is made for a frame,
+/// which [`crate::coord::read_frame`] does not do.
+type Frames<R> = FramedRead<R, LengthDelimitedCodec>;
+
+fn frames<R: AsyncRead>(from: R, max_len: usize) -> Frames<R> {
+    LengthDelimitedCodec::builder()
+        .max_frame_length(max_len)
+        .new_read(from)
+}
+
+/// The next frame. Nothing is lost if the future is dropped before it is there.
+async fn next_frame<R: AsyncRead + Unpin>(frames: &mut Frames<R>) -> Result<InfFrame, FrameError> {
+    match frames.next().await {
+        Some(frame) => Ok(InfFrame::decode(frame?)?),
+        None => Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+    }
+}
+
 // =============================================================================
 // The serving side
 // =============================================================================
@@ -301,9 +352,19 @@ pub enum InferenceOutcome {
 /// cannot exist.
 #[async_trait::async_trait]
 pub trait InferenceHandler: Send + Sync {
+    /// Judge a request by its header, before a byte of its body is read. `Err` is
+    /// the refusal's append-only reason; the handler has audited it. `Ok` is no
+    /// licence and leaves no row: [`Self::serve`] judges the request again.
+    async fn admit(
+        &self,
+        peer: MeshId,
+        set: AuthorizedSet,
+        header: &InfHeader,
+    ) -> Result<(), String>;
+
     /// Serve one stream from the TLS-verified `peer`. `set` is the seat's
-    /// CURRENT installed [`AuthorizedSet`], snapshotted per stream — every
-    /// stream start re-verifies against it (authority is never cached).
+    /// CURRENT installed [`AuthorizedSet`], snapshotted when the body is there
+    /// (authority is never cached).
     /// The handler runs the full gate (clauses 1–4, the two-phase clause 5,
     /// target validation, saturation) and owns all auditing; `body` is the
     /// collected request body, forwarded to the handler VERBATIM (the
@@ -351,7 +412,7 @@ pub(crate) async fn serve_inference_conn(
     }
 }
 
-/// One stream: header → collect body → gate+serve under heartbeats → relay.
+/// One stream: header → judge it → collect body → gate+serve under heartbeats → relay.
 ///
 /// The stream is SPLIT (read/write halves) so the relay loop can hold a
 /// read probe while writing: after the requester's `InfEnd` nothing more
@@ -372,42 +433,65 @@ async fn serve_one_stream(
     peer: MeshId,
     handler: &Gated<dyn InferenceHandler>,
 ) {
-    let (mut rd, mut wr) = tokio::io::split(stream);
-    let first: InfFrame = match read_frame(&mut rd).await {
-        Ok(f) => f,
-        Err(e) => {
+    let (rd, mut wr) = tokio::io::split(stream);
+    let mut inbound = frames(rd, HEADER_MAX_LEN);
+    // The transport's keepalive holds a silent requester's connection open (the
+    // module docs), so each wait for it has its own end.
+    let first = match tokio::time::timeout(HEADER_TIMEOUT, next_frame(&mut inbound)).await {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
             tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "inference header frame error");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!(target: "mesh", peer = %hex(&peer), "inference header timed out");
             return;
         }
     };
     let Some(inf_frame::Body::Header(header)) = first.body else {
-        refuse_malformed(&mut wr, handler.gate()).await;
+        refuse_malformed(inbound.into_inner(), wr, handler.gate()).await;
         return;
     };
+    // The header says all that a refusal needs, so nobody fills this seat's memory
+    // with the body of a request that it does not serve. A refused carrier's stream
+    // is dropped unanswered (`crate::carrier`).
+    let Some(by) = handler.gate().admit("inference header") else {
+        return;
+    };
+    let judged = tokio::time::timeout(JUDGE_TIMEOUT, handler.admit(by, &header)).await;
+    // A fault of this seat, as the handler's own faults are.
+    if let Err(reason) = judged.unwrap_or_else(|_| Err("internal".to_string())) {
+        refuse(inbound.into_inner(), wr, &reason).await;
+        return;
+    }
 
-    // Collect the request body. The requester is actively writing here, so
-    // the QUIC idle timeout covers a vanished peer; the size cap covers a
-    // runaway one.
+    // Collect the request body. The size cap covers a runaway requester.
+    inbound
+        .decoder_mut()
+        .set_max_frame_length(REQUEST_FRAME_MAX_LEN);
     let mut body: Vec<u8> = Vec::new();
     loop {
-        let frame: InfFrame = match read_frame(&mut rd).await {
-            Ok(f) => f,
-            Err(e) => {
+        let frame = match tokio::time::timeout(BODY_FRAME_TIMEOUT, next_frame(&mut inbound)).await {
+            Ok(Ok(f)) => f,
+            Ok(Err(e)) => {
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "inference body frame error");
+                return;
+            }
+            Err(_) => {
+                tracing::debug!(target: "mesh", peer = %hex(&peer), "inference body timed out");
                 return;
             }
         };
         match frame.body {
-            Some(inf_frame::Body::Chunk(c)) => {
-                if body.len().saturating_add(c.data.len()) > MAX_REQUEST_BODY_BYTES {
-                    refuse_malformed(&mut wr, handler.gate()).await;
-                    return;
-                }
+            Some(inf_frame::Body::Chunk(c))
+                if body.len().saturating_add(c.data.len()) <= MAX_REQUEST_BODY_BYTES =>
+            {
                 body.extend_from_slice(&c.data);
             }
             Some(inf_frame::Body::End(_)) => break,
             _ => {
-                refuse_malformed(&mut wr, handler.gate()).await;
+                drop(body);
+                refuse_malformed(inbound.into_inner(), wr, handler.gate()).await;
                 return;
             }
         }
@@ -415,9 +499,16 @@ async fn serve_one_stream(
 
     // Post-`InfEnd`, the inbound half goes silent by protocol: this probe
     // completes ONLY on reset/close/violation — the requester-vanished
-    // signal for both loops below. (Its partial state is never resumed
-    // after a cancel-less select win, because every completion aborts.)
-    let reset_probe = read_frame::<_, InfFrame>(&mut rd);
+    // signal for both loops below. The frame reader ends here, because its buffer
+    // may be as large as a frame and the answer may take long. What it has read
+    // past the end is a violation too.
+    if !inbound.read_buffer().is_empty() {
+        tracing::debug!(target: "mesh", peer = %hex(&peer), "inference request goes on past its end");
+        return;
+    }
+    let mut rd = inbound.into_inner();
+    let mut past_the_end = [0u8; 1];
+    let reset_probe = rd.read(&mut past_the_end);
     tokio::pin!(reset_probe);
 
     // The gate + serve run under the heartbeat: `InfProgress` every ~10 s
@@ -427,8 +518,8 @@ async fn serve_one_stream(
     // is still working. The QUIC idle timeout is not the reason: the
     // transport keepalive outlives it on a reachable peer (the module docs).
     //
-    // A refused carrier's stream is dropped unanswered (`crate::carrier`);
-    // the heartbeats and the response belong to this one admission.
+    // The request is judged anew, against the set of now: the body may have taken
+    // long. The heartbeats and the response belong to this one admission.
     let Some(by) = handler.gate().admit("inference request") else {
         return;
     };
@@ -522,14 +613,31 @@ async fn serve_one_stream(
     let _ = (&mut reset_probe).await;
 }
 
-/// Answer a stream this layer refuses before any handler sees it. The answer is
+/// Refuse a request whose body has not been read, or not to its end. The answer goes
+/// out at once; what still comes is read and thrown away, so that a requester that
+/// writes to the end before it reads gets to the answer.
+async fn refuse(mut rd: RequestHalf, mut wr: AnswerHalf, reason: &str) {
+    let answer_and_drain = async {
+        if write_frame(&mut wr, &refused_frame(reason)).await.is_ok() && wr.shutdown().await.is_ok()
+        {
+            let most = (MAX_REQUEST_BODY_BYTES + REQUEST_FRAME_MAX_LEN) as u64;
+            let _ = tokio::io::copy(&mut (&mut rd).take(most), &mut tokio::io::sink()).await;
+        }
+    };
+    let _ = tokio::time::timeout(REST_TIMEOUT, answer_and_drain).await;
+}
+
+/// Answer a stream this layer refuses before the handler serves it. The answer is
 /// an application response, so it takes its own admission.
-async fn refuse_malformed(wr: &mut tokio::io::WriteHalf<Box<dyn MeshStream>>, gate: &CarrierGate) {
+async fn refuse_malformed(rd: RequestHalf, wr: AnswerHalf, gate: &CarrierGate) {
     let Some(SendAdmission { .. }) = gate.admit_send("inference malformed answer") else {
         return;
     };
-    let _ = write_frame(wr, &refused_frame("malformed")).await;
+    refuse(rd, wr, "malformed").await;
 }
+
+type RequestHalf = tokio::io::ReadHalf<Box<dyn MeshStream>>;
+type AnswerHalf = tokio::io::WriteHalf<Box<dyn MeshStream>>;
 
 fn refused_frame(reason: &str) -> InfFrame {
     InfFrame {
@@ -627,129 +735,167 @@ impl InferenceClient {
             .map_err(|_| MeshCallError::SupervisorStopped)?;
         // From here every early return — and the caller dropping this
         // future — drops `conn`, closing the connection.
-        let (envelope, mut stream, conn) =
-            rx.await.map_err(|_| MeshCallError::SupervisorStopped)??;
+        let (envelope, stream, conn) = rx.await.map_err(|_| MeshCallError::SupervisorStopped)??;
 
-        // The pump — on THIS task, never the loop's. Request out:
-        let head = InfFrame {
-            body: Some(inf_frame::Body::Header(InfHeader {
-                envelope: Some(envelope),
-                pool_id: request.pool_id,
-                flavor: request.flavor,
-                stream: request.stream,
-                headers: request
-                    .headers
-                    .into_iter()
-                    .map(|(name, value)| InfHeaderKv { name, value })
-                    .collect(),
-            })),
+        let head = InfHeader {
+            envelope: Some(envelope),
+            pool_id: request.pool_id,
+            flavor: request.flavor,
+            stream: request.stream,
+            headers: request
+                .headers
+                .into_iter()
+                .map(|(name, value)| InfHeaderKv { name, value })
+                .collect(),
         };
-        write_frame(&mut stream, &head)
-            .await
-            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-        for chunk in request.body.chunks(CHUNK_BYTES) {
+        // The pump — on THIS task, never the loop's.
+        exchange(stream, conn, head, &request.body).await
+    }
+}
+
+/// One request out on `stream` and its answer in, up to the response header; a task
+/// reads the rest. `conn` is the request's connection, closed when it drops.
+async fn exchange(
+    stream: Box<dyn MeshStream>,
+    conn: impl Send + 'static,
+    head: InfHeader,
+    body: &[u8],
+) -> Result<RemoteInferenceReply, MeshCallError> {
+    let head = InfFrame {
+        body: Some(inf_frame::Body::Header(head)),
+    };
+    // A seat of this build would drop the stream, which reads like a peer that is
+    // not there.
+    if head.encoded_len() > HEADER_MAX_LEN {
+        return Err(MeshCallError::Protocol(
+            "the request's headers are too large for a mesh request".into(),
+        ));
+    }
+    let (rd, mut wr) = tokio::io::split(stream);
+    let mut inbound = frames(rd, MAX_FRAME_LEN as usize);
+    let write = async {
+        write_frame(&mut wr, &head).await?;
+        for chunk in body.chunks(CHUNK_BYTES) {
             let frame = InfFrame {
                 body: Some(inf_frame::Body::Chunk(InfChunk {
                     data: chunk.to_vec(),
                 })),
             };
-            write_frame(&mut stream, &frame)
-                .await
-                .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+            write_frame(&mut wr, &frame).await?;
         }
-        write_frame(
-            &mut stream,
-            &InfFrame {
-                body: Some(inf_frame::Body::End(InfEnd {})),
-            },
-        )
-        .await
-        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-
-        // Response in: dial+first-frame ≈30 s, then the ~60 s gap reset by
-        // any frame (heartbeats included) until the header.
-        let mut window = FIRST_FRAME_TIMEOUT;
-        let resp_header = loop {
-            let frame: InfFrame = tokio::time::timeout(window, read_frame(&mut stream))
-                .await
-                .map_err(|_| MeshCallError::Unreachable("inference response timed out".into()))?
-                .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-            match frame.body {
-                Some(inf_frame::Body::Progress(_)) => {
-                    window = PRE_HEADER_GAP_TIMEOUT;
-                }
-                Some(inf_frame::Body::Refused(r)) => return Err(MeshCallError::Refused(r.reason)),
-                Some(inf_frame::Body::RespHeader(h)) => break h,
-                _ => {
-                    return Err(MeshCallError::Protocol(
-                        "unexpected frame before the response header".into(),
-                    ));
-                }
-            }
+        let end = InfFrame {
+            body: Some(inf_frame::Body::End(InfEnd {})),
         };
-        let status = u16::try_from(resp_header.status)
-            .map_err(|_| MeshCallError::Protocol("response status out of range".into()))?;
-
-        // After the header everything is verbatim: a reader task feeds the
-        // channel until InfEnd (clean) or an error (truncation — no retry,
-        // no application timeout). The QUIC idle timeout ends a stalled
-        // stream only when the peer is UNREACHABLE: a reachable seat whose
-        // backend stalls mid-body holds it until the caller drops the body
-        // (`docs/future/0174`). Receiver drop stops the reader.
-        // However the reader ends, `conn` drops with it and closes the
-        // connection — only AFTER the last frame it needed was read, since
-        // a close discards anything still unread.
-        let (tx_body, rx_body) = mpsc::channel::<Result<Vec<u8>, String>>(16);
-        tokio::spawn(async move {
-            let _conn = conn;
-            loop {
-                // Notice the consumer walking away even while blocked on a
-                // silent read (the first hop of the three-hop cancel):
-                // returning closes the connection, which the serving seat's
-                // read probe observes as the abort. (The abandoned partial
-                // read is never resumed — the stream drops with it.)
-                let frame: InfFrame = tokio::select! {
-                    _ = tx_body.closed() => return,
-                    frame = read_frame(&mut stream) => match frame {
-                        Ok(f) => f,
-                        Err(e) => {
-                            let _ = tx_body
-                                .send(Err(format!("mesh inference stream truncated: {e}")))
-                                .await;
-                            return;
-                        }
-                    },
-                };
+        write_frame(&mut wr, &end).await
+    };
+    tokio::pin!(write);
+    // The peer may refuse from the header alone, so listen while the body goes out.
+    // First, because a refusal is worth more than the write that it ends.
+    loop {
+        tokio::select! {
+            biased;
+            frame = next_frame(&mut inbound) => {
+                let frame = frame.map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
                 match frame.body {
-                    Some(inf_frame::Body::Chunk(c)) => {
-                        if tx_body.send(Ok(c.data)).await.is_err() {
-                            // The consumer walked away: stop (the return
-                            // closes the connection).
-                            return;
-                        }
-                    }
-                    Some(inf_frame::Body::End(_)) => return,
-                    // Tolerated post-header (harmless keepalive).
+                    Some(inf_frame::Body::Refused(r)) => return Err(MeshCallError::Refused(r.reason)),
                     Some(inf_frame::Body::Progress(_)) => {}
                     _ => {
+                        return Err(MeshCallError::Protocol(
+                            "an answer before the end of the request".into(),
+                        ));
+                    }
+                }
+            }
+            written = &mut write => {
+                written.map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+                break;
+            }
+        }
+    }
+
+    // Response in: dial+first-frame ≈30 s, then the ~60 s gap reset by
+    // any frame (heartbeats included) until the header.
+    let mut window = FIRST_FRAME_TIMEOUT;
+    let resp_header = loop {
+        let frame: InfFrame = tokio::time::timeout(window, next_frame(&mut inbound))
+            .await
+            .map_err(|_| MeshCallError::Unreachable("inference response timed out".into()))?
+            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+        match frame.body {
+            Some(inf_frame::Body::Progress(_)) => {
+                window = PRE_HEADER_GAP_TIMEOUT;
+            }
+            Some(inf_frame::Body::Refused(r)) => return Err(MeshCallError::Refused(r.reason)),
+            Some(inf_frame::Body::RespHeader(h)) => break h,
+            _ => {
+                return Err(MeshCallError::Protocol(
+                    "unexpected frame before the response header".into(),
+                ));
+            }
+        }
+    };
+    let status = u16::try_from(resp_header.status)
+        .map_err(|_| MeshCallError::Protocol("response status out of range".into()))?;
+
+    // After the header everything is verbatim: a reader task feeds the
+    // channel until InfEnd (clean) or an error (truncation — no retry,
+    // no application timeout). The QUIC idle timeout ends a stalled
+    // stream only when the peer is UNREACHABLE: a reachable seat whose
+    // backend stalls mid-body holds it until the caller drops the body
+    // (`docs/future/0174`). Receiver drop stops the reader.
+    // However the reader ends, `conn` drops with it and closes the
+    // connection — only AFTER the last frame it needed was read, since
+    // a close discards anything still unread.
+    let (tx_body, rx_body) = mpsc::channel::<Result<Vec<u8>, String>>(16);
+    tokio::spawn(async move {
+        let _conn = conn;
+        loop {
+            // Notice the consumer walking away even while blocked on a
+            // silent read (the first hop of the three-hop cancel):
+            // returning closes the connection, which the serving seat's
+            // read probe observes as the abort. (The abandoned partial
+            // read is never resumed — the stream drops with it.)
+            let frame: InfFrame = tokio::select! {
+                _ = tx_body.closed() => return,
+                frame = next_frame(&mut inbound) => match frame {
+                    Ok(f) => f,
+                    Err(e) => {
                         let _ = tx_body
-                            .send(Err("unexpected frame in the response body".into()))
+                            .send(Err(format!("mesh inference stream truncated: {e}")))
                             .await;
                         return;
                     }
+                },
+            };
+            match frame.body {
+                Some(inf_frame::Body::Chunk(c)) => {
+                    if tx_body.send(Ok(c.data)).await.is_err() {
+                        // The consumer walked away: stop (the return
+                        // closes the connection).
+                        return;
+                    }
+                }
+                Some(inf_frame::Body::End(_)) => return,
+                // Tolerated post-header (harmless keepalive).
+                Some(inf_frame::Body::Progress(_)) => {}
+                _ => {
+                    let _ = tx_body
+                        .send(Err("unexpected frame in the response body".into()))
+                        .await;
+                    return;
                 }
             }
-        });
-        Ok(RemoteInferenceReply {
-            status,
-            headers: resp_header
-                .headers
-                .into_iter()
-                .map(|kv| (kv.name, kv.value))
-                .collect(),
-            body: rx_body,
-        })
-    }
+        }
+    });
+    Ok(RemoteInferenceReply {
+        status,
+        headers: resp_header
+            .headers
+            .into_iter()
+            .map(|kv| (kv.name, kv.value))
+            .collect(),
+        body: rx_body,
+    })
 }
 
 #[cfg(any(test, feature = "test-registry-count"))]
@@ -874,11 +1020,417 @@ mod tests {
                 })),
             },
         ];
-        let (mut a, mut b) = tokio::io::duplex(64 * 1024);
+        let (mut a, b) = tokio::io::duplex(64 * 1024);
+        let mut b = super::frames(b, MAX_FRAME_LEN as usize);
         for frame in &frames {
             write_frame(&mut a, frame).await.unwrap();
-            let got: InfFrame = read_frame(&mut b).await.unwrap();
+            let got = next_frame(&mut b).await.unwrap();
             assert_eq!(&got, frame);
+        }
+    }
+
+    /// One stream at the serving seat, and one request at the requester, each against
+    /// a peer that the test plays itself.
+    mod one_request {
+        use std::sync::{Mutex, RwLock};
+
+        use proxenos_ipc::PlainMeshStream;
+        use tokio::io::DuplexStream;
+        use tokio::time::Instant;
+
+        use super::*;
+        use crate::carrier::{Served, testing};
+        use crate::coord::read_frame;
+
+        const PEER: MeshId = [9; 32];
+        const MIB: usize = 1024 * 1024;
+
+        /// Refuses early or late, if it is told to, and says what it was asked.
+        #[derive(Default)]
+        struct Asked {
+            refuse_header: bool,
+            refuse_whole: bool,
+            /// Never judges a header.
+            stalls: bool,
+            calls: Mutex<Vec<String>>,
+        }
+
+        #[async_trait::async_trait]
+        impl InferenceHandler for Asked {
+            async fn admit(
+                &self,
+                peer: MeshId,
+                _set: AuthorizedSet,
+                header: &InfHeader,
+            ) -> Result<(), String> {
+                assert_eq!(peer, PEER);
+                let call = format!("header {}", header.pool_id);
+                self.calls.lock().unwrap().push(call);
+                if self.stalls {
+                    std::future::pending::<()>().await;
+                }
+                match self.refuse_header {
+                    true => Err("early".to_string()),
+                    false => Ok(()),
+                }
+            }
+
+            async fn serve(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _header: InfHeader,
+                body: Vec<u8>,
+            ) -> InferenceOutcome {
+                let call = format!("body {}", body.len());
+                self.calls.lock().unwrap().push(call);
+                if self.refuse_whole {
+                    let reason = "late".to_string();
+                    return InferenceOutcome::Refused { reason };
+                }
+                let (tx, body) = mpsc::channel(1);
+                tx.try_send(Ok(b"answer".to_vec())).unwrap();
+                InferenceOutcome::Response {
+                    status: 200,
+                    headers: vec![],
+                    body,
+                }
+            }
+        }
+
+        /// The serving seat at work on one stream; the test has the other end. `set`
+        /// is the installed one; an empty one admits [`PEER`].
+        fn serve_in(
+            set: AuthorizedSet,
+            handler: Asked,
+        ) -> (DuplexStream, Arc<Asked>, tokio::task::JoinHandle<()>) {
+            let (theirs, ours) = tokio::io::duplex(64 * 1024);
+            let handler = Arc::new(handler);
+            let served: Arc<dyn InferenceHandler> = handler.clone();
+            let gated = Served::new(served).behind(testing::gate(PEER, Arc::new(RwLock::new(set))));
+            let stream = Box::new(PlainMeshStream::new(ours));
+            let task = tokio::spawn(async move { serve_one_stream(stream, PEER, &gated).await });
+            (theirs, handler, task)
+        }
+
+        fn serve(handler: Asked) -> (DuplexStream, Arc<Asked>, tokio::task::JoinHandle<()>) {
+            serve_in(AuthorizedSet::default(), handler)
+        }
+
+        fn frame(body: inf_frame::Body) -> InfFrame {
+            InfFrame { body: Some(body) }
+        }
+
+        fn header() -> InfHeader {
+            InfHeader {
+                pool_id: "p".into(),
+                ..Default::default()
+            }
+        }
+
+        fn chunk(len: usize) -> InfFrame {
+            let data = vec![b'x'; len];
+            frame(inf_frame::Body::Chunk(InfChunk { data }))
+        }
+
+        fn end() -> InfFrame {
+            frame(inf_frame::Body::End(InfEnd {}))
+        }
+
+        async fn send(to: &mut DuplexStream, frame: &InfFrame) {
+            write_frame(to, frame).await.unwrap();
+        }
+
+        /// What the seat says next, heartbeats left out.
+        async fn next(from: &mut DuplexStream) -> inf_frame::Body {
+            loop {
+                match read_frame::<_, InfFrame>(from).await.unwrap().body.unwrap() {
+                    inf_frame::Body::Progress(_) => {}
+                    said => return said,
+                }
+            }
+        }
+
+        fn refused(reason: &str) -> inf_frame::Body {
+            let reason = reason.to_string();
+            inf_frame::Body::Refused(InfRefused { reason })
+        }
+
+        async fn send_header(to: &mut DuplexStream) {
+            send(to, &frame(inf_frame::Body::Header(header()))).await;
+        }
+
+        /// The seat ends the stream and has said nothing but heartbeats.
+        async fn ends_unanswered(mut stream: DuplexStream) {
+            loop {
+                match read_frame::<_, InfFrame>(&mut stream).await {
+                    Ok(frame) => assert_eq!(frame, progress_frame()),
+                    Err(_) => return,
+                }
+            }
+        }
+
+        /// The header alone gets the refusal: no byte of the body has to come.
+        #[tokio::test(start_paused = true)]
+        async fn a_header_is_judged_before_its_body_is_read() {
+            let (mut peer, handler, task) = serve(Asked {
+                refuse_header: true,
+                ..Default::default()
+            });
+            let started = Instant::now();
+            send_header(&mut peer).await;
+            assert_eq!(next(&mut peer).await, refused("early"));
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            drop(peer);
+            task.await.unwrap();
+            assert_eq!(*handler.calls.lock().unwrap(), ["header p"]);
+        }
+
+        /// A seat that cannot judge says so before the requester stops waiting.
+        #[tokio::test(start_paused = true)]
+        async fn a_header_that_is_not_judged_in_time_is_refused() {
+            let (mut peer, _, _task) = serve(Asked {
+                stalls: true,
+                ..Default::default()
+            });
+            let started = Instant::now();
+            send_header(&mut peer).await;
+            assert_eq!(next(&mut peer).await, refused("internal"));
+            assert_eq!(started.elapsed(), Duration::from_secs(20));
+        }
+
+        /// What is admitted by its header is judged again with its body.
+        #[tokio::test(start_paused = true)]
+        async fn a_request_is_judged_again_when_its_body_is_there() {
+            for refuse_whole in [true, false] {
+                let (mut peer, handler, task) = serve(Asked {
+                    refuse_whole,
+                    ..Default::default()
+                });
+                send_header(&mut peer).await;
+                send(&mut peer, &chunk(MIB)).await;
+                send(&mut peer, &chunk(5)).await;
+                send(&mut peer, &end()).await;
+                if refuse_whole {
+                    assert_eq!(next(&mut peer).await, refused("late"));
+                } else {
+                    let said = next(&mut peer).await;
+                    assert!(matches!(said, inf_frame::Body::RespHeader(_)), "{said:?}");
+                }
+                drop(peer);
+                task.await.unwrap();
+                let calls = ["header p", "body 1048581"];
+                assert_eq!(*handler.calls.lock().unwrap(), calls);
+            }
+        }
+
+        /// A requester of an older build writes its whole body before it reads. This
+        /// is its code; the pipe holds far less than the body.
+        #[tokio::test(start_paused = true)]
+        async fn an_older_requester_still_reads_an_early_refusal() {
+            let (mut peer, _, task) = serve(Asked {
+                refuse_header: true,
+                ..Default::default()
+            });
+            send_header(&mut peer).await;
+            for _ in 0..3 {
+                send(&mut peer, &chunk(MIB)).await;
+            }
+            send(&mut peer, &end()).await;
+            assert_eq!(next(&mut peer).await, refused("early"));
+            // It is done with the stream, and so is the seat.
+            let done = Instant::now();
+            drop(peer);
+            task.await.unwrap();
+            assert_eq!(done.elapsed(), Duration::ZERO);
+        }
+
+        /// A carrier that this seat has taken out of its set is not judged and not
+        /// answered.
+        #[tokio::test(start_paused = true)]
+        async fn a_refused_carrier_s_header_is_not_judged() {
+            let another = testing::keyed_set([7; 32]);
+            let (mut peer, handler, _task) = serve_in(another, Asked::default());
+            send_header(&mut peer).await;
+            ends_unanswered(peer).await;
+            assert!(handler.calls.lock().unwrap().is_empty());
+        }
+
+        /// Each wait for the requester ends by itself: for the header, for a frame of
+        /// the body, whole or in part, and for the rest of what was refused.
+        #[tokio::test(start_paused = true)]
+        async fn a_silent_header_or_body_ends() {
+            let started = Instant::now();
+            let (peer, _, _task) = serve(Asked::default());
+            ends_unanswered(peer).await;
+            assert_eq!(started.elapsed(), Duration::from_secs(30));
+
+            for part in [0, 100] {
+                let (mut peer, handler, _task) = serve(Asked::default());
+                send_header(&mut peer).await;
+                // A frame that comes in time starts the clock anew.
+                for _ in 0..2 {
+                    tokio::time::sleep(Duration::from_secs(59)).await;
+                    send(&mut peer, &chunk(1)).await;
+                }
+                let bytes = chunk(1000).encode_to_vec();
+                if part > 0 {
+                    peer.write_u32(bytes.len() as u32).await.unwrap();
+                    peer.write_all(&bytes[..part]).await.unwrap();
+                }
+                let started = Instant::now();
+                ends_unanswered(peer).await;
+                assert_eq!(started.elapsed(), Duration::from_secs(60), "{part}");
+                assert_eq!(*handler.calls.lock().unwrap(), ["header p"]);
+            }
+
+            let (mut peer, _, task) = serve(Asked {
+                refuse_header: true,
+                ..Default::default()
+            });
+            send_header(&mut peer).await;
+            let started = Instant::now();
+            task.await.unwrap();
+            assert_eq!(started.elapsed(), Duration::from_secs(60));
+            assert_eq!(next(&mut peer).await, refused("early"));
+        }
+
+        /// A header of exactly `len` bytes, without its length prefix.
+        fn header_of(len: usize) -> InfFrame {
+            let with = |value: usize| {
+                let value = vec![b'x'; value];
+                let kv = InfHeaderKv {
+                    name: "x".into(),
+                    value,
+                };
+                frame(inf_frame::Body::Header(InfHeader {
+                    headers: vec![kv],
+                    ..header()
+                }))
+            };
+            let sized = with(len - (with(len).encoded_len() - len));
+            assert_eq!(sized.encoded_len(), len);
+            sized
+        }
+
+        /// A chunk frame of exactly `len` bytes, without its length prefix.
+        fn chunk_of(len: usize) -> InfFrame {
+            let sized = chunk(len - (chunk(len).encoded_len() - len));
+            assert_eq!(sized.encoded_len(), len);
+            sized
+        }
+
+        /// The largest header and the largest frame of a body are served; one byte
+        /// more ends the stream, and the claim alone is enough for that.
+        #[tokio::test(start_paused = true)]
+        async fn a_frame_over_its_limit_ends_the_stream() {
+            let (mut peer, handler, _task) = serve(Asked::default());
+            send(&mut peer, &header_of(HEADER_MAX_LEN)).await;
+            send(&mut peer, &chunk_of(REQUEST_FRAME_MAX_LEN)).await;
+            send(&mut peer, &end()).await;
+            let said = next(&mut peer).await;
+            assert!(matches!(said, inf_frame::Body::RespHeader(_)), "{said:?}");
+            assert_eq!(handler.calls.lock().unwrap().len(), 2);
+
+            for claimed in [HEADER_MAX_LEN + 1, MAX_FRAME_LEN as usize] {
+                let (mut peer, handler, _task) = serve(Asked::default());
+                let started = Instant::now();
+                peer.write_u32(claimed as u32).await.unwrap();
+                ends_unanswered(peer).await;
+                assert_eq!(started.elapsed(), Duration::ZERO);
+                assert!(handler.calls.lock().unwrap().is_empty());
+            }
+            for claimed in [REQUEST_FRAME_MAX_LEN + 1, MAX_FRAME_LEN as usize] {
+                let (mut peer, handler, _task) = serve(Asked::default());
+                send_header(&mut peer).await;
+                let started = Instant::now();
+                peer.write_u32(claimed as u32).await.unwrap();
+                ends_unanswered(peer).await;
+                assert_eq!(started.elapsed(), Duration::ZERO);
+                assert_eq!(*handler.calls.lock().unwrap(), ["header p"]);
+            }
+        }
+
+        /// Nothing may follow the end of a request, not even in the same packet.
+        #[tokio::test(start_paused = true)]
+        async fn a_request_that_goes_on_past_its_end_is_not_served() {
+            let (mut peer, handler, _task) = serve(Asked::default());
+            send_header(&mut peer).await;
+            let end = end().encode_to_vec();
+            let mut bytes = (end.len() as u32).to_be_bytes().to_vec();
+            bytes.extend(end);
+            bytes.push(0);
+            peer.write_all(&bytes).await.unwrap();
+            ends_unanswered(peer).await;
+            assert_eq!(*handler.calls.lock().unwrap(), ["header p"]);
+        }
+
+        /// Our own request over a stream whose other end is the test.
+        fn ask(
+            head: InfHeader,
+            body: usize,
+        ) -> (
+            DuplexStream,
+            tokio::task::JoinHandle<Result<RemoteInferenceReply, MeshCallError>>,
+        ) {
+            let (theirs, ours) = tokio::io::duplex(64 * 1024);
+            let stream = Box::new(PlainMeshStream::new(ours));
+            let task =
+                tokio::spawn(async move { exchange(stream, (), head, &vec![b'x'; body]).await });
+            (theirs, task)
+        }
+
+        /// A peer that refuses and reads no further ends the upload.
+        #[tokio::test(start_paused = true)]
+        async fn a_refusal_ends_our_upload() {
+            let (mut peer, asked) = ask(header(), 3 * MIB);
+            let first: InfFrame = read_frame(&mut peer).await.unwrap();
+            assert_eq!(first, frame(inf_frame::Body::Header(header())));
+            send(&mut peer, &progress_frame()).await;
+            send(&mut peer, &refused_frame("early")).await;
+            let got = tokio::time::timeout(Duration::from_secs(1), asked).await;
+            let got = got.expect("it goes on writing").unwrap();
+            assert!(
+                matches!(&got, Err(MeshCallError::Refused(r)) if r == "early"),
+                "{got:?}"
+            );
+        }
+
+        /// The 30 s for the first answer start when the body is written: a slow line
+        /// does not use them up.
+        #[tokio::test(start_paused = true)]
+        async fn a_slow_upload_leaves_the_whole_wait_for_the_answer() {
+            let (mut peer, asked) = ask(header(), 2 * MIB);
+            // The header and two parts. The end is written as soon as they are read.
+            for _ in 0..3 {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                read_frame::<_, InfFrame>(&mut peer).await.unwrap();
+            }
+            assert_eq!(read_frame::<_, InfFrame>(&mut peer).await.unwrap(), end());
+            tokio::time::sleep(Duration::from_secs(29)).await;
+            let head = InfRespHeader {
+                status: 200,
+                headers: vec![],
+            };
+            send(&mut peer, &frame(inf_frame::Body::RespHeader(head))).await;
+            assert_eq!(asked.await.unwrap().unwrap().status, 200);
+        }
+
+        /// Headers that no seat would read are not sent.
+        #[tokio::test(start_paused = true)]
+        async fn our_own_header_over_the_limit_is_a_local_error() {
+            for (len, sent) in [(HEADER_MAX_LEN, true), (HEADER_MAX_LEN + 1, false)] {
+                let Some(inf_frame::Body::Header(head)) = header_of(len).body else {
+                    unreachable!()
+                };
+                let (mut peer, asked) = ask(head, 0);
+                let first = read_frame::<_, InfFrame>(&mut peer).await;
+                assert_eq!(first.is_ok(), sent, "{len}");
+                if !sent {
+                    let got = asked.await.unwrap();
+                    assert!(matches!(got, Err(MeshCallError::Protocol(_))), "{got:?}");
+                }
+            }
         }
     }
 
@@ -923,10 +1475,11 @@ mod tests {
                         })) },
                         InfFrame { body: Some(inf_frame::Body::Refused(InfRefused { reason: reason.clone() })) },
                     ];
-                    let (mut a, mut b) = tokio::io::duplex(64 * 1024);
+                    let (mut a, b) = tokio::io::duplex(64 * 1024);
+                    let mut b = super::super::frames(b, MAX_FRAME_LEN as usize);
                     for frame in &frames {
                         write_frame(&mut a, frame).await.unwrap();
-                        let got: InfFrame = read_frame(&mut b).await.unwrap();
+                        let got = next_frame(&mut b).await.unwrap();
                         assert_eq!(&got, frame);
                     }
                 });

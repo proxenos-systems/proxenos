@@ -6707,6 +6707,15 @@ mod tests {
 
     #[async_trait::async_trait]
     impl InferenceHandler for StubInference {
+        async fn admit(
+            &self,
+            _peer: MeshId,
+            _set: AuthorizedSet,
+            _header: &crate::inference::InfHeader,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
         async fn serve(
             &self,
             _peer: MeshId,
@@ -19312,6 +19321,15 @@ mod tests {
 
         #[async_trait::async_trait]
         impl InferenceHandler for Scripted {
+            async fn admit(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                _header: &crate::inference::InfHeader,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+
             async fn serve(
                 &self,
                 _peer: MeshId,
@@ -21248,6 +21266,16 @@ mod tests {
 
         #[async_trait::async_trait]
         impl InferenceHandler for Counting {
+            async fn admit(
+                &self,
+                peer: MeshId,
+                _set: AuthorizedSet,
+                _header: &InfHeader,
+            ) -> Result<(), String> {
+                assert_eq!(peer, self.peer, "the handler is told the connection's peer");
+                Ok(())
+            }
+
             async fn serve(
                 &self,
                 peer: MeshId,
@@ -21754,9 +21782,9 @@ mod tests {
             let two_headers = inference_frames([header(), header()]);
             let mut over_cap = inference_frames([header()]);
             let chunk = inference_frames([inf_frame::Body::Chunk(InfChunk {
-                data: vec![0; 2 * 1024 * 1024],
+                data: vec![0; 1024 * 1024],
             })]);
-            let chunks = proxenos_types::MAX_REQUEST_BODY_BYTES / (2 * 1024 * 1024) + 1;
+            let chunks = proxenos_types::MAX_REQUEST_BODY_BYTES / (1024 * 1024) + 1;
             over_cap.extend(chunk.repeat(chunks));
             for request in [no_header, two_headers, over_cap] {
                 held_row(INFERENCE_ALPN, |_| request.clone(), |_| {}, "malformed", 0).await;

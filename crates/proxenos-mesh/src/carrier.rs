@@ -233,6 +233,11 @@ impl Gated<dyn StoaHandler> {
 }
 
 impl Gated<dyn InferenceHandler> {
+    /// Judge a request by its header; its reason, if it is refused.
+    pub(crate) async fn admit(&self, by: Admission, header: &InfHeader) -> Result<(), String> {
+        self.handler.admit(by.peer, by.set, header).await
+    }
+
     pub(crate) async fn serve(
         &self,
         by: Admission,

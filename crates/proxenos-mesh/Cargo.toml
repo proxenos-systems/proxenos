@@ -21,6 +21,7 @@ mesh = [
     "dep:proxenos-proto",
     "dep:proxenos-types",
     "dep:async-trait",
+    "dep:futures-util",
     "dep:iroh",
     "dep:tokio",
     "dep:tokio-util",
@@ -53,6 +54,8 @@ proxenos-proto = { workspace = true, optional = true }
 proxenos-types = { workspace = true, optional = true }
 # byzantion/3.2: the A2aHandler trait (the proxenos-ipc MeshConn precedent).
 async-trait = { workspace = true, optional = true }
+# `next` on tokio-util's framed reader (the inference wire).
+futures-util = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, optional = true }
