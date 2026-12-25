@@ -13,6 +13,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -88,6 +89,9 @@ ENV
   OFFLOAD_MODELS_FILE    Use only this config file (instead of the repo default + per-machine).
   OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the stage reference.
   OFFLOAD_STAGE_MODELS   Default stage set (comma-separated); overrides stage.models.
+  PROXENOS_HTTP_KEY_FILE The file with the host listener's key (proxd's http-listen.key).
+                         Default: the one in tools/selfhost's state folder, else in proxd's
+                         own. It is sent to a loopback endpoint only.
   ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
 
 const options = {
@@ -134,6 +138,52 @@ function truncate(s, n) {
 
 function resolveEndpoint(opts) {
   return (opts.endpoint || process.env.PROXENOS_ENDPOINT || DEFAULT_ENDPOINT).replace(/\/+$/, '');
+}
+
+// Where the host listener's key can be, most likely first: this repo's own seat
+// (tools/selfhost), then proxd's default state folder (default_state_dir in
+// crates/proxenos-store/src/lib.rs).
+function keyFiles() {
+  const env = process.env;
+  const home = homedir();
+  const base =
+    process.platform === 'darwin' ? path.join(home, 'Library', 'Application Support')
+    : process.platform === 'win32' ? env.LOCALAPPDATA || env.APPDATA || home
+    : env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+  return [path.join(env.SELFHOST_HOME || path.join(home, '.proxenos', 'selfhost'), 'state'), path.join(base, 'proxenos')]
+    .map((dir) => path.join(dir, 'http-listen.key'));
+}
+
+// An address that is none gets no key; the request then says what is wrong with it.
+function isLoopback(endpoint) {
+  if (!URL.canParse(endpoint)) return false;
+  const host = new URL(endpoint).hostname;
+  return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+// What a request to the endpoint carries besides its own headers: the key, when there is a
+// file with one, and then no redirect is followed. An older proxd has no file and asks for
+// none; a sandbox's broker neither.
+async function access(endpoint) {
+  if (!isLoopback(endpoint)) return { headers: {} };
+  const named = process.env.PROXENOS_HTTP_KEY_FILE;
+  for (const file of named ? [named] : keyFiles()) {
+    try {
+      const key = (await readFile(file, 'utf8')).trim();
+      return { file, headers: { authorization: `Bearer ${key}` }, redirect: 'error' };
+    } catch (e) {
+      if (named || e.code !== 'ENOENT') throw new OffloadError(`the key of the local model port: ${e.message}`);
+    }
+  }
+  return { headers: {} };
+}
+
+// What to do about a 401.
+function keyHint(status, file) {
+  if (status !== 401) return '';
+  return file
+    ? ` The key came from ${file}; if this proxd has another state folder, name its http-listen.key in PROXENOS_HTTP_KEY_FILE.`
+    : " No key file was found; name it (http-listen.key in proxd's state folder) in PROXENOS_HTTP_KEY_FILE.";
 }
 
 // Output-budget defaults are per task: a commit/PR message is short and bounded, but a
@@ -439,13 +489,14 @@ function requestBody({ model, system, user, maxTokens, explicitMaxTokens, temper
 }
 
 async function listModelIds(endpoint) {
+  const { file, headers, redirect } = await access(endpoint);
   let res;
   try {
-    res = await fetch(`${endpoint}/v1/models`);
+    res = await fetch(`${endpoint}/v1/models`, { headers, redirect });
   } catch (e) {
     throw new OffloadError(`cannot reach ${endpoint} (${e.message}). Is proxd running with http_listen set?`, { unreachable: true });
   }
-  if (!res.ok) throw new OffloadError(`HTTP ${res.status} from ${endpoint}/v1/models`, { status: res.status });
+  if (!res.ok) throw new OffloadError(`HTTP ${res.status} from ${endpoint}/v1/models.${keyHint(res.status, file)}`, { status: res.status });
   const data = await res.json();
   return (data.data ?? data.models ?? []).map((m) => m.id ?? m.name).filter(Boolean);
 }
@@ -524,13 +575,14 @@ function fallbackReason(e) {
 async function callModel({ endpoint, model, system, user, maxTokens, explicitMaxTokens, temperature, stream, onDelta, config }) {
   const url = `${endpoint}/v1/messages`;
   const body = requestBody({ model, system, user, maxTokens, explicitMaxTokens, temperature, stream, config });
-  const headers = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION };
+  const { file, headers: key, redirect } = await access(endpoint);
+  const headers = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION, ...key };
   if (process.env.ANTHROPIC_API_KEY) headers['x-api-key'] = process.env.ANTHROPIC_API_KEY;
 
   const t0 = performance.now();
   let res;
   try {
-    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    res = await fetch(url, { method: 'POST', headers, redirect, body: JSON.stringify(body) });
   } catch (e) {
     throw new OffloadError(
       `cannot reach Proxenos at ${endpoint} (${e.message}). Is proxd running with http_listen set? Override with PROXENOS_ENDPOINT.`,
@@ -539,7 +591,7 @@ async function callModel({ endpoint, model, system, user, maxTokens, explicitMax
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}`, { status: res.status, body: errText });
+    throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}${keyHint(res.status, file)}`, { status: res.status, body: errText });
   }
   if (stream) {
     const { text, usage, model } = await consumeSSE(res, onDelta);

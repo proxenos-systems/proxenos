@@ -261,13 +261,21 @@ git_stamp() {
 # --- HTTP helpers -----------------------------------------------------------
 # `curl` emits `000` via -w on connection failure and exits nonzero; `|| true`
 # swallows that under `set -e` so callers always get a code string, never an abort.
-http_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$1" 2>/dev/null || true; }
+# A second argument names the listener's key file.
+http_code() {
+    curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H @<(key_header "${2:-}") "$1" 2>/dev/null || true
+}
+
+# The header with the host listener's key, for `curl -H @<(…)`: other accounts
+# can see curl's arguments. Nothing when the file is not there: a build before
+# the key makes none and asks for none.
+key_header() { [ -f "$1" ] && printf 'Authorization: Bearer %s\n' "$(cat "$1")"; }
 
 # `timeout` is in seconds; the loop polls 5x/s (sleep 0.2), hence the `timeout * 5`.
 wait_http_200() {
-    local url="$1" timeout="${2:-10}" _
+    local url="$1" timeout="${2:-10}" key_file="${3:-}" _
     for _ in $(seq 1 $((timeout * 5))); do
-        [ "$(http_code "$url")" = "200" ] && return 0
+        [ "$(http_code "$url" "$key_file")" = "200" ] && return 0
         sleep 0.2
     done
     return 1
@@ -1298,8 +1306,8 @@ stamp() {
 
 # Boot a candidate binary in full isolation (throwaway port + temp state + the
 # default credential backend, its doctor skipped) and confirm GET /v1/models ==
-# 200. No collision with the running daemon, no keychain touch, no inference
-# cost.
+# 200, with the key that the candidate made in its temp state. No collision with
+# the running daemon, no keychain touch, no inference cost.
 smoke() {
     local bin="$1" tmp pid rc=1 probe=0
     # A smoke port anything already listens on is refused before anything
@@ -1330,7 +1338,7 @@ smoke() {
         --http-listen "127.0.0.1:$SMOKE_PORT" --log-level warn \
         >"$tmp/smoke.log" 2>&1 &
     pid=$!
-    if wait_http_200 "http://127.0.0.1:$SMOKE_PORT/v1/models" 8; then rc=0; fi
+    if wait_http_200 "http://127.0.0.1:$SMOKE_PORT/v1/models" 8 "$tmp/http-listen.key"; then rc=0; fi
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
     if [ "$rc" -ne 0 ]; then
@@ -1849,7 +1857,8 @@ cmd_status() {
 
     if [ "$dcode" = 200 ]; then
         echo   "  routable models / aliases:"
-        curl -s --max-time 3 "http://$HTTP_LISTEN/v1/models" 2>/dev/null \
+        curl -s --max-time 3 -H @<(key_header "$STATE_DIR/http-listen.key") \
+            "http://$HTTP_LISTEN/v1/models" 2>/dev/null \
             | grep -oE '"id":"[^"]+"' | sed 's/.*:"//;s/"$//;s/^/    - /' || true
     fi
 
