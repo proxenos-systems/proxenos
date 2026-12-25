@@ -600,16 +600,6 @@ final class CeremonyModel {
 
     func importRequest(_ result: Result<URL, Error>) {
         do {
-            // A move that failed at launch is tried again before the records
-            // are read: one still under the old name would read as lost. Goes
-            // with the moving code (owed/release-readiness/t13/98).
-            if !SecureEnclaveSigner.rootExists {
-                try SecureEnclaveSigner.moveItems(
-                    from: "systems.proxenos.ProxenosRoot", to: "systems.proxenos.Root")
-            }
-            // Only ever raised here: a read that fails is not a missing root.
-            if SecureEnclaveSigner.rootExists { rootExists = true }
-
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {
                 throw CeremonyRequestError.unreadable
