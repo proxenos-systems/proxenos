@@ -17,8 +17,10 @@
 >   read it applied one correction of its own. The operator approved the three normative texts
 >   by name on 2026-11-15 (`rr-coord-p1-approve-1`): the invariant bullet, the rule-file headline and
 >   the ADR 0020 amendment, with C's brackets open. The operator also accepted the close
->   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); the stage table's phone lines
->   stay **PROPOSED** until C is chosen (`rr-coord-p1-phone-lines-1`). Nothing is built.
+>   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); C was chosen
+>   (`rr-coord-roles-c-1`), and the stage table's phone lines stay **PROPOSED** until their final
+>   wording is approved (`rr-coord-p1-phone-lines-1`). Milestones 1 and 2 are built (#864); the rest
+>   is owed to a second PR (see "Part 1 as built").
 > - **Part 2, the coordinator on by default:** not yet written. It goes for approval with the
 >   results of a host spike this session writes and does not run.
 > **Track name:** open; the operator may rename it and this directory.

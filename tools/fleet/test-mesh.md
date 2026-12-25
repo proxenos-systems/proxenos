@@ -76,8 +76,10 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
    <petname> --mint <petname>… --artifacts <dir>` writes each seat's `endpoint-id`,
    `secret`, `capability.key` and `capability.pub` into `<dir>`. Only the key
    files are used; the request is thrown away.
-3. **Genesis is hand-built.** The composer can't start from epoch 0: it needs
-   `--installed`. The genesis request is therefore a hand-written v5 JSON:
+3. **Genesis is hand-built.** The composer needs `--installed`, and a new mesh
+   has no installed snapshot. (`--new-root`, in the re-root steps below,
+   composes a first request from the snapshot of a mesh that exists.) The
+   genesis request is therefore a hand-written v5 JSON:
    - `version: 5`, a fresh `ceremony_id`, `installed_epoch: 0`, and
      `existing: []`;
    - `new: [{endpoint_id, capability_pubkey, proposed_petname}]`, one per seat;
