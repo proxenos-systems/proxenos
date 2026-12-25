@@ -399,7 +399,7 @@
 
 <!-- owed/release-readiness/t13/198: unfiled -->
 
-**[199](./199-firecracker-guests-on-the-ci-machines-sometimes-boot-too-slowly-for-the-live-tests-10-s-limit.md)** Firecracker guests on the CI machines sometimes boot too slowly for the live tests' 10 s limit — Owed · defect · minor · later-phase.
+**[199](./199-firecracker-guests-on-the-ci-machines-sometimes-boot-too-slowly-for-the-live-tests-10-s-limit.md)** Firecracker guests on the CI machines sometimes boot too slowly for the live tests' 10 s limit — Accepted · defect · minor · later-phase. Accepted: "Candidate fix" below — cured on the CI machines, not in this repository, so this close names no file or run here (rr-t13-199-close-1, 2026-12-25)
 
 **[200](./200-an-ssh-connection-that-is-heard-but-opens-no-stream-is-never-replaced.md)** an ssh connection that is heard but opens no stream is never replaced — Owed · defect · minor · cost.
 
