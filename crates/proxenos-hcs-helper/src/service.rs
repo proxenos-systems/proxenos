@@ -724,9 +724,9 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
         return Ok(());
     }
     anyhow::bail!(
-        "another account can change what runs from {}:\n{}\nThey may have changed it already. Get it \
-         again, into a folder that only you can change, such as one under your user folder, and \
-         use that one.",
+        "another account may be able to change what runs from {}:\n{}\nThey may have changed it \
+         already. Get it again, into a folder that only you can change, such as one under your \
+         user folder, and use that one.",
         program.display(),
         found.join("\n")
     )
@@ -1314,8 +1314,9 @@ mod tests {
             daemon_task(Some(&given), &account()).expect_err("refused")
         );
         let own = proxd.display();
-        let both =
-            format!("{given} leads to {own}: another account can change what runs from {own}:");
+        let both = format!(
+            "{given} leads to {own}: another account may be able to change what runs from {own}:"
+        );
         assert!(refusal.starts_with(&both), "{refusal}");
     }
 
