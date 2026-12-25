@@ -438,13 +438,14 @@ fn read_vmm_record(dir: &Path) -> std::io::Result<FcHandle> {
 }
 
 /// Make sure that `dir` holds a record of a VMM that the startup pass did not
-/// see end. Its row is closed all the same, and a proxd from before these
-/// records wrote none.
+/// see end, and that `dir` is there at all. Its row is closed all the same, and
+/// a proxd from before these records wrote none.
 fn keep_vmm_record(dir: &Path, handle: FcHandle, sandbox_id: SandboxId) {
     if read_vmm_record(dir).is_ok() {
         return;
     }
-    if let Err(error) = write_vmm_record(dir, handle) {
+    let written = std::fs::create_dir_all(dir).and_then(|()| write_vmm_record(dir, handle));
+    if let Err(error) = written {
         tracing::warn!(
             sandbox_id = %sandbox_id,
             pid = handle.pid,
@@ -605,8 +606,8 @@ pub struct FirecrackerBackendDeps {
     /// Credential broker; pending `EnvValue::Credential` entries
     /// resolve post-handshake via the `CredentialEnv` frame (H.3).
     pub broker: Arc<dyn Broker>,
-    /// The pinned VMM binary (probe-verified by the daemon wiring
-    /// before this backend is constructed).
+    /// The pinned VMM binary. The daemon wiring probes it after this backend
+    /// is constructed, and offers the backend for creates only if it passes.
     pub firecracker_binary: PathBuf,
     /// The ELF `vmlinux` (Firecracker's x86_64 boot format).
     pub guest_kernel: PathBuf,
@@ -3624,11 +3625,12 @@ mod tests {
     /// A VMM that the startup pass does not see end keeps its folder, also when
     /// a row named it: the row is closed, so the next start has only the record
     /// to find it by, and does. The pass writes that record if the proxd that
-    /// started the VMM was from before these records. The process here leads no
-    /// group, so the kill of its group misses it the first time.
+    /// started the VMM was from before these records, also when the folder itself
+    /// is gone. The process here leads no group, so the kill of its group misses
+    /// it the first time.
     #[tokio::test]
     async fn a_vmm_that_outlives_the_startup_pass_is_found_by_the_next() {
-        for recorded_at_create in [true, false] {
+        for (folder, recorded_at_create) in [(true, true), (true, false), (false, false)] {
             let BackendRig {
                 backend,
                 tmp: _tmp,
@@ -3638,7 +3640,9 @@ mod tests {
             } = backend_rig().await;
             let id = SandboxId(Uuid::new_v4());
             let dir = backend.sandbox_dir(id);
-            std::fs::create_dir_all(&dir).unwrap();
+            if folder {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
             let (mut child, handle) = stand_in_vmm(false);
             if recorded_at_create {
                 write_vmm_record(&dir, handle).unwrap();
@@ -3651,7 +3655,7 @@ mod tests {
             assert_eq!(
                 read_vmm_record(&dir).ok().map(|found| found.format()),
                 Some(handle.format()),
-                "recorded at create: {recorded_at_create}"
+                "folder: {folder}, recorded at create: {recorded_at_create}"
             );
 
             child.kill().await.unwrap();

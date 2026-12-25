@@ -36,7 +36,7 @@
 //! supervisor therefore samples the SLICE ([`VmmCgroup::evidence_path`])
 //! and the daemon stops the slice on every exit path
 //! ([`VmmCgroup::remove_best_effort`]); at startup, reconcile stops
-//! the slice of every surviving row and every EMPTY per-VM slice of
+//! the slice of every surviving sandbox and every EMPTY per-VM slice of
 //! this uid ([`stop_left_slices`]) — the ones whose supervisor never
 //! reached its stop (a daemon shutdown or crash between the VMM's exit
 //! and the stop; a test runtime dropped under a live supervisor).

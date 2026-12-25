@@ -41,7 +41,7 @@
 //! child wait records `BackendError` and exit code -1; it supplies no exit
 //! status. The task stops the slice on every exit path
 //! (after the sample); reconcile stops the slice of every surviving
-//! row at startup.
+//! sandbox at startup.
 //!
 //! future/0088: a `destroy()` that signalled the group but could not
 //! observe the VMM dead within its bound returns `Err` without claiming;
