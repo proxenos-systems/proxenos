@@ -1417,6 +1417,7 @@
     </div>
 
     <h4>Harness</h4>
+    <p class="hint tight">Do not enter passwords or keys in the entrypoint or setup command. Both are saved as plain text.</p>
     <div class="grid2">
       <label>
         Entrypoint <span class="optional">(arguments split on spaces)</span>
@@ -1799,6 +1800,7 @@
     </div>
 
     <h4>Extra environment</h4>
+    <p class="hint tight">Do not enter passwords or keys here. This is saved as plain text.</p>
     {#each editing.extra_env as e, i (i)}
       <div class="row-line">
         <input class="mono" bind:value={e.name} placeholder="NAME" />
