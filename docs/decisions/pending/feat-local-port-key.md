@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-http-key-1 | 2026-12-24 | Operator: the local model port asks every caller for one key that only the owner's account can read, on by default; the binding texts say so in the words shown. [§](#rr-operator-http-key-1--the-local-model-port-asks-for-one-key) |
 | rr-operator-recipe-secrets-1 | 2026-12-24 | Operator: Principles 3 and 8 say that the owner may choose to put a secret in a sandbox, by naming it in a recipe, and ADR 0027 notes that its rule on the harness role is retired. [§](#rr-operator-recipe-secrets-1--a-secret-in-a-recipe-is-the-owners-choice) |
 
 ### rr-operator-recipe-secrets-1 — a secret in a recipe is the owner's choice
@@ -14,4 +15,20 @@
   blocks nothing.
 - **Why:** The operator: putting a secret in a recipe is the owner's decision, like pasting it into the sandbox's terminal. So the words name a choice,
   not an exception.
+- **Supersedes:** none
+
+### rr-operator-http-key-1 — the local model port asks for one key
+
+- **Date:** 2026-12-24
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The loopback port for inference asked for nothing, so any account on the computer could use the owner's models (`future/0179`). It now asks
+  for one key, unless the owner turns that off. The binding texts said that the port has no caller authentication, on purpose. May they say the new
+  rule, in the words shown: the host-listener and seat-boundary invariants, the lists of settings and of the app's write surface, the Windows custody
+  rule, ADR 0002's bound 3, what a stored recipe and its audit rows hold, and two comments in `proto/audit_events.proto`?
+- **Decision:** Yes to all, in the words shown. The one key names no caller. A second key, a key that names a caller, and seat or RBAC logic stay
+  forbidden on this port.
+- **Why:** The operator gave no reason for the words. Shown with them: the key keeps other accounts out, administrators aside, and it cannot tell seats
+  apart, so the seat boundary stays at the mesh ingress. Shown as open: an account that takes the port before proxd starts gets what clients send,
+  the key included.
 - **Supersedes:** none
