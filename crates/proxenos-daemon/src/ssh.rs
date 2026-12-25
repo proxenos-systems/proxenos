@@ -1011,8 +1011,10 @@ impl tokio::io::AsyncWrite for DialedStreamGuard {
 impl Drop for DialedStreamGuard {
     fn drop(&mut self) {
         let clean = self.eof_seen && !self.errored;
-        // A stream whose own half was never ended is cut: the dial was refused, or
-        // its capability was. The host door ends every other stream first. A
+        // A stream whose own half was never ended is cut. The host door's relay ends
+        // every stream but the one whose capability is refused. One that is dropped
+        // before its relay starts (a refusal, a stop of the daemon, a client or a
+        // caller that is gone) is cut too: no byte of the client is on it yet. A
         // sandbox's stream is also cut when only the target's half is missing. A
         // plain drop would end it with a FIN, and what the target has not read
         // would stay in the window that the host's own SSH to it shares, with
