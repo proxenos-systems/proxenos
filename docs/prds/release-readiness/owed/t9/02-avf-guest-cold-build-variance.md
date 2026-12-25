@@ -33,7 +33,8 @@ If the package lists differ, it warns and compares nothing.
 two package lists are equal and that the unpacked contents of the two archives were compared and are equal:
 `ba21c8a0b7e33487c48df235b42b34eee81828e0de939c173ab6c23095064e36`, twice. The archives are equal too:
 `023ff3765ec3245c268da9e5fee421013422562223aea01f5f3226c4c1a8db11`. These are two emulated builds with an empty layer
-cache, on two hosted runners of one run. That is one pair, on one day.
+cache, on two hosted runners of one run. That is one pair, on one day. That a build on a Mac equals the one a release
+ships is not shown by it, and is `owed/release-readiness/t9/163`.
 
 ## The gap
 
@@ -98,7 +99,8 @@ layout.
 
 The archives still differ, so the runner question is back with the operator,
 with this measurement. The operator has since approved a plan for how the
-guests are built (2026-12-22); nothing of it is on main yet.
+guests are built (2026-12-22); nothing of it is on main yet. It is
+`owed/release-readiness/t9/163`.
 
 ## Candidate fixes
 

@@ -328,7 +328,7 @@
 
 <!-- owed/release-readiness/t9/162: unfiled -->
 
-<!-- owed/release-readiness/t9/163: unfiled -->
+**[163](./163-someone-else-cannot-rebuild-a-release-s-guest-images-to-the-same-bytes.md)** Someone else cannot rebuild a release's guest images to the same bytes — Owed · hardening · later-phase.
 
 **[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Fixed · hardening · low · cost. Fixed: PR #1060 (2026-12-24) — shipped docs/build/release.md::PROXENOS_FIRECRACKER_GUEST_ROOTDISK; deviation only the first way is built, so a dispatched bundle is still not booted by any job; pin none it is a step that a person runs before a release is published; run none; applies when a release draft holds a Linux bundle
 
