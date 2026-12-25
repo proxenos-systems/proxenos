@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-mesh-target-bound-3 | 2026-12-24 | Operator: after an ordinary end of an `ssh` the target's `sshd` has 5 s to read the last bytes; five texts say so, name when a client that does not read gets no last frame, and correct two old notes. [§](#rr-operator-mesh-target-bound-3--five-seconds-for-the-last-bytes) |
 | rr-operator-mesh-target-bound-2 | 2026-12-24 | Operator: two sentences of the passage on sandbox streams change: a target lets go of a stream whose dialer is gone, and how long a seat that does not answer holds a slot. [§](#rr-operator-mesh-target-bound-2--two-sentences-on-streams-that-are-cut-and-seats-that-do-not-answer) |
 | rr-operator-mesh-target-bound-1 | 2026-12-24 | Operator: all sandboxes of a seat together hold at most 16 SSH streams to one target seat, refused with the permanent reason `mesh_target_stream_limit`; eight texts say so. [§](#rr-operator-mesh-target-bound-1--sixteen-sandbox-streams-to-one-target) |
 | rr-operator-mesh-unread-1 | 2026-12-24 | Operator: five texts on the limits of a mesh connection: a paragraph in the invariants, the tests that pin it, its line in the mesh rules, what six sandboxes that do not read can hold up, and the 4 KiB of an ssh open frame. [§](#rr-operator-mesh-unread-1--the-limits-of-a-mesh-connection-in-the-normative-texts) |
+
+### rr-operator-mesh-target-bound-3 — five seconds for the last bytes
+
+- **Date:** 2026-12-24
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When the `ssh` on this machine is gone, may the target give its `sshd` 5 s more to read what had been sent, and then drop the rest? And may five texts change, each as shown: that sentence in the invariants with the two tests that pin it, a sentence each on the terminal and on the ssh dial for a client that does not read and so gets no last frame, the same in the comment of `proto/ipc.proto`, and dated notes at two places of the gortyn/phase-5 record?
+- **Decision:** Yes to the 5 s and to the five texts, as shown.
+- **Why:** The operator gave no reason. What was shown: an ordinary session loses nothing; an upload that is killed can lose what a slow target has not read after 5 s, where `main` has no limit; and without a limit 24 programs that never read can stop all SSH between two machines.
+- **Supersedes:** none; it adds to rr-operator-mesh-target-bound-2.
 
 ### rr-operator-mesh-target-bound-2 — two sentences on streams that are cut and seats that do not answer
 

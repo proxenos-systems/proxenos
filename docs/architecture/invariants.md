@@ -1209,7 +1209,9 @@ See also `docs/architecture/sandboxing.md`,
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
   response — every refusal answers an `Error` frame and leaves the connection
-  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). After the
+  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). One end has no
+  frame: a revoke, an expiry or a shutdown while the OK still waits for a client that
+  does not read closes the connection, because a part of the OK may be out. After the
   OK the connection becomes a duplex relay of `AttachClientFrame` /
   `AttachServerFrame` until close (the tag-50 in-place protocol-switch
   precedent; one connection per attach, never returning to RPC mode, with the
@@ -2167,16 +2169,19 @@ See also `docs/architecture/sandboxing.md`,
   it, a new `ssh` included (`MESH_CONNECTION_WINDOW`): 16 leave the host 7. A sandbox's
   tunnel that ends other than by the end of both directions resets its stream, and a
   target lets go of a stream whose dialer is gone, even while its `sshd` reads nothing:
-  so what the target has not read does not stay in that connection's window. The host's
-  own streams have no such bound: suspended `ssh` clients count towards the 24. A seat
-  that does not answer holds a slot for up to about 40 s, one that stalls after its
-  handshake usually for up to about 100 s (`future/0165`). Pinned by
+  so what the target has not read does not stay in that connection's window. A stream that
+  is cut goes at once; after an ordinary end the target's `sshd` has 5 s to read the last
+  bytes. The host's own streams have no such bound: suspended `ssh` clients count towards
+  the 24. A seat that does not answer holds a slot for up to about 40 s, one that stalls
+  after its handshake usually for up to about 100 s (`future/0165`). Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
   `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
   `a_slot_cancelled_before_enqueue_frees_at_once`,
   `sandboxes_together_hold_at_most_sixteen_streams_to_one_target`,
-  `a_tunnel_cut_short_resets_its_mesh_stream` and
-  `a_target_lets_go_of_a_stream_whose_dialer_is_gone`.
+  `a_tunnel_cut_short_resets_its_mesh_stream`,
+  `a_target_lets_go_of_a_stream_whose_dialer_is_gone`,
+  `a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean` and
+  `a_destination_that_never_reads_is_let_go_after_the_dialer_has_left`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
@@ -5399,7 +5404,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `capability_revoked`, an `expired` one `capability_expired`, any other
   refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
-  FINs the mesh stream. The relay runs INLINE on the connection task (the
+  FINs the mesh stream. A client that does not read gets none either when its OK still
+  waits, as at tag 91, or when `closed` cannot be sent within 10 s. The relay runs
+  INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
   before the daemon's connection drain reaches the flow-audit pump; the
   session closes with reason `ssh_closed`. NO new audit kind: the trail is
