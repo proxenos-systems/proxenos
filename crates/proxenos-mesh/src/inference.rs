@@ -25,7 +25,7 @@
 //! exceed one frame; tags append-only from birth; the shared framing of
 //! [`crate::coord`], read with a limit that is checked before room is made for a
 //! frame: 256 KiB for the header, 1 MiB and 1 KiB for a request's other frames, and
-//! [`crate::coord::MAX_FRAME_LEN`] for a response's): request
+//! 2 MiB for a response's): request
 //! `InfHeader · InfChunk* · InfEnd`; response `InfProgress* · (InfRefused |
 //! InfRespHeader · InfChunk* · InfEnd)`. ONE request per bidi stream; a
 //! connection may carry sequential streams (in practice the requester dials
@@ -98,7 +98,7 @@ use tokio_util::codec::{FramedRead, LengthDelimitedCodec};
 
 use crate::MeshCallError;
 use crate::carrier::{Admission, CarrierGate, Gated, SendAdmission};
-use crate::coord::{FrameError, MAX_FRAME_LEN, write_frame};
+use crate::coord::{FrameError, write_frame};
 use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
@@ -145,6 +145,11 @@ const HEADER_MAX_LEN: usize = 256 * 1024;
 /// The largest frame of a request body: every build so far sends chunks of
 /// [`CHUNK_BYTES`].
 const REQUEST_FRAME_MAX_LEN: usize = CHUNK_BYTES + 1024;
+
+/// The largest response frame that this seat takes for a request of its own. The
+/// serving seat sends [`CHUNK_BYTES`] at a time, and the backend's headers in one
+/// frame. Up to 16 frames wait for the client.
+const RESPONSE_FRAME_MAX_LEN: usize = 2 * 1024 * 1024;
 
 /// How many of one member's connections this seat serves at a time. One request is
 /// one connection.
@@ -906,6 +911,16 @@ impl InferenceClient {
     }
 }
 
+/// Write one frame of a request. A peer that stops reading would else hold it for as
+/// long as its connection lives; the serving seat allows a frame as much time.
+async fn send_in_time(
+    wr: &mut tokio::io::WriteHalf<Box<dyn MeshStream>>,
+    frame: &InfFrame,
+) -> Result<(), FrameError> {
+    let written = tokio::time::timeout(BODY_FRAME_TIMEOUT, write_frame(wr, frame)).await;
+    written.unwrap_or_else(|_| Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()))
+}
+
 /// One request out on `stream` and its answer in, up to the response header; a task
 /// reads the rest. `conn` is the request's connection, closed when it drops.
 async fn exchange(
@@ -925,21 +940,21 @@ async fn exchange(
         ));
     }
     let (rd, mut wr) = tokio::io::split(stream);
-    let mut inbound = frames(rd, MAX_FRAME_LEN as usize);
+    let mut inbound = frames(rd, RESPONSE_FRAME_MAX_LEN);
     let write = async {
-        write_frame(&mut wr, &head).await?;
+        send_in_time(&mut wr, &head).await?;
         for chunk in body.chunks(CHUNK_BYTES) {
             let frame = InfFrame {
                 body: Some(inf_frame::Body::Chunk(InfChunk {
                     data: chunk.to_vec(),
                 })),
             };
-            write_frame(&mut wr, &frame).await?;
+            send_in_time(&mut wr, &frame).await?;
         }
         let end = InfFrame {
             body: Some(inf_frame::Body::End(InfEnd {})),
         };
-        write_frame(&mut wr, &end).await
+        send_in_time(&mut wr, &end).await
     };
     tokio::pin!(write);
     // The peer may refuse from the header alone, so listen while the body goes out.
@@ -1174,7 +1189,7 @@ mod tests {
             },
         ];
         let (mut a, b) = tokio::io::duplex(64 * 1024);
-        let mut b = super::frames(b, MAX_FRAME_LEN as usize);
+        let mut b = super::frames(b, RESPONSE_FRAME_MAX_LEN);
         for frame in &frames {
             write_frame(&mut a, frame).await.unwrap();
             let got = next_frame(&mut b).await.unwrap();
@@ -1193,7 +1208,7 @@ mod tests {
 
         use super::*;
         use crate::carrier::{Served, testing};
-        use crate::coord::read_frame;
+        use crate::coord::{MAX_FRAME_LEN, read_frame};
 
         const PEER: MeshId = [9; 32];
         const MIB: usize = 1024 * 1024;
@@ -1505,9 +1520,8 @@ mod tests {
 
         /// A chunk frame of exactly `len` bytes, without its length prefix.
         fn chunk_of(len: usize) -> InfFrame {
-            let sized = chunk(len - (chunk(len).encoded_len() - len));
-            assert_eq!(sized.encoded_len(), len);
-            sized
+            let mut near = (0..32).map(|less| chunk(len - less));
+            near.find(|frame| frame.encoded_len() == len).unwrap()
         }
 
         /// The largest header and the largest frame of a body are served; one byte
@@ -1789,6 +1803,21 @@ mod tests {
             );
         }
 
+        /// A peer that stops reading and says nothing ends it too, after 60 s.
+        #[tokio::test(start_paused = true)]
+        async fn a_peer_that_stops_reading_ends_our_upload() {
+            let (mut peer, asked) = ask(header(), 3 * MIB);
+            next(&mut peer).await;
+            // Each frame has its own 60 s.
+            tokio::time::sleep(Duration::from_secs(59)).await;
+            next(&mut peer).await;
+            let started = Instant::now();
+            let got = tokio::time::timeout(Duration::from_secs(600), asked).await;
+            let got = got.expect("it goes on writing").unwrap();
+            assert!(matches!(got, Err(MeshCallError::Unreachable(_))), "{got:?}");
+            assert_eq!(started.elapsed(), Duration::from_secs(60));
+        }
+
         /// The 30 s for the first answer start when the body is written: a slow line
         /// does not use them up.
         #[tokio::test(start_paused = true)]
@@ -1807,6 +1836,49 @@ mod tests {
             };
             send(&mut peer, &frame(inf_frame::Body::RespHeader(head))).await;
             assert_eq!(asked.await.unwrap().unwrap().status, 200);
+        }
+
+        /// A frame of 2 MiB is taken. One byte more is a broken answer: before the
+        /// response header the request has failed, after it the body is cut off.
+        #[tokio::test(start_paused = true)]
+        async fn a_response_frame_over_two_mib_is_a_broken_answer() {
+            let response = || {
+                frame(inf_frame::Body::RespHeader(InfRespHeader {
+                    status: 200,
+                    headers: vec![],
+                }))
+            };
+            let over = 2 * MIB as u32 + 1;
+            // The answer comes when the request is there.
+            let asked_whole = async || {
+                let (mut peer, asked) = ask(header(), 0);
+                next(&mut peer).await;
+                assert_eq!(next(&mut peer).await, inf_frame::Body::End(InfEnd {}));
+                (peer, asked)
+            };
+            // From the length alone: nothing more of the frame is sent.
+            let at_once = Duration::from_secs(1);
+            let (mut peer, asked) = asked_whole().await;
+            peer.write_u32(over).await.unwrap();
+            let got = tokio::time::timeout(at_once, asked).await;
+            let got = got.expect("it waits for the frame").unwrap();
+            assert!(matches!(got, Err(MeshCallError::Unreachable(_))), "{got:?}");
+
+            let (mut peer, asked) = asked_whole().await;
+            send(&mut peer, &response()).await;
+            let mut body = asked.await.unwrap().unwrap().body;
+            let largest = chunk_of(2 * MIB);
+            send(&mut peer, &largest).await;
+            let Some(inf_frame::Body::Chunk(sent)) = largest.body else {
+                unreachable!()
+            };
+            // Not assert_eq, which would print 2 MiB.
+            assert!(body.recv().await == Some(Ok(sent.data)), "a frame of 2 MiB");
+            peer.write_u32(over).await.unwrap();
+            let got = tokio::time::timeout(at_once, body.recv()).await;
+            let got = got.expect("it waits for the rest of the frame");
+            assert!(matches!(got, Some(Err(_))), "{got:?}");
+            assert_eq!(body.recv().await, None);
         }
 
         /// Headers that no seat would read are not sent.
@@ -1869,7 +1941,7 @@ mod tests {
                         InfFrame { body: Some(inf_frame::Body::Refused(InfRefused { reason: reason.clone() })) },
                     ];
                     let (mut a, b) = tokio::io::duplex(64 * 1024);
-                    let mut b = super::super::frames(b, MAX_FRAME_LEN as usize);
+                    let mut b = super::super::frames(b, RESPONSE_FRAME_MAX_LEN);
                     for frame in &frames {
                         write_frame(&mut a, frame).await.unwrap();
                         let got = next_frame(&mut b).await.unwrap();
