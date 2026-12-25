@@ -1071,8 +1071,8 @@ See also `docs/architecture/sandboxing.md`,
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
   libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
   the capability-scoped virtualized tier, ADR 0023), Apple Virtualization
-  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013), with
-  the daemon socket bind-mounted in as the only outbound surface. The
+  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013),
+  and reach proxd only through channels of their own (the next bullet). The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
   intact: recipes describe what a specific harness needs, but no daemon code path
   assumes a specific harness is the caller.
@@ -3120,7 +3120,7 @@ See also `docs/architecture/sandboxing.md`,
   probes one. The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker
   admission; this bounds the transport queue in front of it; the guest's own relay
   threads and dials remain the guest's (one root trust domain).
-- **Embedded macOS guest image is hash-validated at unpack.**
+- **The embedded macOS guest image is unpacked again when its hash changes.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.
   `${state_dir}/macos-guest/.hash` holds the SHA-256 of the embedded archive bytes;
@@ -3901,7 +3901,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
   (`linux-6.18.70` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
-  rootdisk are embedded together, SHA-256-validated at unpack (with the
+  rootdisk are embedded together and unpacked again when the archive's SHA-256
+  changes (with the
   `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
   (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with
   `root=/dev/sda ro`. The rootdisk is demand-paged — no RAM-resident initramfs

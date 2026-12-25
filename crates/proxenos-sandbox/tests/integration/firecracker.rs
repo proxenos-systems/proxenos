@@ -2770,9 +2770,9 @@ async fn reconcile_kills_a_surviving_vmm_process_group() {
     let fx = build_fixture().await;
 
     // Spawn a fake VMM DIRECTLY (owned by this test process, its own
-    // group) to stand in for a VMM that survived a daemon crash (spike
-    // S5). The test owns the Child, so it can reap deterministically
-    // after reconcile kills it — no zombie ambiguity.
+    // group) to stand in for a VMM that outlived its proxd. The test owns
+    // the Child, so it can reap deterministically after reconcile kills
+    // it — no zombie ambiguity.
     let api = fx.state_dir.join("survivor-api.sock");
     let mut child = std::process::Command::new(FAKE_VMM)
         .arg("--api-sock")

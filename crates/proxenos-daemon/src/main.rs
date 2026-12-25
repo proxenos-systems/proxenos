@@ -1226,8 +1226,8 @@ async fn daemon_main() -> anyhow::Result<()> {
             // (byzantion/8.2), unpacked above via
             // `firecracker_guest_image::unpack_if_needed`. There is no runtime
             // path override: the embedded image is the only source, so a real
-            // sandbox always runs the SHA-256-validated guest (an env override
-            // would bypass that validation). The tier is OFFERED iff the probe
+            // sandbox always runs the guest that this build carries (an env
+            // override would run another). The tier is OFFERED iff the probe
             // passes AND the image unpacked; every check runs, so an ABSENT
             // reason names each missing prerequisite (`future/0185`).
             let image_ready = matches!(

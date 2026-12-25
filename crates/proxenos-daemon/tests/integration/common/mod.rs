@@ -885,13 +885,24 @@ impl LiveDaemon {
     /// `reconcile_at_startup` BEFORE binding its IPC listener, so by the time
     /// the reconnect succeeds any survivors have already been reconciled.
     pub async fn restart(&mut self) -> Result<()> {
+        self.kill().await?;
+        self.start_again().await
+    }
+
+    /// SIGKILL proxd and reap it. [`Self::start_again`] is the other half of
+    /// [`Self::restart`], for a test that looks at what is left in between.
+    pub async fn kill(&mut self) -> Result<()> {
         let status = std::process::Command::new("kill")
             .args(["-KILL", &self.pid.to_string()])
             .status()
             .context("kill -KILL proxd")?;
         anyhow::ensure!(status.success(), "kill -KILL failed");
         let _ = self.child.wait().await; // reap the killed child
+        Ok(())
+    }
 
+    /// A fresh proxd on the state dir of one that [`Self::kill`] ended.
+    pub async fn start_again(&mut self) -> Result<()> {
         let discovery = self.state_dir.path().join("socket-path");
         let _ = std::fs::remove_file(&discovery);
 
@@ -2256,7 +2267,7 @@ fn launch_body_or_skip(
     }
 }
 
-/// Destroy every live micro-VM this daemon holds. A VMM outlives a killed
+/// Destroy every live micro-VM this daemon holds. A VMM can outlive a killed
 /// daemon, and the next test's daemon has its own state dir, so a VM a
 /// failed test leaves is never reaped. The Firecracker launch helpers call
 /// this on every error a launch answers, before it gives up or fails: a
@@ -3283,7 +3294,7 @@ async fn drive_live_claude_code_broker_local_engine(
     };
     let sandbox_id = launched.sandbox_id.clone();
     // Destroy on EVERY exit after the launch, a failed assertion included:
-    // on the Firecracker lane the VMM outlives a killed daemon.
+    // on the Firecracker lane the VMM can outlive a killed daemon.
     let outcome: Result<()> = async {
         anyhow::ensure!(
             launched.kind == expected_kind,
@@ -3629,7 +3640,7 @@ async fn drive_live_claude_code_workspace_share(
     };
     let sandbox_id = launched.sandbox_id.clone();
     // Destroy on EVERY exit after the launch, a failed assertion included:
-    // on the Firecracker lane the VMM outlives a killed daemon.
+    // on the Firecracker lane the VMM can outlive a killed daemon.
     let outcome: Result<()> = async {
         anyhow::ensure!(
             launched.kind == expected_kind,
@@ -4753,7 +4764,7 @@ pub async fn drive_live_tmux_reattach(
         }
     };
     // Destroy on EVERY exit after the create, a failed assertion included: a
-    // Firecracker VM outlives a killed daemon, so an early `?` would orphan it.
+    // Firecracker VM can outlive a killed daemon, so an early `?` could orphan it.
     let outcome: Result<bool> = async {
         let summary = sandbox_get(&mut d, &sandbox_id).await?;
         anyhow::ensure!(
@@ -4970,7 +4981,7 @@ pub async fn drive_live_pty_tty_hardening(
         }
     };
     // Destroy on EVERY exit after the create, as the tmux drive does: a
-    // Firecracker VM outlives a killed daemon.
+    // Firecracker VM can outlive a killed daemon.
     let outcome: Result<TtyHardening> = async {
         let summary = sandbox_get(&mut d, &sandbox_id).await?;
         anyhow::ensure!(
@@ -5131,7 +5142,7 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     )
     .await;
     // Destroy on EVERY exit after the create, a failed assertion included: a
-    // Firecracker VM outlives a killed daemon.
+    // Firecracker VM can outlive a killed daemon.
     if created.is_err() {
         destroy_live_vms(&mut d).await;
     }

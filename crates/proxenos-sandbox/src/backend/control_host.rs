@@ -1383,12 +1383,12 @@ pub(crate) async fn read_bound_control_hello(
 /// rows are orphans by definition (the hypervisor references die with
 /// the daemon and no "list running VMs" recovery surface exists); the
 /// Firecracker backend (byzantion/8.1) runs its identity-checked
-/// `killpg` pass FIRST — a `firecracker` child survives a daemon
-/// crash (spike S5) — then hands the rows here. The caller lists its
-/// own kind's rows. The youki `reconcile_at_startup` stays
-/// platform-local — it probes `/proc` and performs cgroup-scoped
-/// kills, genuinely platform logic. cfg'd to the targets with a
-/// caller so ports without one carry no dead fn.
+/// `killpg` pass FIRST — a `firecracker` child can outlive proxd —
+/// then hands the rows here. The reason is the same for every row, so it
+/// does not say that a VM survived. The caller lists its own kind's rows.
+/// The youki `reconcile_at_startup` stays platform-local — it probes
+/// `/proc` and performs cgroup-scoped kills, genuinely platform logic.
+/// cfg'd to the targets with a caller so ports without one carry no dead fn.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) async fn orphan_active_rows(
     store: &SandboxStore,

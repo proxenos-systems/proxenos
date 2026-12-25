@@ -475,8 +475,8 @@ Now, on the guests only:
   since a failed setup command leaves its sandbox running, and every
   Firecracker test destroys its VM on every exit after the launch (the
   orphan test's post-crash half relies on the reconcile it tests): a VMM
-  outlives a killed daemon. A test that nextest kills at its slow-timeout
-  runs no destroy, and its VMM survives; test code has no cgroup-scoped,
+  can outlive a killed daemon. A test that nextest kills at its slow-timeout
+  runs no destroy, and its VMM can survive; test code has no cgroup-scoped,
   identity-checked kill to fall back on, so there is no backstop in
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
