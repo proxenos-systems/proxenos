@@ -7,11 +7,13 @@
 //! is enabled-and-**visible** by default for packaged installs (launchd's
 //! `ensure_default_config` writes it). It is safe by default because the
 //! endpoint refuses browser `Origin` / non-loopback `Host` requests
-//! (`proxenos_endpoint`'s `host_loopback_guard`), so the operator never flips an
-//! ON gate — the app's job here is disclosure plus an OFF escape hatch for the
-//! rare operator who runs no local harness.
+//! (`proxenos_endpoint`'s `host_loopback_guard`) and asks for a key
+//! (`future/0179`; `endpoint_key.rs` shows, copies and renews it), so the
+//! operator never flips an ON gate — the app's job here is disclosure plus an
+//! OFF escape hatch for the rare operator who runs no local harness, and one for
+//! the key check (`http_listen_require_key`).
 //!
-//! Both commands target the CONNECTED daemon's state dir (the session's
+//! The commands target the CONNECTED daemon's state dir (the session's
 //! resolved dir, not `default_state_dir()` blindly) — the rule `mesh_config.rs`
 //! states in its own module doc for the sibling `[mesh].relay_selection`
 //! surface, and the one this older surface predated. The app is pointed at a
@@ -29,7 +31,7 @@
 //!
 //! There is no runtime reload: a change applies when the daemon next (re)starts.
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
-//! top-level `http_listen` key is touched, so an operator-owned config —
+//! top-level key that is asked for is touched, so an operator-owned config —
 //! comments, other keys, a `[mesh]` table — is preserved byte-for-byte. The
 //! predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
@@ -57,6 +59,9 @@ const FRESH_FILE_HEADER: &str = "# Proxenos daemon launch defaults (written by t
 #[derive(Deserialize)]
 struct EndpointConfigFile {
     http_listen: Option<String>,
+    /// Read raw: the library's own error for a wrong type repeats the value,
+    /// which can be a key pasted into the wrong place.
+    http_listen_require_key: Option<toml::Value>,
 }
 
 /// The launch-default posture of the `config.toml` in `state_dir` — the twin of
@@ -66,7 +71,7 @@ struct EndpointConfigFile {
 ///
 /// The state dir is a PARAMETER and is never resolved here — that is what makes
 /// this surface follow the connected session instead of the host default.
-fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
+pub(crate) fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
     let path = state_dir.join("config.toml");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -76,6 +81,7 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
             return Ok(EndpointListenStatus {
                 enabled: false,
                 address: None,
+                require_key: true,
             });
         }
         Err(e) => {
@@ -85,12 +91,28 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
             ));
         }
     };
-    let parsed: EndpointConfigFile = toml::from_str(&text)
-        .map_err(|e| AppError::local("bad_request", format!("parse {}: {e}", path.display())))?;
+    let refuse =
+        |why: &str| AppError::local("bad_request", format!("parse {}: {why}", path.display()));
+    let parsed: EndpointConfigFile = toml::from_str(&text).map_err(|e| {
+        refuse(&config_write::without_the_line(
+            &text,
+            e.span(),
+            e.message(),
+        ))
+    })?;
+    // proxd's own rule: absent means yes, and anything but a boolean stops its
+    // next start.
+    let require_key = match parsed.http_listen_require_key {
+        None => true,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            refuse("http_listen_require_key must be true or false (the value is not shown)")
+        })?,
+    };
     let address = parsed.http_listen.filter(|s| !s.trim().is_empty());
     Ok(EndpointListenStatus {
         enabled: address.is_some(),
         address,
+        require_key,
     })
 }
 
@@ -113,6 +135,20 @@ fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
             return Ok(None);
         }
         let edited = edit_http_listen(existing, enabled)
+            .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
+        Ok((existing != Some(edited.as_str())).then_some(edited))
+    })
+}
+
+/// [`set_in_file`]'s twin for `http_listen_require_key`: `false` writes the
+/// line and `true` removes it, because an older proxd refuses a file that
+/// contains it.
+fn set_require_key_in_file(path: &Path, require: bool) -> Result<(), AppError> {
+    config_write::guarded_edit(path, None, |existing| {
+        if require && existing.is_none() {
+            return Ok(None);
+        }
+        let edited = edit_require_key(existing, require)
             .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
         Ok((existing != Some(edited.as_str())).then_some(edited))
     })
@@ -149,6 +185,49 @@ pub async fn endpoint_listen_set(
     .map_err(|e| AppError::local("io", format!("http_listen write task: {e}")))?
 }
 
+/// Turn the key check of the CONNECTED daemon's listener on or off, as
+/// [`endpoint_listen_set`] does for the listener itself.
+#[tauri::command]
+pub async fn endpoint_require_key_set(
+    state: tauri::State<'_, DaemonState>,
+    require: bool,
+) -> Result<EndpointListenStatus, AppError> {
+    let state_dir = connected_state_dir(&state).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        set_require_key_in_file(&state_dir.join("config.toml"), require)?;
+        status_for(&state_dir)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("http_listen_require_key write task: {e}")))?
+}
+
+/// The edit behind [`set_require_key_in_file`], top level like
+/// [`edit_http_listen`].
+fn edit_require_key(existing: Option<&str>, require: bool) -> Result<String, String> {
+    const KEY: &str = "http_listen_require_key";
+    let mut doc = parse_document(existing)?;
+    if require {
+        doc.remove(KEY);
+    } else {
+        let item = toml_edit::value(false);
+        match doc.get_mut(KEY) {
+            Some(existing) => config_write::replace_keeping_decor(existing, item),
+            None => {
+                doc.insert(KEY, item);
+            }
+        }
+    }
+    Ok(with_header(existing, doc.to_string()))
+}
+
+fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
+    let text = existing.unwrap_or("");
+    text.parse().map_err(|e: toml_edit::TomlError| {
+        let why = config_write::without_the_line(text, e.span(), e.message());
+        format!("parse: {why}")
+    })
+}
+
 /// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)
 /// the **top-level** `http_listen` assignment. `None` input is the fresh-file
 /// case (enable-only by the caller's early return) and gets the friendly
@@ -162,10 +241,7 @@ pub async fn endpoint_listen_set(
 /// can only be the old bug's residue (`MeshFileConfig` has no such field),
 /// so it is dropped on either toggle direction.
 fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, String> {
-    let mut doc: DocumentMut = existing
-        .unwrap_or("")
-        .parse()
-        .map_err(|e| format!("parse: {e}"))?;
+    let mut doc = parse_document(existing)?;
 
     if let Some(mesh) = doc.get_mut("mesh").and_then(|i| i.as_table_like_mut()) {
         mesh.remove("http_listen");
@@ -186,14 +262,16 @@ fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, Str
         doc.remove("http_listen");
     }
 
-    let body = doc.to_string();
-    Ok(match existing {
-        // Fresh file: prepend the header textually — a comment-only prefix
-        // parsed into the document would render as TRAILING decor, after the
-        // inserted key.
+    Ok(with_header(existing, doc.to_string()))
+}
+
+/// Fresh file: prepend the header textually — a comment-only prefix parsed into
+/// the document would render as TRAILING decor, after the inserted key.
+fn with_header(existing: Option<&str>, body: String) -> String {
+    match existing {
         None => format!("{FRESH_FILE_HEADER}{body}"),
         Some(_) => body,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -313,6 +391,65 @@ http_listen = \"127.0.0.1:9999\"
     fn malformed_file_is_refused() {
         assert!(edit_http_listen(Some("not = = toml"), true).is_err());
         assert!(edit_http_listen(Some("not = = toml"), false).is_err());
+    }
+
+    /// The key check is on until the file says `false`; turning it back on
+    /// removes the line, which an older proxd would refuse.
+    #[test]
+    fn the_key_switch_writes_false_and_removes_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(status_for(dir.path()).unwrap().require_key);
+        set_require_key_in_file(&path, true).unwrap();
+        assert!(!path.exists(), "nothing to remove, nothing written");
+
+        let mine = "http_listen = \"127.0.0.1:9999\" # mine\n\n[mesh]\nlisten_port = 7411\n";
+        std::fs::write(&path, mine).unwrap();
+        set_require_key_in_file(&path, false).unwrap();
+        let off = status_for(dir.path()).unwrap();
+        assert!(off.enabled && !off.require_key);
+        let written: toml::Value =
+            toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["http_listen_require_key"].as_bool(), Some(false));
+        assert!(written["mesh"].get("http_listen_require_key").is_none());
+
+        set_require_key_in_file(&path, true).unwrap();
+        assert!(status_for(dir.path()).unwrap().require_key);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+    }
+
+    /// No error shows what the file holds, only the line's number: it can be a
+    /// key, pasted into the wrong place.
+    #[test]
+    fn an_error_does_not_show_what_the_file_holds() {
+        const KEY: &str = "pxk_0123456789abcdef";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (line, reads) in [
+            (format!("http_listen_require_key = {KEY}"), false),
+            (format!("log_level = {KEY}"), false),
+            (format!("http_listen_require_key = \"{KEY}\""), true),
+            (format!("http_listen_require_key = [\"{KEY}\"]"), true),
+        ] {
+            std::fs::write(&path, format!("# one\n{line}\n")).unwrap();
+            let mut errors = vec![status_for(dir.path()).unwrap_err()];
+            if !reads {
+                errors.push(set_in_file(&path, true).unwrap_err());
+                errors.push(set_require_key_in_file(&path, false).unwrap_err());
+                for error in &errors {
+                    assert!(
+                        format!("{error:?}").contains("line 2: "),
+                        "{line}: {error:?}"
+                    );
+                }
+            }
+            for error in errors {
+                assert!(!format!("{error:?}").contains("pxk_"), "{line}: {error:?}");
+            }
+        }
+        // A wrong value is repaired by the switch.
+        set_require_key_in_file(&path, false).unwrap();
+        assert!(!status_for(dir.path()).unwrap().require_key);
     }
 
     /// R36: the read and the write both act on the state dir they are GIVEN —

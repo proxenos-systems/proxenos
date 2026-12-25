@@ -911,8 +911,8 @@ pub struct ProxdRefreshState {
 }
 
 /// Launch-default state of the loopback inference listener, for the Settings
-/// pane's disclosure + OFF switch (v1.0/8r, Finding A). Read from / written to
-/// `http_listen` in the CONNECTED daemon's `<state_dir>/config.toml` (the
+/// pane's disclosure + OFF switches (v1.0/8r, Finding A; `future/0179`). Read
+/// from / written to `http_listen` and `http_listen_require_key` in the CONNECTED daemon's `<state_dir>/config.toml` (the
 /// session's resolved state dir, never the default dir blindly — the same rule
 /// the `[mesh].relay_selection` surface follows); a change applies on that
 /// daemon's next (re)start (there is no runtime reload). Disconnected is a
@@ -925,6 +925,9 @@ pub struct EndpointListenStatus {
     pub enabled: bool,
     /// The configured loopback address when enabled (e.g. `127.0.0.1:8645`).
     pub address: Option<String>,
+    /// Whether it asks every caller for its key (`http_listen_require_key`;
+    /// absent means yes). The key itself is never in here.
+    pub require_key: bool,
 }
 
 /// The `[mesh].relay_selection` file posture for the Fleet pane's

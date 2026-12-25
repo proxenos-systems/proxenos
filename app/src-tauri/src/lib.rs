@@ -36,6 +36,8 @@ mod daemon;
 #[cfg(feature = "desktop")]
 mod endpoint;
 #[cfg(feature = "desktop")]
+mod endpoint_key;
+#[cfg(feature = "desktop")]
 mod fleet;
 #[cfg(feature = "desktop")]
 mod grants;
@@ -201,6 +203,10 @@ pub fn run() {
             daemon_lifecycle::proxd_restart,
             endpoint::endpoint_listen_status,
             endpoint::endpoint_listen_set,
+            endpoint::endpoint_require_key_set,
+            endpoint_key::endpoint_key_show,
+            endpoint_key::endpoint_key_copy,
+            endpoint_key::endpoint_key_renew,
             critic::stage_responses,
             critic::stage_git_context,
             critic::run_critic,

@@ -289,9 +289,10 @@ fn root_pub_path(state_dir: &Path) -> Result<PathBuf, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(default),
         Err(e) => return Err(format!("read {}: {e}", config.display())),
     };
-    let doc: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("{} didn't parse: {e}", config.display()))?;
+    let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        let why = crate::config_write::without_the_line(&text, e.span(), e.message());
+        format!("{} didn't parse: {why}", config.display())
+    })?;
     let configured = doc
         .get("mesh")
         .and_then(|m| m.as_table_like())

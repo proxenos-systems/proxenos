@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The ONE guarded writer behind the app's two sanctioned `config.toml` keys
-//! (`[mesh].relay_selection` in mesh_config.rs, top-level `http_listen` in
-//! endpoint.rs) — release-readiness T4 E, PRD ux.md "E implementation
+//! The ONE guarded writer behind the app's three sanctioned `config.toml` keys
+//! (`[mesh].relay_selection` in mesh_config.rs, top-level `http_listen` and
+//! `http_listen_require_key` in endpoint.rs) — release-readiness T4 E, PRD ux.md "E implementation
 //! contract".
 //!
 //! Both doors used to `std::fs::write` the file in place: a second app
@@ -64,7 +64,7 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
 
 /// Replace a key's value in place, keeping the old value's decor (the
 /// space before it and a same-line trailing comment), so a key-scoped edit
-/// stays format-preserving. Both sanctioned keys' edits use it.
+/// stays format-preserving. The sanctioned keys' edits use it.
 pub(crate) fn replace_keeping_decor(existing: &mut toml_edit::Item, new: toml_edit::Item) {
     let decor = existing.as_value().map(|v| v.decor().clone());
     *existing = new;
@@ -91,6 +91,24 @@ pub(crate) fn create_if_absent(path: &Path, body: &str) -> Result<(), AppError> 
     guarded_edit(path, None, |existing| {
         Ok(existing.is_none().then(|| body.to_string()))
     })
+}
+
+/// A parse error of `config.toml` as its message and the number of its line. The
+/// library's own text prints the whole line, and what stands there can be a key
+/// that was pasted into the wrong place; proxd says it the same way.
+pub(crate) fn without_the_line(
+    text: &str,
+    span: Option<std::ops::Range<usize>>,
+    message: &str,
+) -> String {
+    match span {
+        None => message.to_string(),
+        Some(span) => {
+            let before = &text.as_bytes()[..span.start.min(text.len())];
+            let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
+            format!("line {line}: {message}")
+        }
+    }
 }
 
 /// A path as error text shows it: without Windows' `\\?\` verbatim prefix,
