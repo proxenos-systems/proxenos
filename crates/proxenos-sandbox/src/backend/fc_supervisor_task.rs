@@ -13,10 +13,9 @@
 //!    child, which is why the task (not `destroy()`) owns the
 //!    [`tokio::process::Child`]: `destroy()` signals via its pidfd and
 //!    this task's `wait()` collects the corpse, so no zombie outlives
-//!    the sequence. The Child is spawned `kill_on_drop(false)` —
-//!    S5's orphan-survival premise (a VMM must outlive a crashed
-//!    daemon; reconcile owns that path), so an aborted/dropped task
-//!    never takes the VM down implicitly.
+//!    the sequence. The Child is spawned `kill_on_drop(false)`, so an
+//!    aborted or dropped task never takes the VM down implicitly. A VMM
+//!    that outlives proxd is the next start's to end (reconcile).
 //! 2. **The walk-back aborts the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
 //!    (unlike AVF's in-VM socket device, whose accept loop errors out
@@ -234,6 +233,7 @@ async fn run(mut ctx: Context) {
         },
         _ = tokio::time::sleep(ctx.wall_time) => Outcome::WallClock,
     };
+    let mut seen_to_end = matches!(outcome, Outcome::Exited(_));
 
     // byzantion/8.4 (ledger 14) + future/0085: sample the EVIDENCE
     // path's `memory.events` before any other await — the slice
@@ -290,7 +290,7 @@ async fn run(mut ctx: Context) {
         // the case destroy's pidfd exists to make safe; this
         // makes the wall-clock arm match it rather than trading a bounded
         // race for an unbounded stall.
-        let _ = ctx.child.wait().await;
+        seen_to_end = ctx.child.wait().await.is_ok();
     }
 
     // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
@@ -339,7 +339,11 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    // The record of the VMM in the folder is all that a later start could find
+    // it by, once the row is closed: without a sight of its end, it stays.
+    if seen_to_end {
+        let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    }
     ctx.pending_credentials
         .write()
         .await

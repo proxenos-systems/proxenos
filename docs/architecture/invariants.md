@@ -1827,9 +1827,11 @@ See also `docs/architecture/sandboxing.md`,
   records nothing on a refused target or an unobserved death, keeps the pidfd
   observer and retries (`future/0118`).
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
-  orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
-  crash (spike S5), unlike an in-process AVF VM whose reference dies with the
-  daemon. So
+  orphan (byzantion/8.1, ADR 0023).** An in-process AVF VM dies with the daemon;
+  a `firecracker` child need not. proxd ends no VMM when it stops: the VM of an
+  idle guest ends itself about a second later, and one whose guest is stuck runs
+  on until the next start of proxd ends it (measured 2026-12-24,
+  `owed/release-readiness/t11/16`). So
   `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
   VMM into its **own process group** and records `backend_handle =
   fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
@@ -1844,7 +1846,11 @@ See also `docs/architecture/sandboxing.md`,
   still signalled — a narrow window, `owed/release-readiness/t11/02` (the
   follow-on is the per-VM scope's identity-checked `cgroup.kill`). `destroy`
   signals through the pidfd it took at spawn instead (the reap split) and
-  leaves the reap to the supervisor's `wait()`.
+  leaves the reap to the supervisor's `wait()`. The pass runs at every start on
+  Linux, also when the micro-VM tier is not offered. A VMM whose create never
+  reached its row is found by the record `fc/<sandbox id>/vmm` in the state
+  directory, under the same identity check. Only a proxd that dies between the
+  spawn and the write of that record leaves a VMM that no start finds.
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
@@ -4148,15 +4154,16 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   become reusable, the recorded egress/inference handshake trigger fires
   (the no-nonce data planes assume non-reusable attribution).
 
-- **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
-  OOM, daemon crash/restart) ends with the VMM dead — never a raw `kill(pid)`
+- **The VMM is reaped, never leaked.** Destroy, wall-clock and OOM end with the
+  VMM dead, and after a daemon stop or crash the next start of proxd ends one
+  that still runs — never a raw `kill(pid)`
   at a possibly-recycled PID: the wall-clock arm, the create rollbacks before
   the sandbox is registered, and reconcile kill the process GROUP (`killpg`);
   `destroy`, and the `future/0155` rollback that runs its close, SIGKILL the
   VMM through the pidfd taken at spawn (the group is the VMM alone,
   live-guarded; a jailer re-opens it, `owed/release-readiness/t11/01`). The
-  tier's reconcile DIVERGES from the VM-twins' pure orphaning because the
-  firecracker child SURVIVES daemon death (spike S5): `reconcile_at_startup`
+  tier's reconcile DIVERGES from the VM-twins' pure orphaning because a
+  firecracker child can outlive the daemon: `reconcile_at_startup`
   identity-checks the persisted `backend_handle` (`fc_<pid>_<starttime>`,
   starttime = `/proc/<pid>/stat` field 22 — the PID-reuse guard) and `killpg`s
   a live survivor before orphaning the row (reason `daemon_restart` — the
