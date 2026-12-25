@@ -184,12 +184,23 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         // The caller is gone (t13/22): `unavailable`, the code a stopped
         // launch already answers through the sync door's shutdown arm.
         e @ RecipeLaunchError::Stopped => (error_codes::UNAVAILABLE, e.to_string()),
-        e @ RecipeLaunchError::SetupCommandFailed { .. } => {
+        e @ RecipeLaunchError::SetupCommandFailed {
+            sandbox_id,
+            exit_code,
+            termination,
+            stderr_tail: _,
+        } => {
             // The sandbox WAS created and is still running; the failure is the
             // recipe's own setup step (e.g. an `npm install`). Report it with
             // the detail (sandbox id + exit + stderr tail) so the operator can
-            // inspect/destroy it via the caller-held lifecycle capability.
-            tracing::warn!(error = %e, "recipe_launch setup command failed");
+            // inspect/destroy it via the caller-held lifecycle capability. The
+            // log gets no stderr: the command may have printed a secret.
+            tracing::warn!(
+                %sandbox_id,
+                ?exit_code,
+                ?termination,
+                "recipe_launch setup command failed"
+            );
             (error_codes::INTERNAL, e.to_string())
         }
         e @ RecipeLaunchError::Audit(_) => {
@@ -708,6 +719,49 @@ mod tests {
             let (code, msg) = recipe_error_wire_code(err);
             assert_eq!(&code, want_code, "{err:?}");
             assert_eq!(&msg, want_msg, "{err:?}");
+        }
+    }
+
+    /// What a setup command wrote to stderr goes to the caller, who asked for
+    /// the launch, and not into the daemon's log.
+    #[test]
+    fn a_failed_setup_command_leaves_its_stderr_out_of_the_log() {
+        #[derive(Clone, Default)]
+        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let sandbox_id = proxenos_types::SandboxId(Uuid::from_u128(7));
+        let (_, told) = tracing::subscriber::with_default(subscriber, || {
+            recipe_launch_error_wire_code(&RecipeLaunchError::SetupCommandFailed {
+                sandbox_id,
+                exit_code: Some(42),
+                termination: Some("timed_out".into()),
+                stderr_tail: "SECRET".into(),
+            })
+        });
+        assert!(told.contains("SECRET"), "{told}");
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(!log.contains("SECRET"), "{log}");
+        for named in [
+            &sandbox_id.to_string(),
+            "42",
+            "timed_out",
+            "setup command failed",
+        ] {
+            assert!(log.contains(named), "{named}: {log}");
         }
     }
 

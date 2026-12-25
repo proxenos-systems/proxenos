@@ -46,6 +46,8 @@ mod mesh_ssh_agent;
 // mesh-less one rather than being structurally absent.
 mod grants;
 mod host_clock;
+// future/0179: the key of the local model port, at the start and `proxd http-key`.
+mod http_key;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -86,7 +88,7 @@ mod ssh_listener;
 mod wildcard_egress;
 
 use anyhow::Context;
-use clap::{CommandFactory, FromArgMatches};
+use clap::FromArgMatches;
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, AuditLogExt as _, SqliteAuditLog};
 use proxenos_backends::{
@@ -133,7 +135,8 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .expect("Failed building the Runtime");
-    run_then_shut_down(runtime, daemon_main()).inspect_err(log_file::keep_last_error)
+    let ended = run_then_shut_down(runtime, daemon_main()).map_err(http_key::without_keys);
+    ended.inspect_err(log_file::keep_last_error)
 }
 
 /// How long the process waits at exit for the runtime's blocking jobs, once
@@ -199,7 +202,8 @@ impl Drop for BoundedShutdown {
     }
 }
 
-/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// Run one `proxd <step>` (the join ceremony's machine side, or `http-key`) to
+/// completion.
 /// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
 /// `identity` proposes as the daemon's first start would pin it.
 #[cfg(feature = "mesh")]
@@ -235,6 +239,7 @@ fn run_ceremony_step(
             )
         }
         cli::Command::Leave => join::leave(state_dir, &mut out),
+        cli::Command::HttpKey(command) => http_key::run(command, state_dir, &mut out),
     }
 }
 
@@ -242,7 +247,7 @@ fn run_ceremony_step(
 #[cfg(not(feature = "mesh"))]
 fn run_ceremony_step(
     command: &cli::Command,
-    _state_dir: &std::path::Path,
+    state_dir: &std::path::Path,
     _node_name: Option<&str>,
 ) -> anyhow::Result<()> {
     // The step as the CLI spells it, never its Debug form.
@@ -250,6 +255,9 @@ fn run_ceremony_step(
         cli::Command::Identity => "identity",
         cli::Command::Join { .. } => "join",
         cli::Command::Leave => "leave",
+        cli::Command::HttpKey(command) => {
+            return http_key::run(command, state_dir, &mut std::io::stdout().lock());
+        }
     };
     anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
 }
@@ -277,9 +285,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
-    let matches = cli::Args::command().get_matches();
+    let matches = cli::matches_or_exit();
     let args = cli::Args::from_arg_matches(&matches)
-        .expect("from_arg_matches after a successful get_matches cannot fail");
+        .expect("from_arg_matches after a successful parse cannot fail");
 
     // Resolve the state dir before anything else: the launch-defaults
     // config file lives at `<state_dir>/config.toml`, so we need the dir
@@ -291,7 +299,8 @@ async fn daemon_main() -> anyhow::Result<()> {
     };
 
     // A join-ceremony step runs INSTEAD of the daemon: it takes its own
-    // exclusion (or, for `identity` with nothing to change, none) and never
+    // exclusion (or, for `identity` with nothing to change, and for `http-key`,
+    // none) and never
     // reaches the config layer, the store or a listener below.
     if let Some(command) = &args.command {
         return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
@@ -1917,9 +1926,14 @@ async fn daemon_main() -> anyhow::Result<()> {
     // 7.4; 7.2 wired live non-streaming dispatch behind these surfaces.
     if let Some(listen) = &launch.http_listen {
         let addr: std::net::SocketAddr = listen.parse().with_context(|| {
+            let value = if proxenos_ipc::shows_a_key(listen) {
+                "the value is left out, it would show a key".to_string()
+            } else {
+                format!("{listen:?}")
+            };
             format!(
                 "parse --http-listen / PROXENOS_HTTP_LISTEN / config.toml http_listen \
-                 ({listen:?}) as an IP:port socket address"
+                 ({value}) as an IP:port socket address"
             )
         })?;
         if !addr.ip().is_loopback() {
@@ -1928,15 +1942,20 @@ async fn daemon_main() -> anyhow::Result<()> {
                  the inference endpoint never listens off-box in v1"
             );
         }
-        let state = endpoint_state.clone();
-        let shutdown = shutdown.clone();
-        tasks.spawn(async move {
-            if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await {
-                tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
-            }
-            tracing::debug!("inference endpoint host listener stopped");
-        });
-        tracing::info!(%addr, "inference endpoint host listener enabled");
+        // future/0179: without a usable key the listener does not start.
+        if let Some(access) = http_key::access_at_start(&state_dir, launch.http_listen_require_key)
+        {
+            let state = endpoint_state.clone().with_host_access(access);
+            let shutdown = shutdown.clone();
+            tasks.spawn(async move {
+                if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await
+                {
+                    tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
+                }
+                tracing::debug!("inference endpoint host listener stopped");
+            });
+            tracing::info!(%addr, "inference endpoint host listener enabled");
+        }
     }
 
     // byzantion/1.3: the mesh connection supervisor — teardown-on-revocation
@@ -3481,13 +3500,17 @@ mod runtime_shutdown_tests {
         assert_eq!(code.matches(start).count(), 1, "one synchronous main");
         let body = code.split_once(start).unwrap().1;
         let body = body.split_once("\n}\n").expect("main is unclosed").0;
-        assert_eq!(
-            body.lines().map(str::trim).next_back(),
-            Some(concat!(
-                "run_then_shut_down(",
-                "runtime, daemon_main()).inspect_err(log_file::keep_last_error)"
-            )),
-            "main ends in the bounded run, keeps its error and returns its result: {body}"
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        assert!(
+            lines.ends_with(&[
+                concat!(
+                    "let ended = run_then_shut_down(",
+                    "runtime, daemon_main()).map_err(http_key::without_keys);"
+                ),
+                "ended.inspect_err(log_file::keep_last_error)",
+            ]),
+            "main ends in the bounded run, takes a key out of its error, keeps the error and \
+             returns its result: {body}"
         );
         assert_eq!(
             code.matches(concat!(".block_on", "(")).count(),

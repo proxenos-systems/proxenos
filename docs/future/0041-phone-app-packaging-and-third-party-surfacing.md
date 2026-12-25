@@ -145,8 +145,9 @@ the developer audience if store review slips).
 
 **The device-token contract (accepted, precisely framed).** A single
 device-level bearer token is an **app-admission gate at the phone edge —
-never principal attribution**. The host-listener invariant (no token/seat/
-RBAC on proxd's listener; the IMDSv1 trap) governs proxd; the phone differs
+never principal attribution**. The host-listener invariant (one key that
+names no caller, no seat/RBAC on proxd's listener; the IMDSv1 trap) governs
+proxd; the phone differs
 structurally (every installed app is a separate sandboxed principal on one
 shared loopback). The built-in self-test is ROTATION COST: rotating = change
 the string on the phone + re-paste in clients, nothing else moves; if

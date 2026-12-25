@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(row.class, "inference-egress");
         assert_eq!(row.enforcement_point, ENFORCEMENT_POINT);
         assert!(!row.advisory, "an `on` seat's denial is not advisory");
-        // The host listener has no caller authentication BY DESIGN, and no
+        // The host listener's one key names no caller, BY DESIGN, and no
         // mesh connection is involved in this seat's own egress.
         assert_eq!(row.peer_device_uuid, "");
         assert_eq!(row.presenting_endpoint_id, "");

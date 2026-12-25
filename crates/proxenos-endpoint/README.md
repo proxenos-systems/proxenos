@@ -38,5 +38,6 @@ Attribution is **structural** (the ingress source, never request contents).
 The daemon builds [`EndpointState`](src/state.rs) from the kernel's pool- and
 route-alias-registry handles and spawns `serve_host_listener` as a background task
 when `PROXENOS_HTTP_LISTEN` is set (default off; loopback-only — a non-loopback
-address is a startup error). The dependency arrow is `endpoint → {pools, routing}`,
+address is a startup error; asks for a key by default). The dependency arrow is
+`endpoint → {pools, routing}`,
 never `endpoint → kernel`.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The ONE guarded writer behind the app's two sanctioned `config.toml` keys
-//! (`[mesh].relay_selection` in mesh_config.rs, top-level `http_listen` in
-//! endpoint.rs) — release-readiness T4 E, PRD ux.md "E implementation
+//! The ONE guarded writer behind the app's three sanctioned `config.toml` keys
+//! (`[mesh].relay_selection` in mesh_config.rs, top-level `http_listen` and
+//! `http_listen_require_key` in endpoint.rs) — release-readiness T4 E, PRD ux.md "E implementation
 //! contract".
 //!
 //! Both doors used to `std::fs::write` the file in place: a second app
@@ -64,7 +64,7 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
 
 /// Replace a key's value in place, keeping the old value's decor (the
 /// space before it and a same-line trailing comment), so a key-scoped edit
-/// stays format-preserving. Both sanctioned keys' edits use it.
+/// stays format-preserving. The sanctioned keys' edits use it.
 pub(crate) fn replace_keeping_decor(existing: &mut toml_edit::Item, new: toml_edit::Item) {
     let decor = existing.as_value().map(|v| v.decor().clone());
     *existing = new;

@@ -3,8 +3,9 @@
 
 //! Command-line argument parsing for `proxd`.
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
+use std::io::Write as _;
 use std::path::PathBuf;
 
 /// Storage backend for credential secret material.
@@ -23,6 +24,20 @@ pub enum BackendChoice {
     /// `proxenos-credentials/test-memory-backend` feature; otherwise
     /// the daemon refuses to start with this choice.
     Memory,
+}
+
+/// What the command line and the environment say. Where clap answers itself
+/// (the help, the version, an error), that answer and the exit. It repeats
+/// values, and one that would show a key of the local model port is left out.
+pub fn matches_or_exit() -> clap::ArgMatches {
+    let parsed = Args::command().try_get_matches();
+    parsed.unwrap_or_else(|answer| {
+        if proxenos_ipc::shows_a_key(&answer.to_string()) {
+            let _ = writeln!(std::io::stderr(), "error: {}", crate::http_key::LEFT_OUT);
+            std::process::exit(2);
+        }
+        answer.exit()
+    })
 }
 
 /// `proxd` command-line arguments.
@@ -95,6 +110,18 @@ pub struct Args {
     #[arg(long, env = "PROXENOS_HTTP_LISTEN")]
     pub http_listen: Option<String>,
 
+    /// Whether the host listener asks every caller for the key in
+    /// `<state_dir>/http-listen.key` (`proxd http-key` shows it). Default:
+    /// `true`. With `false`, every account on this machine can use it.
+    #[arg(
+        long,
+        env = "PROXENOS_HTTP_LISTEN_REQUIRE_KEY",
+        hide_env_values = true,
+        value_name = "true|false",
+        value_parser = TrueOrFalse
+    )]
+    pub http_listen_require_key: Option<bool>,
+
     /// Operator's upstream SSH-agent socket. Falls back to config.toml, then
     /// this daemon's SSH_AUTH_SOCK. Applied at startup; never mounted directly
     /// into a sandbox.
@@ -120,8 +147,32 @@ pub struct Args {
     pub log_file: Option<PathBuf>,
 }
 
-/// The join ceremony's machine-side steps (`proxd <step>`). Their output and
-/// flags are not a scripting contract yet: they may change in any release.
+/// `true` or `false`, as `bool`'s own parser, but a refusal does not repeat the
+/// value: a key pasted here by mistake must not reach a terminal or a log.
+#[derive(Clone)]
+struct TrueOrFalse;
+
+impl clap::builder::TypedValueParser for TrueOrFalse {
+    type Value = bool;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        _arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<bool, clap::Error> {
+        let value = value.to_str().and_then(|text| text.parse().ok());
+        value.ok_or_else(|| {
+            let text = "--http-listen-require-key / PROXENOS_HTTP_LISTEN_REQUIRE_KEY must be \
+                        true or false (the value given is not shown)\n";
+            clap::Error::raw(clap::error::ErrorKind::InvalidValue, text).with_cmd(cmd)
+        })
+    }
+}
+
+/// What proxd does instead of running the daemon (`proxd <step>`). The output
+/// and flags of the join ceremony's steps (`identity`, `join`, `leave`) are not
+/// a scripting contract yet: they may change in any release.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Make this machine's mesh keys if they are absent, and show its
@@ -151,6 +202,29 @@ pub enum Command {
     /// and nothing else: the keys and config.toml stay. The daemon must be
     /// stopped. Output may change.
     Leave,
+    /// Show the key that the local model port (`http_listen`) asks for, alone
+    /// on one line. The daemon makes it at its first start with the port on.
+    HttpKey(HttpKey),
+}
+
+/// `proxd http-key`.
+#[derive(Debug, clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct HttpKey {
+    /// Show the whole header line instead, `Authorization: Bearer <key>`, for
+    /// `curl -H @<(proxd http-key --header)`.
+    #[arg(long)]
+    pub header: bool,
+    #[command(subcommand)]
+    pub action: Option<HttpKeyAction>,
+}
+
+/// What `proxd http-key` does but show the key.
+#[derive(Debug, Subcommand)]
+pub enum HttpKeyAction {
+    /// Make a new key in place of the old one, or of a file that proxd
+    /// refuses. It applies at the daemon's next start.
+    Renew,
 }
 
 #[cfg(test)]
@@ -247,6 +321,45 @@ mod tests {
     fn parse_rejects_unknown_flag() {
         let result = Args::try_parse_from(["proxd", "--nope"]);
         assert!(result.is_err());
+    }
+
+    /// The switch takes `true` and `false` only, and never repeats what else
+    /// it was given.
+    #[test]
+    fn parse_http_listen_require_key() {
+        let parse = |value: &str| {
+            Args::try_parse_from(["proxd", "--http-listen-require-key", value])
+                .map(|args| args.http_listen_require_key)
+        };
+        let absent = Args::try_parse_from(["proxd"]).unwrap();
+        assert_eq!(absent.http_listen_require_key, None);
+        assert_eq!(parse("true").unwrap(), Some(true));
+        assert_eq!(parse("false").unwrap(), Some(false));
+        for wrong in ["pxk_0123", "", "off", "0", "False", " false"] {
+            let error = parse(wrong).unwrap_err().to_string();
+            assert!(error.contains("must be true or false"), "{error}");
+            assert!(!error.contains("pxk_"), "{error}");
+        }
+    }
+
+    #[test]
+    fn parse_http_key() {
+        let parse = |args: &[&str]| {
+            let args = ["proxd", "http-key"].iter().chain(args);
+            Args::try_parse_from(args).map(|args| match args.command {
+                Some(Command::HttpKey(key)) => (key.header, key.action.is_some()),
+                other => panic!("{other:?}"),
+            })
+        };
+        assert_eq!(parse(&[]).unwrap(), (false, false));
+        assert_eq!(parse(&["--header"]).unwrap(), (true, false));
+        assert_eq!(parse(&["renew"]).unwrap(), (false, true));
+        assert_eq!(
+            parse(&["renew", "--state-dir", "/s"]).unwrap(),
+            (false, true)
+        );
+        assert!(parse(&["--header", "renew"]).is_err());
+        assert!(parse(&["show"]).is_err());
     }
 
     #[test]

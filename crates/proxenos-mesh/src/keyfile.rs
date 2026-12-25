@@ -31,8 +31,9 @@
 //! the OS TCB, exactly as `0600` is none against root. Its job is the same
 //! as unix's: no OTHER USER can read the key. Same refusal
 //! ([`KeyfileError::InsecurePermissions`]), same never-logged handling, same
-//! no-at-rest-wrap posture; the Win32 FFI lives in `proxenos-ipc` (this
-//! crate stays `unsafe`-free).
+//! no-at-rest-wrap posture; the check and the create live in `proxenos-ipc`'s
+//! `owner_only.rs`, with the Win32 FFI beside them (this crate stays
+//! `unsafe`-free).
 //!
 //! No at-rest wrap (decision 2026-07-03): the daemon reads the key unattended
 //! (launchd/systemd/logon task), so a passphrase is out and a wrap key needs
@@ -77,9 +78,9 @@
 //! composing machine. A provisioned key copied into place is still loaded
 //! unchanged, and a build without this generator still loads a key one made.
 
-use std::io::Write;
 use std::path::Path;
 
+use proxenos_ipc::{OwnerOnlyError, check_owner_only, create_owner_only};
 use zeroize::Zeroizing;
 
 /// The daemon's mesh transport identity. Deliberately opaque: no `Display`,
@@ -238,6 +239,43 @@ pub enum KeyfileError {
     },
 }
 
+/// The custody errors, in this module's words.
+impl From<OwnerOnlyError> for KeyfileError {
+    fn from(e: OwnerOnlyError) -> Self {
+        match e {
+            OwnerOnlyError::Io { path, source } => Self::Io { path, source },
+            #[cfg(unix)]
+            OwnerOnlyError::InsecurePermissions { path, mode } => {
+                Self::InsecurePermissions { path, mode }
+            }
+            #[cfg(windows)]
+            OwnerOnlyError::InsecurePermissions { path, principal } => {
+                Self::InsecurePermissions { path, principal }
+            }
+            #[cfg(unix)]
+            OwnerOnlyError::ForeignOwner { path, owner, euid } => {
+                Self::ForeignOwner { path, owner, euid }
+            }
+            #[cfg(windows)]
+            OwnerOnlyError::ForeignOwner {
+                path,
+                owner,
+                account,
+            } => Self::ForeignOwner {
+                path,
+                owner,
+                account,
+            },
+            #[cfg(target_os = "macos")]
+            OwnerOnlyError::ExtendedAllowEntry { path } => Self::ExtendedAllowEntry { path },
+            #[cfg(target_os = "macos")]
+            OwnerOnlyError::InheritedAllowEntry { path, dir } => {
+                Self::InheritedAllowEntry { path, dir }
+            }
+        }
+    }
+}
+
 impl KeyfileError {
     fn io(path: &Path, source: std::io::Error) -> Self {
         Self::Io {
@@ -256,7 +294,7 @@ impl KeyfileError {
 pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            check_permissions(path, &meta)?;
+            check_owner_only(path, &meta)?;
             load(path)
         }
         Err(e) => Err(KeyfileError::Io {
@@ -276,7 +314,7 @@ pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
 pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            check_permissions(path, &meta)?;
+            check_owner_only(path, &meta)?;
             load(path)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
@@ -305,7 +343,7 @@ pub fn load_capability_key(
 ) -> Result<Option<proxenos_mesh_cert::CapabilityKey>, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            check_permissions(path, &meta)?;
+            check_owner_only(path, &meta)?;
             let seed = read_seed(path)?;
             Ok(Some(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)))
         }
@@ -326,7 +364,7 @@ pub fn load_or_create_capability_key(
 ) -> Result<proxenos_mesh_cert::CapabilityKey, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            check_permissions(path, &meta)?;
+            check_owner_only(path, &meta)?;
             let seed = read_seed(path)?;
             Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
         }
@@ -341,98 +379,13 @@ pub fn load_or_create_capability_key(
     }
 }
 
-/// The sshd-posture refusal: a key file readable beyond its owner is never
-/// read (the custody equivalence in the module docs), nor on unix one owned
-/// by another user, nor on Windows one owned outside the daemon's account,
-/// SYSTEM and Administrators. Check-then-read has the same TOCTOU shape on both
-/// platforms (`metadata`/ACL read, then a fresh open) — deliberate parity
-/// with the unix arm, not a Windows gap.
-fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), KeyfileError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        check_unix(path, meta.mode(), meta.uid(), rustix::process::geteuid())?;
-    }
-    // After the mode and owner, which do not show an extended entry.
-    #[cfg(target_os = "macos")]
-    {
-        let file = std::fs::File::open(path).map_err(|e| KeyfileError::io(path, e))?;
-        if proxenos_ipc::has_extended_allow_entry(&file).map_err(|e| KeyfileError::io(path, e))? {
-            return Err(KeyfileError::ExtendedAllowEntry {
-                path: path.display().to_string(),
-            });
-        }
-    }
-    #[cfg(windows)]
-    {
-        // ACLs live on the file's security descriptor, not in `Metadata` —
-        // the callers' stat result is only their existence probe here.
-        let _ = meta;
-        // The owner first, as the trusted files' rule judges it: an owner can
-        // rewrite the DACL, and the DACL check below tolerates the owner.
-        if let Some(owner) =
-            proxenos_ipc::file_owner_refused(path).map_err(|e| KeyfileError::io(path, e))?
-        {
-            return Err(KeyfileError::ForeignOwner {
-                path: path.display().to_string(),
-                owner,
-                account: proxenos_ipc::current_process_user_sid()
-                    .map_err(|e| KeyfileError::io(path, e))?,
-            });
-        }
-        if let Some(principal) =
-            proxenos_ipc::acl_grants_beyond_owner(path).map_err(|e| KeyfileError::io(path, e))?
-        {
-            return Err(KeyfileError::InsecurePermissions {
-                path: path.display().to_string(),
-                principal,
-            });
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    compile_error!(
-        "mesh key custody is unimplemented on this target: keyfile.rs enforces 0600 on \
-         unix and an owner-only DACL on Windows. A new target must add its arm here - \
-         never fall through to Ok(())."
-    );
-    Ok(())
-}
-
-/// The unix rule on a file's `mode` and `owner` for a process whose
-/// effective user is `euid`: no group/world bit (checked first), and the
-/// owner is `euid` itself. Root is not also accepted: a root process's
-/// own files pass, and a non-root process reads a root-owned key only
-/// through a grant beyond its mode, the case this refuses.
-#[cfg(unix)]
-fn check_unix(
-    path: &Path,
-    mode: u32,
-    owner: u32,
-    euid: rustix::process::Uid,
-) -> Result<(), KeyfileError> {
-    if mode & 0o077 != 0 {
-        return Err(KeyfileError::InsecurePermissions {
-            path: path.display().to_string(),
-            mode: mode & 0o777,
-        });
-    }
-    if owner != euid.as_raw() {
-        return Err(KeyfileError::ForeignOwner {
-            path: path.display().to_string(),
-            owner,
-            euid: euid.as_raw(),
-        });
-    }
-    Ok(())
-}
-
 /// The key at `path` after the create path met a file there: loaded ONCE
 /// through the usual checks, never retried. A name that still reads absent
 /// (a link to nothing) is refused, not replaced.
 fn load_appeared(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            check_permissions(path, &meta)?;
+            check_owner_only(path, &meta)?;
             read_seed(path)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(KeyfileError::NotAKeyFile {
@@ -462,11 +415,27 @@ fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
 /// discipline in the module docs; the one create path both keys share.
 /// `Ok(None)` when a file appeared at `path` meanwhile: it is never replaced.
 fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
-    create_seed_file_with(path, &|from, to| std::fs::hard_link(from, to))
+    create_seed_file_by(path, &create_owner_only)
 }
 
-type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
-type WriteAll<'a> = &'a dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<()>;
+type Create<'a> = &'a dyn Fn(&Path, &[u8]) -> Result<bool, OwnerOnlyError>;
+
+/// [`create_seed_file`] with the file's creation as a seam.
+fn create_seed_file_by(
+    path: &Path,
+    create: Create<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
+    let hex = Zeroizing::new(encode_hex(seed.as_ref()));
+
+    if let Some(parent) = path.parent() {
+        create_mesh_dir(parent).map_err(|e| KeyfileError::io(parent, e))?;
+    }
+
+    let placed = create(path, hex.as_bytes())?;
+    Ok(placed.then_some(seed))
+}
 
 /// Make a seat's mesh folder if it is absent. An existing one is left as it is.
 pub fn create_mesh_dir(dir: &Path) -> std::io::Result<()> {
@@ -478,190 +447,6 @@ pub fn create_mesh_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(dir)
-}
-
-/// [`create_seed_file`] with its link as a seam: the tests make it fail as a
-/// file system without hard links does.
-fn create_seed_file_with(
-    path: &Path,
-    link: Link<'_>,
-) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
-    create_seed_file_seams(path, link, &write_and_sync)
-}
-
-/// [`create_seed_file_with`] with each file's write and sync as a seam too:
-/// the tests make a write fail part-way, as a full disk does.
-fn create_seed_file_seams(
-    path: &Path,
-    link: Link<'_>,
-    write: WriteAll<'_>,
-) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
-    let mut seed = Zeroizing::new([0u8; 32]);
-    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
-    let hex = Zeroizing::new(encode_hex(seed.as_ref()));
-
-    if let Some(parent) = path.parent() {
-        create_mesh_dir(parent).map_err(|e| KeyfileError::io(parent, e))?;
-    }
-
-    // Custody at creation: `<path>.tmp` is written owner-only before the
-    // first secret byte lands (unix 0600 at open(2); Windows a share-nothing
-    // handle with the protected owner-only DACL), then hard-linked to `path`,
-    // which never replaces a file and is the same file, DACL included.
-    let tmp = path.with_extension("key.tmp");
-    write_new_owner_only(&tmp, path, hex.as_bytes(), write)?;
-    let linked = link(&tmp, path);
-    let removed = std::fs::remove_file(&tmp);
-    // Only a file system with no hard links answers these (macOS exFAT
-    // answers ENOTSUP, measured). Linux's link(2) gives EPERM for one too, as
-    // vfat, which has no link operation (read, not measured). Its other three
-    // EPERM causes (a directory, another owner's file under
-    // protected_hardlinks, a file marked immutable or append-only) do not fit
-    // the temp, our own file just created, and the in-place path never
-    // replaces a key either way. Elsewhere EPERM means other things, so it
-    // stays Linux only. Windows has no such code here, so no link
-    // error there takes the in-place path; an existing key is still loaded.
-    #[cfg(unix)]
-    let no_hard_links = |e: &std::io::Error| {
-        e.raw_os_error().is_some_and(|code| {
-            code == libc::ENOTSUP
-                || code == libc::EOPNOTSUPP
-                || (cfg!(target_os = "linux") && code == libc::EPERM)
-        })
-    };
-    #[cfg(not(unix))]
-    let no_hard_links = |_: &std::io::Error| false;
-    let placed = match linked {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        // No hard link here: create the key at its name directly,
-        // create-new, so still never a replace. A write cut short leaves a
-        // file the load path refuses as malformed.
-        Err(e) if no_hard_links(&e) => {
-            match write_new_owner_only(path, path, hex.as_bytes(), write) {
-                Err(KeyfileError::Io { source, .. })
-                    if source.kind() == std::io::ErrorKind::AlreadyExists =>
-                {
-                    Ok(false)
-                }
-                other => other.map(|()| true),
-            }
-        }
-        // Any other link error is returned, never hidden behind a write in
-        // place: the temp is removed and nothing is at the key's name.
-        Err(e) => Err(KeyfileError::io(path, e)),
-    };
-    match placed {
-        // The link step failed (or the write in place after it): its error
-        // is the cause, and a temp that could not be removed is named on it,
-        // never hidden behind it.
-        Err(KeyfileError::Io { path, source }) => Err(KeyfileError::Io {
-            path,
-            source: left_behind(source, &tmp, removed),
-        }),
-        // Not `Io`: on macOS, `InheritedAllowEntry` (the new file inherited
-        // an allow entry). The removal's error comes first, as before.
-        Err(other) => {
-            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
-            Err(other)
-        }
-        Ok(placed) => {
-            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
-            Ok(placed.then_some(seed))
-        }
-    }
-}
-
-/// `err`, the failed step's error, after the removal of `left`, a file this
-/// creation made: when that removal failed too (other than NotFound, a file
-/// already gone), the error says the file was left and to delete it, with
-/// `err` underneath. Its kind stays `err`'s, which the in-place branch
-/// matches on.
-fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -> std::io::Error {
-    match removal {
-        Ok(()) => err,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err,
-        Err(e) => std::io::Error::new(
-            err.kind(),
-            format!(
-                "{} was left, since removing it failed ({e}); delete it by hand: {err}",
-                left.display()
-            ),
-        ),
-    }
-}
-
-/// Create `path` (it must not exist) owner-only from creation, write `bytes`
-/// and sync. On a failed write the file this call created is removed, and a
-/// removal that fails too is named on the error ([`left_behind`]). `key` is
-/// the key's own path, which a refusal names (`path` may be its temp).
-fn write_new_owner_only(
-    path: &Path,
-    key: &Path,
-    bytes: &[u8],
-    write: WriteAll<'_>,
-) -> Result<(), KeyfileError> {
-    // Only the macOS ACL refusal names it.
-    #[cfg(not(target_os = "macos"))]
-    let _ = key;
-    #[cfg(unix)]
-    let mut file = {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        opts.open(path).map_err(|e| KeyfileError::io(path, e))?
-    };
-    #[cfg(windows)]
-    let mut file =
-        proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
-    // The mode is 0600 from the open, but on macOS the new file also takes a
-    // copy of each inheritable entry of its directory, allow entries
-    // included (measured: module docs of `proxenos_ipc`'s `macos_acl`). So
-    // it is judged here, before the first secret byte, and removed if it
-    // fails.
-    #[cfg(target_os = "macos")]
-    {
-        let refusal = match proxenos_ipc::has_extended_allow_entry(&file) {
-            Ok(false) => None,
-            // Named by the key's path, not the temp's (`key` is `path` or
-            // its sibling, so the directory is the same).
-            Ok(true) => Some(KeyfileError::InheritedAllowEntry {
-                path: key.display().to_string(),
-                // A bare file name's parent is the empty path, which the
-                // pasted fix could not name: the current directory then.
-                dir: key
-                    .parent()
-                    .filter(|dir| !dir.as_os_str().is_empty())
-                    .unwrap_or_else(|| Path::new("."))
-                    .display()
-                    .to_string(),
-            }),
-            Err(e) => Some(KeyfileError::io(path, e)),
-        };
-        if let Some(refusal) = refusal {
-            drop(file);
-            let removed = std::fs::remove_file(path);
-            if removed.is_err() {
-                let cause = std::io::Error::other(refusal.to_string());
-                return Err(KeyfileError::io(path, left_behind(cause, path, removed)));
-            }
-            return Err(refusal);
-        }
-    }
-    // Closed before any cleanup: with the share-nothing Windows handle open,
-    // even our own by-name remove_file would fail.
-    let written = write(&mut file, bytes);
-    drop(file);
-    if let Err(e) = written {
-        let removed = std::fs::remove_file(path);
-        return Err(KeyfileError::io(path, left_behind(e, path, removed)));
-    }
-    Ok(())
-}
-
-/// The real write: all of `bytes`, then a sync.
-fn write_and_sync(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
-    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 use proxenos_types::hex as encode_hex;
@@ -677,6 +462,42 @@ fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
         out[i] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
     }
     Some(out)
+}
+
+// The names the tests below use for the shared create and check, whose seams
+// `proxenos-ipc` exposes to test builds only.
+#[cfg(test)]
+use proxenos_ipc::{Link, WriteAll, create_owner_only_seams, write_and_sync};
+#[cfg(all(test, unix))]
+use std::io::Write;
+
+#[cfg(all(test, unix))]
+fn check_unix(
+    path: &Path,
+    mode: u32,
+    owner: u32,
+    euid: rustix::process::Uid,
+) -> Result<(), KeyfileError> {
+    Ok(proxenos_ipc::check_unix(path, mode, owner, euid)?)
+}
+
+#[cfg(test)]
+fn create_seed_file_with(
+    path: &Path,
+    link: Link<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_seams(path, link, &write_and_sync)
+}
+
+#[cfg(test)]
+fn create_seed_file_seams(
+    path: &Path,
+    link: Link<'_>,
+    write: WriteAll<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_by(path, &|path, bytes| {
+        create_owner_only_seams(path, bytes, link, write)
+    })
 }
 
 #[cfg(test)]
@@ -770,9 +591,11 @@ mod tests {
     /// mode check first (owed release-readiness/t9/103). The rule is read
     /// through `check_unix` on values, since a test cannot make a file owned
     /// by another user; the first row is a real file's mode and owner. Not
-    /// pinned here: that `check_permissions` passes the process's real
-    /// effective user (its one `geteuid` call); the load tests above load
-    /// keys this process wrote, which a wrong user there would refuse.
+    /// pinned here: that `check_owner_only` and `check_open_file`
+    /// (`proxenos-ipc`'s `owner_only.rs`) pass the process's real effective
+    /// user; the load tests above load keys this process wrote, which a wrong
+    /// user in the first would refuse, as the key tests of `proxenos-ipc` do
+    /// for the second.
     #[cfg(unix)]
     #[test]
     fn a_key_file_owned_by_another_user_is_refused() {

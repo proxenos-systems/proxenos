@@ -26,7 +26,7 @@ use prost::Message as _;
 use proxenos_mesh_cert::{CertPayload, MeshRoot};
 use sha2::Digest as _;
 
-use crate::isolated::{isolated_proxd, state_tempdir};
+use crate::isolated::{isolated_daemon, isolated_proxd, state_tempdir};
 
 /// Kills the daemon when the test ends, however it ends.
 struct Daemon(std::process::Child);
@@ -219,7 +219,7 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
     // 4. A real daemon loads it.
     let log_path = scratch.path().join("proxd.log");
     let log = std::fs::File::create(&log_path)?;
-    let mut cmd = isolated_proxd(state_dir, scratch.path());
+    let mut cmd = isolated_daemon(state_dir, scratch.path())?;
     cmd.args(["--log-level", "info", "--backend", "memory"])
         .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
         .stdin(Stdio::null())
@@ -308,7 +308,7 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
         ensure!(!mesh.join(name).exists(), "{name} survived leave");
     }
     ensure!(mesh.join("transport.key").exists() && mesh.join("capability.key").exists());
-    let mut cmd = isolated_proxd(state_dir, scratch.path());
+    let mut cmd = isolated_daemon(state_dir, scratch.path())?;
     cmd.args(["--backend", "memory"])
         .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
         .stdin(Stdio::null())

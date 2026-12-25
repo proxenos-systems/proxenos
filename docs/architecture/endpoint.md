@@ -67,14 +67,14 @@ the second has:
    off-box exposure in v1. Tagged `Attribution::HostLoopback`. It is
    **enabled-and-visible by default** for packaged installs (the launchd flow
    writes `http_listen`; the Settings pane discloses it with an OFF switch —
-   v1.0/8r, Finding A). It performs **no caller authentication** by design (a
-   loopback-socket token would prove only "the local operator", never a seat —
-   per-principal auth is the v2 mesh ingress, `docs/future/0021`); its sole
-   access control is an **Origin/Host allow-list** (`host_loopback_guard`,
-   scoped to this path): any request carrying a browser `Origin`, or a
-   non-loopback `Host`, is `403`'d before dispatch, which closes the
-   DNS-rebinding-via-browser vector while leaving CLI/SDK harness clients
-   (which send neither a browser `Origin` nor a foreign `Host`) served. The
+   v1.0/8r, Finding A). It has two access controls: an **Origin/Host
+   allow-list** (`host_loopback_guard`, scoped to this path): any request
+   carrying a browser `Origin`, or a non-loopback `Host`, is `403`'d before
+   dispatch, which closes the DNS-rebinding-via-browser vector while leaving
+   CLI/SDK harness clients (which send neither a browser `Origin` nor a foreign
+   `Host`) served; then **one key**, on by default, on every route but
+   `/healthz` (`docs/future/0179`). The key proves "the local operator", never a
+   seat; per-principal auth is the v2 mesh ingress (`docs/future/0021`). The
    operator-facing guide to connecting apps is
    [`docs/user/local-endpoint.md`](../user/local-endpoint.md).
 2. **The per-sandbox inference channel** (below): each sandbox's accepted
@@ -144,12 +144,14 @@ client's loopback request still reaches the pump directly.
 
 Per request (`dispatch.rs`):
 
-1. **Ingress strip, before anything can observe the headers** (decision 4):
-   client-supplied auth (`authorization` / `x-api-key` — usually the
-   recipe-injected keyless placeholder) is removed — never logged, never
-   forwarded, never compared. Hop-by-hop/entity headers go too. The
-   channel/listener is the authorization; the key header is
-   client-must-have-a-value ceremony.
+1. **Ingress strip, before dispatch can observe the headers** (decision 4):
+   client-supplied auth (`authorization` / `x-api-key`) is removed — never
+   logged, never forwarded. Nothing compares it but the host listener's key
+   check, which runs before the strip (`docs/future/0179`). Hop-by-hop/entity
+   headers go too. Attribution comes from the channel or the listener, never
+   from a header; on a sandbox's channel the key header is
+   client-must-have-a-value ceremony (usually the recipe-injected keyless
+   placeholder).
 2. **Lenient parse** — exactly `{model, stream}` is read; the body is
    otherwise opaque. It is checked as JSON whole, but only its top level is
    kept, never a tree of it (`body.rs`), and each sandbox, the host listener

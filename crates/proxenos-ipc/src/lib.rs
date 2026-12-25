@@ -58,6 +58,14 @@ mod file_acl;
 // the mesh key files and the state directory (both crates are `unsafe`-free).
 #[cfg(target_os = "macos")]
 mod macos_acl;
+// The host inference listener's key file (`future/0179`): one rule for the
+// daemon, which makes it, and the app's core and `proxd http-key`, which read it.
+#[cfg(any(unix, windows))]
+mod http_listen_key;
+// Owner-only custody of a small secret file (the mesh keys): the check before a
+// read, and the create that never replaces a file.
+#[cfg(any(unix, windows))]
+mod owner_only;
 // gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
 // platform-neutral comparison; the owner read is `pipe_security`'s.
 mod pipe_server;
@@ -124,6 +132,11 @@ pub use file_acl::{
     set_owner_only_acl,
 };
 #[cfg(any(unix, windows))]
+pub use http_listen_key::{
+    HTTP_LISTEN_KEY_FILE, HttpListenKey, HttpListenKeyError, config_error, http_listen_key_path,
+    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key, shows_a_key,
+};
+#[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(all(windows, any(test, feature = "test-seams")))]
 pub use listener::TEST_PIPE_NAME_ENV;
@@ -144,6 +157,12 @@ pub use listener::{
 };
 #[cfg(target_os = "macos")]
 pub use macos_acl::has_extended_allow_entry;
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+pub use owner_only::check_unix;
+#[cfg(all(any(unix, windows), any(test, feature = "test-seams")))]
+pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
+#[cfg(any(unix, windows))]
+pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]

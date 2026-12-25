@@ -73,7 +73,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0020](./0020-stale-socket-steal-liveness.md)** Stale-socket recovery steals a live daemon's socket — Open · defect · low. Not blocking; dev-loop footgun, the common trigger fixed at v1.0/8.4.
 
-**[0021](./0021-host-listener-disclosure-and-non-loopback.md)** Host inference listener: disclosure + the non-loopback / multi-tenant triggers — Open · hardening · low. Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a listener-local token is the wrong primitive.
+**[0021](./0021-host-listener-disclosure-and-non-loopback.md)** Host inference listener: disclosure + the non-loopback / multi-tenant triggers — Open · hardening · low. Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a token per caller is the wrong primitive.
 
 **[0022](./0022-cross-host-capability-token.md)** Cross-host capability token (signed envelope for v2 mesh delegation) — Resolved · deferred-feature. Not blocking v1.0/v1.x; v2.0 mesh. The signed Ed25519 envelope (issuing-node + audience) over the grant that makes `Requestor::FleetPeer` non-forgeable. Converts the orphaned phase-2 "verify during Phase 7" checkpoint into a tracked seam (Finding B).
 
@@ -389,7 +389,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0178](./0178-docker-hosted-clients-cannot-reach-the-host-inference-listener.md)** Docker-hosted clients cannot reach the host inference listener — Open · limitation. Not blocking. A client installed natively on the same machine works; `docs/user/local-endpoint.md` says so and names this item.
 
-**[0179](./0179-other-local-accounts-can-use-the-host-inference-listener.md)** Other user accounts on the same machine can use the host inference listener — Open · hardening. Not blocking on a single-user machine. `docs/user/local-endpoint.md` tells the operator of a shared machine to turn the listener off.
+**[0179](./0179-other-local-accounts-can-use-the-host-inference-listener.md)** Other user accounts on the same machine can use the host inference listener — Resolved · hardening. Not blocking on a single-user machine.
 
 **[0180](./0180-the-guests-landlock-lists-trust-the-daemons-separator.md)** The guest's Landlock lists trust the daemon to keep `:` out of a path — Open · hardening. Not blocking. Every guest mount path is now refused at the create doors if it holds a `:`, whitespace, `"`, a control character or a non-ASCII character, or is not in normal form (`check_guest_mount_path`). The registry door and each backend's own `create` both run it, and so do the recipe writer and launch doors. The guest's side still trusts that: the entrypoint splits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` on `:` and arms whatever entries come out. A future daemon path that builds a spec without crossing a door would bring back the HIGH-1 shape (`/x:/` → landlock RW on `/`) with nothing in the guest to catch it.
 

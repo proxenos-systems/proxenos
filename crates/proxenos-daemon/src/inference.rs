@@ -753,7 +753,8 @@ mod tests {
             Arc::from(Vec::new()),
             Some(fleet_view.clone()),
         )
-        .with_mesh_dialer(dialer.clone() as Arc<dyn MeshInferenceDialer>);
+        .with_mesh_dialer(dialer.clone() as Arc<dyn MeshInferenceDialer>)
+        .with_host_access(proxenos_endpoint::HostAccess::without_key());
 
         let transport_key_path = mesh_dir.join("transport.key");
         let local_id = load_or_create_transport_key(&transport_key_path)

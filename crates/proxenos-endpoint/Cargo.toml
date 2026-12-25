@@ -45,6 +45,8 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # The nil-SessionId sentinel for the session-less endpoint RouteRequest.
 uuid.workspace = true
 tracing.workspace = true
+# The constant-time comparison of the host listener's key (`src/host_key.rs`).
+subtle.workspace = true
 # byzantion/4.3: the object-safe `MeshInferenceDialer` trait (the outbound
 # mesh-inference seam; implemented daemon-side). gortyn/1.1 adds the
 # `EgressAuthorizer` twin on the same seam discipline.

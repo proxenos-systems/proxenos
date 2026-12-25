@@ -317,6 +317,8 @@ qualify today. Consequences, stated rather than implied:
   `pool_calibrate` (hosted throughput is never measured — `trigger_bench` is
   Unsupported on hosted adapters). Prompt-class escalation on budget
   exhaustion inherits the decision-4 deferral: deny-with-reason at launch.
+  *(2026-12-24, rr-operator-http-key-1: the host listener now asks every
+  caller for one key. The key names no caller. See `future/0179`.)*
 - **`privileged-command`** (designed only): binding = argv pattern × binary
   hash; enforced at the sudo approval phase. Demand-triggered.
 

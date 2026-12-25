@@ -35,6 +35,9 @@ rustix.workspace = true
 # dependency (the daemon parses the same file with it); Linux-only like the
 # probe that uses it.
 toml.workspace = true
+# `config_error`: an error about that file as the daemon words it. In the graph
+# already, through proxenos-credentials.
+proxenos-ipc.workspace = true
 
 # `system_dir` and `load_dlls_from_system_dir_only`: each asks Windows through
 # `unsafe`, which this crate may not hold (owed release-readiness/t9/168). Never

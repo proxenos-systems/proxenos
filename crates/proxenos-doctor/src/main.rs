@@ -354,14 +354,24 @@ use firecracker_version::{
 
 /// The refusal of a `firecracker` whose `--version` line is `first`.
 #[cfg(target_os = "linux")]
-fn version_refusal(binary: &std::path::Path, first: &str) -> String {
+fn version_refusal(binary: &str, first: &str) -> String {
     format!(
-        "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
+        "firecracker at `{binary}` reports {first:?}, but the micro-VM tier requires \
          {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
          {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this \
-         build supports — {FIRECRACKER_BINARY_REMEDY}",
-        binary.display()
+         build supports — {FIRECRACKER_BINARY_REMEDY}"
     )
+}
+
+/// The path of `firecracker` for a line of this report, unless it would show a
+/// key of proxd's local model port that was pasted into the setting.
+#[cfg(target_os = "linux")]
+fn shown_binary(binary: &std::path::Path) -> String {
+    let path = binary.display().to_string();
+    if proxenos_ipc::shows_a_key(&path) {
+        return "the path is left out, it would show a key".to_string();
+    }
+    path
 }
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
@@ -427,10 +437,16 @@ fn default_state_dir_linux() -> Option<std::path::PathBuf> {
 
 /// `firecracker_binary` from a config.toml body. `Ok(None)` when the key is
 /// absent; `Err` when the file does not parse or the key is not a string —
-/// the daemon refuses to start on either, so the doctor reports it.
+/// the daemon refuses to start on either, so the doctor reports it, a parse
+/// error in the daemon's own form (`proxenos_ipc::config_error`).
 #[cfg(target_os = "linux")]
 fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
-    let table: toml::Table = toml::from_str(body).context("parse config.toml")?;
+    let table: toml::Table = toml::from_str(body)
+        .map_err(|mut e: toml::de::Error| {
+            e.set_input(None);
+            anyhow::Error::msg(proxenos_ipc::config_error(body, e.span(), &e.to_string()))
+        })
+        .context("parse config.toml")?;
     match table.get("firecracker_binary") {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
@@ -528,6 +544,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
         config_value.as_deref(),
         firecracker_beside_exe(),
     );
+    let shown = shown_binary(&binary);
     match ProcCommand::new(&binary).arg("--version").output() {
         Ok(out) => {
             let first = String::from_utf8_lossy(&out.stdout)
@@ -536,20 +553,16 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                 .unwrap_or_default()
                 .to_string();
             if version_line_matches_pin(&first).is_ok() {
-                println!("  firecracker `{}`: {first} (OK)", binary.display());
+                println!("  firecracker `{shown}`: {first} (OK)");
             } else {
-                println!(
-                    "  firecracker `{}`: {first:?} (version refused)",
-                    binary.display()
-                );
-                failures.push(version_refusal(&binary, &first));
+                println!("  firecracker `{shown}`: {first:?} (version refused)");
+                failures.push(version_refusal(&shown, &first));
             }
         }
         Err(e) => {
-            println!("  firecracker `{}`: NOT runnable ({e})", binary.display());
+            println!("  firecracker `{shown}`: NOT runnable ({e})");
             failures.push(format!(
-                "firecracker binary `{}` is not runnable ({e}) — {FIRECRACKER_BINARY_REMEDY}",
-                binary.display()
+                "firecracker binary `{shown}` is not runnable ({e}) — {FIRECRACKER_BINARY_REMEDY}"
             ));
         }
     }
@@ -956,6 +969,15 @@ mod tests {
         );
         assert!(firecracker_binary_from_config("firecracker_binary = 7\n").is_err());
         assert!(firecracker_binary_from_config("not = [toml").is_err());
+        for body in ["pxk_0a0a\n", "http_listen = pxk_0a0a\n"] {
+            let error = firecracker_binary_from_config(&format!("# one\n{body}")).unwrap_err();
+            let shown = format!("{error:#} {error:?}");
+            assert!(!shown.contains("pxk_"), "{error:#}");
+            assert!(shown.contains("line 2: "), "{error:#}");
+        }
+        assert_eq!(shown_binary("/opt/fc".as_ref()), "/opt/fc");
+        let shown = shown_binary("pxk_0a0a".as_ref());
+        assert!(!shown.contains("pxk_"), "{shown}");
     }
 
     /// `future/0185`: the doctor and the daemon give one remedy per failure.
@@ -1044,7 +1066,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_version_refusal_names_the_supported_line() {
-        let text = version_refusal("firecracker".as_ref(), "Firecracker v1.18.0");
+        let text = version_refusal("firecracker", "Firecracker v1.18.0");
         assert!(
             text.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
             "{text}"

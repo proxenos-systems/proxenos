@@ -11,6 +11,7 @@
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
   const uid = $props.id();
+  import EndpointKey from "../EndpointKey.svelte";
   import Info from "../Info.svelte";
   import Switch from "../Switch.svelte";
   import PaneLede from "../PaneLede.svelte";
@@ -24,6 +25,7 @@
     describeError,
     endpointListenSet,
     endpointListenStatus,
+    endpointRequireKeySet,
     launchAgentSet,
     launchAgentStatus,
     proxdRefresh,
@@ -101,8 +103,11 @@
       .then((s) => {
         if (!cancelled && daemon.status.session_id === sessionId) endpoint = s;
       })
-      .catch(() => {
-        if (!cancelled && daemon.status.session_id === sessionId) endpoint = null;
+      .catch((e) => {
+        if (!cancelled && daemon.status.session_id === sessionId) {
+          endpoint = null;
+          endpointError = describeError(e);
+        }
       });
     return () => {
       cancelled = true;
@@ -121,7 +126,12 @@
     }
   }
 
-  async function setEndpoint(enabled: boolean) {
+  const setEndpoint = (enabled: boolean) =>
+    changeEndpoint(() => endpointListenSet(enabled));
+  const setRequireKey = (require: boolean) =>
+    changeEndpoint(() => endpointRequireKeySet(require));
+
+  async function changeEndpoint(write: () => Promise<EndpointListenStatus>) {
     const sessionId = daemon.status.connected
       ? daemon.status.session_id
       : null;
@@ -129,7 +139,7 @@
     endpointBusy = true;
     endpointError = null;
     try {
-      const updated = await endpointListenSet(enabled);
+      const updated = await write();
       if (daemon.status.session_id === sessionId) endpoint = updated;
     } catch (e) {
       if (daemon.status.session_id === sessionId) {
@@ -367,7 +377,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h2">
     <span id="{uid}-h2">Local inference endpoint</span><Info
-      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
+      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so other seats and web pages can't use it. An up-to-date daemon also asks for a key that only your account can read, so other accounts on this computer can't use it either, unless you turn that off below. A daemon from before this setting asks for no key until you update and restart it. It's on by default and safe to leave on.`}
     />
   </h2>
   <Switch
@@ -377,27 +387,45 @@
     stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
     onchange={(next) => setEndpoint(next)}
   />
-  <!-- One always-present explainer slot, three branches. The slot is
+  <!-- One always-present explainer slot, four branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
        and pushed everything below it down (no-CLS). Same class in every
        branch — `.sub.warn` would be a 5px shift of its own (margin-top 0 vs
        5px). -->
   <span class="sub">
-    {#if endpoint === null}
+    {#if endpoint === null && endpointError}
+      {endpointError}
+    {:else if endpoint === null}
       Connect to a daemon to read or change this — the switch edits the
       connected daemon's <span class="mono">config.toml</span>, never some
       other daemon's.
     {:else if endpoint.enabled}
       The daemon listens on <span class="mono">{endpoint.address}</span>
-      (loopback only; browser-origin requests refused). Changes apply the next
-      time the daemon starts.
+      (loopback only; browser requests refused). Changes apply the next time the
+      daemon starts.
     {:else}
       No local inference endpoint. Turn it on to point a host-side harness
       at Proxenos.
     {/if}
   </span>
-  {#if endpointError}
+  <Switch
+    checked={endpoint?.require_key ?? false}
+    disabled={endpointBusy || !endpoint?.enabled}
+    label="Ask for a key"
+    stateWord={endpoint === null ? "—" : endpoint.require_key ? "On" : "Off"}
+    onchange={(next) => setRequireKey(next)}
+  />
+  <span class="sub">
+    {#if endpoint?.require_key === false}
+      Any account on this computer can use your models, and spend money on the
+      hosted ones you allowed.
+    {:else}
+      Apps need this key. Copy it into each app that uses the endpoint.
+    {/if}
+  </span>
+  <EndpointKey disabled={!endpoint?.enabled || !endpoint.require_key} />
+  {#if endpoint !== null && endpointError}
     <p class="error">{endpointError}</p>
   {/if}
 </section>

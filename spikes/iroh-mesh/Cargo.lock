@@ -3214,6 +3214,7 @@ dependencies = [
  "proxenos-mesh-cert",
  "proxenos-proto",
  "proxenos-types",
+ "rand_core 0.6.4",
  "rustix",
  "thiserror 2.0.18",
  "tokio",
@@ -3221,6 +3222,7 @@ dependencies = [
  "tracing",
  "vsock",
  "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -3230,14 +3232,12 @@ dependencies = [
  "async-trait",
  "futures-util",
  "iroh",
- "libc",
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",
  "proxenos-proto",
  "proxenos-types",
  "rand_core 0.6.4",
- "rustix",
  "thiserror 2.0.18",
  "time",
  "tokio",
