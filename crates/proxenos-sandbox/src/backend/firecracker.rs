@@ -347,6 +347,28 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
     rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
 }
 
+/// How long `create` waits for Firecracker's API as a whole, from its socket to
+/// the answer to `InstanceStart`. A whole live test on a nested machine, a start
+/// included, takes seconds; the bound only ends a create that would never end.
+const CONFIGURE_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Reap the VMM that a create rollback has just killed. Bounded, so that a VMM
+/// which does not end cannot hold the create; tokio reaps it later then.
+async fn reap_killed_vmm(child: &mut tokio::process::Child, sandbox_id: SandboxId) {
+    if tokio::time::timeout(DESTROY_KILL_BOUND, child.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = ?child.id(),
+            "create: the killed VMM did not end within {}s; until it does, it keeps its \
+             memory and the lock on its harness image",
+            DESTROY_KILL_BOUND.as_secs()
+        );
+    }
+}
+
 /// [`killpg_sigkill`] gated on the handle still naming the process it
 /// was minted for (R16). Returns whether the signal was sent.
 ///
@@ -709,6 +731,7 @@ impl FirecrackerBackend {
             by_session,
             egress_caps,
             super::fc_cgroup::place_vmm,
+            CONFIGURE_DEADLINE,
         )
         .await
     }
@@ -723,6 +746,7 @@ impl FirecrackerBackend {
         by_session: SessionId,
         egress_caps: crate::EgressCapabilities,
         place: F,
+        configure_deadline: Duration,
     ) -> Result<Sandbox, SandboxError>
     where
         F: FnOnce(
@@ -1118,7 +1142,7 @@ impl FirecrackerBackend {
             Ok(fd) => Arc::new(fd),
             Err(error) => {
                 rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                reap_killed_vmm(&mut child, sandbox_id).await;
                 let err =
                     SandboxError::Backend(format!("pidfd_open for the firecracker VMM: {error}"));
                 self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
@@ -1151,7 +1175,7 @@ impl FirecrackerBackend {
             }
             failed => {
                 rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                reap_killed_vmm(&mut child, sandbox_id).await;
                 // A placement that panicked may already have created units too.
                 let _ = tokio::task::spawn_blocking(move || {
                     super::fc_cgroup::remove_units_best_effort(sandbox_id)
@@ -1247,12 +1271,23 @@ impl FirecrackerBackend {
             }
             Ok::<(), crate::backend::fc_api::FcApiError>(())
         };
-        if let Err(e) = configure.await {
+        // Bounded as a whole: a VMM that takes a request and never answers
+        // would hold this create, its memory and the harness image's lock for
+        // good (owed/release-readiness/t11/17).
+        let configured = match tokio::time::timeout(configure_deadline, configure).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!(
+                "the VMM did not answer within {configure_deadline:?}"
+            )),
+        };
+        if let Err(e) = configured {
             let err = SandboxError::Backend(format!("firecracker configure: {e}"));
             rollback(Some(pgid)).await;
-            let _ = child.wait().await; // reap the killed VMM
+            reap_killed_vmm(&mut child, sandbox_id).await;
             if let Some(cg) = vmm_cgroup {
-                // Reaped ⇒ the scope is empty; reap it too.
+                // The scope is empty once the VMM is reaped; the stop also
+                // takes one that has not ended yet.
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
@@ -1301,7 +1336,7 @@ impl FirecrackerBackend {
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             rollback(Some(pgid)).await;
-            let _ = child.wait().await;
+            reap_killed_vmm(&mut child, sandbox_id).await;
             if let Some(cg) = vmm_cgroup {
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
@@ -2992,6 +3027,7 @@ mod tests {
                         ))
                     })
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let (id, pid, path) = observed.lock().unwrap().clone().unwrap();
@@ -3155,6 +3191,110 @@ mod tests {
             0,
             "the stops began before every VM was ended"
         );
+    }
+
+    /// A VMM that takes a request and never answers fails the create at the
+    /// deadline (owed/release-readiness/t11/17), and the rollback leaves nothing:
+    /// the process is gone, the harness image can be locked again, there is no
+    /// row, no entry and no folder, and one `sandbox.create_failed`. The test
+    /// itself listens on the API socket: a connect and a write succeed there,
+    /// and no answer ever comes.
+    #[tokio::test]
+    async fn a_vmm_that_never_answers_fails_the_create_at_the_deadline() {
+        use super::super::fc_cgroup::PlacementError;
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        use prost::Message;
+
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let image = tmp.path().join("harness_image");
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![Mount::HarnessImage {
+                image: image.clone(),
+                guest: "/harness".into(),
+            }],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "silent-vmm".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "silent-vmm".into(),
+        };
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        let state_dir = tmp.path().to_path_buf();
+        let locked_image = image.clone();
+        let create = backend.create_with_placement(
+            pass,
+            spec,
+            user,
+            None,
+            session,
+            crate::EgressCapabilities::default(),
+            move |id, pid, _| {
+                let dir = host_posture::micro_vm_socket_dir(&state_dir, &id.to_string());
+                let silent = std::os::unix::net::UnixListener::bind(dir.join("api.sock")).unwrap();
+                assert!(
+                    super::super::harness_image::open_and_lock(&locked_image).is_err(),
+                    "premise: the VMM holds the image's lock"
+                );
+                *capture.lock().unwrap() = Some((id, pid, silent));
+                Err(PlacementError::Unavailable(
+                    "not placed in this test".into(),
+                ))
+            },
+            Duration::from_millis(300),
+        );
+        let result = tokio::time::timeout(Duration::from_secs(15), create)
+            .await
+            .expect("the create ends at its deadline");
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e))
+                if e.starts_with("firecracker configure: the VMM did not answer within")),
+            "{result:?}"
+        );
+        let (id, pid, _silent) = seen.lock().unwrap().take().unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the VMM is killed and reaped"
+        );
+        super::super::harness_image::open_and_lock(&image).expect("the image's lock is free");
+        assert!(backend.store.get_sandbox(id).await.unwrap().is_none());
+        assert!(backend.active_vms.read().await.is_empty());
+        assert!(!backend.sandbox_dir(id).exists());
+        let failed = backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                event_kind: Some("sandbox.create_failed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, "fc_api");
     }
 
     #[tokio::test]
@@ -3918,6 +4058,7 @@ mod tests {
                         "not placed in this test".into(),
                     ))
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let err = match err {
