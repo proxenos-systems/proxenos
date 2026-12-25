@@ -21,12 +21,13 @@ state of its own**. Agents and tasks receive `HandleId` UUIDs. For an
 operation that proxd does itself, such as a model request, proxd adds
 the secret outside the sandbox; the agent never has it. proxd keeps a
 hosted model's key in its own memory after the first use, until the
-key is found revoked, missing or refused, or proxd stops. It checks at
-every use that the key is not revoked. The owner can choose to put a
-secret into a sandbox, by naming it in a recipe; then every program in
-that sandbox can read it. A recipe that calls a provider directly does
-this, and so does the interactive Claude Code recipe
-([`harness-recipes.md`](harness-recipes.md)).
+key is found revoked or missing, or proxd stops. When a provider
+refuses the key in a probe, proxd reads it from the backend again and
+keeps that copy. It checks at every use that the key is not revoked.
+The owner can choose to put a secret into a sandbox, by naming it in a
+recipe; then every program in that sandbox can read it. A recipe that
+calls a provider directly does this, and so does the interactive
+Claude Code recipe ([`harness-recipes.md`](harness-recipes.md)).
 
 This property extends to the **network egress path**. A
 `DnsAllowList` sandbox's only off-box byte-stream route is the daemon's

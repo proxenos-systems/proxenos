@@ -126,9 +126,10 @@ remain a separate, deferred decision
 
 Per [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md), a
 sandboxed harness has no ambient network, filesystem, keychain, or host-process
-access. Everything it obtains from the platform arrives over **one** channel —
-the daemon socket, bind-mounted into the sandbox (Linux) or reached over vsock
-(macOS):
+access. Everything it obtains from the platform arrives over the daemon channels
+of its own sandbox (control, network egress, inference): vsock on macOS and in
+the Linux micro-VM, HvSocket on Windows, and sockets that are bind-mounted into
+it only in the Linux container tier:
 
 - **Credentials** arrive as environment variables, resolved by the daemon via
   `Broker::use_handle_from_sandbox` and pushed over the control channel as a
@@ -418,7 +419,7 @@ The daemon never bind-mounts the **shared** host socket into a sandbox. Instead,
 each sandbox gets its **own** daemon socket whose listener speaks **only** the
 control-channel handshake protocol:
 
-- **Linux** — the backend binds a per-sandbox Unix socket at
+- **Linux container tier** — the backend binds a per-sandbox Unix socket at
   `${state_dir}/sandbox-sockets/<sandbox_id>.sock`, owns its accept loop, and
   bind-mounts *that* socket into the one sandbox at `/run/proxenos/daemon.sock`.
   The accept loop hands a first-frame `SandboxControlHello` to the supervisor
@@ -426,6 +427,8 @@ control-channel handshake protocol:
 - **macOS** — the per-VM virtio-vsock listener (`run_vsock_listener_loop`) is
   the same shape: control-channel-only, owned by the backend. macOS is the
   reference model the Linux listener mirrors.
+- **Linux micro-VM and Windows** — the same shape again: one control listener
+  per VM, over hybrid vsock and HvSocket.
 
 So a sandbox's only daemon byte-path is a listener that *cannot* yield a session:
 the property is structural (by construction the sandbox can never reach an

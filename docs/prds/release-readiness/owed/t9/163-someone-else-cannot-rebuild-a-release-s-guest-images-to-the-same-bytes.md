@@ -32,7 +32,8 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
 - Not covered: the signed macOS app, `proxd` and every other binary.
-- The release text needs no line on a differing Mac build: no release is made before this is done.
+- The release text needs no line on a differing Mac build: no release is made before this is done. Its two sentences on a
+  rebuild stand until this item's PR changes them with the operator's words (rr-release-guest-hashes-1 stays in force).
 
 ## Candidate fix
 

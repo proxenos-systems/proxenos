@@ -13,4 +13,4 @@
 - **Decision:** Yes. It is a condition of Gate RELEASE (REL-5).
 - **Why:** The reasons shown: a release's hash cannot be made repeatable after it is out, and without the block the release text would have to
   say that a macOS guest built on a Mac does not match.
-- **Supersedes:** none
+- **Supersedes:** rr-owed-t9-03-1 (in part: that the two causes do not hold the public release)

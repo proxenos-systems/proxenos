@@ -3,7 +3,8 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
-> **Blocking:** None (the arbiter's default, rr-owed-t9-03-1; the operator may set it). The
+> **Blocking:** None (the arbiter's default, rr-owed-t9-03-1; the operator may set it), but
+> the first release waits for owed t9/163, which is to end these causes for a release build. The
 > mirror arm, which blocked Gate RELEASE (REL-5), shipped in PR #1060: a release draft lists the
 > hashes of the guests it ships (no Windows guest) and says how to rebuild the Firecracker guest,
 > with podman and a toolchain without `rust-src`. What is left shows only to someone who rebuilds
@@ -75,3 +76,4 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
 - A docker export still differs from podman's.
 - The Linux base image was never compared across two hosts.
 - Nor was the Windows guest. So the draft's two sentences name the Firecracker guest alone.
+- Owed t9/163 is to end these causes for a release build. Until its PR the rebuild names podman.

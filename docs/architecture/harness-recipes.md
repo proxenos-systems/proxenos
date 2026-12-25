@@ -60,12 +60,15 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 is a pure function from a recipe + launch params + a caller-computed
 [realization](#mount-realization) to a foundation `SandboxSpec` + `owning_task`:
 
-- **Mounts** consult the realization PER ROLE, so one launch may mix both arms.
+- **Mounts** consult the realization PER ROLE, so one launch may mix the arms.
   A `HostBind` role needs exactly one absolute host path in the params and
   becomes a `Mount::Bind`; a duplicate, missing, or unreferenced role is
   `InvalidLaunchParams`. A `GuestTmpfs` role becomes a 1 GiB `Mount::Tmpfs` and
   accepts NO host path — one supplied for it is refused, never dropped (a
-  read-only role refuses too; tmpfs has no ro arm).
+  read-only role refuses too; tmpfs has no ro arm). A `GuestImage` role becomes
+  a `Mount::HarnessImage`: only the harness role can be one, it accepts no host
+  path and is never read-only, and the kernel derives the image's path from the
+  recipe id.
   After the role mounts, resolution appends `Mount::DaemonSocket` — the control
   channel is platform plumbing a recipe never declares: native-Linux realizes
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
