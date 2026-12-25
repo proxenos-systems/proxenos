@@ -73,9 +73,10 @@ pub enum MeshError {
 
 /// The stream error code [`MeshStream::reset`] aborts with. QUIC stream
 /// error codes are a SEPARATE space from the connection close codes in
-/// `proxenos-mesh`'s table, and like them this value is informational only —
-/// never trust-bearing. The number echoes `CLOSE_PROTOCOL_ERROR` because a
-/// reset is what a wire violation earns.
+/// `proxenos-mesh`'s table, and like them this value is never trust-bearing.
+/// It does tell an ssh target that its dialer has cut the stream, and not only
+/// dropped it (code 0), so it cannot change. The number echoes
+/// `CLOSE_PROTOCOL_ERROR` because a reset is what a wire violation earns.
 pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
 
 /// A mesh bidirectional stream. The read/write bound is identical to the
@@ -104,10 +105,11 @@ pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {
     fn reset(&mut self);
 
     /// Resolves once the peer has told us to stop sending: nobody there reads this
-    /// stream any more. It does not resolve because our own direction ended, and
-    /// never on a transport without such a signal. Owned, so that it is taken
-    /// before the stream is split.
-    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    /// stream any more. The code is [`STREAM_RESET_PROTOCOL_ERROR`] from a
+    /// [`Self::reset`], and 0 from a peer that dropped its end. It does not resolve
+    /// because our own direction ended, and never on a transport without such a
+    /// signal. Owned, so that it is taken before the stream is split.
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
         Box::pin(std::future::pending())
     }
 }
@@ -117,7 +119,7 @@ impl MeshStream for Box<dyn MeshStream> {
         (**self).reset();
     }
 
-    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
         (**self).stopped_by_peer()
     }
 }
@@ -245,14 +247,15 @@ impl MeshStream for IrohBiStream {
         let _ = self.inner.reader_mut().stop(code);
     }
 
-    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
         let stopped = self.inner.writer().stopped();
         Box::pin(async move {
             // `None` is our own end, finished and acknowledged; an error is the
             // connection's end, which the stream's reads and writes report.
-            let Ok(Some(_)) = stopped.await else {
+            let Ok(Some(code)) = stopped.await else {
                 return std::future::pending().await;
             };
+            code.into_inner()
         })
     }
 }

@@ -561,6 +561,10 @@ const DESTINATION_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// the one the first sweep classified.)
 const SPLICE_BUF_BYTES: usize = 32_768;
 
+/// How long a splice goes on after its dialer has dropped the stream: time for a
+/// destination that reads to take the last bytes and to close.
+const DIALER_GONE_GRACE: Duration = Duration::from_secs(5);
+
 /// The raw byte bridge: mesh stream ↔ the seat-local destination, both
 /// directions, half-closes propagated, byte counts kept in the guard's
 /// atomics so an abort still reports what actually moved.
@@ -574,11 +578,14 @@ const SPLICE_BUF_BYTES: usize = 32_768;
 /// `dialer_gone` ends it too. A destination that neither reads nor writes keeps
 /// both pumps waiting, and what it has not read stays in the window that all
 /// streams of this connection share (`future/0165`). A dialer whose own direction
-/// had ended before it was cut has only this signal left to send.
+/// had ended before it was cut has only this signal left to send. Its code tells
+/// that cut, which ends the splice at once, from a dialer that only dropped the
+/// stream. The host's own `ssh` does that at the end of every session, so both
+/// pumps then have [`DIALER_GONE_GRACE`] to reach their end.
 async fn splice(
     rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>,
     wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
-    mut dialer_gone: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
+    mut dialer_gone: std::pin::Pin<Box<dyn Future<Output = u64> + Send>>,
     destination: std::net::SocketAddr,
     mut guard: CloseGuard,
 ) {
@@ -624,7 +631,11 @@ async fn splice(
     let down = pump(tcp_rd, wr, guard.bytes_down.clone());
     tokio::pin!(up, down);
     let (mut up_done, mut down_done) = (false, false);
+    let mut grace = None;
     let clean = loop {
+        if up_done && down_done {
+            break true;
+        }
         tokio::select! {
             r = &mut up, if !up_done => {
                 up_done = true;
@@ -638,8 +649,14 @@ async fn splice(
                     break false;
                 }
             }
-            () = &mut dialer_gone, if !(up_done && down_done) => break false,
-            else => break true,
+            code = &mut dialer_gone, if grace.is_none() => {
+                if code == u64::from(proxenos_ipc::STREAM_RESET_PROTOCOL_ERROR) {
+                    break false;
+                }
+                grace = Some(tokio::time::Instant::now() + DIALER_GONE_GRACE);
+            }
+            () = tokio::time::sleep_until(grace.unwrap_or_else(tokio::time::Instant::now)),
+                if grace.is_some() => break false,
         }
     };
     guard.clean = clean;
@@ -2240,7 +2257,7 @@ mod wire_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_target_lets_go_of_a_stream_whose_dialer_is_gone() {
         const FULL: usize = 32;
-        const ASK: usize = 8 * 1024 * 1024;
+        const MORE: usize = 8 * 1024 * 1024;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let quic = OverQuic::start(listener.local_addr().unwrap()).await;
         let (mut cut, mut unread) = (vec![], vec![]);
@@ -2251,58 +2268,120 @@ mod wire_tests {
         }
         let (mut other, mut reached) = quic.open(&listener).await;
 
-        // Until nothing more goes: the sockets' buffers first, then the window.
+        // Each writes until the other stream stands still, and not until it stalls
+        // itself: a socket may take more later, and what that frees must be filled.
+        let (full, _) = tokio::sync::watch::channel(false);
         let filled = cut.into_iter().map(|mut stream| {
+            let mut full = full.subscribe();
             tokio::spawn(async move {
                 let piece = vec![7u8; 64 * 1024];
-                let stall = Duration::from_secs(1);
-                while let Ok(written) = tokio::time::timeout(stall, stream.write_all(&piece)).await
-                {
-                    written.unwrap();
+                loop {
+                    tokio::select! {
+                        written = stream.write_all(&piece) => written.unwrap(),
+                        _ = full.changed() => break,
+                    }
                 }
                 stream.shutdown().await.unwrap();
                 stream
             })
         });
         let filled: Vec<_> = filled.collect();
+        // It stands still once a byte on it has not arrived after 2 s.
+        tokio::time::timeout(Duration::from_secs(60), async {
+            let mut got = [0u8];
+            loop {
+                let byte =
+                    async { tokio::join!(other.write_all(&[5]), reached.read_exact(&mut got)) };
+                let Ok((sent, read)) = tokio::time::timeout(Duration::from_secs(2), byte).await
+                else {
+                    break;
+                };
+                sent.and(read.map(|_| ())).unwrap();
+            }
+        })
+        .await
+        .expect("the full streams leave room for the other one");
+
+        full.send_replace(true);
         let mut cut = vec![];
         for stream in filled {
-            cut.push(stream.await.unwrap());
+            cut.push(bounded(stream).await.unwrap());
         }
-
-        let asked = tokio::spawn(async move {
-            other.write_all(&vec![5u8; ASK]).await.unwrap();
-            other
-        });
-        let mut got = vec![0u8; ASK];
-        let read = reached.read_exact(&mut got);
-        tokio::pin!(read);
-        let still = tokio::time::timeout(Duration::from_secs(2), &mut read).await;
-        assert!(
-            still.is_err(),
-            "the other stream went on beside the full ones"
-        );
-
+        // Time for the acknowledgement of each end to reach the dialer.
+        tokio::time::sleep(Duration::from_millis(500)).await;
         for mut stream in cut {
             stream.reset();
         }
-        tokio::time::timeout(Duration::from_secs(30), read)
-            .await
-            .expect("the target holds on to streams whose dialer is gone")
-            .unwrap();
-        let _other = asked.await.unwrap();
-        assert!(got.iter().all(|byte| *byte == 5), "the bytes changed");
-        // Every one of them, and not only as many as the other stream needed.
-        bounded(async {
+        // Sooner than `DIALER_GONE_GRACE`, and before the other stream is asked: the
+        // sockets of a splice that goes on may still take bytes and make room for it.
+        tokio::time::timeout(Duration::from_secs(3), async {
             while quic.closed.lock().unwrap().len() < FULL {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
-        .await;
+        .await
+        .expect("the target holds on to streams whose dialer is gone");
+        let asked = tokio::spawn(async move {
+            other.write_all(&vec![5u8; MORE]).await.unwrap();
+            other
+        });
+        let mut more = vec![0u8; MORE];
+        tokio::time::timeout(Duration::from_secs(30), reached.read_exact(&mut more))
+            .await
+            .expect("the other stream has no room")
+            .unwrap();
+        assert!(more.iter().all(|byte| *byte == 5), "the bytes changed");
+        let _other = asked.await.unwrap();
         let closed = quic.closed.lock().unwrap();
         assert_eq!(closed.len(), FULL, "the other stream runs on");
         assert!(closed.iter().all(|(_, info)| !info.clean));
         drop(unread);
+    }
+
+    /// The host's `ssh` ends every session like this: its last bytes, the end of its
+    /// direction, and a stream that is dropped, which also tells the target to stop.
+    /// Answers the destination's end of the splice, which has read nothing.
+    async fn an_ordinary_end(
+        quic: &OverQuic,
+        listener: &tokio::net::TcpListener,
+        last: &[u8],
+    ) -> tokio::net::TcpStream {
+        let (mut stream, reached) = quic.open(listener).await;
+        bounded(stream.write_all(last)).await.unwrap();
+        stream.shutdown().await.unwrap();
+        drop(stream);
+        // Time for the stop to reach the target.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        reached
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let mut reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        let mut got = Vec::new();
+        bounded(reached.read_to_end(&mut got)).await.unwrap();
+        assert!(got == last, "{} of {} bytes arrived", got.len(), last.len());
+        drop(reached);
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.clean), (last.len() as u64, true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_never_reads_is_let_go_after_the_dialer_has_left() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let _reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let early = quic.closed.lock().unwrap().len();
+        assert_eq!(early, 0, "it had no time to read the last bytes");
+        let (_, info) = await_record(&quic.closed).await;
+        assert!(!info.clean);
     }
 
     /// The other side of it: a target whose own direction has ended, with all of it
@@ -2317,8 +2396,9 @@ mod wire_tests {
         let mut answer = Vec::new();
         bounded(stream.read_to_end(&mut answer)).await.unwrap();
         assert_eq!(answer, b"xyz");
-        // Time for the acknowledgement to reach the target.
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Time for the acknowledgement to reach the target, and more than a target
+        // gives a dialer that has left: this one has not.
+        tokio::time::sleep(DIALER_GONE_GRACE + Duration::from_millis(500)).await;
 
         stream.write_all(b"the rest").await.unwrap();
         stream.shutdown().await.unwrap();
