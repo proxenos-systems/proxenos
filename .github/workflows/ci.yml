@@ -737,13 +737,14 @@ jobs:
         # (1) clippy compiles the ONLY build in which the daemon's
         #     cfg(not(feature = "mesh")) refusal arm exists;
         # (2) the refusal test runs (--no-tests=fail so a rename can't turn
-        #     this into a silent no-op);
+        #     this into a silent no-op; --bin proxd because it lives there, so
+        #     the integration tests are not built to run none of them);
         # (3) the graph is asserted iroh-free — compile success alone cannot
         #     detect the opt-out silently regaining iroh via a new dep edge.
         run: |
           set -euo pipefail
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
-          cargo nextest run -p proxenos-daemon --no-default-features --no-tests=fail -E 'test(mesh_refusal)'
+          cargo nextest run -p proxenos-daemon --no-default-features --bin proxd --no-tests=fail -E 'test(mesh_refusal)'
           # Capture, then grep: `if cargo tree | grep` reads grep's status, so
           # a FAILED cargo tree (empty output) would pass the guard silently —
           # the assignment aborts the step under `set -e` instead.
@@ -776,7 +777,10 @@ jobs:
         # PROXENOS_LIVE_INTERNET_TESTS, which this step does not set. The embed
         # step's job-level variables reach this step too: the sandbox tier
         # ignores the embed, and the build sees the same value as every other
-        # step, so the variable costs no rebuild.
+        # step, so the variable costs no rebuild. The nextest line names the
+        # workspace and the features of the test step above, and picks the
+        # package in its filter: with `-p proxenos-sandbox` cargo resolves other
+        # features and compiles eight of our crates again.
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
@@ -797,7 +801,7 @@ jobs:
           export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
           export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
           sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
-          cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'
       - name: Report build-cache disk usage
         # Report only, never delete: eviction is a host concern (a daily
         # cargo-sweep timer), because a cleanup step here would add latency to
