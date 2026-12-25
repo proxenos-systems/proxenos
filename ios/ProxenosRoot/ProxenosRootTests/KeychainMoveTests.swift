@@ -8,12 +8,17 @@
 // The bytes are dummies: no simulator can make the real key. So nothing here
 // shows that a moved key still signs, and the simulator stores the witness's
 // passcode class without enforcing it. Both are a device's to show.
+//
+// Simulator only, at compile time: the tests run inside the app and clear the
+// names it stores under, so on a phone they would delete its real root.
 
 import Foundation
 import Security
 import Testing
 
 @testable import ProxenosRoot
+
+#if targetEnvironment(simulator)
 
 /// Every body runs on the main actor without awaiting, on a keychain it
 /// clears first, so no other suite's keychain use falls between its steps.
@@ -164,3 +169,5 @@ struct KeychainMoveTests {
         }
     }
 }
+
+#endif
