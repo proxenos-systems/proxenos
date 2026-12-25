@@ -36,6 +36,9 @@ pub(crate) const SSH_CLOSE_CAPABILITY_REVOKED: &str = "capability_revoked";
 /// `SshClosed.reason` — the dial's `SshDial` capability expired while the
 /// relay ran (owed/release-readiness/t13/14).
 pub(crate) const SSH_CLOSE_CAPABILITY_EXPIRED: &str = "capability_expired";
+/// How long the `closed` frame waits for a client that does not read. After that
+/// the connection closes without it.
+const CLOSED_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The project-authored substitute for a target refusal reason that is not
 /// one of the registered `DenyReason` strings — a peer-authored string never
 /// reaches an operator's terminal unclassified (the tag-98 `gate_reason`
@@ -496,7 +499,7 @@ pub(crate) async fn run_ssh_relay(
     let _ = target_tx.shutdown().await;
     // The target halves drop HERE, on the connection task: the daemon's
     // `DialedStreamGuard` lands the dialed `ssh.stream_closed` row. Before the
-    // `closed` frame, whose send waits for as long as the client does not read.
+    // `closed` frame, whose send waits while the client does not read.
     drop(target_rx);
     drop(target_tx);
     if let Some(reason) = reason {
@@ -507,7 +510,7 @@ pub(crate) async fn run_ssh_relay(
                 bytes_down,
             })),
         };
-        let _ = client_tx.send(&frame).await;
+        let _ = tokio::time::timeout(CLOSED_FRAME_WAIT, client_tx.send(&frame)).await;
     }
 }
 
@@ -761,5 +764,27 @@ mod tests {
         );
         relay.abort();
         drop(client_side);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn the_closed_frame_waits_ten_seconds_for_a_client_that_does_not_read() {
+        use std::time::Duration;
+
+        let (door_side, _client_side) = full_client_socket();
+        let (stream, _far) = tokio::io::duplex(64);
+        let mut conn = Connection::from_uds_server(door_side).unwrap();
+        let shutdown = CancellationToken::new();
+        let refused = std::future::ready(SSH_CLOSE_CAPABILITY_REVOKED);
+        let started = tokio::time::Instant::now();
+        let relay = run_ssh_relay(&mut conn, Box::new(stream), &shutdown, refused);
+        tokio::time::timeout(Duration::from_secs(60), relay)
+            .await
+            .expect("the relay ends although the client does not read");
+        let waited = started.elapsed();
+        assert!(
+            (Duration::from_secs(10)..Duration::from_secs(11)).contains(&waited),
+            "the closed frame waited {waited:?}"
+        );
     }
 }
