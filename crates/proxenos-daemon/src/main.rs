@@ -1235,6 +1235,43 @@ async fn daemon_main() -> anyhow::Result<()> {
                 proxenos_sandbox::UnpackOutcome::Unpacked { .. }
                     | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
             );
+            let paths = proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
+            let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+                state_dir: state_dir.clone(),
+                store: Arc::new(SandboxStore::new(store.pool().clone())),
+                audit: audit.clone(),
+                attribution: attribution.clone(),
+                broker: broker.clone(),
+                firecracker_binary: fc_binary.clone(),
+                guest_kernel: paths.kernel,
+                guest_rootdisk: paths.rootdisk,
+                // byzantion/8.4: the egress + inference data
+                // planes — the SAME shared proxy + sink the
+                // youki backend gets (one policy registry, one
+                // endpoint dispatch; the per-VM muxes feed them).
+                egress: Some(egress),
+                inference: Some(inference_sink.clone()),
+                // gortyn/3.3: the same door the container backend
+                // gets, fed by the `_52007` mux; the same trust
+                // stores, delivered over the control channel.
+                agent: Some(agent_sink.clone()),
+                operator_known_hosts: operator_known_hosts_sources(),
+                seat_pins: Some(seat_pin_lookup(&ssh_pins)),
+            }));
+            // Before the tier decision, and whatever it says: proxd ends no
+            // VMM when it stops, so one can outlive the run that started it,
+            // and a start without the tier would leave it running and its row
+            // ACTIVE. The pass needs neither `/dev/kvm` nor the Firecracker
+            // program (owed/release-readiness/t11/16).
+            let fc_report = fc
+                .reconcile_at_startup()
+                .await
+                .context("reconcile firecracker sandbox backend on startup")?;
+            tracing::info!(
+                probed = fc_report.probed,
+                orphaned_terminated = fc_report.orphaned_terminated,
+                "firecracker sandbox backend reconcile complete"
+            );
             match tier_decision(
                 probe_kvm(),
                 probe_binary_version(&fc_binary),
@@ -1243,40 +1280,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 image_ready,
             ) {
                 TierDecision::Offered => {
-                    let paths =
-                        proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
-                    let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
-                    let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
-                        state_dir: state_dir.clone(),
-                        store: fc_store,
-                        audit: audit.clone(),
-                        attribution: attribution.clone(),
-                        broker: broker.clone(),
-                        firecracker_binary: fc_binary,
-                        guest_kernel: paths.kernel,
-                        guest_rootdisk: paths.rootdisk,
-                        // byzantion/8.4: the egress + inference data
-                        // planes — the SAME shared proxy + sink the
-                        // youki backend gets (one policy registry, one
-                        // endpoint dispatch; the per-VM muxes feed them).
-                        egress: Some(egress),
-                        inference: Some(inference_sink.clone()),
-                        // gortyn/3.3: the same door the container backend
-                        // gets, fed by the `_52007` mux; the same trust
-                        // stores, delivered over the control channel.
-                        agent: Some(agent_sink.clone()),
-                        operator_known_hosts: operator_known_hosts_sources(),
-                        seat_pins: Some(seat_pin_lookup(&ssh_pins)),
-                    }));
-                    let fc_report = fc
-                        .reconcile_at_startup()
-                        .await
-                        .context("reconcile firecracker sandbox backend on startup")?;
-                    tracing::info!(
-                        probed = fc_report.probed,
-                        orphaned_terminated = fc_report.orphaned_terminated,
-                        "firecracker (micro-VM) tier OFFERED; reconcile complete"
-                    );
+                    tracing::info!("firecracker (micro-VM) tier OFFERED");
                     registry = registry.with_firecracker(fc);
                 }
                 // WARN on every arm: an operator reads this line to learn why
