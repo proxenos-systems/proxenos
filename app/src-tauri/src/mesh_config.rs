@@ -8,12 +8,15 @@
 //! The daemon gains nothing here: selection is launch-default policy by
 //! design (`[mesh]` is file-only config, read once at startup into the
 //! mesh supervisor), so the app edits the file and offers the restart
-//! that applies it. Writes are KEY-SCOPED and format-preserving
-//! (`toml_edit`): comments, layout, and every other key round-trip
-//! byte-for-byte; a file that fails to parse refuses the write outright
+//! that applies it. Writes are KEY-SCOPED (`toml_edit`): every other key
+//! and its comments keep what they say. The layout can change: `toml_edit`
+//! writes every line end as LF, for one, and puts the dotted keys of one
+//! table together. A file that fails to parse refuses the write outright
 //! (surface the error, never clobber). The all-authorized default is
 //! key-ABSENT — restoring it REMOVES the key rather than enumerating the
-//! ceiling, so the transparency default survives future ceremonies.
+//! ceiling, so the transparency default survives future ceremonies. The
+//! comments above the key, back to the key or header before, and the one
+//! behind its value go with it.
 //!
 //! Both commands target the CONNECTED daemon's state dir (the session's
 //! resolved dir, not `default_state_dir()` blindly) — the same daemon
@@ -79,11 +82,12 @@ fn read_selection(text: &str) -> Result<FileSelection, String> {
     })
 }
 
-/// The key-scoped, format-preserving edit: set the array (`Some`) or
-/// REMOVE the key (`None` — the all-authorized default is key-ABSENT,
-/// never an enumerated array). Refuses a malformed file and an absent
-/// `[mesh]` table (mesh-off is not this surface's business to change);
-/// everything outside the one key round-trips byte-for-byte.
+/// The key-scoped edit: set the array (`Some`) or REMOVE the key (`None` —
+/// the all-authorized default is key-ABSENT, never an enumerated array),
+/// with the comments above it and the one behind its value.
+/// Refuses a malformed file and an absent `[mesh]` table (mesh-off is not
+/// this surface's business to change); every other key keeps what it says,
+/// though the file's layout can change (the module doc says how).
 //
 // future/0045 (A′, the recorded upgrade): a capability-gated RPC telling
 // the daemon to re-read this key and reconcile live — the file stays the

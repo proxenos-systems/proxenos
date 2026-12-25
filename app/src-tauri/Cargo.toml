@@ -112,11 +112,12 @@ proxenos-types = { workspace = true, optional = true }
 # off-switch WRITES via toml_edit since 0.18.1 (the line-scoped edit idiom
 # corrupted `[mesh]`-bearing configs), so this dep is read-side only.
 toml = { workspace = true, optional = true }
-# byzantion/6.3 (ADR 0021 d3): the format-preserving `[mesh].relay_selection`
+# byzantion/6.3 (ADR 0021 d3): the key-scoped `[mesh].relay_selection`
 # write (mesh_config.rs); since 0.18.1 the `http_listen` toggle (endpoint.rs)
-# writes through it too — every app config write is key-scoped, keeping
-# comments/layout/every-other-key byte-identical; the daemon never gains this
-# dep (its strict serde parse stands).
+# writes through it too — every app config write is key-scoped: every other
+# key keeps what it says, though the layout can change (line ends become LF,
+# dotted keys are grouped); the daemon never gains this dep (its strict serde
+# parse stands).
 toml_edit = { workspace = true, optional = true }
 # byzantion/6.4 (ceremony.rs): `sha2` renders the seat's root fingerprint
 # (the RootQR recipe — SHA-256 of the root-pub file bytes). Already a

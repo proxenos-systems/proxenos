@@ -171,7 +171,9 @@ pub async fn endpoint_listen_status(
 /// Turn the CONNECTED daemon's launch-default loopback inference listener on or
 /// off by editing the top-level `http_listen` key in ITS
 /// `<state_dir>/config.toml`. Other keys and comments are preserved, bar the one
-/// behind a removed value; the change applies on that daemon's next (re)start.
+/// behind a removed value; a leftover `http_listen` under `[mesh]` is removed
+/// together with the comments above it, back to the key or header before. The
+/// change applies on that daemon's next (re)start.
 #[tauri::command]
 pub async fn endpoint_listen_set(
     state: tauri::State<'_, DaemonState>,
@@ -285,7 +287,7 @@ fn parse_document(existing: Option<&str>) -> Result<DocumentMut, String> {
 /// daemon's `deny_unknown_fields` parse refused startup). A file already
 /// carrying that corruption is repaired here: `http_listen` under `[mesh]`
 /// can only be the old bug's residue (`MeshFileConfig` has no such field),
-/// so it is dropped on either toggle direction.
+/// so it is dropped on either toggle direction, with the comments above it.
 fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, String> {
     let mut doc = parse_document(existing)?;
 
