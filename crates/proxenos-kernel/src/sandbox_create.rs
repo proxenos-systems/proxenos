@@ -330,13 +330,14 @@ pub(crate) fn ssh_hook_overlaps(
 /// Emit ONE `WARN` per writable host bind that covers an ssh hook path, or
 /// per host bind in either mode that covers the daemon's state directory or
 /// its runtime directory (threat-model N12; read-only mounts still expose
-/// their live sockets — ONE warn per bind even when it covers both), and
-/// — in an agent-brokered sandbox — ONE more per
-/// bind, read-only included, that covers `~/.ssh` (gortyn/3.2, ADR 0037
-/// D5: a mounted ssh config carrying `IdentityAgent` shadows the brokered
-/// socket, because OpenSSH reads the user config first, keeps the first
-/// value it obtains, and a global `IdentityAgent` silently overrides
-/// `$SSH_AUTH_SOCK`). Both advisory by decision — the bind is an explicit
+/// their live sockets — ONE warn per bind even when it covers both). ONE
+/// more per read-only bind that covers `~/.ssh`: it can rewrite no hook, but
+/// the sandbox can read the private keys. And — in an agent-brokered
+/// sandbox — ONE more per bind, read-only included, that covers `~/.ssh`
+/// (gortyn/3.2, ADR 0037 D5: a mounted ssh config carrying
+/// `IdentityAgent` shadows the brokered socket, because OpenSSH reads the
+/// user config first, keeps the first value it obtains, and a global
+/// `IdentityAgent` silently overrides `$SSH_AUTH_SOCK`). All advisory by decision — the bind is an explicit
 /// operator grant (the `allow_writable_binds` axis already authorized a
 /// writable one) and the PRD's mitigation is visibility, never a refusal.
 /// Tmpfs and socket mounts open no host surface and are skipped. Returns
@@ -378,18 +379,18 @@ pub(crate) fn warn_on_ssh_hook_binds(
                 "writable bind covers an ssh hook path or the daemon's state or runtime \
                  directory (threat-model N12): a sandbox holding it can rewrite the \
                  ProxyCommand/KnownHostsCommand hooks, the client binary or the approval \
-                 helper proxd runs for an ask, or reach every sandbox's control sockets \
-                 and the daemon's own store, or — in the runtime directory — the \
-                 daemon's own socket and the host agent door, and typically this user's \
-                 own ssh-agent socket and session bus as well; advisory only — the bind \
+                 helper proxd runs for an ask, read the private keys in `~/.ssh`, or reach \
+                 every sandbox's control sockets and the daemon's own store, or — in the \
+                 runtime directory — the daemon's own socket and the host agent door, and \
+                 typically this user's own ssh-agent socket and session bus as well; advisory only — the bind \
                  is an explicit operator grant"
             );
             emitted += 1;
         } else if *readonly
             && (covers.contains(&SSH_HOOK_STATE_DIR) || covers.contains(&SSH_HOOK_RUNTIME_DIR))
         {
-            // Only the socket-bearing directories: a read-only bind over an
-            // ssh hook rewrites nothing and is not what this line is about.
+            // Only the socket-bearing directories: what a read-only bind over
+            // `~/.ssh` gives away has a line of its own, below.
             let socket_dirs: Vec<&str> = covers
                 .iter()
                 .copied()
@@ -409,6 +410,16 @@ pub(crate) fn warn_on_ssh_hook_binds(
                  socket and session bus as well — a bind there is a session-wide \
                  grant, not a per-socket one; advisory only — the bind is an explicit \
                  operator grant"
+            );
+            emitted += 1;
+        }
+        if *readonly && covers.contains(&SSH_HOOK_CONFIG_DIR) {
+            tracing::warn!(
+                host = %host.display(),
+                guest = %guest.display(),
+                "read-only bind covers `~/.ssh` (threat-model N12): it keeps the sandbox from \
+                 changing the files there, not from reading the private keys that it covers; \
+                 advisory only — the bind is an explicit operator grant"
             );
             emitted += 1;
         }
@@ -770,7 +781,7 @@ mod tests {
     /// IS the state dir (the e2e rigs' shape) names both.
     #[test]
     fn ssh_hook_overlaps_table() {
-        let home = Path::new("/home/u");
+        let home = Path::new("/h/u");
         let exe_dir = Path::new("/opt/px/bin");
         let state = Path::new("/var/lib/px");
         let runtime = Path::new("/run/user/1000");
@@ -794,9 +805,9 @@ mod tests {
             )
         };
         let cases: Vec<Row> = vec![
-            full("/home/u/.ssh", &[SSH_HOOK_CONFIG_DIR]),
-            full("/home/u/.ssh/config.d", &[SSH_HOOK_CONFIG_DIR]),
-            full("/home/u", &[SSH_HOOK_CONFIG_DIR]),
+            full("/h/u/.ssh", &[SSH_HOOK_CONFIG_DIR]),
+            full("/h/u/.ssh/config.d", &[SSH_HOOK_CONFIG_DIR]),
+            full("/h/u", &[SSH_HOOK_CONFIG_DIR]),
             full(
                 "/",
                 &[
@@ -806,14 +817,14 @@ mod tests {
                     SSH_HOOK_RUNTIME_DIR,
                 ],
             ),
-            full("/home/u/.sshx", &[]),
-            full("/home/u/project", &[]),
-            full("/home/u/project/../.ssh", &[SSH_HOOK_CONFIG_DIR]),
+            full("/h/u/.sshx", &[]),
+            full("/h/u/project", &[]),
+            full("/h/u/project/../.ssh", &[SSH_HOOK_CONFIG_DIR]),
             // The other direction of the same collapse, frozen: before
             // `..` was collapsed these two matched the hook by raw
             // component prefix and warned. Suppressing them is the
             // deliberate half of that change.
-            full("/home/u/.ssh/../project", &[]),
+            full("/h/u/.ssh/../project", &[]),
             full("/opt/px/bin/../../other", &[]),
             // The root clamp: `..` above `/` stays at `/`, so a bind on
             // `/..` still covers everything.
@@ -886,7 +897,7 @@ mod tests {
                 &[],
             ),
             (
-                "/home/u/.ssh",
+                "/h/u/.ssh",
                 None,
                 Some(exe_dir),
                 Some(state),
@@ -985,10 +996,11 @@ mod tests {
 
     /// Writable ssh hooks and state-directory binds in either mode warn once
     /// per bind. Read-only state binds expose live sockets even though they
-    /// cannot rewrite files; unrelated read-only hooks stay silent here.
+    /// cannot rewrite files; a read-only bind over `~/.ssh` exposes the keys
+    /// and has a warning of its own. A read-only client directory stays silent.
     #[test]
     fn warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds() {
-        let home = Path::new("/home/u");
+        let home = Path::new("/h/u");
         let exe_dir = Path::new("/opt/px/bin");
         let state = Path::new("/var/lib/px");
         let runtime = Path::new("/run/user/1000");
@@ -998,12 +1010,16 @@ mod tests {
             readonly,
         };
         let cases: &[(Vec<Mount>, usize)] = &[
-            (vec![bind("/home/u/.ssh", true)], 0),
-            (vec![bind("/home/u/.ssh", false)], 1),
+            (vec![bind("/h/u/.ssh", true)], 1),
+            // The rule is two-way: a file below it, and a folder above it.
+            (vec![bind("/h/u/.ssh/id_ed25519", true)], 1),
+            (vec![bind("/h/u", true)], 1),
+            (vec![bind("/h/u/.sshx", true)], 0),
+            (vec![bind("/h/u/.ssh", false)], 1),
             (vec![bind("/tmp/x", false)], 0),
             (
                 vec![Mount::Tmpfs {
-                    guest: PathBuf::from("/home/u/.ssh"),
+                    guest: PathBuf::from("/h/u/.ssh"),
                     size_bytes: 1,
                 }],
                 0,
@@ -1015,7 +1031,8 @@ mod tests {
             (vec![bind("/var/lib", true)], 1),
             (vec![bind("/var/lib/pxx", true)], 0),
             (vec![bind("/opt/px/bin", true)], 0),
-            (vec![bind("/", true)], 1),
+            // The sockets, and the keys.
+            (vec![bind("/", true)], 2),
             (vec![bind("/var/lib/px/sandbox-sockets", false)], 1),
             (vec![bind("/var/lib/pxx", false)], 0),
             // The runtime dir (gortyn/4.4), read-only INCLUDED: connect(2) to
@@ -1035,14 +1052,14 @@ mod tests {
             ),
             (
                 vec![
-                    bind("/home/u/.ssh", false),
+                    bind("/h/u/.ssh", false),
                     bind("/opt/px/bin", false),
                     bind("/var/lib/px", false),
                     bind("/srv/data", false),
-                    bind("/home/u", true),
+                    bind("/h/u", true),
                     bind("/var/lib/px", true),
                 ],
-                4,
+                5,
             ),
         ];
         for (mounts, expected) in cases {
@@ -1107,14 +1124,14 @@ mod tests {
 
     /// gortyn/3.2 (ADR 0037 D5): in an agent-brokered sandbox a bind
     /// covering `~/.ssh` warns READ-ONLY INCLUDED — a mounted config
-    /// carrying `IdentityAgent` shadows the brokered socket. Without the
-    /// directive the read-only ssh rows stay silent and the writable N12
-    /// rows are unchanged; a writable `.ssh` bind in a brokered sandbox names
-    /// both hazards. State-directory binds warn in either mode regardless of
-    /// agent brokering, because read-only mounts also expose their sockets.
+    /// carrying `IdentityAgent` shadows the brokered socket. That is one more
+    /// warning than the same bind gets without the directive; a writable
+    /// `.ssh` bind in a brokered sandbox names both hazards. State-directory
+    /// binds warn in either mode regardless of agent brokering, because
+    /// read-only mounts also expose their sockets.
     #[test]
     fn agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included() {
-        let home = Path::new("/home/u");
+        let home = Path::new("/h/u");
         let exe_dir = Path::new("/opt/px/bin");
         let state = Path::new("/var/lib/px");
         let bind = |host: &str, readonly: bool| Mount::Bind {
@@ -1128,27 +1145,27 @@ mod tests {
             forward_capability_id: None,
         };
         let cases: &[(Vec<Mount>, usize)] = &[
-            (vec![bind("/home/u/.ssh", true), agent()], 1),
-            (vec![bind("/home/u/.ssh", true)], 0),
-            (vec![bind("/home/u/.ssh", false), agent()], 2),
-            (vec![bind("/home/u/.ssh", false)], 1),
-            (vec![bind("/home/u/.ssh/config.d", true), agent()], 1),
-            (vec![bind("/home/u", true), agent()], 1),
+            (vec![bind("/h/u/.ssh", true), agent()], 2),
+            (vec![bind("/h/u/.ssh", true)], 1),
+            (vec![bind("/h/u/.ssh", false), agent()], 2),
+            (vec![bind("/h/u/.ssh", false)], 1),
+            (vec![bind("/h/u/.ssh/config.d", true), agent()], 2),
+            (vec![bind("/h/u", true), agent()], 2),
             (vec![bind("/tmp/x", true), agent()], 0),
             (vec![bind("/opt/px/bin", true), agent()], 0),
             (vec![bind("/opt/px/bin", false), agent()], 1),
             (vec![bind("/var/lib/px", true), agent()], 1),
-            (vec![bind("/", true), agent()], 2),
+            (vec![bind("/", true), agent()], 3),
             (vec![bind("/var/lib/px", false), agent()], 1),
             (vec![agent()], 0),
             (
                 vec![
-                    bind("/home/u/.ssh", true),
+                    bind("/h/u/.ssh", true),
                     bind("/srv/data", false),
                     agent(),
                     Mount::DaemonSocket,
                 ],
-                1,
+                2,
             ),
         ];
         for (mounts, expected) in cases {
@@ -1160,7 +1177,7 @@ mod tests {
         }
         assert_eq!(
             warn_on_ssh_hook_binds(
-                &[bind("/home/u/.ssh", true), agent()],
+                &[bind("/h/u/.ssh", true), agent()],
                 None,
                 Some(exe_dir),
                 Some(state),
@@ -1220,8 +1237,8 @@ mod tests {
                 // gortyn/4.4: the runtime dir, where the host agent door is.
                 ("/run/user/1000", r#"["runtime_dir"]"#),
                 ("/run/user", r#"["runtime_dir"]"#),
-                // Both at once — and NOT the ssh hook `/` also covers: a
-                // read-only bind over `~/.ssh` rewrites nothing.
+                // Both at once — and NOT the ssh hook `/` also covers: what a
+                // read-only bind over `~/.ssh` gives away is another line's.
                 ("/", r#"["state_dir", "runtime_dir"]"#),
             ] {
                 let mut mounts = vec![Mount::Bind {
@@ -1258,6 +1275,43 @@ mod tests {
                 assert!(rows[0]["message"].contains("socket"));
                 assert!(rows[0]["message"].contains("host agent door"));
                 assert!(rows[0]["message"].contains("session-wide"));
+            }
+        }
+    }
+
+    /// A read-only bind over `~/.ssh` warns that the sandbox can read the keys,
+    /// in a WARN that names the bind; one over the client's directory, which
+    /// holds nothing secret, does not warn.
+    #[test]
+    fn a_read_only_bind_over_the_ssh_directory_warns_that_the_keys_can_be_read() {
+        for (host, warns) in [("/h/u/.ssh", true), ("/h/u", true), ("/opt/px/bin", false)] {
+            let mounts = [Mount::Bind {
+                host: host.into(),
+                guest: "/mounted".into(),
+                readonly: true,
+            }];
+            let warnings = std::sync::Arc::new(HookWarnings::default());
+            let count = tracing::subscriber::with_default(warnings.clone(), || {
+                warn_on_ssh_hook_binds(
+                    &mounts,
+                    Some(Path::new("/h/u")),
+                    Some(Path::new("/opt/px/bin")),
+                    None,
+                    &[],
+                    None,
+                )
+            });
+            let rows = warnings.0.lock().unwrap();
+            assert_eq!(
+                (count, rows.len()),
+                if warns { (1, 1) } else { (0, 0) },
+                "{host}"
+            );
+            if warns {
+                assert_eq!(rows[0]["host"], host);
+                assert_eq!(rows[0]["guest"], "/mounted");
+                assert!(rows[0]["message"].contains("read-only"));
+                assert!(rows[0]["message"].contains("private keys"));
             }
         }
     }

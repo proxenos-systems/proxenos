@@ -459,8 +459,8 @@ See also `docs/architecture/capabilities.md`,
   `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
   controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
   guard).
-- **A writable bind over an ssh hook path, or any bind over the daemon's
-  state directory or its runtime directory, WARNS, never refuses
+- **A writable bind over an ssh hook path, or any bind over `~/.ssh`, the
+  daemon's state directory or its runtime directory, WARNS, never refuses
   (threat-model N12, gortyn/2.2 P2-12; the third hook gortyn/3.2 S9; the
   fourth gortyn/4.4).** `proxenos-ssh enable` writes two executable hooks
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
@@ -472,7 +472,9 @@ See also `docs/architecture/capabilities.md`,
   executables a sandbox can have proxd run on demand, as the operator and
   outside every sandbox, by one signing request on a human-in-loop key — so
   the warning names them beside the client binary (the phase-6 security
-  review's S1; the gortyn/phase-7 code security review's S15). The third hook
+  review's S1; the gortyn/phase-7 code security review's S15). A read-only
+  bind over `~/.ssh` rewrites no hook, but the sandbox can read the private
+  keys that it covers, so it has a WARN of its own. The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -517,7 +519,8 @@ See also `docs/architecture/capabilities.md`,
   warns once — the count is per bind. The create core
   (`create_sandbox_in_process`, shared by the wire door and `recipe_launch`)
   emits ONE `WARN` per writable ssh-hook bind or state- or
-  runtime-directory bind in either mode, AFTER the capability gates (an unauthorized caller leaves no
+  runtime-directory bind in either mode, and one more per read-only bind over
+  `~/.ssh`, AFTER the capability gates (an unauthorized caller leaves no
   log line). Advisory by decision: the bind is an explicit operator grant;
   `allow_writable_binds` authorizes filesystem writes and remains unchanged.
   The PRD's mitigation is visibility. The overlap rule is
@@ -554,7 +557,8 @@ See also `docs/architecture/capabilities.md`,
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
-  detected. Read-only binds outside the state and runtime directories, tmpfs and platform
+  detected. Read-only binds that reach none of `~/.ssh`, the state directory and
+  the runtime directory, tmpfs and platform
   socket directives are skipped by this warning; the separate brokered
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and

@@ -209,7 +209,9 @@ identities and signatures only. Per PRD decisions 2–6
   gate's qualifier. Create WARNs (advisory, the N12 shape) on a `.ssh` bind
   into an agent-brokered sandbox, read-only binds included (ADR 0037; a
   writable one names both hazards) — pinned by
-  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`.
+  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`. With or
+  without the broker, a read-only one also WARNs that the sandbox can read the
+  private keys there.
 - **Attribution by listener, never by peer credential.** The per-sandbox
   `agent.sock` attributes every request to the sandbox whose control
   directory holds it; nothing reads `SO_PEERCRED`. A process at the daemon's
