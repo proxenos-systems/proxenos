@@ -323,6 +323,9 @@ message NetworkConnectionAllowedPayload {
 //   destination_address_private   (future/0158: the name resolved to a
 //                                  private address and no admitting
 //                                  destination opts in; before allowed)
+//   mesh_target_stream_limit      (this seat's sandboxes together hold the
+//                                  cap of concurrent .mesh streams to that
+//                                  target; before allowed)
 message NetworkConnectionDeniedPayload {
   string event_id = 1;
   string denial_reason = 2;

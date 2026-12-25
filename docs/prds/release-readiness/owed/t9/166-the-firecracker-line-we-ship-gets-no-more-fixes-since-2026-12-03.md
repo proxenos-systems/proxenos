@@ -38,4 +38,4 @@ Nothing told us. No text in the repository says who reads that table, or when.
 - **The vsock change** helps us. When the host took no connections, v1.16.2 also held up the guest's disk, for 5.5 s in the test, until the host went on. On v1.19.0 the same read took 2 ms.
 - **Who reads the table now:** a release PR (`docs/build/release.md`). A line that ends within three months gets an owed item.
 - **Accepted by the operator** (`rr-fc-version-line-2`): v1.19's own host seccomp filter, which allows more system calls than v1.16.2's.
-- Its row in `docs/security-posture.md` leaves with the next docs PR.
+- Its row in `docs/security-posture.md` has left the page.

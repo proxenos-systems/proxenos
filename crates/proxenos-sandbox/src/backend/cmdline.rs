@@ -1007,14 +1007,16 @@ mod tests {
             .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m")
             // The one field that moved since this boot: the run-dir tmpfs grew
             // by the egress refusal notice's two page-rounded copies
-            // (`future/0214`: 16,793,600 + 2 × 36,864 B). Spelled as a
-            // LITERAL, never the constant, so a wrong constant still fails
-            // here. A live AVF guest has booted with this token — the AVF
-            // leg's live egress-file test (`gate.sh avf`, 2026-11-04, the
-            // batch of panoptest run 20261104-235117Z-7283-000000) — but no
-            // full line has been re-captured from it; that re-capture is
-            // owed (owed/release-readiness/t13/55).
-            .replace("/run/proxenos:16793600", "/run/proxenos:16867328");
+            // (`future/0214`: 16,793,600 + 2 × 36,864 B), and by a page for
+            // each of them with the 17th refusal reason (`future/0165`: 2 ×
+            // 40,960 B). Spelled as a LITERAL, never the constant, so a wrong
+            // constant still fails here. A live AVF guest has booted with the
+            // first of the two sizes — the AVF leg's live egress-file test
+            // (`gate.sh avf`, 2026-11-04, the batch of panoptest run
+            // 20261104-235117Z-7283-000000) — but no full line has been
+            // re-captured from it; that re-capture is owed
+            // (owed/release-readiness/t13/55).
+            .replace("/run/proxenos:16793600", "/run/proxenos:16875520");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -1069,7 +1071,7 @@ mod tests {
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16867328 \
+             proxenos.tmpfs.0=/run/proxenos:16875520 \
              proxenos.tmpfs.1=/tmp:{}",
             guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
         )));
@@ -1496,6 +1498,74 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
                 assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");
             }
+        }
+    }
+
+    /// A request cannot replace the guest's Landlock paths with its own: proxd's
+    /// two entries come after the spec's, and the guest sets the entries in
+    /// order, so the last one stands (`apply_env_from_cmdline` in the
+    /// entrypoint).
+    #[test]
+    fn a_specs_own_landlock_paths_do_not_stand() {
+        let mut spec = spec_with_mounts(Vec::new());
+        for name in ["PROXENOS_LANDLOCK_RO_PATHS", "PROXENOS_LANDLOCK_RW_PATHS"] {
+            spec.env.push(EnvEntry {
+                name: name.into(),
+                value: EnvValue::Literal("/:/usr".into()),
+            });
+        }
+        let (env, _) = guest_env_literals(
+            GuestCmdlineShape::Firecracker,
+            &spec,
+            GuestChannels::default(),
+        )
+        .unwrap();
+        for ours in landlock_env_tokens(&spec) {
+            let (name, _) = ours.split_once('=').unwrap();
+            let entries: Vec<_> = env
+                .iter()
+                .filter(|e| e.split_once('=').is_some_and(|(n, _)| n == name))
+                .collect();
+            assert_eq!(entries.len(), 2, "instrument: the spec's entry is carried");
+            assert_eq!(entries.last(), Some(&&ours), "the last one is proxd's");
+        }
+    }
+
+    /// A credential is never on a VM's command line, neither its name nor its
+    /// handle: it waits for the handshake. No broker is asked here, so its value
+    /// does not exist yet.
+    #[test]
+    fn a_credential_waits_for_the_handshake_and_is_on_no_command_line() {
+        let handle_id = proxenos_types::HandleId(uuid::Uuid::new_v4());
+        let mut spec = spec_with_mounts(Vec::new());
+        spec.env = vec![
+            EnvEntry {
+                name: "PLAIN".into(),
+                value: EnvValue::Literal("visible".into()),
+            },
+            EnvEntry {
+                name: "API_TOKEN".into(),
+                value: EnvValue::Credential {
+                    handle_id,
+                    operation: proxenos_capabilities::CredentialOperation::EnvInject(
+                        "API_TOKEN".into(),
+                    ),
+                },
+            },
+        ];
+        for shape in [
+            GuestCmdlineShape::Firecracker,
+            GuestCmdlineShape::MacOsVm,
+            GuestCmdlineShape::WindowsVm,
+        ] {
+            let (_, pending) = guest_env_literals(shape, &spec, GuestChannels::default()).unwrap();
+            assert_eq!(pending.len(), 1, "{shape:?}");
+            assert_eq!(pending[0].name, "API_TOKEN");
+            assert_eq!(pending[0].handle_id, handle_id);
+            let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default()).unwrap();
+            assert!(line.contains("PLAIN=visible"), "instrument: {line}");
+            assert!(!line.contains("API_TOKEN"), "{line}");
+            assert!(!line.contains(&handle_id.to_string()), "{line}");
         }
     }
 

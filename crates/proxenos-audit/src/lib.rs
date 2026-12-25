@@ -338,24 +338,9 @@ impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
 // v1.0/phase-3 network policy egress (v1.0/3.1).
 //
 // Reason-string discriminants for NetworkConnectionDeniedPayload are
-// append-only:
-//   destination_not_in_policy
-//   protocol_not_allowed
-//   capability_revoked
-//   capability_expired
-//   policy_disagrees_with_capability
-//   mitm_with_brokered_credentials
-//   bandwidth_exceeded             (reserved; v1.0 doesn't enforce)
-//   dns_resolution_failed
-//   destination_unreachable
-//   internal
-//   destination_address_forbidden  (future/0158: a resolved address in the
-//                                   always-deny set; before allowed)
-//   destination_address_private    (future/0158: a private resolved address
-//                                   and no admitting destination opts in;
-//                                   before allowed)
-// The set is documented in `proto/audit_events.proto` and exercised
-// by the smoke test `network_denial_reason_strings_round_trip`.
+// append-only. The set is `NETWORK_DENIAL_REASONS`, below; it is documented in
+// `proto/audit_events.proto` and exercised by the smoke test
+// `network_denial_reason_strings_round_trip`.
 impl AuditPayload for proxenos_proto::audit::NetworkConnectionAttemptedPayload {
     const KIND: &'static str = "network.connection_attempted";
 }
@@ -662,6 +647,9 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     // to (`allow_private_addresses`).
     "destination_address_forbidden",
     "destination_address_private",
+    // future/0165: all sandboxes of this seat together already hold the cap of
+    // concurrent `.mesh` streams to that target (`MESH_TARGET_STREAM_LIMIT`).
+    "mesh_target_stream_limit",
 ];
 
 /// Append-only reason-string set for
@@ -1212,6 +1200,10 @@ pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
     (
         "destination_address_private",
         "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_target_stream_limit",
+        "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
     ),
 ];
 
@@ -1900,6 +1892,10 @@ mod tests {
                 "destination_address_private",
                 "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
             ),
+            (
+                "mesh_target_stream_limit",
+                "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
+            ),
         ] {
             assert_eq!(
                 network_denial_gloss(reason),
@@ -1909,7 +1905,7 @@ mod tests {
         }
         assert_eq!(
             NETWORK_DENIAL_GLOSSES.len(),
-            16,
+            17,
             "every reason's ruled words are pinned"
         );
     }

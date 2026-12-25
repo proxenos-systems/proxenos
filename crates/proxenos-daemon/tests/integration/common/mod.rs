@@ -1918,8 +1918,34 @@ pub async fn create_live(
     name_hint: &str,
     test_name: &str,
 ) -> Result<Option<(String, String)>> {
+    create_live_of(
+        d,
+        HOST_KIND,
+        lifecycle_cap,
+        mounts,
+        env,
+        limits,
+        name_hint,
+        test_name,
+    )
+    .await
+}
+
+/// [`create_live`] on a named tier. A Linux host without the Firecracker tier
+/// gives up through [`defer_firecracker_tier`].
+#[allow(clippy::too_many_arguments)]
+async fn create_live_of(
+    d: &mut LiveDaemon,
+    kind_requested: sbx::SandboxKindRequestProto,
+    lifecycle_cap: &str,
+    mounts: Vec<sbx::MountProto>,
+    env: Vec<sbx::EnvEntryProto>,
+    limits: sbx::ResourceLimitsProto,
+    name_hint: &str,
+    test_name: &str,
+) -> Result<Option<(String, String)>> {
     let spec = sbx::SandboxSpecProto {
-        kind_requested: HOST_KIND as i32,
+        kind_requested: kind_requested as i32,
         limits: Some(limits),
         mounts,
         env,
@@ -1936,10 +1962,15 @@ pub async fn create_live(
     let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
         Ok(c) => c,
         Err(e) => {
-            defer_live_sandbox(
-                test_name,
-                &format!("SandboxCreate failed (no image / backend unavailable): {e}"),
-            );
+            let why = format!("SandboxCreate failed (no image / backend unavailable): {e}");
+            if kind_requested != HOST_KIND
+                && e.to_string()
+                    .starts_with("SandboxCreate error unavailable:")
+            {
+                defer_firecracker_tier(test_name, &why);
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             return Ok(None);
         }
     };
@@ -5069,7 +5100,9 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     // sandbox-create skip below only catches "no image / backend unavailable" —
     // on the hosted rootless runner the create succeeds but the PTY setup dies,
     // so this drive needs its own gate (mirrors `real_internet_skip_reason`).
-    if let Some(reason) = live_pty_skip_reason() {
+    // A micro-VM has its PTYs from its own kernel: only its tier's gate applies.
+    let micro_vm = expected_kind == "native_linux_vm";
+    if !micro_vm && let Some(reason) = live_pty_skip_reason() {
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
@@ -5081,8 +5114,14 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     // under it, but a slow image boot must not eat the budget.
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
-    let Some((sandbox_id, _exec_cap)) = create_live(
+    let kind_requested = if micro_vm {
+        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm
+    } else {
+        HOST_KIND
+    };
+    let created = create_live_of(
         &mut d,
+        kind_requested,
         &lifecycle_cap,
         vec![daemon_socket_mount()],
         vec![],
@@ -5090,11 +5129,30 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
         "pty-attach",
         test_name,
     )
-    .await?
-    else {
+    .await;
+    // Destroy on EVERY exit after the create, a failed assertion included: a
+    // Firecracker VM outlives a killed daemon.
+    if created.is_err() {
+        destroy_live_vms(&mut d).await;
+    }
+    let Some((sandbox_id, _exec_cap)) = created? else {
         return Ok(());
     };
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    let outcome = drive_pty_script(&mut d, &sandbox_id, expected_kind, test_name).await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
+    outcome?;
+    destroyed?;
+    check_pty_audit(d, expected_kind, test_name).await
+}
+
+/// Steps 1 to 6 of [`drive_live_pty_attach`].
+async fn drive_pty_script(
+    d: &mut LiveDaemon,
+    sandbox_id: &str,
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    let summary = sandbox_get(d, sandbox_id).await?;
     anyhow::ensure!(
         summary.kind == expected_kind,
         "expected backend {expected_kind}, got {}",
@@ -5119,7 +5177,7 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     attach_until_ready(
         &mut aconn,
         &mut arid,
-        &sandbox_id,
+        sandbox_id,
         &acap,
         &["/bin/sh"],
         24,
@@ -5181,7 +5239,7 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     attach_until_ready(
         &mut bconn,
         &mut brid,
-        &sandbox_id,
+        sandbox_id,
         &bcap,
         &["sleep", "60"],
         24,
@@ -5190,10 +5248,11 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     .await?;
     drop(bconn);
     tokio::time::sleep(Duration::from_secs(2)).await;
+    Ok(())
+}
 
-    sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await?;
-
-    // 7. The audit story.
+/// Step 7 of [`drive_live_pty_attach`]: the audit story.
+async fn check_pty_audit(mut d: LiveDaemon, expected_kind: &str, test_name: &str) -> Result<()> {
     let (_store, audit) = d.shutdown_and_open_audit().await?;
     let started = audit
         .query(AuditQuery {

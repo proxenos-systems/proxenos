@@ -36,7 +36,7 @@
 //! cgroup ⇒ the 8.1 arms stand (`Graceful`/`BackendError`); a placed
 //! cgroup whose evidence is still unreadable is recorded LEGIBLY — the
 //! `BackendError` reason carries
-//! `super::supervisor_task::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
+//! `super::oom_evidence::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
 //! bare signal-9 exit. A destroy hint retains `Killed` but WARNs with the
 //! sandbox identity when that sample is unavailable. A failed spontaneous
 //! child wait records `BackendError` and exit code -1; it supplies no exit
@@ -55,7 +55,7 @@ use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
 use crate::backend::gate::ExitGate;
-use crate::backend::supervisor_task::{
+use crate::backend::oom_evidence::{
     OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
 };
 use crate::egress::EgressProxy;
@@ -377,7 +377,7 @@ async fn run(mut ctx: Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::supervisor_task::parse_oom_kill;
+    use crate::backend::oom_evidence::parse_oom_kill;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 

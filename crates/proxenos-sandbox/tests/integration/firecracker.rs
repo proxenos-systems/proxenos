@@ -986,6 +986,161 @@ async fn create_emits_the_in_guest_mac_tokens() {
         .unwrap();
 }
 
+/// The guest's root drive is attached read-only: with a writable one, a guest
+/// could change the image that every other sandbox boots from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_attaches_the_root_drive_read_only() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    let drive = serde_json::json!({
+        "drive_id": "rootfs",
+        "path_on_host": fx.state_dir.join("rootdisk.ext4"),
+        "is_root_device": true,
+        "is_read_only": true,
+    });
+    assert!(capture.contains(&drive.to_string()), "captured:\n{capture}");
+    assert_eq!(capture.matches("PUT /drives/").count(), 1, "{capture}");
+}
+
+/// Every socket that the backend binds for a guest is the owner's only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mux_sockets_are_the_owners_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = build_agent_fixture(true).await;
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(cap)),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let modes = [52000u32, 52001, 52002, 52007].map(|port| {
+        let mode = std::fs::metadata(mux_path(&fx, sandbox.id, port))
+            .unwrap()
+            .permissions()
+            .mode();
+        (port, mode & 0o777)
+    });
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        modes,
+        [
+            (52000, 0o600),
+            (52001, 0o600),
+            (52002, 0o600),
+            (52007, 0o600)
+        ]
+    );
+}
+
+/// A credential in the request reaches neither the VMM nor the broker during
+/// create: the handle here does not exist, so a create that resolved it would
+/// fail. It waits for the handshake, and nothing about it is in what the VMM
+/// was sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_neither_resolves_a_credential_nor_shows_it_to_the_vmm() {
+    let fx = build_fixture().await;
+    let handle_id = proxenos_types::HandleId(Uuid::new_v4());
+    let mut spec = native_vm_spec();
+    spec.env.push(EnvEntry {
+        name: "API_TOKEN".into(),
+        value: EnvValue::Credential {
+            handle_id,
+            operation: proxenos_capabilities::CredentialOperation::EnvInject("API_TOKEN".into()),
+        },
+    });
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    let waits = fx
+        .backend
+        .teardown_snapshot(sandbox.id)
+        .await
+        .pending_credentials;
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert!(waits, "the credential waits for the handshake");
+    assert!(
+        capture.contains("proxenos.seccomp=allowlist"),
+        "instrument: the command line was captured"
+    );
+    assert!(!capture.contains("API_TOKEN"), "captured:\n{capture}");
+    assert!(!capture.contains(&handle_id.to_string()), "{capture}");
+}
+
+/// A micro-VM past its wall time is stopped and recorded as that, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_past_its_wall_time_is_stopped_and_recorded_so() {
+    let fx = build_fixture().await;
+    let mut spec = native_vm_spec();
+    spec.limits.wall_time = Duration::from_millis(500);
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+
+    let ended = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert_eq!(ended.len(), 1);
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::WallClockExceeded)
+    );
+    assert!(!handle.identity_matches(), "the VMM is gone");
+    assert!(
+        entries_of_kind(&fx.audit, "sandbox.destroyed")
+            .await
+            .is_empty()
+    );
+}
+
 /// A create counts the harness image's drive in the command-line budget: the
 /// ceiling its refusal names is 35 bytes lower with one. Firecracker appends a
 /// token for each device, and would refuse the VM itself where proxd did not.
@@ -3568,6 +3723,18 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         out(&dev)
     );
 
+    // The same rule on a file that exists: /proc is a writable mount, and this
+    // process owns its own oom_score_adj, so only landlock refuses to open it for
+    // writing and to truncate it (two rights), with EACCES. Reading it works.
+    let proc = perl_errnos(
+        &fx,
+        sandbox.id,
+        r#"$f = "/proc/self/oom_score_adj";
+           e(sysopen(F, $f, O_WRONLY)); e(truncate($f, 0)); e(open(G, "<", $f));"#,
+    )
+    .await;
+    assert_eq!(proc, "13 13 0", "want EACCES, EACCES and a read");
+
     // (d) RO rootdisk: EROFS on the ext4 rootfs.
     let etc = exec_sh(
         &fx,
@@ -3580,6 +3747,20 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         "the RO ext4 rootdisk should reject /etc writes: {}",
         out(&etc)
     );
+
+    // Landlock restricts none of these at any ABI: the mode, the owner, the times,
+    // an extended attribute (setxattr, 188) and the inode flags (FS_IOC_SETFLAGS).
+    // Only the read-only root disk refuses them, with EROFS.
+    let meta = perl_errnos(
+        &fx,
+        sandbox.id,
+        r#"$f = "/etc/debian_version"; $n = "user.proxenos"; $v = "x"; $l = pack("L", 0);
+           e(chmod(0600, $f)); e(chown(0, 0, $f)); e(utime(1, 1, $f));
+           e(syscall(188, $f, $n, $v, 1, 0) == 0);
+           open(F, "<", $f); e(ioctl(F, 0x40086602, $l));"#,
+    )
+    .await;
+    assert_eq!(meta, "30 30 30 30 30", "want EROFS for each");
 
     // (e) seccomp DENIES a non-allow-listed syscall: mount(2). As root the
     // guest could otherwise mount; the filter returns EPERM.
@@ -3620,6 +3801,92 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// Run `script` in the guest's perl (in every Debian image: perl-base), where
+/// `e(call)` prints 0 for a call that worked and else its errno.
+async fn perl_errnos(fx: &Fixture, id: SandboxId, script: &str) -> String {
+    let script =
+        format!(r#"use Fcntl; sub e {{ push @e, $_[0] ? 0 : $! + 0 }} {script} print "@e""#);
+    let r = exec_full(fx, id, &["perl", "-e", &script], vec![]).await;
+    assert_eq!(r.exit_code, Some(0), "perl; stderr={}", err(&r));
+    out(&r)
+}
+
+/// An exec that takes more memory than the guest's execs may have is killed, by
+/// the limit on the execs' own cgroup and not by a guest that ran out of memory;
+/// the sandbox lives on and runs the next exec. Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_an_exec_over_the_memory_limit_is_killed_and_the_sandbox_lives_on() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // 4 MiB at a time up to 1 GiB, twice the VM's memory; one piece of that size
+    // would be refused at once instead.
+    let hog = try_exec_with_wall(
+        &fx,
+        fx.mint_pass().await,
+        sandbox.id,
+        &[
+            "perl",
+            "-e",
+            r#"push @a, "a" x (1 << 22) for 1..256; print "all of it""#,
+        ],
+        vec![],
+        Duration::from_secs(60),
+    )
+    .await;
+    let kills = exec_sh(
+        &fx,
+        sandbox.id,
+        "cat /sys/fs/cgroup/proxenos-exec/memory.events",
+    )
+    .await;
+    let row = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+
+    let hog = hog.expect("the killed exec reports");
+    assert_eq!(
+        (hog.exit_code, &hog.termination),
+        (None, &Some(TerminationReason::Killed { signal: 9 })),
+        "stdout {:?} stderr {:?}",
+        out(&hog),
+        err(&hog)
+    );
+    // `oom_kill` alone counts a kill by a guest that ran out of memory too; `oom`
+    // counts only that this cgroup was at its own limit.
+    let kills = out(&kills);
+    for counter in ["oom", "oom_kill"] {
+        assert!(
+            kills
+                .lines()
+                .any(|l| l.starts_with(&format!("{counter} ")) && !l.ends_with(" 0")),
+            "want {counter} above 0: {kills:?}"
+        );
+    }
+    assert!(
+        row.sandbox.terminated_at.is_none(),
+        "the sandbox outlives its exec: {:?}",
+        row.sandbox.termination_reason
+    );
 }
 
 /// Landlock gates device ioctls in the Firecracker guest (`IoctlDev`, landlock

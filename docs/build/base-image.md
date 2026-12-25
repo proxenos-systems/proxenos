@@ -322,10 +322,12 @@ Two results are newer than T9, both of 2026-12-21, with their hashes in that
 date's blocks under "Verifying a rebuild": the macOS guest is stable cold on one
 Mac; and on Odin a pair of each Linux-built image matched although every build
 ran its own package install.
-Across hosts, two pairs are measured: a Firecracker guest's (after the table),
-and a macOS guest's, where the entrypoint is the only file whose content differs
-between a CI build and a Mac's (`owed/release-readiness/t9/02` lists what was not
-compared). Nothing more is claimed, two Macs included.
+Across hosts, three pairs are measured: a Firecracker guest's (after the table);
+a macOS guest's between a CI build and a Mac's, where the entrypoint is the only
+file whose content differs; and a macOS guest's between two CI runners of one
+dispatch run, equal down to the archive (2026-12-24).
+`owed/release-readiness/t9/02` has the last two and lists what was not compared.
+Nothing more is claimed, two Macs included.
 
 | Image | Host | Result |
 |---|---|---|

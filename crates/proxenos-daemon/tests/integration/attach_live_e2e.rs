@@ -23,6 +23,9 @@
 //! green. To run for real:
 //!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test integration attach_live_e2e -- --nocapture
 //!
+//! The Firecracker twin of the PTY drive needs no such opt-in: a micro-VM has its
+//! PTYs from its own kernel. It gives up like the tier's other live tests, below.
+//!
 //! The two `--tmux` reattach twins of the AVF test (`common::
 //! drive_live_tmux_reattach`) name the server `-L proxenos-t`, as the client
 //! does on Linux: tmux's own 0700 `/tmp/tmux-0/`, in the writable `/tmp`
@@ -44,6 +47,13 @@ use proxenos_proto::sandbox as sbx;
 async fn live_linux_pty_attach_interactive_session() -> Result<()> {
     let _serial = serial_guard().await;
     drive_live_pty_attach("native_linux", "live_linux_pty_attach_interactive_session").await
+}
+
+/// The same drive on the Firecracker micro-VM tier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_pty_attach_interactive_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    drive_live_pty_attach("native_linux_vm", "live_fc_pty_attach_interactive_session").await
 }
 
 /// `--tmux` reattach on the container tier (youki).

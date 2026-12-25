@@ -643,6 +643,59 @@ mod tests {
         );
     }
 
+    /// What the guest's list must leave out, and what a program cannot run
+    /// without, as literals: the tests above compare the list only with tables
+    /// of this crate, so a name added to both would pass them.
+    #[test]
+    fn the_allow_list_leaves_out_the_dangerous_calls_and_keeps_the_basic_ones() {
+        for denied in [
+            "keyctl",
+            "add_key",
+            "request_key",
+            "bpf",
+            "unshare",
+            "setns",
+            "ptrace",
+            "kexec_load",
+            "init_module",
+            "delete_module",
+            "swapon",
+            "swapoff",
+            "reboot",
+            "mount",
+            "umount2",
+            "pivot_root",
+        ] {
+            assert!(
+                !crate::SECCOMP_ALLOWLIST.contains(&denied),
+                "{denied} must not be in the allow-list"
+            );
+        }
+        for required in [
+            "read",
+            "write",
+            "openat",
+            "close",
+            "mmap",
+            "mprotect",
+            "munmap",
+            "futex",
+            "clock_nanosleep",
+            "epoll_wait",
+            "execve",
+            "exit_group",
+            "rt_sigaction",
+            "rt_sigprocmask",
+            "set_tid_address",
+            "landlock_restrict_self",
+        ] {
+            assert!(
+                crate::SECCOMP_ALLOWLIST.contains(&required),
+                "{required} must be in the allow-list"
+            );
+        }
+    }
+
     /// `clone3` must stay OUT of the allow-list: the `clone3` override filter
     /// relies on the allow-list denying it (its `EPERM` default is the
     /// fail-safe if the override never installs). Allow-listing `clone3` would
@@ -975,6 +1028,57 @@ mod tests {
             }
         }
     }
+
+    /// After arming the full stack, `keyctl` returns `EPERM`: the kernel's
+    /// keyrings are out of reach. The operation number does not exist, which a
+    /// kernel answers with another error (`EOPNOTSUPP`, or `ENOSYS` without
+    /// keyrings), so `EPERM` can only come from the filter. Forked and
+    /// alloc-free after the fork, like the test above.
+    #[test]
+    fn keyctl_returns_eperm_after_arming() {
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+        let tty_ioctls = build_tty_ioctl_deny_program().expect("terminal-ioctl filter assembles");
+        // SAFETY: fork() in a test process; the child performs only
+        // async-signal-safe operations (seccomp/prctl via apply_filter over
+        // pre-built programs, one raw syscall with scalar arguments, an errno
+        // read, _exit) and never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok()
+                    && seccompiler::apply_filter(&tty_ioctls).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                // SAFETY: scalar arguments; no such operation, so nothing is
+                // read or written.
+                let rc = unsafe { libc::syscall(libc::SYS_keyctl, i32::MAX, 0, 0, 0, 0) };
+                let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                let code = if rc == -1 && errno == libc::EPERM {
+                    0
+                } else {
+                    10
+                };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                assert_eq!(
+                    libc::WEXITSTATUS(status),
+                    0,
+                    "0=EPERM, 70=arming failed, 10=the call reached the kernel"
+                );
+            }
+        }
+    }
+
     /// A real thread and a real spawn work under the PRODUCTION in-guest
     /// stack (`apply_allowlist`, the call `run` makes on the Firecracker
     /// tier): glibc ≥ 2.34 tries `clone3`, gets `ENOSYS` from the override,

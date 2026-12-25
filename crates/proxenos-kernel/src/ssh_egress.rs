@@ -22,9 +22,8 @@
 use std::sync::{Arc, Weak};
 
 use proxenos_sandbox::egress::{
-    MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal, MeshTunnel,
+    MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal, MeshStreamSlot, MeshTunnel,
 };
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::dispatch::ssh::{pin_fault_message, ssh_dial_error_wire_code};
 use crate::grant_plane::GrantPlane;
@@ -98,7 +97,7 @@ impl MeshDialSeam for EgressMeshAdapter {
         &self,
         seat: &str,
         actor: MeshDialActor,
-        slot: OwnedSemaphorePermit,
+        slot: MeshStreamSlot,
     ) -> Result<Box<dyn MeshTunnel>, MeshDialFailure> {
         let Some(dialer) = self.dialer.upgrade() else {
             return Err(MeshDialFailure::Dial(

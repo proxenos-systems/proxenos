@@ -54,7 +54,7 @@ The fundamental design commitment: **harness egress is mediated by the daemon, n
 - **Bandwidth-based billing or quotas.** Bandwidth is recorded for audit but no quota enforcement in v1.0. Could be added in v2.0 if needed.
 - **Per-process granularity within a sandbox.** All processes in a sandbox share the same egress policy. A harness that wants different policies for different sub-tools must use multiple sandboxes.
 - **DNS-over-HTTPS or DNS-over-TLS specifically.** The daemon's DNS resolution path uses the host's resolver by default. DoH/DoT is not configured by default but isn't precluded.
-- **`NetworkingMode::Host` deprecation.** The existing `Host` mode stays as a development-only escape hatch; v1.0 harness recipes do not use it.
+- **`NetworkingMode::Host` deprecation.** The existing `Host` mode stays as a development-only escape hatch; v1.0 harness recipes do not use it. *As-built note, 2026-12-24 (#1071): a create that asks for `Host` is now refused on every platform and tier (ruling rr-operator-host-network-1).*
 
 ## Background
 
@@ -1114,7 +1114,7 @@ These land in CLAUDE.md as part of milestone 3.10:
 - **The four audit kinds are append-only.** `network.connection_attempted`, `network.connection_allowed`, `network.connection_denied`, `network.connection_closed`. New kinds may be added; existing kinds may not be renamed or removed.
 - **Denial reason strings are append-only.** Listed above; new reasons added by extension.
 - **Egress is the sole off-box path; DNS is closed by construction (v1.0 as-built, 3.6).** A `DnsAllowList` sandbox has no ambient network (empty netns / NIC-less guest, only `lo`); the only off-box path is the in-guest `HTTPS_PROXY` relay → the per-sandbox daemon egress proxy (UDS / vsock 52001). Allow-listing is enforced **at the proxy, by hostname**; there is **no daemon-side or in-guest DNS resolver and no nftables in v1.0**. Direct DNS from the sandbox cannot leave the box (no route). A DNS-based transparent proxy (for non-proxy-aware clients) and a `network.dns_query` audit kind are reserved for v1.x. Full text + revisit trigger in `docs/architecture/invariants.md`. *(Supersedes the two pre-3.6 bullets — "DNS path goes through the daemon-side resolver" / "no UDP egress except DNS to the daemon-side resolver, enforced by iptables/nftables" — which described the unbuilt veth design.)*
-- **`NetworkingMode::Host` is development-only.** v1.0 harness recipes never use it. v1.0 first-class harnesses (Claude Code, OpenCode, Open WebUI) all use `DnsAllowList`.
+- **`NetworkingMode::Host` is development-only.** v1.0 harness recipes never use it. v1.0 first-class harnesses (Claude Code, OpenCode, Open WebUI) all use `DnsAllowList`. *As-built note, 2026-12-24 (#1071): `Host` is now refused at create on every platform and tier, for development too (ruling rr-operator-host-network-1). The rule is in `docs/architecture/invariants.md` §Sandboxing.*
 - **MITM mode is incompatible with brokered credentials.** Enforced at sandbox-create time.
 
 ## Testing strategy

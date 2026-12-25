@@ -117,11 +117,18 @@ fn step(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().context("spawn proxd")?;
-    child
+    let written = child
         .stdin
         .take()
         .context("piped stdin")?
-        .write_all(stdin.as_bytes())?;
+        .write_all(stdin.as_bytes());
+    // A step that refuses can end before it has read its input. Its answer is what
+    // counts, not our broken pipe.
+    if let Err(e) = written
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(e.into());
+    }
     child.wait_with_output().context("wait for proxd")
 }
 

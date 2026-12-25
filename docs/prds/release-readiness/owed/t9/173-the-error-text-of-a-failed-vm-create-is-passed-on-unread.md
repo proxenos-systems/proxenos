@@ -16,10 +16,10 @@ Windows it is not known whether an error text can quote a part of it. t9/172's c
 
 ## Bounds
 
-- **Linux: no, by reading.** Firecracker v1.16.2 answers a refused command line with one of a few fixed sentences
-  (its `vmm_config/boot_source.rs`, and `cmdline/mod.rs` of linux-loader 0.13.2). One of them names a key, on a path that
-  does not take our line. A new Firecracker version has to be read again. The request itself, which the VMM logs, is
-  t9/172's.
+- **Linux: no, by reading.** Firecracker v1.19.0, which we ship since PR #1060, answers a refused command line with one
+  of a few fixed sentences (its `vmm_config/boot_source.rs`, and `cmdline/mod.rs` of linux-loader 0.14.0; read on
+  2026-12-24). One of them names a key, on a path that does not take our line. v1.16.2 with linux-loader 0.13.2 had the
+  same sentences. A new Firecracker version has to be read again. The request itself, which the VMM logs, is t9/172's.
 - **Windows (HCS): not known.** Its error can come with a result document, whose text is Windows' own.
 - **macOS (AVF): not read.** The framework's error text is Apple's own.
 - The two such errors found in the repository's logs, one VMM and one HCS, quote nothing.

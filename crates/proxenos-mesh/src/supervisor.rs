@@ -912,7 +912,8 @@ impl HostResumeClient {
 /// The QUIC idle timeout every mesh connection runs with: iroh's
 /// `QuicTransportConfigBuilder::new` starts from noq's `TransportConfig`
 /// default and does not set `max_idle_timeout` (its per-PATH idle timeout is
-/// a different knob), and that default is `max_idle_timeout:
+/// a different knob), `proxenos_ipc::mesh_transport_config` leaves it as it
+/// is, and that default is `max_idle_timeout:
 /// Some(VarInt(30_000))` (noq-proto `TransportConfig::default`, RFC 9308
 /// §3.2; the same in noq-proto 1.3.0 under the vendored iroh 1.2.0 and in
 /// 1.4.0 under registry iroh 1.4.1); `quic_max_idle_is_the_vendored_transport_default`
@@ -16541,14 +16542,15 @@ mod tests {
     /// noq version move that changes it (or an iroh that starts setting it)
     /// must move the constant too, or the after-sleep retirement cuts live
     /// connections (a longer timeout) or misses dead ones (a shorter one).
-    /// The endpoints bind with iroh's default transport config.
+    /// Read from the config that the endpoints bind with, which keeps iroh's
+    /// value.
     #[test]
     fn quic_max_idle_is_the_vendored_transport_default() {
-        let config = format!("{:?}", iroh::endpoint::QuicTransportConfig::default());
+        let config = format!("{:?}", proxenos_ipc::mesh_transport_config());
         let expected = format!("max_idle_timeout: Some({})", QUIC_MAX_IDLE.as_millis());
         assert!(
             config.contains(&expected),
-            "the vendored default idle timeout moved: expected `{expected}` in {config}"
+            "the endpoints' idle timeout moved: expected `{expected}` in {config}"
         );
     }
 

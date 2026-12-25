@@ -25,7 +25,7 @@ use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello,
 };
-use crate::backend::gate::{DestroyRecord, ExitGate};
+use crate::backend::gate::{DESTROY_KILL_BOUND, DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, HostFacts};
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
@@ -2224,10 +2224,6 @@ fn reconcile_kill_target(pid: i32, sandbox_id: SandboxId) -> Option<PathBuf> {
     let cgroup = cgroup_fs_path_for_pid(pid, sandbox_id);
     cgroup_belongs_to_sandbox(&cgroup, sandbox_id).then(|| cgroup.join("cgroup.kill"))
 }
-
-/// How long `destroy()` waits, after issuing a kill, for the init to be
-/// observed dead before it refuses to close the row (future/0088).
-pub(super) const DESTROY_KILL_BOUND: Duration = Duration::from_secs(5);
 
 /// Which kill `destroy()` could address (future/0088). `destroy()` and
 /// `reconcile_at_startup` share ONE addressing rule
@@ -4473,7 +4469,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
 
@@ -4529,7 +4525,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
         assert_eq!(
@@ -4601,7 +4597,7 @@ mod tests {
                 backend.attribution.clone(),
                 user,
                 backend.host_state(),
-                supervisor_task::OomEvidence::NoCgroup,
+                crate::backend::oom_evidence::OomEvidence::NoCgroup,
                 pid,
                 container_root.clone(),
             )
@@ -4726,7 +4722,7 @@ mod tests {
                 sup_backend.attribution.clone(),
                 user,
                 sup_backend.host_state(),
-                supervisor_task::OomEvidence::NoCgroup,
+                crate::backend::oom_evidence::OomEvidence::NoCgroup,
             )
             .await;
         });
@@ -5380,7 +5376,7 @@ mod tests {
             evidence.init_dead.is_err(),
             "unavailable evidence is not death: {evidence:?}"
         );
-        assert!(supervisor_task::pid_alive(pid).unwrap());
+        assert!(crate::backend::proc_stat::pid_alive(pid).unwrap());
         child.kill().unwrap();
         child.wait().unwrap();
     }
@@ -5408,7 +5404,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
 

@@ -73,9 +73,10 @@ pub enum MeshError {
 
 /// The stream error code [`MeshStream::reset`] aborts with. QUIC stream
 /// error codes are a SEPARATE space from the connection close codes in
-/// `proxenos-mesh`'s table, and like them this value is informational only —
-/// never trust-bearing. The number echoes `CLOSE_PROTOCOL_ERROR` because a
-/// reset is what a wire violation earns.
+/// `proxenos-mesh`'s table, and like them this value is never trust-bearing.
+/// It does tell an ssh target that its dialer has cut the stream, and not only
+/// dropped it (code 0), so it cannot change. The number echoes
+/// `CLOSE_PROTOCOL_ERROR` because a reset is what a wire violation earns.
 pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
 
 /// A mesh bidirectional stream. The read/write bound is identical to the
@@ -102,11 +103,24 @@ pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {
     ///
     /// After `reset` the stream is unusable; reads and writes fail.
     fn reset(&mut self);
+
+    /// Resolves once the peer has told us to stop sending: nobody there reads this
+    /// stream any more. The code is [`STREAM_RESET_PROTOCOL_ERROR`] from a
+    /// [`Self::reset`], and 0 from a peer that dropped its end. It does not resolve
+    /// because our own direction ended, and never on a transport without such a
+    /// signal. Owned, so that it is taken before the stream is split.
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        Box::pin(std::future::pending())
+    }
 }
 
 impl MeshStream for Box<dyn MeshStream> {
     fn reset(&mut self) {
         (**self).reset();
+    }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        (**self).stopped_by_peer()
     }
 }
 
@@ -231,6 +245,18 @@ impl MeshStream for IrohBiStream {
         let code = iroh::endpoint::VarInt::from_u32(STREAM_RESET_PROTOCOL_ERROR);
         let _ = self.inner.writer_mut().reset(code);
         let _ = self.inner.reader_mut().stop(code);
+    }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        let stopped = self.inner.writer().stopped();
+        Box::pin(async move {
+            // `None` is our own end, finished and acknowledged; an error is the
+            // connection's end, which the stream's reads and writes report.
+            let Ok(Some(code)) = stopped.await else {
+                return std::future::pending().await;
+            };
+            code.into_inner()
+        })
     }
 }
 
@@ -1214,6 +1240,47 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
     }
 }
 
+/// Streams both ways that a peer may have open at once on one mesh connection.
+/// noq's default, set here because the `proxenos/ssh-agent/1` bounds count on
+/// it and `proxenos/ssh/1` has no number of its own.
+pub const MESH_CONNECTION_STREAMS: u32 = 100;
+
+/// Bytes that a peer may have sent on one stream of a mesh connection and
+/// nobody has read yet. noq's default, set here because it decides how fast a
+/// single transfer can be on a long path.
+pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
+
+/// Bytes that a peer may have sent on one mesh connection and nobody has read
+/// yet, all its streams together: 26 full streams fit.
+///
+/// The number is a trade. One cached connection carries all SSH from this seat
+/// to another, so streams that nobody reads take from what the other sessions
+/// have. noq tells the peer of new room only in steps of an eighth of this
+/// window, 4 MiB (noq-proto 1.7.0, `StreamsState::add_read_credits`). So once
+/// more than 28 MiB stays unread, the others use up what room is left and then
+/// stand still, until enough is read or closed: 23 full streams leave them
+/// running, 24 do not. A suspended ssh client holds one such stream. Sandboxes
+/// together hold at most 16 to one target (`MESH_TARGET_STREAM_LIMIT`), so the
+/// ones they hold cannot do it alone.
+pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
+
+/// The QUIC limits of every mesh endpoint but the snapshot door's, for the
+/// connections it accepts and the ones it dials. No one-way stream and no
+/// datagram: nothing here uses them. The rest stays iroh's: the builder starts
+/// from its values, the keep-alive and the idle times among them.
+///
+/// They are set when an endpoint binds because the first limits go out in the
+/// handshake, and QUIC cannot take back what a peer was once allowed.
+pub fn mesh_transport_config() -> iroh::endpoint::QuicTransportConfig {
+    iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(MESH_CONNECTION_STREAMS.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(MESH_STREAM_WINDOW.into())
+        .receive_window(MESH_CONNECTION_WINDOW.into())
+        .datagram_receive_buffer_size(None)
+        .build()
+}
+
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
 /// bytes: one bidirectional stream, no unidirectional stream, receive
 /// windows (the stream's and the connection's) of `request_cap + 1` bytes,
@@ -1670,7 +1737,9 @@ impl IrohTransport {
                     .disable_fallback()
                     .build(),
             )
-            .hooks(admission.for_endpoint(local));
+            .hooks(admission.for_endpoint(local))
+            .transport_config(mesh_transport_config());
+        // In place of the mesh's limits.
         if let Some(request_cap) = door_request_cap {
             builder = builder
                 .transport_config(door_transport_config(request_cap))
@@ -2247,6 +2316,7 @@ impl MeshConn for IrohConn {
 mod tests {
     use super::*;
     use crate::Connection as IpcConnection;
+    use iroh::endpoint::{RecvStream, SendStream};
     use proxenos_mesh_cert::{AuthorizedSet, MeshRoot, VerifierPolicy};
     use proxenos_proto::ipc::PingResponse;
     use std::sync::atomic::AtomicUsize;
@@ -5464,6 +5534,249 @@ mod tests {
         ] {
             let now = last.unwrap_or_else(Instant::now) + Duration::from_secs(after);
             assert_eq!(full_slots_line_due(last, now), due, "{what}");
+        }
+    }
+
+    /// A seat bound by our own constructor, and a member on a raw iroh
+    /// connection to it: the raw side can open what this crate never does.
+    struct UnreadRig {
+        at_seat: Candidate,
+        member: Connection,
+        _seat: IrohTransport,
+        _peer: Endpoint,
+    }
+
+    impl UnreadRig {
+        async fn start(rebound: bool) -> Self {
+            let (sk_seat, sk_peer) = (random_secret(), random_secret());
+            let set = rule_set(&[(id_of(&sk_seat), true), (id_of(&sk_peer), true)]);
+            let seat =
+                IrohTransport::bind_local(sk_seat, vec![ALPN.to_vec()], AdmissionHook::new(set))
+                    .await
+                    .unwrap()
+                    .0;
+            if rebound {
+                seat.rebind(RelayMode::Disabled).await.unwrap();
+            }
+            let peer = raw_stranger_endpoint(sk_peer).await;
+            let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&seat.local_id()).unwrap())
+                .with_ip_addr(seat.bound_sockets()[0]);
+            let (at_seat, member) = tokio::time::timeout(Duration::from_secs(60), async {
+                tokio::join!(seat.accept(), peer.connect(addr, ALPN))
+            })
+            .await
+            .expect("no connection in time");
+            Self {
+                at_seat: at_seat.unwrap(),
+                member: member.unwrap(),
+                _seat: seat,
+                _peer: peer,
+            }
+        }
+
+        /// As many streams both ways, and one-way streams, as the seat allows,
+        /// up to `most` of each.
+        async fn open(&self, most: usize) -> (Vec<SendStream>, Vec<SendStream>, Vec<RecvStream>) {
+            let d = Duration::from_millis(500);
+            let (mut both_ways, mut one_way, mut answers) = (vec![], vec![], vec![]);
+            while both_ways.len() < most
+                && let Ok(Ok((send, recv))) = tokio::time::timeout(d, self.member.open_bi()).await
+            {
+                both_ways.push(send);
+                answers.push(recv);
+            }
+            while one_way.len() < most
+                && let Ok(Ok(send)) = tokio::time::timeout(d, self.member.open_uni()).await
+            {
+                one_way.push(send);
+            }
+            (both_ways, one_way, answers)
+        }
+    }
+
+    /// Write on every stream until `expected` bytes are out, for at most 60 s,
+    /// and then until nothing more has gone out for 3 s. In that order, because
+    /// a busy machine can stand still for seconds on the way to `expected`.
+    /// Gives the bytes that the other side let go, and the writers, which hold
+    /// the streams open.
+    async fn fill(streams: Vec<SendStream>, expected: usize) -> (usize, tokio::task::JoinSet<()>) {
+        let taken = Arc::new(AtomicUsize::new(0));
+        let mut writers = tokio::task::JoinSet::new();
+        for mut stream in streams {
+            let taken = taken.clone();
+            writers.spawn(async move {
+                while let Ok(n) = stream.write(&[7u8; 64 * 1024]).await {
+                    taken.fetch_add(n, Ordering::Relaxed);
+                }
+            });
+        }
+        let reached = async {
+            while taken.load(Ordering::Relaxed) < expected {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        // Past the deadline the caller's assert shows how far it came.
+        let _ = tokio::time::timeout(Duration::from_secs(60), reached).await;
+        loop {
+            let before = taken.load(Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if taken.load(Ordering::Relaxed) == before {
+                return (before, writers);
+            }
+        }
+    }
+
+    /// A seat that reads nothing takes 32 MiB on one connection and no more,
+    /// over 100 streams both ways; a one-way stream does not open. A rebind
+    /// keeps the limits.
+    #[tokio::test]
+    async fn unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind() {
+        const LIMIT: usize = 32 * 1024 * 1024;
+        for rebound in [false, true] {
+            let rig = UnreadRig::start(rebound).await;
+            let (mut streams, one_way, _answers) = rig.open(101).await;
+            let opened = (streams.len(), one_way.len());
+            streams.extend(one_way);
+            let (taken, _writers) = fill(streams, LIMIT).await;
+            assert_eq!((opened, taken), ((100, 0), LIMIT), "rebound: {rebound}");
+        }
+    }
+
+    /// 23 full streams that nobody reads leave the next one running: a 24th
+    /// carries 8 MiB, more than the room that is left (about 4.8 MB), so the
+    /// seat has to announce new room while the 23 stay unread. One more full
+    /// stream and it would not (`MESH_CONNECTION_WINDOW`).
+    #[tokio::test]
+    async fn streams_that_nobody_reads_do_not_hold_up_the_next_one() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let rig = UnreadRig::start(false).await;
+        let (streams, _, _answers) = rig.open(23).await;
+        let full = 23 * 1_250_000;
+        let (taken, _writers) = fill(streams, full).await;
+        assert_eq!(taken, full, "23 full streams");
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let exchange = async {
+            let (mut send, mut recv) = rig.member.open_bi().await.unwrap();
+            let mut unread = vec![];
+            for _ in 0..23 {
+                unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
+            }
+            let mut asked = vec![0u8; ask.len()];
+            // Side by side: the ask is larger than what may stay unread.
+            let ((), mut last) =
+                tokio::join!(async { send.write_all(&ask).await.unwrap() }, async {
+                    let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+                    last.read_exact(&mut asked).await.unwrap();
+                    last
+                });
+            let mut answer = vec![0u8; 64 * 1024];
+            last.write_all(&asked[..answer.len()]).await.unwrap();
+            recv.read_exact(&mut answer).await.unwrap();
+            (asked, answer)
+        };
+        let (asked, answer) = tokio::time::timeout(Duration::from_secs(60), exchange)
+            .await
+            .expect("the 24th stream stands still");
+        assert!(
+            asked == ask && answer == ask[..answer.len()],
+            "the bytes changed"
+        );
+    }
+
+    /// The other side of that number: with 24 full streams that nobody reads the
+    /// next one stands still, because less is left than the step in which noq
+    /// announces new room. Once one of the 24 is read, it goes on.
+    #[tokio::test]
+    async fn a_24th_full_stream_holds_up_the_others_until_one_is_read() {
+        use tokio::io::AsyncReadExt as _;
+        let rig = UnreadRig::start(false).await;
+        let (streams, _, _answers) = rig.open(24).await;
+        let full = 24 * 1_250_000;
+        let (taken, _writers) = fill(streams, full).await;
+        assert_eq!(taken, full, "24 full streams");
+        let (mut send, _recv) = rig.member.open_bi().await.unwrap();
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let sent = ask.clone();
+        let _writer = tokio::spawn(async move {
+            send.write_all(&sent).await.unwrap();
+            send
+        });
+        let mut unread = vec![];
+        for _ in 0..24 {
+            unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
+        }
+        let read = async {
+            let mut asked = vec![0u8; ask.len()];
+            let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+            last.read_exact(&mut asked).await.unwrap();
+            asked
+        };
+        tokio::pin!(read);
+        let still = tokio::time::timeout(Duration::from_secs(5), &mut read).await;
+        assert!(
+            still.is_err(),
+            "the 25th stream went on beside 24 full ones"
+        );
+        // Its writer goes on for as long as somebody reads.
+        let mut one = unread.pop().unwrap();
+        let _reader = tokio::spawn(async move {
+            let mut piece = vec![0u8; 64 * 1024];
+            while one.read(&mut piece).await.is_ok_and(|n| n > 0) {}
+        });
+        let asked = tokio::time::timeout(Duration::from_secs(60), &mut read)
+            .await
+            .expect("the 25th stream stands still although one of the 24 is read");
+        assert!(asked == ask, "the bytes changed");
+    }
+
+    /// What is read makes room again: 64 MiB, twice the connection's limit, go
+    /// over one stream, read in pieces of 4 MiB, the largest frame of the
+    /// coordination protocol and more than one stream may hold.
+    #[tokio::test]
+    async fn a_transfer_larger_than_the_limits_goes_through_while_it_is_read() {
+        use tokio::io::AsyncReadExt as _;
+        const PIECE: usize = 4 * 1024 * 1024;
+        let rig = UnreadRig::start(false).await;
+        let (mut send, _recv) = rig.member.open_bi().await.unwrap();
+        let writer = tokio::spawn(async move {
+            for n in 0..16u8 {
+                send.write_all(&vec![n; PIECE]).await.unwrap();
+            }
+            send
+        });
+        let read = async {
+            let mut stream = rig.at_seat.conn.accept_stream().await.unwrap();
+            for n in 0..16u8 {
+                let mut piece = vec![0u8; PIECE];
+                stream.read_exact(&mut piece).await.unwrap();
+                assert!(piece.iter().all(|b| *b == n), "piece {n}");
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .expect("the transfer stands still");
+        drop(writer.await.unwrap());
+    }
+
+    /// The limits, and iroh's own values beside them: a builder that started
+    /// from noq's would lose the keep-alive and the path idle time. Read
+    /// through the config's `Debug`, as it has no getters.
+    #[test]
+    fn the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values() {
+        let shown = format!("{:?}", mesh_transport_config());
+        for expected in [
+            "max_concurrent_bidi_streams: 100,",
+            "max_concurrent_uni_streams: 0,",
+            " stream_receive_window: 1250000,",
+            " receive_window: 33554432,",
+            "datagram_receive_buffer_size: None,",
+            "max_idle_timeout: Some(30000),",
+            " keep_alive_interval: Some(5s),",
+            "default_path_keep_alive_interval: Some(5s),",
+            "default_path_max_idle_timeout: Some(15s),",
+            "max_remote_nat_traversal_addresses: Some(32),",
+        ] {
+            assert!(shown.contains(expected), "no `{expected}` in {shown}");
         }
     }
 

@@ -81,7 +81,7 @@ toml = "0.9"
 # daemon keeps its strict serde parse and never gains this dep. MIT/Apache-2.0
 # (already in the lock transitively via proc-macro-crate).
 toml_edit = "0.25"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
 bytes = "1"
@@ -524,6 +524,14 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
 [patch.crates-io]
 p9 = { path = "third_party/p9" }
+
+# Smaller debug info in dev and test builds: a backtrace names file and line in this
+# workspace's own crates, and only function names in the dependencies. A debugger shows
+# no local variables; CARGO_PROFILE_DEV_DEBUG=2 brings them back for our crates.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
 # scalar math made the crypto-heavy mesh tests bind on ECDSA (the agora

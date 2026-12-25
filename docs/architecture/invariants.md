@@ -1214,7 +1214,9 @@ See also `docs/architecture/sandboxing.md`,
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
   response — every refusal answers an `Error` frame and leaves the connection
-  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). After the
+  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). One end has no
+  frame: a revoke, an expiry or a shutdown while the OK still waits for a client that
+  does not read closes the connection, because a part of the OK may be out. After the
   OK the connection becomes a duplex relay of `AttachClientFrame` /
   `AttachServerFrame` until close (the tag-50 in-place protocol-switch
   precedent; one connection per attach, never returning to RPC mode, with the
@@ -1425,6 +1427,9 @@ See also `docs/architecture/sandboxing.md`,
   `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- `NetworkingMode::Host` is refused at the registry's create door on every platform
+  and tier (`bad_request`), before a tier is chosen; pinned by
+  `host_networking_is_refused_at_the_door`.
 - **A container starts only when its init is in the sandbox's own cgroup.** Between
   libcontainer's create and start, proxd reads the init's cgroup, in root and in
   rootless mode (`check_init_cgroup`). If it is another one, or cannot be read,
@@ -2029,7 +2034,8 @@ See also `docs/architecture/sandboxing.md`,
   before `allowed` with no mesh contact, run in order: 6b the seam unset
   (`mesh_unavailable`), 6c this seat's own device (`mesh_self_target`), 6d no pin
   (`mesh_seat_unpinned`) or a pin-store read fault (`internal`, never an absent pin),
-  6e the per-sandbox cap (`mesh_stream_limit`, below). Step 8 dials and then verifies
+  6e the per-sandbox cap, then the per-target cap (`mesh_stream_limit`,
+  `mesh_target_stream_limit`, below). Step 8 dials and then verifies
   the served host keys with `SshPinStore::verify_only`, which never writes a pin. Every
   step-8 failure answers after `allowed` with an unclean zero-byte close, the admitted
   stream dropped pre-splice, and a status line built from the failure's CLASS alone,
@@ -2162,12 +2168,31 @@ See also `docs/architecture/sandboxing.md`,
   stream drops, released at once for a caller cancelled before the dial is enqueued,
   and released on any step-8 refusal. The number is 4× `remote-gate`'s peak, which
   gortyn/5.4 MEASURED live at 1 (`results/M5.4.jsonl`), and at most 40% of a target
-  sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat: 25 or more
-  declaring sandboxes can still exhaust one target's ~100 QUIC streams, and a dead seat
-  holds a slot for up to ~60 s (`future/0165`). Pinned by
+  sshd's stock `MaxStartups` of 10. It bounds a sandbox, not a seat, so a
+  fourth bound is per TARGET: all sandboxes of a seat together, whichever proxy serves
+  them, hold at most `MESH_TARGET_STREAM_LIMIT = 16` `.mesh` streams to one target seat,
+  a slot taken right after the sandbox's own and held as long, and over it the CONNECT is
+  a `403 mesh_target_stream_limit`. The host's own SSH to that target shares one
+  connection with them, and 24 full streams that nobody reads hold up all the others on
+  it, a new `ssh` included (`MESH_CONNECTION_WINDOW`): 16 leave the host 7. A sandbox's
+  tunnel that ends other than by the end of both directions resets its stream, and a
+  target lets go of a stream whose dialer is gone, even while its `sshd` reads nothing:
+  so what the target has not read does not stay in that connection's window. A stream that
+  is cut goes at once; after an ordinary end the target's `sshd` has 5 s to read the last
+  bytes. The host's own streams have no such bound: suspended `ssh` clients count towards
+  the 24. A seat that does not answer holds a slot for up to about 40 s, one that stalls
+  after its handshake usually for up to about 100 s (`future/0165`). Pinned by
   `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`,
-  `a_second_sandbox_is_unaffected_by_the_firsts_cap` and
-  `a_slot_cancelled_before_enqueue_frees_at_once`.
+  `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
+  `a_slot_cancelled_before_enqueue_frees_at_once`,
+  `sandboxes_together_hold_at_most_sixteen_streams_to_one_target`,
+  `a_tunnel_cut_short_resets_its_mesh_stream`,
+  `a_target_lets_go_of_a_stream_whose_dialer_is_gone`,
+  `a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean`,
+  `a_destination_that_never_reads_is_let_go_after_the_dialer_has_left`,
+  `a_destination_that_writes_after_the_dialer_has_left_still_gets_every_byte`,
+  `only_a_refused_relay_drops_its_stream_without_an_end` and
+  `a_stream_that_is_cut_asks_for_a_reset`.
   Independently, each Unix IPC listener reserves one emergency descriptor and drops it
   immediately around UDS/vsock accept, giving the already-queued peer a best-effort
   opportunity to be adopted instead of losing the readiness edge (and on macOS the peer
@@ -2259,9 +2284,10 @@ See also `docs/architecture/sandboxing.md`,
   (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
   `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
   `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
-  `destination_unreachable`, `internal`, the `.mesh` branch's four: `mesh_unavailable`
+  `destination_unreachable`, `internal`, the `.mesh` branch's five: `mesh_unavailable`
   (gortyn/5.1), `mesh_self_target`, `mesh_seat_unpinned`, `mesh_stream_limit`
-  (gortyn/5.3), and the resolved-address floor's two: `destination_address_forbidden`,
+  (gortyn/5.3), `mesh_target_stream_limit` (`future/0165`, appended 2026-12-24), and
+  the resolved-address floor's two: `destination_address_forbidden`,
   `destination_address_private` (future/0158, appended 2026-10-29; the same change first
   emits `dns_resolution_failed`). Renaming or removing either a kind or a reason is
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
@@ -4200,8 +4226,21 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   from `memory.events`. Failures BEFORE systemd is asked for the scope DEGRADE
   (WARN): proxd is root, systemd not booted, no unified cgroup v2, no session
   bus that answers or no systemd on it, or placement-lock acquisition. Lock
-  failure returns without attempting placement; it never proceeds unlocked. Once
-  systemd is asked, every failure is fatal, a timeout included, and so is a scope
+  failure returns without attempting placement; it never proceeds unlocked.
+  proxd opens its connection to the session bus BEFORE it takes the lock, so an
+  opening that gets no answer holds up its own create only. The opening has 10 s
+  in all, and so has each request to systemd. The request that starts the scope
+  is made under the lock: one that gets no answer also holds up this user's
+  other micro-VM creates for that time. A thread does the opening, since the
+  kernel's `connect` to a bus with a full queue has no limit; there are never
+  more than 32 of these threads, and while all 32 wait, a create waits for a place
+  within its own 10 s. At startup, when the micro-VM tier is offered, proxd
+  first kills every surviving VMM that it can still identify. Then it stops the
+  slices left behind over ONE connection; without a connection, or at the first
+  stop that systemd does not answer, it asks no further, WARNs, and leaves the
+  rest. The next start stops those that are empty by then. The rows are closed
+  whatever systemd answers. Once systemd is asked, every failure is fatal, a
+  timeout included, and so is a scope
   that is not there with its limits within 5 s: the VMM in it, `memory.max` set,
   and `memory.swap.max` 0 where the host accounts swap per cgroup. For the VMM
   proxd only reads these files and writes none. Create kills/reaps the VMM, stops
@@ -4234,10 +4273,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   not install; `failed_child_wait_is_backend_error` pins every
   evidence/hint combination and its observed-status control.) The daemon stops
   the slice on every exit path (the supervisor task, after the sample, by
-  `StopUnit`); at startup reconcile stops the slice of every surviving
-  row AND every EMPTY per-VM slice of the uid — the slices whose supervisor
-  never reached its stop (a shutdown or crash between the VMM's exit and the stop;
-  a test runtime dropped under a live supervisor). Never a non-empty one:
+  `StopUnit`); at startup reconcile stops, for as long as systemd answers (above),
+  the slice of every surviving row AND every EMPTY per-VM slice of the uid — the
+  slices whose supervisor never reached its stop (a shutdown or crash between the
+  VMM's exit and the stop; a test runtime dropped under a live supervisor). Never a
+  non-empty one:
   every rootless daemon of one uid shares `proxenos-vm.slice`, and a
   non-empty slice may be another daemon's live VM. Cooperating daemons hold
   one per-uid flock in `$XDG_RUNTIME_DIR` (fallback `/run/user/<uid>`), across
@@ -4254,6 +4294,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   KVM; self-skip without a session bus; serialized with the live tier —
   the slice tree is shared state),
   `slice_lifecycle_lock_serializes_placement_and_sweep`,
+  `a_silent_bus_costs_its_own_caller_only_the_time_we_set`,
+  `the_bus_is_opened_before_the_placement_lock_is_taken`,
+  `a_bus_with_a_full_queue_costs_its_caller_only_the_time_we_set`,
+  `openings_that_do_not_return_are_bounded_in_number`,
+  `a_systemd_that_does_not_answer_ends_the_stops_at_startup`,
+  `reconcile_ends_every_surviving_vm_whatever_systemd_answers`,
   `placement_error_after_add_task_rolls_back_the_created_unit`,
   `placement_unavailable_still_reaches_vm_configuration`,
   `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`,
@@ -4943,6 +4989,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a slot held until the handshake deadline each time (measured at iroh
   1.7.0).
+- **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
+  nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
+  datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
+  its own. Pinned by
+  `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind` and
+  `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
@@ -5138,7 +5190,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the OUTBOUND dial leg registers `Serving::Nothing` with no handler at all,
   the inference `WeDialed` exemption's ssh twin (a dialer-only seat serves
   nothing on the connection, and its entry is still covered by the
-  kind-agnostic membership and ceiling sweeps). An admitted stream SPLICES
+  kind-agnostic membership and ceiling sweeps). The open frame is at most
+  4 KiB; a larger one ends its stream without a decision. Pinned by
+  `an_open_frame_at_the_limit_is_served_and_the_bytes_behind_it_are_spliced` and
+  `an_open_frame_over_the_limit_ends_only_its_own_stream`. An admitted stream SPLICES
   (gortyn/2.1 P2-3; the gortyn/1.1 park is gone and the Chunk-D teardown
   instrument now measures a real spliced session): the acceptance carries
   the seat's sshd host public keys (`SshAccepted.host_keys`, field 1
@@ -5412,7 +5467,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `capability_revoked`, an `expired` one `capability_expired`, any other
   refusal `error`; the byte counts are
   the door's own tallies; a vanished client gets no frame and the door
-  FINs the mesh stream. The relay runs INLINE on the connection task (the
+  FINs the mesh stream. A client that does not read gets none either when its OK still
+  waits, as at tag 91, or when `closed` cannot be sent within 10 s. The relay runs
+  INLINE on the connection task (the
   attach-relay precedent) so the dialed stream's flow-audit guard drops
   before the daemon's connection drain reaches the flow-audit pump; the
   session closes with reason `ssh_closed`. NO new audit kind: the trail is
@@ -5439,7 +5496,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   unpinned seat before any mesh contact and never pins, where this door dials
   and pins on first connect (above). Two further differences are by design,
   each pinned, and are not trust divergences. The branch alone carries the
-  per-sandbox cap (`MESH_STREAM_LIMIT`, §Sandboxing's bounds bullet). And the
+  per-sandbox and the per-target cap (`MESH_STREAM_LIMIT`,
+  `MESH_TARGET_STREAM_LIMIT`, §Sandboxing's bounds bullet). And the
   precedence differs: the branch checks its capabilities first (row 6 the
   `NetworkPolicy`, row 6a the `SshDial`) and then its local rungs (seam,
   self, pin, cap), where this door checks self and the seam before the
