@@ -3334,8 +3334,13 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   it is answered or its client hangs up. Answers are not counted: one that is
   not streamed is held whole, up to the cap. Each sandbox counts for itself:
   there is no limit for all of them together. The host listener has none of
-  these limits. Pinned by `the_257th_request_waits_30_s_and_is_refused`,
+  these limits. What is free goes to whoever fits, so smaller requests pass a
+  larger one that waits. Enough bodies without a declared length can block each
+  other until their wait ends. A refused request never reaches routing, so it has
+  no `route.decided` row, only its count in the log. Pinned by
+  `the_257th_request_waits_30_s_and_is_refused`,
   `bodies_that_do_not_fit_together_wait`,
+  `small_bodies_pass_a_large_one_that_waits`,
   `a_body_without_a_length_holds_what_it_may_become`,
   `a_body_reaches_the_handler_in_large_pieces`,
   `an_outgoing_text_holds_the_bytes_until_the_answer_begins`,
