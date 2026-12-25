@@ -24,6 +24,8 @@ use crate::codec::{kind_from_str, kind_str, termination_reason_from_str, termina
 use crate::error::SandboxError;
 use crate::record::{SandboxRecord, WasmModuleRecord};
 use crate::sandbox::{Sandbox, TerminationReason};
+use prost::Message;
+use proxenos_proto::sandbox::{SandboxSpecProto, env_value_proto::Value};
 use proxenos_store::time_sort_key;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId, WasmModuleId};
 use sqlx::Row;
@@ -77,6 +79,22 @@ pub struct NetworkConnectionRow {
     pub ended_at: Option<String>,
 }
 
+/// An encoded spec without its literal environment variables, neither name nor
+/// value: a value is the user's own text and may be a secret, and nothing reads
+/// either back from a row. A credential entry stays: it names a handle.
+fn without_literals(spec_payload: &[u8]) -> Result<Vec<u8>, SandboxError> {
+    let mut spec = SandboxSpecProto::decode(spec_payload)
+        .map_err(|e| SandboxError::Backend(format!("decode SandboxSpec: {e}")))?;
+    spec.env.retain(|entry| {
+        let value = entry.value.as_ref().and_then(|v| v.value.as_ref());
+        matches!(value, Some(Value::Credential(_)))
+    });
+    if let Some(features) = &mut spec.wasi_features {
+        features.env_vars.clear();
+    }
+    Ok(spec.encode_to_vec())
+}
+
 impl SandboxStore {
     /// Wrap an already-opened pool. The pool comes from
     /// `proxenos_store::Store::open(state_dir).await?.pool().clone()`.
@@ -98,9 +116,11 @@ impl SandboxStore {
     /// Insert a new sandbox row. The `record.sandbox.kind` and
     /// `record.sandbox.terminated_at` are encoded via
     /// [`crate::codec::kind_str`] and the schema's TEXT columns
-    /// respectively. Returns
+    /// respectively. The row gets the spec without its literal environment
+    /// variables. Returns
     /// [`SandboxError::Storage`] on a UNIQUE / FK violation.
     pub async fn insert_sandbox(&self, record: &SandboxRecord) -> Result<(), SandboxError> {
+        let spec_payload = without_literals(&record.spec_payload)?;
         sqlx::query(
             "INSERT INTO sandboxes (\
                 id, kind, name, owner_user, owning_task, created_by_session, \
@@ -117,7 +137,7 @@ impl SandboxStore {
         .bind(record.sandbox.owning_task.map(|t| t.0.to_string()))
         .bind(record.sandbox.created_by_session.0.to_string())
         .bind(record.sandbox.authorizing_capability.0.to_string())
-        .bind(&record.spec_payload)
+        .bind(spec_payload)
         .bind(&record.limits_payload)
         .bind(record.wasm_module_id.map(|m| m.0.to_string()))
         .bind(record.backend_handle.clone())

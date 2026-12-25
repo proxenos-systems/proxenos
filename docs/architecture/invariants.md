@@ -2968,6 +2968,8 @@ See also `docs/architecture/sandboxing.md`,
   — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
   holds only the credential's id. Text that the owner types into `extra_env`,
   `setup_command`, `entrypoint` or the endpoint address is stored and shown as typed.
+  proxd writes no literal environment variable into a sandbox's row, neither its name nor
+  its value.
   (Pinned by the `launch.rs` four-corner precedence tests + the kernel
   `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
   assertion rides the 5.5 flagship live run.)
