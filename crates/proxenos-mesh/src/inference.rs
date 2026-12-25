@@ -588,12 +588,16 @@ async fn serve_one_stream(
         return;
     };
     if !served {
-        refuse_saturated(inbound.into_inner(), wr, handler, by, &header).await;
+        refuse_saturated(inbound.into_inner(), wr, peer, handler, by, &header).await;
         return;
     }
     let judged = tokio::time::timeout(JUDGE_TIMEOUT, handler.admit(by, &header)).await;
     // A fault of this seat, as the handler's own faults are.
-    if let Err(reason) = judged.unwrap_or_else(|_| Err("internal".to_string())) {
+    let judged = judged.unwrap_or_else(|_| {
+        tracing::warn!(target: "mesh", peer = %hex(&peer), "an inference request could not be judged in 20 s; it is refused, and its audit row may be missing");
+        Err("internal".to_string())
+    });
+    if let Err(reason) = judged {
         refuse(inbound.into_inner(), wr, &reason).await;
         return;
     }
@@ -613,7 +617,7 @@ async fn serve_one_stream(
             let Some(by) = handler.gate().admit("inference request") else {
                 return;
             };
-            refuse_saturated(inbound.into_inner(), wr, handler, by, &header).await;
+            refuse_saturated(inbound.into_inner(), wr, peer, handler, by, &header).await;
             return;
         };
         let frame = match tokio::time::timeout(BODY_FRAME_TIMEOUT, next_frame(&mut inbound)).await {
@@ -776,12 +780,16 @@ async fn refuse(mut rd: RequestHalf, mut wr: AnswerHalf, reason: &str) {
 async fn refuse_saturated(
     rd: RequestHalf,
     wr: AnswerHalf,
+    peer: MeshId,
     handler: &Gated<dyn InferenceHandler>,
     by: Admission,
     header: &InfHeader,
 ) {
     // Whether or not the row could be written in time, as in the handler's own refusals.
-    let _ = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, header, SATURATED)).await;
+    let row = tokio::time::timeout(JUDGE_TIMEOUT, handler.refused(by, header, SATURATED)).await;
+    if row.is_err() {
+        tracing::warn!(target: "mesh", peer = %hex(&peer), "the audit row of a refused inference request could not be written in 20 s; it may be missing");
+    }
     refuse(rd, wr, SATURATED).await;
 }
 
