@@ -12,21 +12,26 @@ Anchors: origin/main `48921a8b`. The beta branch is in main since #759.
 
 ## What is owed
 
-LLM Root's two builds (production and beta) find their stored items through one hard-coded keychain
-service string, `systems.proxenos.ProxenosRoot`
-(`ios/ProxenosRoot/ProxenosRoot/SecureEnclaveSigner.swift:74`,
-`ios/ProxenosRoot/ProxenosRoot/Baseline.swift:329`). It names **four** items: the root key's encrypted
-blob, the baseline, its anchor and the restore witness. The string does not come from the product
-name, the target or the bundle id, so renaming those leaves it alone.
+**The second change below.** The first is made (`ccca3a9f`).
+
+Before it, LLM Root's two builds (production and beta) found their stored items through one hard-coded
+keychain service string, `systems.proxenos.ProxenosRoot`
+(`ios/ProxenosRoot/ProxenosRoot/SecureEnclaveSigner.swift:74` and
+`ios/ProxenosRoot/ProxenosRoot/Baseline.swift:329` at the anchor). It named **four** items: the root
+key's encrypted blob, the baseline, its anchor and the restore witness. The string did not come from
+the product name, the target or the bundle id, so renaming those left it alone.
 
 The operator chose the new string and the method on 2026-12-24 (rr-operator-root-keychain-2):
 `systems.proxenos.Root` in both builds, and a one-time move inside the app.
 
-1. The first change renames the four items in place, one by one, the key last. It tries again as long
-   as no key is under the new string, and it stops with an error at a record held under both. A key
-   already under the new string is used as it is.
-2. Once every device that used the old string has moved, a second change takes the moving code out,
-   before an outside tester gets a build.
+1. **Made.** The first change renames the four items in place, one by one, the key last. It tries
+   again as long as no key is under the new string, and it stops with an error at a record held under
+   both. A key already under the new string is used as it is.
+2. **Owed.** Once every device that used the old string has moved, a second change takes the moving
+   code out, before an outside tester gets a build. That is `oldService`, `moveItems`, `holds` and
+   the `underBothNames` error in `SecureEnclaveSigner.swift`, the second try at the top of
+   `importRequest` in `ContentView.swift`, `KeychainMoveTests.swift`, and the old string in the
+   guard's stray-literal check.
 
 ## Constraints on the change
 
