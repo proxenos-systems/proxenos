@@ -32,9 +32,11 @@
 //! There is no runtime reload: a change applies when the daemon next (re)starts.
 //! Edits are key-scoped via `toml_edit` (the `mesh_config.rs` idiom): only the
 //! top-level key that is asked for is touched, so an operator-owned config —
-//! comments, other keys, a `[mesh]` table — is preserved byte-for-byte. The
-//! comments above a key that is removed stay in the file, above its first table
-//! or at its end; the one behind the key's value goes with it.
+//! comments, other keys, a `[mesh]` table — keeps what it says. Its layout can
+//! change: `toml_edit` writes every line end as LF, for one, and puts the dotted
+//! keys of one table together. The comments above a top-level key that is
+//! removed stay in the file, above its first table or at its end; the one behind
+//! the key's value goes with it.
 //! The predecessor line-strip-and-append idiom appended the key at EOF, where a
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
@@ -413,6 +415,8 @@ listen_port = 7411
             ("\n", "a = 1\n", "a = 1\n"),
             (mine, "", "{mine}"),
             (mine, "# end\n", "{mine}# end\n"),
+            ("# in\n  ", "# end", "# in\n# end"),
+            ("# in\n\t", "[mesh]\n", "# in\n[mesh]\n"),
             (mine, "# a\na = 1\n", "# a\na = 1\n{mine}"),
             (mine, "a.b = 1\nc = 2\n", "a.b = 1\nc = 2\n{mine}"),
             (

@@ -69,7 +69,9 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
 /// every table, where a commented-out setting would be another one.
 pub(crate) fn remove_keeping_comments(doc: &mut toml_edit::DocumentMut, key: &str) {
     let above = doc.key(key).and_then(|k| k.leaf_decor().prefix()?.as_str());
-    let above = above.unwrap_or_default().to_string();
+    let above = above.unwrap_or_default();
+    // Not the key's own indent: it would move to the line that comes next.
+    let above = above.trim_end_matches([' ', '\t']).to_string();
     doc.remove(key);
     if above.trim().is_empty() {
         return;
