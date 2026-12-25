@@ -8,8 +8,8 @@
 
 ## The gap
 
-The host ssh relay's re-judge wait (`DialJudge::refusal` and `EXPIRY_POLL` in
-`crates/proxenos-kernel/src/dispatch/ssh.rs`, owed/release-readiness/t13/14)
+The host ssh relay's re-judge wait (`HeldCapability::refusal` and `EXPIRY_POLL` in
+`crates/proxenos-kernel/src/dispatch/held.rs`, owed/release-readiness/t13/14)
 is a near-verbatim copy of the egress proxy's (`tunnel_refusal` and
 `EXPIRY_POLL` in `crates/proxenos-sandbox/src/egress/proxy.rs`,
 owed/release-readiness/t13/04): the same backoff flag, the same wall-clock
