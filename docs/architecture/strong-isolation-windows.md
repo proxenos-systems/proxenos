@@ -57,7 +57,7 @@ written, with the spike-closed ⚠ marked.
 
 | Component | Reuse |
 | --- | --- |
-| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (a fat gzip-cpio initramfs HCS loads into guest memory, not the AVF rootdisk format — see ADR 0013 §3; a VHDX rootdisk is the production-hardening follow-up, `docs/future/0037`), SHA-256-validated as ever |
+| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (a fat gzip-cpio initramfs HCS loads into guest memory, not the AVF rootdisk format — see ADR 0013 §3; a VHDX rootdisk is the production-hardening follow-up, `docs/future/0037`), unpacked again when its SHA-256 changes, as ever |
 | `proxenos-agent-entrypoint` (PID 1) | unchanged |
 | In-guest hardening (seccomp allow-list, Landlock, cgroups) | unchanged — **this is why Phase 1 keeps seccomp** |
 | Control-frame protocol (`SandboxControlFrame`, handshake, nonce) | unchanged |
@@ -112,8 +112,8 @@ density demands; for the clean first cut, per-sandbox.
 
 Behind `SandboxRegistry`, so **no new IPC `oneof` tags** (sandbox RPCs
 40–45 unchanged; the WASM reservation 46–49 untouched); control frames
-reused; guest image SHA-256-validated. Vsock attribution reuses the
-existing trait surface. **✓ (spike):** confirmed additive — the spike added
+reused; guest image unpacked again when its SHA-256 changes. Vsock attribution
+reuses the existing trait surface. **✓ (spike):** confirmed additive — the spike added
 no tags, no audit kinds (stays 43), and every Windows code path is
 `cfg(target_os = "windows")`-gated.
 

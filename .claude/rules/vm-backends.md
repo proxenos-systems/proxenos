@@ -44,7 +44,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan (check-then-signal,
+  reconcile runs at every start, also without the tier, on rows and on records
+  `fc/<id>/vmm`: identity-checked `killpg` then orphan (check-then-signal,
   `owed/release-readiness/t11/02`); `destroy` signals and observes the VMM
   only through the pidfd taken at spawn (a process, not its group — the group
   is the VMM alone, live-guarded; a jailer re-opens it); no `unsafe` but the
@@ -72,8 +73,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   drops the `oom_kill` wake — no watcher works); the supervisor samples the
   slice at exit. On unsuccessful exits, unreadable evidence adds the
   `BackendError` suffix, or WARNs when a destroy hint preserves `Killed`.
-  Reconcile stops surviving rows' slices; its EMPTY-leftover sweep holds
-  the same per-uid flock as placement.
+  Reconcile stops the slices of surviving sandboxes; its EMPTY-leftover sweep
+  holds the same per-uid flock as placement.
 - Pre-placement cgroup failures degrade; from the request to systemd onward,
   failure kills/reaps the VMM and rolls back the scope/slice before create
   fails, a scope without its limits included. As root nothing is placed (WARN).

@@ -24,10 +24,14 @@
 //! Structural deltas from the VM twins, each deliberate:
 //!
 //! - **Reconcile is kill-based** (PRD ledger 8): a `firecracker` child
-//!   OUTLIVES a crashed daemon (spike S5) — unlike AVF's in-process
-//!   VMs — so `reconcile_at_startup` identity-checks each surviving
-//!   row's `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
+//!   can outlive proxd, unlike AVF's in-process VMs (the VM of an idle
+//!   guest ends itself about a second after proxd, one whose guest is
+//!   stuck does not: owed/release-readiness/t11/16). So
+//!   `reconcile_at_startup` identity-checks each surviving row's
+//!   `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
 //!   `killpg`s matching groups before the shared orphan body runs.
+//!   A VMM whose create never reached its row is found by the record
+//!   of that handle in its folder.
 //!   Its kills are group-scoped, never a raw `kill(pid)`; `destroy`
 //!   signals the VMM through the pidfd it took at spawn.
 //! - **The supervisor owns the child** and gets a REAL exit signal
@@ -333,6 +337,26 @@ impl FcHandle {
     fn identity_matches_checked(&self) -> std::io::Result<bool> {
         Ok(read_proc_stat(self.pid)?.is_some_and(|stat| stat.starttime == self.starttime))
     }
+
+    /// [`Self::identity_matches_checked`], and the process has not ended. A
+    /// zombie only waits to be reaped, but the state is the main thread's alone:
+    /// while another thread is stuck, the process keeps its memory and its locks.
+    fn still_runs(&self) -> std::io::Result<bool> {
+        let Some(stat) = read_proc_stat(self.pid)? else {
+            return Ok(false);
+        };
+        if stat.starttime != self.starttime {
+            return Ok(false);
+        }
+        if !matches!(stat.state, b'Z' | b'X') {
+            return Ok(true);
+        }
+        match std::fs::read_dir(format!("/proc/{}/task", self.pid)) {
+            Ok(threads) => Ok(threads.count() > 1),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// `starttime` (field 22) from `/proc/<pid>/stat`, or `None` when the
@@ -357,8 +381,110 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
     rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
 }
 
+/// How long `create` waits for Firecracker's API as a whole, from its socket to
+/// the answer to `InstanceStart`. A whole live test on a nested machine, a start
+/// included, takes seconds; the bound only ends a create that would never end.
+const CONFIGURE_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Reap the VMM that a create rollback has just killed, and say whether its end
+/// was seen. Bounded, so that a VMM which does not end cannot hold the create;
+/// tokio reaps it later then.
+async fn reap_killed_vmm(child: &mut tokio::process::Child, sandbox_id: SandboxId) -> bool {
+    let ended = tokio::time::timeout(DESTROY_KILL_BOUND, child.wait())
+        .await
+        .is_ok_and(|status| status.is_ok());
+    if !ended {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = ?child.id(),
+            "create: the killed VMM was not seen to end within {}s; until it does, it keeps \
+             its memory and the lock on its harness image. Its folder stays: the next start \
+             of proxd finds it by the record there, if that could be written",
+            DESTROY_KILL_BOUND.as_secs()
+        );
+    }
+    ended
+}
+
+/// The file in a sandbox's folder that names its VMM, from the spawn on. The
+/// `sandboxes` row is written only after `InstanceStart`, so without it a proxd
+/// that ends in the middle of a create would leave a VMM that no later start
+/// finds (owed/release-readiness/t11/17).
+const VMM_RECORD: &str = "vmm";
+
+/// Longer than any handle: `fc_`, two numbers and a separator.
+const VMM_RECORD_MAX: u64 = 64;
+
+fn write_vmm_record(dir: &Path, handle: FcHandle) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join(VMM_RECORD))?
+        .write_all(handle.format().as_bytes())
+}
+
+/// The handle in `dir`'s record. Only a regular file is read, no link is
+/// followed, and anything that is not one whole handle is an error.
+fn read_vmm_record(dir: &Path) -> std::io::Result<FcHandle> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let invalid = |why| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(VMM_RECORD))?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("not a regular file"));
+    }
+    let mut text = String::new();
+    file.take(VMM_RECORD_MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > VMM_RECORD_MAX {
+        return Err(invalid("too long"));
+    }
+    FcHandle::parse(&text).ok_or_else(|| invalid("not a VMM handle"))
+}
+
+/// Make sure that `dir` holds a record of a VMM that the startup pass did not
+/// see end, and that `dir` is there at all. Its row is closed all the same, and
+/// a proxd from before these records wrote none.
+fn keep_vmm_record(dir: &Path, handle: FcHandle, sandbox_id: SandboxId) {
+    if read_vmm_record(dir).is_ok() {
+        return;
+    }
+    let written = std::fs::create_dir_all(dir).and_then(|()| write_vmm_record(dir, handle));
+    if let Err(error) = written {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = handle.pid,
+            %error,
+            "firecracker reconcile: could not record the VMM; no later start looks for it"
+        );
+    }
+}
+
+/// Remove a sandbox's folder once its VMM is known to have ended.
+fn remove_sandbox_dir(dir: &Path, sandbox_id: SandboxId) {
+    if let Err(error) = std::fs::remove_dir_all(dir)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            dir = %dir.display(),
+            %error,
+            "firecracker: could not remove the sandbox's folder; the next start of proxd \
+             tries again if the record of the VMM is still in it"
+        );
+    }
+}
+
 /// [`killpg_sigkill`] gated on the handle still naming the process it
-/// was minted for (R16). Returns whether the signal was sent.
+/// was minted for (R16). `Ok(false)`: that process has ended, and nothing was
+/// signalled. `Ok(true)`: it was there, and its group got the signal, or a WARN
+/// says why not; the caller watches [`FcHandle::still_runs`] for the end.
+/// `Err`: `/proc` could not be read, so nothing is known and nothing signalled.
 ///
 /// Being process-GROUP-scoped is not on its own a PID-reuse guard: a
 /// recycled PID that has since become a group leader (a shell, a
@@ -370,23 +496,22 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
 /// (`owed/release-readiness/t11/02`). `destroy` holds a pidfd instead
 /// and never comes here; the wall-clock arm and the create rollbacks
 /// own the un-`wait()`ed child, whose PID cannot be reused.
-pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> bool {
-    if !handle.identity_matches() {
+pub(super) fn killpg_if_identity_matches(
+    handle: FcHandle,
+    sandbox_id: SandboxId,
+) -> std::io::Result<bool> {
+    if !handle.still_runs()? {
+        return Ok(false);
+    }
+    if let Err(error) = killpg_sigkill(handle.pid) {
         tracing::warn!(
-            context,
+            sandbox_id = %sandbox_id,
             pid = handle.pid,
-            "firecracker: VMM handle no longer identifies its process (reaped and the PID \
-             recycled); not signalling"
+            %error,
+            "firecracker: group kill failed"
         );
-        return false;
     }
-    match killpg_sigkill(handle.pid) {
-        Ok(()) => true,
-        Err(error) => {
-            tracing::warn!(context, pid = handle.pid, %error, "firecracker: group kill failed");
-            false
-        }
-    }
+    Ok(true)
 }
 
 /// Per-sandbox runtime state after a successful `create()` — the
@@ -491,8 +616,8 @@ pub struct FirecrackerBackendDeps {
     /// Credential broker; pending `EnvValue::Credential` entries
     /// resolve post-handshake via the `CredentialEnv` frame (H.3).
     pub broker: Arc<dyn Broker>,
-    /// The pinned VMM binary (probe-verified by the daemon wiring
-    /// before this backend is constructed).
+    /// The pinned VMM binary. The daemon wiring probes it after this backend
+    /// is constructed, and offers the backend for creates only if it passes.
     pub firecracker_binary: PathBuf,
     /// The ELF `vmlinux` (Firecracker's x86_64 boot format).
     pub guest_kernel: PathBuf,
@@ -719,6 +844,7 @@ impl FirecrackerBackend {
             by_session,
             egress_caps,
             super::fc_cgroup::place_vmm,
+            CONFIGURE_DEADLINE,
         )
         .await
     }
@@ -733,6 +859,7 @@ impl FirecrackerBackend {
         by_session: SessionId,
         egress_caps: crate::EgressCapabilities,
         place: F,
+        configure_deadline: Duration,
     ) -> Result<Sandbox, SandboxError>
     where
         F: FnOnce(
@@ -1039,29 +1166,11 @@ impl FirecrackerBackend {
             None
         };
 
-        // Roll back every pre-start registration + kill the VMM group
-        // if it was spawned — the HCS "every failure path actively
-        // tears the VM down" discipline (a `firecracker` child does
-        // NOT die with the daemon's Arc drops).
-        let rollback = |pgid: Option<i32>| {
-            let backend = Arc::clone(self);
-            let dir = dir.clone();
-            async move {
-                if let Some(pgid) = pgid {
-                    let _ = killpg_sigkill(pgid);
-                }
-                backend.attribution.unregister_vsock(cid).await;
-                backend.forfeit_pending_handshake(sandbox_id).await;
-                let _ = std::fs::remove_dir_all(&dir);
-            }
-        };
-
         // Spawn the VMM into its OWN process group (`process_group(0)`
         // — the safe std/tokio API; pgid == pid), stdout/stderr piped
         // to tracing drainers (the spike's free boot-diagnostics
-        // channel). `kill_on_drop(false)`: S5's orphan-survival
-        // premise — a daemon crash must orphan the VMM, never kill it;
-        // reconcile owns that path.
+        // channel). `kill_on_drop(false)`: a dropped handle never kills
+        // the VMM; destroy, the supervisor and the startup reconcile do.
         let mut command = tokio::process::Command::new(&self.firecracker_binary);
         command
             .arg("--api-sock")
@@ -1098,7 +1207,7 @@ impl FirecrackerBackend {
                     "spawn firecracker at {}: {e}",
                     self.firecracker_binary.display()
                 ));
-                rollback(None).await;
+                self.roll_back_create(cid, sandbox_id, None).await;
                 self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
@@ -1112,9 +1221,27 @@ impl FirecrackerBackend {
         });
         let pid = child.id().unwrap_or_default() as i32;
         let pgid = pid; // process_group(0): the child leads its own group
-        let handle = FcHandle {
-            pid,
-            starttime: read_proc_starttime(pid).unwrap_or_default(),
+        // On disk before anything else is asked of the VMM: until its row
+        // exists, this record is all that a later start could find it by.
+        let recorded = read_proc_stat(pid)
+            .and_then(|stat| stat.ok_or_else(|| std::io::ErrorKind::NotFound.into()))
+            .and_then(|stat| {
+                let handle = FcHandle {
+                    pid,
+                    starttime: stat.starttime,
+                };
+                write_vmm_record(&dir, handle).map(|()| handle)
+            });
+        let handle = match recorded {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
+                let err = SandboxError::Backend(format!("record the firecracker VMM: {error}"));
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
         };
         spawn_console_drainers(&mut child, sandbox_id);
         // Open the pidfd now, while the child is ours and not yet
@@ -1127,8 +1254,8 @@ impl FirecrackerBackend {
         {
             Ok(fd) => Arc::new(fd),
             Err(error) => {
-                rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
                 let err =
                     SandboxError::Backend(format!("pidfd_open for the firecracker VMM: {error}"));
                 self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
@@ -1160,8 +1287,8 @@ impl FirecrackerBackend {
                 None
             }
             failed => {
-                rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
                 // A placement that panicked may already have created units too.
                 let _ = tokio::task::spawn_blocking(move || {
                     super::fc_cgroup::remove_units_best_effort(sandbox_id)
@@ -1257,12 +1384,23 @@ impl FirecrackerBackend {
             }
             Ok::<(), crate::backend::fc_api::FcApiError>(())
         };
-        if let Err(e) = configure.await {
+        // Bounded as a whole: a VMM that takes a request and never answers
+        // would hold this create, its memory and the harness image's lock for
+        // good (owed/release-readiness/t11/17).
+        let configured = match tokio::time::timeout(configure_deadline, configure).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!(
+                "the VMM did not answer within {configure_deadline:?}"
+            )),
+        };
+        if let Err(e) = configured {
             let err = SandboxError::Backend(format!("firecracker configure: {e}"));
-            rollback(Some(pgid)).await;
-            let _ = child.wait().await; // reap the killed VMM
+            self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                .await;
             if let Some(cg) = vmm_cgroup {
-                // Reaped ⇒ the scope is empty; reap it too.
+                // The scope is empty once the VMM is reaped; the stop also
+                // takes one that has not ended yet.
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
@@ -1310,8 +1448,8 @@ impl FirecrackerBackend {
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
-            rollback(Some(pgid)).await;
-            let _ = child.wait().await;
+            self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                .await;
             if let Some(cg) = vmm_cgroup {
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
@@ -1536,6 +1674,32 @@ impl FirecrackerBackend {
             ));
         }
         SandboxError::Backend(format!("audit append: {audit_err}"))
+    }
+
+    /// Roll back a create that has no row yet: end the VMM, if one was spawned
+    /// (its group and its child), and undo every pre-start registration. A
+    /// `firecracker` child does not die with proxd's own references to it.
+    ///
+    /// The folder goes last, and only once the VMM was seen to end: the record
+    /// in it is what the next start finds a VMM by that outlived its kill.
+    async fn roll_back_create(
+        &self,
+        cid: u32,
+        sandbox_id: SandboxId,
+        vmm: Option<(i32, &mut tokio::process::Child)>,
+    ) {
+        if let Some((pgid, _)) = &vmm {
+            let _ = killpg_sigkill(*pgid);
+        }
+        self.attribution.unregister_vsock(cid).await;
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let ended = match vmm {
+            Some((_, child)) => reap_killed_vmm(child, sandbox_id).await,
+            None => true,
+        };
+        if ended {
+            remove_sandbox_dir(&self.sandbox_dir(sandbox_id), sandbox_id);
+        }
     }
 
     /// Drop a sandbox's pending handshake: the nonce, so no hello from then
@@ -1883,16 +2047,69 @@ impl FirecrackerBackend {
 
     /// Reconcile Firecracker sandboxes at daemon startup — the ONE
     /// rule that diverges from the VM twins' pure orphaning (ledger
-    /// 8): a `firecracker` child SURVIVES a daemon crash (spike S5),
-    /// so each surviving row's handle is identity-checked (PID alive
+    /// 8): a `firecracker` child can outlive proxd, so each surviving
+    /// row's handle is identity-checked (PID alive
     /// AND `/proc` start-time matches — the PID-reuse guard) and a
     /// matching group is `killpg(SIGKILL)`ed before the shared orphan
     /// body marks the rows `Orphaned`/`daemon_restart`.
     /// Identity-mismatch or already-dead goes straight to orphan —
-    /// never a kill at a recycled PID (the youki idiom).
+    /// never a kill at a recycled PID (the youki idiom). The same goes for
+    /// a VMM that only the record in its folder names; it has no row to
+    /// close. A folder stays until its VMM was seen to end.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         self.reconcile_with(|surviving| super::fc_cgroup::stop_left_slices(&surviving))
             .await
+    }
+
+    /// The VMMs named by the record in a sandbox's folder and by no row of
+    /// `active`: a create that never finished, or an earlier pass that did not
+    /// see the VMM end. A folder without a readable record is left alone.
+    fn vmms_without_a_row(&self, active: &[SandboxRecord]) -> Vec<(SandboxId, FcHandle)> {
+        let root = host_posture::micro_vm_socket_dir(&self.state_dir, "");
+        let entries = match std::fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(error) => {
+                tracing::warn!(
+                    dir = %root.display(),
+                    %error,
+                    "firecracker reconcile: could not list the sandboxes' folders"
+                );
+                return Vec::new();
+            }
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| {
+                    Uuid::parse_str(name)
+                        .ok()
+                        .filter(|id| id.to_string() == name)
+                })
+                .map(SandboxId)
+            else {
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || active.iter().any(|record| record.sandbox.id == id)
+            {
+                continue;
+            }
+            match read_vmm_record(&entry.path()) {
+                Ok(handle) => found.push((id, handle)),
+                Err(error) => tracing::warn!(
+                    sandbox_id = %id,
+                    dir = %entry.path().display(),
+                    %error,
+                    "firecracker reconcile: a sandbox's folder without a row and without a \
+                     readable record of its VMM; left alone. It can be deleted once no \
+                     firecracker process runs"
+                ),
+            }
+        }
+        found
     }
 
     // Inject the stops of the slices, the one step that waits for another
@@ -1902,25 +2119,81 @@ impl FirecrackerBackend {
         stop_left_slices: impl FnOnce(Vec<SandboxId>) -> usize + Send + 'static,
     ) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_linux_vm().await?;
-        let mut surviving = Vec::new();
+        // Every VMM that an earlier run may have left: those that a row names,
+        // then those that only the record in their folder names.
+        let mut left = Vec::new();
         for record in &active {
-            let Some(handle) = record.backend_handle.as_deref().and_then(FcHandle::parse) else {
-                tracing::warn!(
+            match record.backend_handle.as_deref().and_then(FcHandle::parse) {
+                Some(handle) => left.push((record.sandbox.id, handle)),
+                None => tracing::warn!(
                     sandbox_id = %record.sandbox.id,
                     handle = ?record.backend_handle,
                     "firecracker reconcile: unparseable backend handle; orphaning without kill"
-                );
-                continue;
-            };
-            if killpg_if_identity_matches(handle, "reconcile") {
-                tracing::info!(
-                    sandbox_id = %record.sandbox.id,
-                    pgid = handle.pid,
-                    "firecracker reconcile: killed surviving VMM process group"
-                );
+                ),
             }
-            let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
-            surviving.push(record.sandbox.id);
+        }
+        let mut surviving: Vec<SandboxId> = left.iter().map(|(id, _)| *id).collect();
+        let with_a_row = left.len();
+        left.extend(self.vmms_without_a_row(&active));
+
+        let mut ended = Vec::new();
+        let mut signalled = Vec::new();
+        for (index, (sandbox_id, handle)) in left.into_iter().enumerate() {
+            match killpg_if_identity_matches(handle, sandbox_id) {
+                Ok(false) => ended.push(sandbox_id),
+                Ok(true) => {
+                    signalled.push((sandbox_id, handle));
+                    if index < with_a_row {
+                        tracing::info!(
+                            sandbox_id = %sandbox_id,
+                            pgid = handle.pid,
+                            "firecracker reconcile: ending a surviving VMM process group"
+                        );
+                    } else {
+                        surviving.push(sandbox_id);
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pgid = handle.pid,
+                            "firecracker reconcile: ending a VMM that no active row names"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        pid = handle.pid,
+                        %error,
+                        "firecracker reconcile: could not read whether the VMM still runs; its \
+                         folder stays for the next start"
+                    );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
+                }
+            }
+        }
+        // A folder goes only once its VMM was seen to end. One bound for all.
+        let deadline = tokio::time::Instant::now() + DESTROY_KILL_BOUND;
+        for (sandbox_id, handle) in signalled {
+            loop {
+                if matches!(handle.still_runs(), Ok(false)) {
+                    ended.push(sandbox_id);
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        pid = handle.pid,
+                        "firecracker reconcile: the VMM was not seen to end within {}s; its \
+                         folder stays for the next start",
+                        DESTROY_KILL_BOUND.as_secs()
+                    );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        for sandbox_id in ended {
+            remove_sandbox_dir(&self.sandbox_dir(sandbox_id), sandbox_id);
         }
         // future/0085: the per-VM SLICE outlives its scope by design, and the
         // supervisor task that would have stopped it died with the daemon —
@@ -3015,6 +3288,7 @@ mod tests {
                         ))
                     })
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let (id, pid, path) = observed.lock().unwrap().clone().unwrap();
@@ -3178,6 +3452,318 @@ mod tests {
             0,
             "the stops began before every VM was ended"
         );
+    }
+
+    /// A micro-VM request with `mounts` and nothing else.
+    fn vm_spec(mounts: Vec<Mount>) -> SandboxSpec {
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "create-test".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "create-test".into(),
+        }
+    }
+
+    /// A process that stands in for a VMM: the leader of its own group, or not.
+    fn stand_in_vmm(leads_its_group: bool) -> (tokio::process::Child, FcHandle) {
+        let mut command = tokio::process::Command::new("sleep");
+        command.arg("60").kill_on_drop(true);
+        if leads_its_group {
+            command.process_group(0);
+        }
+        let child = command.spawn().unwrap();
+        let pid = child.id().unwrap() as i32;
+        let starttime = read_proc_starttime(pid).unwrap();
+        (child, FcHandle { pid, starttime })
+    }
+
+    /// While its VMM is configured, a create has no row; the record in its
+    /// folder names the VMM (owed/release-readiness/t11/17), for proxd's account
+    /// only. A rollback that saw the VMM end takes the folder with it.
+    #[tokio::test]
+    async fn a_create_without_a_row_yet_has_a_record_of_its_vmm() {
+        use super::super::fc_cgroup::PlacementError;
+
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        let state_dir = tmp.path().to_path_buf();
+        backend
+            .create_with_placement(
+                pass,
+                vm_spec(vec![]),
+                user,
+                None,
+                session,
+                crate::EgressCapabilities::default(),
+                move |id, pid, _| {
+                    let dir = host_posture::micro_vm_socket_dir(&state_dir, &id.to_string());
+                    let handle = FcHandle {
+                        pid,
+                        starttime: read_proc_starttime(pid).unwrap(),
+                    };
+                    let mode = std::fs::metadata(dir.join(VMM_RECORD))
+                        .map(|meta| meta.permissions().mode() & 0o777);
+                    *capture.lock().unwrap() =
+                        Some((id, handle, read_vmm_record(&dir).ok(), mode.ok()));
+                    Err(PlacementError::Unavailable(
+                        "not placed in this test".into(),
+                    ))
+                },
+                Duration::from_millis(100),
+            )
+            .await
+            .expect_err("the stub has no API");
+        let (id, handle, recorded, mode) = seen.lock().unwrap().take().unwrap();
+        assert_eq!(
+            recorded.map(|found| found.format()),
+            Some(handle.format()),
+            "the record names the VMM"
+        );
+        assert_eq!(mode, Some(0o600));
+        assert!(
+            !backend.sandbox_dir(id).exists(),
+            "the rollback saw the end"
+        );
+    }
+
+    /// A rollback that does not see the VMM end keeps the folder with the record,
+    /// the only trace of that VMM. The first kill goes to no group at all, which
+    /// leaves the process as alive as one that cannot be killed.
+    #[tokio::test]
+    async fn a_rollback_that_does_not_see_the_vmm_end_keeps_its_record() {
+        let rig = backend_rig().await;
+        let id = SandboxId(Uuid::new_v4());
+        let dir = rig.backend.sandbox_dir(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut child, handle) = stand_in_vmm(true);
+        write_vmm_record(&dir, handle).unwrap();
+
+        rig.backend
+            .roll_back_create(3, id, Some((0, &mut child)))
+            .await;
+        assert!(handle.still_runs().unwrap(), "premise: it was not killed");
+        assert_eq!(read_vmm_record(&dir).unwrap().format(), handle.format());
+
+        rig.backend
+            .roll_back_create(3, id, Some((handle.pid, &mut child)))
+            .await;
+        assert!(!handle.still_runs().unwrap());
+        assert!(!dir.exists(), "its end was seen, so the folder goes");
+    }
+
+    /// The startup pass finds a VMM that no row names by the record in its
+    /// folder, under the same identity check as a row's: it ends that VMM and
+    /// removes the folder. It never signals another process, and it leaves alone
+    /// what it cannot read.
+    #[tokio::test]
+    async fn reconcile_ends_a_vmm_that_only_its_record_names() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Record {
+            Names,
+            OtherStart,
+            Missing,
+            Linked,
+            TooLong,
+        }
+        // What the folder holds, whether the process is ended, whether the
+        // folder goes.
+        for (record, ends, goes) in [
+            (Record::Names, true, true),
+            (Record::OtherStart, false, true),
+            (Record::Missing, false, false),
+            (Record::Linked, false, false),
+            (Record::TooLong, false, false),
+        ] {
+            let rig = backend_rig().await;
+            let id = SandboxId(Uuid::new_v4());
+            let dir = rig.backend.sandbox_dir(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (_child, handle) = stand_in_vmm(true);
+            let FcHandle { pid, starttime } = handle;
+            match record {
+                Record::Names => write_vmm_record(&dir, handle).unwrap(),
+                Record::OtherStart => {
+                    let starttime = starttime + 1;
+                    write_vmm_record(&dir, FcHandle { pid, starttime }).unwrap();
+                }
+                Record::Missing => {}
+                Record::Linked => {
+                    let target = rig.tmp.path().join("elsewhere");
+                    std::fs::write(&target, handle.format()).unwrap();
+                    std::os::unix::fs::symlink(&target, dir.join(VMM_RECORD)).unwrap();
+                }
+                // Still a handle that parses, and one that names the process.
+                Record::TooLong => {
+                    let text = format!("fc_{pid}_{starttime:0>64}");
+                    assert_eq!(FcHandle::parse(&text).unwrap().format(), handle.format());
+                    std::fs::write(dir.join(VMM_RECORD), text).unwrap();
+                }
+            }
+            let stops = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let asked = stops.clone();
+            let report = rig
+                .backend
+                .reconcile_with(move |ids| {
+                    *asked.lock().unwrap() = ids;
+                    0
+                })
+                .await
+                .unwrap();
+            assert_eq!(report.probed, 0, "{record:?}: the report counts rows");
+            assert_eq!(!handle.still_runs().unwrap(), ends, "{record:?}");
+            assert_eq!(!dir.exists(), goes, "{record:?}");
+            let want = if ends { vec![id] } else { vec![] };
+            assert_eq!(*stops.lock().unwrap(), want, "{record:?}: its slice");
+        }
+    }
+
+    /// A VMM that the startup pass does not see end keeps its folder, also when
+    /// a row named it: the row is closed, so the next start has only the record
+    /// to find it by, and does. The pass writes that record if the proxd that
+    /// started the VMM was from before these records, also when the folder itself
+    /// is gone. The process here leads no group, so the kill of its group misses
+    /// it the first time.
+    #[tokio::test]
+    async fn a_vmm_that_outlives_the_startup_pass_is_found_by_the_next() {
+        for (folder, recorded_at_create) in [(true, true), (true, false), (false, false)] {
+            let BackendRig {
+                backend,
+                tmp: _tmp,
+                pass,
+                user,
+                session,
+            } = backend_rig().await;
+            let id = SandboxId(Uuid::new_v4());
+            let dir = backend.sandbox_dir(id);
+            if folder {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            let (mut child, handle) = stand_in_vmm(false);
+            if recorded_at_create {
+                write_vmm_record(&dir, handle).unwrap();
+            }
+            insert_active_row(&backend, id, handle, user, session, &pass).await;
+
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!((report.probed, report.orphaned_terminated), (1, 1));
+            assert!(handle.still_runs().unwrap(), "premise: the kill missed it");
+            assert_eq!(
+                read_vmm_record(&dir).ok().map(|found| found.format()),
+                Some(handle.format()),
+                "folder: {folder}, recorded at create: {recorded_at_create}"
+            );
+
+            child.kill().await.unwrap();
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!(report.probed, 0, "its row is closed");
+            assert!(!dir.exists(), "the next start finds it by its record");
+        }
+    }
+
+    /// A VMM that takes a request and never answers fails the create at the
+    /// deadline (owed/release-readiness/t11/17), and the rollback leaves nothing:
+    /// the process is gone, the harness image can be locked again, there is no
+    /// row, no entry and no folder, and one `sandbox.create_failed`. The test
+    /// itself listens on the API socket: a connect and a write succeed there,
+    /// and no answer ever comes.
+    #[tokio::test]
+    async fn a_vmm_that_never_answers_fails_the_create_at_the_deadline() {
+        use super::super::fc_cgroup::PlacementError;
+        use prost::Message;
+
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let image = tmp.path().join("harness_image");
+        let spec = vm_spec(vec![Mount::HarnessImage {
+            image: image.clone(),
+            guest: "/harness".into(),
+        }]);
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        let state_dir = tmp.path().to_path_buf();
+        let locked_image = image.clone();
+        let create = backend.create_with_placement(
+            pass,
+            spec,
+            user,
+            None,
+            session,
+            crate::EgressCapabilities::default(),
+            move |id, pid, _| {
+                let dir = host_posture::micro_vm_socket_dir(&state_dir, &id.to_string());
+                let silent = std::os::unix::net::UnixListener::bind(dir.join("api.sock")).unwrap();
+                assert!(
+                    super::super::harness_image::open_and_lock(&locked_image).is_err(),
+                    "premise: the VMM holds the image's lock"
+                );
+                *capture.lock().unwrap() = Some((id, pid, silent));
+                Err(PlacementError::Unavailable(
+                    "not placed in this test".into(),
+                ))
+            },
+            Duration::from_millis(300),
+        );
+        let result = tokio::time::timeout(Duration::from_secs(15), create)
+            .await
+            .expect("the create ends at its deadline");
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e))
+                if e.starts_with("firecracker configure: the VMM did not answer within")),
+            "{result:?}"
+        );
+        let (id, pid, _silent) = seen.lock().unwrap().take().unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the VMM is killed and reaped"
+        );
+        super::super::harness_image::open_and_lock(&image).expect("the image's lock is free");
+        assert!(backend.store.get_sandbox(id).await.unwrap().is_none());
+        assert!(backend.active_vms.read().await.is_empty());
+        assert!(!backend.sandbox_dir(id).exists());
+        let failed = backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                event_kind: Some("sandbox.create_failed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, "fc_api");
     }
 
     #[tokio::test]
@@ -3941,6 +4527,7 @@ mod tests {
                         "not placed in this test".into(),
                     ))
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let err = match err {
@@ -4282,7 +4869,7 @@ mod tests {
             starttime: real.wrapping_add(1),
         };
         assert!(
-            !killpg_if_identity_matches(stale, "test"),
+            !killpg_if_identity_matches(stale, SandboxId(Uuid::new_v4())).unwrap(),
             "a stale handle must not be signalled"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -4301,7 +4888,7 @@ mod tests {
             starttime: read_proc_starttime(live_pid).expect("child /proc stat readable"),
         };
         assert!(
-            killpg_if_identity_matches(fresh, "test"),
+            killpg_if_identity_matches(fresh, SandboxId(Uuid::new_v4())).unwrap(),
             "a matching handle must still be signalled"
         );
         let status = live_child.wait().expect("reap");

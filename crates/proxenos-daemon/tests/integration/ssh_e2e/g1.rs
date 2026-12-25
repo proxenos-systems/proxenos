@@ -778,7 +778,7 @@ impl G1Rig {
             return Ok(None);
         };
         // A failure from here leaves the launched VM running, and its VMM
-        // outlives the daemon: destroy what is left before propagating.
+        // can outlive the daemon: destroy what is left before propagating.
         let checked: Result<(String, proto::SandboxSummary)> = async {
             ensure!(
                 launch.kind == tier.expected_kind(),
@@ -1157,7 +1157,7 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
         return Ok(());
     };
     // A failure before the steps' own destroy leaves a Firecracker VM
-    // running, and its VMM outlives the daemon: destroy what is left
+    // running, and its VMM can outlive the daemon: destroy what is left
     // before propagating.
     let outcome = g1_steps(&mut rig, tier).await;
     if let Err(error) = &outcome {

@@ -31,8 +31,8 @@
 # an engine for you. The benchmark arm needs no engine (only the registry, for
 # the npm warm) but shares the same guest-image + firecracker prerequisites, so
 # it rides the same PROXENOS_LIVE_INTERNET_TESTS gate. Keep ~12 G free in /tmp
-# and `pkill -f fc-spike/bin/firecracker` after an aborted run (a VMM survives
-# its daemon by design).
+# and `pkill -f fc-spike/bin/firecracker` after an aborted run (a VMM can
+# outlive its daemon).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

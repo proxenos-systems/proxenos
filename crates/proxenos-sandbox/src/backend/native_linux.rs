@@ -2710,6 +2710,70 @@ mod tests {
         }
     }
 
+    /// Without the micro-VM tier a destroy cannot reach a VMM, so a row that is
+    /// still ACTIVE is an error that says what to do; a closed row keeps the
+    /// idempotent success (owed/release-readiness/t11/16).
+    #[tokio::test]
+    async fn a_destroy_without_the_vm_tier_errs_on_an_active_row_only() {
+        use crate::SandboxRegistry as _;
+        for closed in [false, true] {
+            let (backend, _tmp, store, pass, user, session, _cap) = teardown_fixture().await;
+            let store = SandboxStore::new(store.pool().clone());
+            let id = SandboxId(uuid::Uuid::new_v4());
+            let limits = gate_spec(vec![]).limits;
+            store
+                .insert_sandbox(&SandboxRecord {
+                    sandbox: Sandbox {
+                        recipe_content_hash: String::new(),
+                        id,
+                        kind: SandboxKind::NativeLinuxVm,
+                        name: "tierless-destroy".into(),
+                        owner_user: user,
+                        owning_task: None,
+                        created_by_session: session,
+                        authorizing_capability: pass.capability_id(),
+                        created_at: OffsetDateTime::now_utc(),
+                        terminated_at: None,
+                        termination_reason: None,
+                        limits,
+                    },
+                    spec_payload: vec![],
+                    limits_payload: vec![],
+                    wasm_module_id: None,
+                    backend_handle: None,
+                    effective_cpu_millicores: 500,
+                    label: "tierless".into(),
+                    network_policy_capability_id: None,
+                    network_policy_blob: None,
+                })
+                .await
+                .unwrap();
+            if closed {
+                store
+                    .mark_sandbox_terminated(
+                        id,
+                        OffsetDateTime::now_utc(),
+                        TerminationReason::Orphaned,
+                    )
+                    .await
+                    .unwrap();
+            }
+            let registry =
+                crate::SandboxRegistryImpl::new(backend, store, Arc::new(Attribution::new()))
+                    .with_vm_tier_absent_reason("no /dev/kvm".into());
+            let outcome = registry.destroy(pass, id, "test".into()).await;
+            if closed {
+                assert!(outcome.is_ok(), "a closed row: {outcome:?}");
+            } else {
+                assert!(
+                    matches!(&outcome, Err(SandboxError::TierUnavailable(m))
+                        if m.contains("no /dev/kvm") && m.contains("restart proxd")),
+                    "an active row: {outcome:?}"
+                );
+            }
+        }
+    }
+
     /// Row R6a, option B: the posture does not refuse, but when the create then
     /// fails inside libcontainer (here: the fixture has no base image), the
     /// client gets `unavailable` with the hedged AppArmor cause, not

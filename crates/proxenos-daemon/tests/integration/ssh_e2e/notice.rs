@@ -187,7 +187,7 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
     };
     let sandbox_id = rig.launch.sandbox_id.clone();
     // A failure before the destroy below leaves a Firecracker VM running, and
-    // its VMM outlives the daemon: destroy what is left before propagating.
+    // its VMM can outlive the daemon: destroy what is left before propagating.
     let outcome: Result<()> = async {
         // The sample's inputs: the served key's public line (an identities
         // answer the door serves at `on`), a file to sign, and the script.

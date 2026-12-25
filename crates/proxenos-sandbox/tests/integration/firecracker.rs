@@ -2770,9 +2770,9 @@ async fn reconcile_kills_a_surviving_vmm_process_group() {
     let fx = build_fixture().await;
 
     // Spawn a fake VMM DIRECTLY (owned by this test process, its own
-    // group) to stand in for a VMM that survived a daemon crash (spike
-    // S5). The test owns the Child, so it can reap deterministically
-    // after reconcile kills it — no zombie ambiguity.
+    // group) to stand in for a VMM that outlived its proxd. The test owns
+    // the Child, so it can reap deterministically after reconcile kills
+    // it — no zombie ambiguity.
     let api = fx.state_dir.join("survivor-api.sock");
     let mut child = std::process::Command::new(FAKE_VMM)
         .arg("--api-sock")
@@ -2805,6 +2805,54 @@ async fn reconcile_kills_a_surviving_vmm_process_group() {
             .unwrap()
             .is_empty(),
         "the row must be orphaned after the kill"
+    );
+}
+
+/// The state in `/proc/<pid>/stat` is the main thread's alone. A VMM whose main
+/// thread has ended while another still runs reads as a zombie there, and it
+/// keeps its memory and its lock on the harness image: the startup pass ends it
+/// like any other survivor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reconcile_kills_a_vmm_whose_main_thread_alone_has_ended() {
+    let fx = build_fixture().await;
+    let mut child = std::process::Command::new(FAKE_VMM)
+        .arg("--leader-exits")
+        .process_group(0)
+        .spawn()
+        .expect("spawn survivor fake VMM");
+    let pid = child.id() as i32;
+    let starttime = wait_starttime(pid).await.expect("survivor /proc readable");
+    let handle = FcHandle { pid, starttime };
+    let mut state = String::new();
+    for _ in 0..500 {
+        state = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        if state.contains("State:\tZ") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let premise = state.contains("State:\tZ") && child.try_wait().unwrap().is_none();
+
+    insert_vm_row(&fx, &handle.format()).await;
+    let report = fx.backend.reconcile_at_startup().await.unwrap();
+    let mut status = None;
+    for _ in 0..500 {
+        status = child.try_wait().unwrap();
+        if status.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if status.is_none() {
+        child.kill().expect("end the process that was left");
+        child.wait().expect("reap it");
+    }
+    assert!(premise, "a main thread that has ended, in a live process");
+    assert_eq!(report.orphaned_terminated, 1);
+    assert_eq!(
+        status.and_then(|status| status.signal()),
+        Some(9),
+        "reconcile must SIGKILL it"
     );
 }
 

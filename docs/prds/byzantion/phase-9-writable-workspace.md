@@ -1096,6 +1096,10 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   hand-run dirs, and `pkill -f fc-spike/bin/firecracker`: a VMM SURVIVES
   its daemon by design (spike S5), so an aborted live run leaves an orphan
   holding GiBs.
+  *Note (2026-12-24, #1076): in spike S5 no guest was running. Measured
+  2026-12-24 (`owed/release-readiness/t11/16`): the VM of an idle guest ends
+  itself about a second after proxd; one whose guest is stuck runs on until the
+  next start of proxd.*
 - **Mjolnir** (Windows truth box): SSH → PowerShell
   orchestration; the helper runs as LocalSystem via schtasks; vmcompute
   is auto-start. **Preflight for this phase:** build ≥ 17763 and
