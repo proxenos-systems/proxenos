@@ -373,7 +373,8 @@ its egress refused `capability_revoked` and one WARN per capability.
 
 **At most four `.mesh` streams at a time per sandbox.** A fifth is
 `403 mesh_stream_limit` until one closes (`MESH_STREAM_LIMIT`; `remote-gate`
-peaks at 1).
+peaks at 1). All sandboxes of a seat together hold at most 16 to one target; the
+next is `403 mesh_target_stream_limit` (`MESH_TARGET_STREAM_LIMIT`).
 
 **`remote-gate` from a sandbox** needs three things:
 - `FLEET_LINUX_HOST=dustin@<uuid>.mesh`;

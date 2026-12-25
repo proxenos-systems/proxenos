@@ -372,6 +372,10 @@ pub(crate) async fn serve_ssh_conn(
     }
 }
 
+/// The largest open frame that a seat reads, without its length prefix. An
+/// honest one holds one service name.
+const SSH_OPEN_MAX_LEN: u64 = 4_096;
+
 /// One admission stream: open → decision → (splice | finish).
 async fn serve_one_ssh_stream(
     stream: Box<dyn proxenos_ipc::MeshStream>,
@@ -381,8 +385,15 @@ async fn serve_one_ssh_stream(
     tx: mpsc::Sender<Event>,
 ) {
     let peer = conn.peer_id();
+    let dialer_gone = stream.stopped_by_peer();
     let (mut rd, mut wr) = tokio::io::split(stream);
-    let open: SshOpenFrame = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut rd))
+    // Every stream of a connection reads its open frame at once, so the frame
+    // has a limit far below `read_frame`'s 4 MiB. `take` holds no bytes back:
+    // what follows the frame is still in `rd` for the splice. `read_frame`
+    // still sets aside what the length prefix claims until the read ends: as a
+    // rule only address space on Linux and macOS, committed memory on Windows.
+    let mut first = tokio::io::AsyncReadExt::take(&mut rd, 4 + SSH_OPEN_MAX_LEN);
+    let open: SshOpenFrame = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut first))
         .await
     {
         Ok(Ok(f)) => f,
@@ -487,7 +498,7 @@ async fn serve_one_ssh_stream(
             }
             // From here the stream is RAW — the decision frame above was the
             // last framed byte in either direction.
-            splice(rd, wr, destination, guard).await;
+            splice(rd, wr, dialer_gone, destination, guard).await;
         }
     }
 }
@@ -550,6 +561,10 @@ const DESTINATION_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// the one the first sweep classified.)
 const SPLICE_BUF_BYTES: usize = 32_768;
 
+/// How long a splice goes on after its dialer has dropped the stream: time for a
+/// destination that reads to take the last bytes and to close.
+const DIALER_GONE_GRACE: Duration = Duration::from_secs(5);
+
 /// The raw byte bridge: mesh stream ↔ the seat-local destination, both
 /// directions, half-closes propagated, byte counts kept in the guard's
 /// atomics so an abort still reports what actually moved.
@@ -558,10 +573,24 @@ const SPLICE_BUF_BYTES: usize = 32_768;
 /// side and the OTHER direction keeps running — `ssh` clients half-close
 /// stdin while output is still draining. A direction ending in an ERROR stops
 /// the whole splice: the peer or the destination is gone, and dropping both
-/// halves propagates the reset. `clean` is "both directions reached EOF".
+/// halves propagates the reset. The one exception is a dialer that has left, below.
+/// `clean` is "both directions reached EOF".
+///
+/// `dialer_gone` ends it too. A destination that neither reads nor writes keeps
+/// both pumps waiting, and what it has not read stays in the window that all
+/// streams of this connection share (`future/0165`). A dialer whose own direction
+/// had ended before it was cut has only this signal left to send. Its code tells
+/// that cut, which ends the splice at once, from a dialer that only dropped the
+/// stream. The host's own `ssh` does that at the end of every session, so both
+/// pumps then have [`DIALER_GONE_GRACE`] to reach their end. What the destination
+/// still writes in that time has no reader, and the write that finds this out ends
+/// its own direction only. The rest is read, not counted, and thrown away: a socket
+/// closed with bytes unread is reset, and the destination may lose the last ones sent
+/// to it.
 async fn splice(
     rd: tokio::io::ReadHalf<Box<dyn proxenos_ipc::MeshStream>>,
-    wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    mut wr: tokio::io::WriteHalf<Box<dyn proxenos_ipc::MeshStream>>,
+    mut dialer_gone: std::pin::Pin<Box<dyn Future<Output = u64> + Send>>,
     destination: std::net::SocketAddr,
     mut guard: CloseGuard,
 ) {
@@ -602,12 +631,28 @@ async fn splice(
     if !confirmed {
         return; // the handler says why; the guard reports clean = false, zero bytes
     }
-    let (tcp_rd, tcp_wr) = tcp.into_split();
+    let (mut tcp_rd, tcp_wr) = tcp.into_split();
     let up = pump(rd, tcp_wr, guard.bytes_up.clone());
-    let down = pump(tcp_rd, wr, guard.bytes_down.clone());
+    let count = guard.bytes_down.clone();
+    let down = async move {
+        let ended = pump(&mut tcp_rd, &mut wr, count).await;
+        // `wr` too: the stream must live until `dialer_gone` has been asked.
+        ended.map_err(|broken| (broken, tcp_rd, wr))
+    };
     tokio::pin!(up, down);
     let (mut up_done, mut down_done) = (false, false);
+    let mut grace = None;
+    let grace_after = |code: u64| {
+        (code != u64::from(proxenos_ipc::STREAM_RESET_PROTOCOL_ERROR))
+            .then(|| tokio::time::Instant::now() + DIALER_GONE_GRACE)
+    };
+    // The destination's side while nobody takes what it writes.
+    let mut unheard = None;
+    let mut lost = false;
     let clean = loop {
+        if up_done && down_done && unheard.is_none() {
+            break !lost;
+        }
         tokio::select! {
             r = &mut up, if !up_done => {
                 up_done = true;
@@ -617,22 +662,59 @@ async fn splice(
             }
             r = &mut down, if !down_done => {
                 down_done = true;
+                match r {
+                    Ok(()) => {}
+                    Err((Broken::Sink, rest, _wr)) => {
+                        if grace.is_none() {
+                            // The write can fail before the loop has seen the stop.
+                            grace = tokio::select! {
+                                biased;
+                                code = &mut dialer_gone => grace_after(code),
+                                () = std::future::ready(()) => None,
+                            };
+                        }
+                        if grace.is_none() {
+                            break false;
+                        }
+                        lost = true;
+                        unheard = Some(rest);
+                    }
+                    Err((Broken::Source, ..)) => break false,
+                }
+            }
+            r = async { tokio::io::copy(unheard.as_mut().unwrap(), &mut tokio::io::sink()).await },
+                if unheard.is_some() =>
+            {
                 if r.is_err() {
                     break false;
                 }
+                unheard = None;
             }
-            else => break true,
+            code = &mut dialer_gone, if grace.is_none() => {
+                grace = grace_after(code);
+                if grace.is_none() {
+                    break false;
+                }
+            }
+            () = tokio::time::sleep_until(grace.unwrap_or_else(tokio::time::Instant::now)),
+                if grace.is_some() => break false,
         }
     };
     guard.clean = clean;
     // `guard` drops here: the one report, `clean` as computed.
 }
 
+/// The end of a [`pump`] that failed: the one it reads, or the one it writes.
+enum Broken {
+    Source,
+    Sink,
+}
+
 /// One splice direction: read → count → write(+flush), EOF propagated as a
 /// write-side shutdown. The count lands BEFORE the write so an abort
 /// mid-write over-reports by at most one chunk rather than losing it —
 /// flow-audit rounds up, never silently down.
-async fn pump<R, W>(mut rd: R, mut wr: W, count: Arc<AtomicU64>) -> std::io::Result<()>
+async fn pump<R, W>(mut rd: R, mut wr: W, count: Arc<AtomicU64>) -> Result<(), Broken>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -640,16 +722,15 @@ where
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let mut buf = vec![0u8; SPLICE_BUF_BYTES];
     loop {
-        let n = rd.read(&mut buf).await?;
+        let n = rd.read(&mut buf).await.map_err(|_| Broken::Source)?;
         if n == 0 {
-            wr.shutdown().await?;
-            return Ok(());
+            return wr.shutdown().await.map_err(|_| Broken::Sink);
         }
         count.fetch_add(n as u64, Ordering::Relaxed);
-        wr.write_all(&buf[..n]).await?;
+        wr.write_all(&buf[..n]).await.map_err(|_| Broken::Sink)?;
         // Interactive latency: a keystroke must not sit in a buffer waiting
         // for a full chunk (no-op on TCP, load-bearing on buffered writers).
-        wr.flush().await?;
+        wr.flush().await.map_err(|_| Broken::Sink)?;
     }
 }
 
@@ -1350,8 +1431,10 @@ mod wire_tests {
     use std::time::Duration;
 
     use proxenos_ipc::{
-        CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics, PlainMeshStream,
+        AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshStream,
+        PathMetrics, PlainMeshStream,
     };
+    use proxenos_mesh_cert::MeshRoot;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::mpsc;
 
@@ -1536,7 +1619,10 @@ mod wire_tests {
     }
 
     /// Open a stream, be admitted, and return the decision's host keys.
-    async fn open_admitted(theirs: &mut tokio::io::DuplexStream) -> Vec<String> {
+    async fn open_admitted<S>(theirs: &mut S) -> Vec<String>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
         write_frame(
             theirs,
             &SshOpenFrame {
@@ -1696,6 +1782,92 @@ mod wire_tests {
         );
         assert!(rx.try_recv().is_err(), "no admission was recorded");
         assert!(!task.is_finished(), "the connection continues serving");
+        task.abort();
+    }
+
+    /// An open frame of `len` bytes, its length prefix in front.
+    async fn open_frame_of(len: u64) -> Vec<u8> {
+        let open = SshOpenFrame {
+            // Three bytes go to the field's tag and length.
+            target_service: "s".repeat(usize::try_from(len).unwrap() - 3),
+        };
+        assert_eq!(open.encoded_len() as u64, len);
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &open).await.unwrap();
+        wire
+    }
+
+    /// The largest open frame is served, and bytes that arrive right behind it,
+    /// in the same write, reach the destination: the limited read keeps none.
+    #[tokio::test]
+    async fn an_open_frame_at_the_limit_is_served_and_the_bytes_behind_it_are_spliced() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = listener.local_addr().unwrap();
+        let (mut theirs, _rx, _closes, _closed, task) = drive(true, destination).await;
+        let mut wire = open_frame_of(SSH_OPEN_MAX_LEN).await;
+        wire.extend_from_slice(b"right behind");
+        theirs.write_all(&wire).await.unwrap();
+
+        let decision: SshDecision = bounded(read_frame(&mut theirs)).await.unwrap();
+        assert!(
+            matches!(decision.body, Some(ssh_decision::Body::Accepted(_))),
+            "{decision:?}"
+        );
+        let (mut reached, _) = bounded(listener.accept()).await.unwrap();
+        let mut got = [0u8; 12];
+        bounded(reached.read_exact(&mut got)).await.unwrap();
+        assert_eq!(&got, b"right behind");
+        task.abort();
+    }
+
+    /// One byte more and the stream ends without a decision; a sibling is still
+    /// answered, and the connection stands.
+    #[tokio::test]
+    async fn an_open_frame_over_the_limit_ends_only_its_own_stream() {
+        let (mut large, large_ours) = tokio::io::duplex(64 * 1024);
+        let (mut sibling, sibling_ours) = tokio::io::duplex(64 * 1024);
+        let closes = Closes::default();
+        let (tx, mut rx) = mpsc::channel(8);
+        let task = tokio::spawn(serve_ssh_conn(
+            Arc::new(DuplexConn {
+                // `accept_stream` pops: the large one comes first.
+                streams: Mutex::new(vec![
+                    Box::new(PlainMeshStream::new(sibling_ours)) as Box<dyn MeshStream>,
+                    Box::new(PlainMeshStream::new(large_ours)) as Box<dyn MeshStream>,
+                ]),
+                closes: closes.clone(),
+            }),
+            Arc::new(Recording {
+                admit: false,
+                // Refusal never consults the destination.
+                destination: ([127, 0, 0, 1], 22).into(),
+                confirm: true,
+                asked: Asked::default(),
+                closed: ClosedRecords::default(),
+            }),
+            Arc::new(RwLock::new(AuthorizedSet::default())),
+            ConnKey { peer: PEER, id: 1 },
+            tx,
+        ));
+
+        let wire = open_frame_of(SSH_OPEN_MAX_LEN + 1).await;
+        large.write_all(&wire).await.unwrap();
+        let mut answer = Vec::new();
+        bounded(large.read_to_end(&mut answer)).await.unwrap();
+        assert_eq!(answer, b"", "no decision for a frame over the limit");
+
+        let open = SshOpenFrame {
+            target_service: "ssh".into(),
+        };
+        write_frame(&mut sibling, &open).await.unwrap();
+        let decision: SshDecision = bounded(read_frame(&mut sibling)).await.unwrap();
+        assert!(
+            matches!(decision.body, Some(ssh_decision::Body::Refused(_))),
+            "{decision:?}"
+        );
+        assert!(closes.lock().unwrap().is_empty(), "the connection stands");
+        assert!(rx.try_recv().is_err(), "no admission was recorded");
+        assert!(!task.is_finished(), "and goes on serving");
         task.abort();
     }
 
@@ -2051,6 +2223,266 @@ mod wire_tests {
         assert!(!info.clean, "an aborted splice is not a clean close");
         assert_eq!(closed.lock().unwrap().len(), 1, "exactly one report");
     }
+
+    /// A dialer's connection to a target that serves it through `serve_ssh_conn`,
+    /// over two real endpoints: an in-memory stream has no stop to send.
+    struct OverQuic {
+        dialer: Box<dyn MeshConn>,
+        closed: ClosedRecords,
+        _served: tokio::task::JoinHandle<()>,
+        _events: mpsc::Receiver<Event>,
+        _endpoints: [IrohTransport; 2],
+    }
+
+    impl OverQuic {
+        async fn start(destination: SocketAddr) -> Self {
+            let (ours, theirs) = (dial_tests::random_secret(), dial_tests::random_secret());
+            let (id_ours, id_theirs) = (*ours.public().as_bytes(), *theirs.public().as_bytes());
+            let set = dial_tests::two_member_set(&MeshRoot::generate(), id_ours, id_theirs);
+            let set = Arc::new(RwLock::new(set));
+            let bind = |secret| {
+                IrohTransport::bind_local(
+                    secret,
+                    vec![SSH_ALPN.to_vec()],
+                    AdmissionHook::new(set.clone()),
+                )
+            };
+            let (ours, _) = bind(ours).await.unwrap();
+            let (theirs, registrar) = bind(theirs).await.unwrap();
+            let hints = theirs.bound_sockets();
+            let (dialer, candidate) = bounded(async {
+                tokio::join!(ours.dial(id_theirs, &hints, SSH_ALPN), theirs.accept())
+            })
+            .await;
+            let served = registrar.promote(&candidate.unwrap()).unwrap();
+            let closed = ClosedRecords::default();
+            let (tx, events) = mpsc::channel(64);
+            let _served = tokio::spawn(serve_ssh_conn(
+                served,
+                Arc::new(Recording {
+                    admit: true,
+                    destination,
+                    confirm: true,
+                    asked: Asked::default(),
+                    closed: closed.clone(),
+                }),
+                set,
+                ConnKey {
+                    peer: id_ours,
+                    id: 1,
+                },
+                tx,
+            ));
+            Self {
+                dialer: dialer.unwrap(),
+                closed,
+                _served,
+                _events: events,
+                _endpoints: [ours, theirs],
+            }
+        }
+
+        /// An admitted stream, and the destination's end of its splice.
+        async fn open(
+            &self,
+            listener: &tokio::net::TcpListener,
+        ) -> (Box<dyn MeshStream>, tokio::net::TcpStream) {
+            let mut stream = bounded(self.dialer.open_stream()).await.unwrap();
+            bounded(open_admitted(&mut stream)).await;
+            let (reached, _) = bounded(listener.accept()).await.unwrap();
+            (stream, reached)
+        }
+    }
+
+    /// `future/0165`: 32 streams whose destination reads nothing fill the window that
+    /// the connection's other streams share, and one more stands still. Each has ended
+    /// its own direction before it is cut, so no reset can reach the target any more:
+    /// its splice ends because the dialer stops reading, and the other one goes on.
+    /// 24 would be enough if each held all that a stream may; here each may miss the
+    /// last eighth, the step in which noq announces a stream's new room.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_target_lets_go_of_a_stream_whose_dialer_is_gone() {
+        const FULL: usize = 32;
+        const MORE: usize = 8 * 1024 * 1024;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let (mut cut, mut unread) = (vec![], vec![]);
+        for _ in 0..FULL {
+            let (stream, reached) = quic.open(&listener).await;
+            cut.push(stream);
+            unread.push(reached);
+        }
+        let (mut other, mut reached) = quic.open(&listener).await;
+
+        // Each writes until the other stream stands still, and not until it stalls
+        // itself: a socket may take more later, and what that frees must be filled.
+        let (full, _) = tokio::sync::watch::channel(false);
+        let filled = cut.into_iter().map(|mut stream| {
+            let mut full = full.subscribe();
+            tokio::spawn(async move {
+                let piece = vec![7u8; 64 * 1024];
+                loop {
+                    tokio::select! {
+                        written = stream.write_all(&piece) => written.unwrap(),
+                        _ = full.changed() => break,
+                    }
+                }
+                stream.shutdown().await.unwrap();
+                stream
+            })
+        });
+        let filled: Vec<_> = filled.collect();
+        // It stands still once a byte on it has not arrived after 2 s.
+        tokio::time::timeout(Duration::from_secs(60), async {
+            let mut got = [0u8];
+            loop {
+                let byte =
+                    async { tokio::join!(other.write_all(&[5]), reached.read_exact(&mut got)) };
+                let Ok((sent, read)) = tokio::time::timeout(Duration::from_secs(2), byte).await
+                else {
+                    break;
+                };
+                sent.and(read.map(|_| ())).unwrap();
+            }
+        })
+        .await
+        .expect("the full streams leave room for the other one");
+
+        full.send_replace(true);
+        let mut cut = vec![];
+        for stream in filled {
+            cut.push(bounded(stream).await.unwrap());
+        }
+        // Time for the acknowledgement of each end to reach the dialer.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for mut stream in cut {
+            stream.reset();
+        }
+        // Sooner than `DIALER_GONE_GRACE`, and before the other stream is asked: the
+        // sockets of a splice that goes on may still take bytes and make room for it.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while quic.closed.lock().unwrap().len() < FULL {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the target holds on to streams whose dialer is gone");
+        let asked = tokio::spawn(async move {
+            other.write_all(&vec![5u8; MORE]).await.unwrap();
+            other
+        });
+        let mut more = vec![0u8; MORE];
+        tokio::time::timeout(Duration::from_secs(30), reached.read_exact(&mut more))
+            .await
+            .expect("the other stream has no room")
+            .unwrap();
+        assert!(more.iter().all(|byte| *byte == 5), "the bytes changed");
+        let _other = asked.await.unwrap();
+        let closed = quic.closed.lock().unwrap();
+        assert_eq!(closed.len(), FULL, "the other stream runs on");
+        assert!(closed.iter().all(|(_, info)| !info.clean));
+        drop(unread);
+    }
+
+    /// The host's `ssh` ends every session like this: its last bytes, the end of its
+    /// direction, and a stream that is dropped, which also tells the target to stop.
+    /// Answers the destination's end of the splice, which has read nothing.
+    async fn an_ordinary_end(
+        quic: &OverQuic,
+        listener: &tokio::net::TcpListener,
+        last: &[u8],
+    ) -> tokio::net::TcpStream {
+        let (mut stream, reached) = quic.open(listener).await;
+        bounded(stream.write_all(last)).await.unwrap();
+        stream.shutdown().await.unwrap();
+        drop(stream);
+        // Time for the stop to reach the target.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        reached
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dialer_that_ends_and_leaves_loses_no_byte_and_closes_clean() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let mut reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        let mut got = Vec::new();
+        bounded(reached.read_to_end(&mut got)).await.unwrap();
+        assert!(got == last, "{} of {} bytes arrived", got.len(), last.len());
+        drop(reached);
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.clean), (last.len() as u64, true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_never_reads_is_let_go_after_the_dialer_has_left() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let _reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let early = quic.closed.lock().unwrap().len();
+        assert_eq!(early, 0, "it had no time to read the last bytes");
+        let (_, info) = await_record(&quic.closed).await;
+        assert!(!info.clean);
+    }
+
+    /// An `sshd` also writes while it reads the last bytes, and nobody is left to take
+    /// that: it costs the clean record, and none of the bytes on their way to it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_writes_after_the_dialer_has_left_still_gets_every_byte() {
+        const TAIL: usize = 16 * 1024;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let last = vec![3u8; 1024 * 1024];
+        let mut reached = an_ordinary_end(&quic, &listener, &last).await;
+
+        // The first write finds the dialer gone, the second comes after that.
+        for _ in 0..2 {
+            bounded(reached.write_all(b"late")).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // The pause lets the splice hand over its last byte while the tail is unread:
+        // a socket it closed then, with "late" unread, would be reset.
+        let mut got = vec![0u8; last.len() - TAIL];
+        let read = bounded(reached.read_exact(&mut got)).await;
+        read.expect("the splice ended before the last bytes were read");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let read = bounded(reached.read_to_end(&mut got)).await;
+        read.expect("the splice closed its socket with bytes unread");
+        assert!(got == last, "{} of {} bytes arrived", got.len(), last.len());
+        drop(reached);
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.clean), (last.len() as u64, false));
+    }
+
+    /// The other side of it: a target whose own direction has ended, with all of it
+    /// acknowledged, still delivers what the dialer sends after that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_destination_that_ends_first_still_gets_the_rest() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let quic = OverQuic::start(listener.local_addr().unwrap()).await;
+        let (mut stream, mut reached) = quic.open(&listener).await;
+        reached.write_all(b"xyz").await.unwrap();
+        reached.shutdown().await.unwrap();
+        let mut answer = Vec::new();
+        bounded(stream.read_to_end(&mut answer)).await.unwrap();
+        assert_eq!(answer, b"xyz");
+        // Time for the acknowledgement to reach the target, and more than a target
+        // gives a dialer that has left: this one has not.
+        tokio::time::sleep(DIALER_GONE_GRACE + Duration::from_millis(500)).await;
+
+        stream.write_all(b"the rest").await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        bounded(reached.read_to_end(&mut got)).await.unwrap();
+        assert_eq!(got, b"the rest");
+        let (_, info) = await_record(&quic.closed).await;
+        assert_eq!((info.bytes_up, info.bytes_down, info.clean), (8, 3, true));
+    }
 }
 
 #[cfg(test)]
@@ -2078,7 +2510,7 @@ mod dial_tests {
     /// The supervisor tests' `CloseRecord` shape, restated locally.
     type Closes = Arc<Mutex<Vec<(u32, Vec<u8>)>>>;
 
-    fn random_secret() -> iroh::SecretKey {
+    pub(super) fn random_secret() -> iroh::SecretKey {
         let mut seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
         iroh::SecretKey::from_bytes(&seed)
@@ -2108,7 +2540,7 @@ mod dial_tests {
 
     /// A two-member set over one dev root (the dial-side membership gate
     /// applies symmetrically, so BOTH transports' hooks verify it).
-    fn two_member_set(root: &MeshRoot, a: MeshId, b: MeshId) -> AuthorizedSet {
+    pub(super) fn two_member_set(root: &MeshRoot, a: MeshId, b: MeshId) -> AuthorizedSet {
         let certs = vec![
             root.mint(member_payload(a, "00000000-0000-4000-8000-0000000000aa"))
                 .unwrap(),

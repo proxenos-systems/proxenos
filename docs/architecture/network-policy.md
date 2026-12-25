@@ -121,8 +121,8 @@ one pipeline:
   backends converge on.
 - **`mesh.rs`** — the `.mesh` branch's dial seam (gortyn/5.3): `MeshDialSeam`
   (the local pre-check and the dial), late-bound through `MeshDialSlot`,
-  its refusals, and `MESH_STREAM_LIMIT`. The kernel's `EgressMeshAdapter`
-  implements it over the host door's dialer, pin store and grant plane.
+  its refusals, `MESH_STREAM_LIMIT` and `MESH_TARGET_STREAM_LIMIT`. The kernel's
+  `EgressMeshAdapter` implements it over the host door's dialer, pin store and grant plane.
 
 ### The per-connection flow (`proxy::serve`)
 
@@ -171,7 +171,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
    - **6d**, no pin exists for the seat (`mesh_seat_unpinned`), or the pin
      store cannot be read (`internal`);
    - **6e**, the per-sandbox stream cap is reached (`mesh_stream_limit`,
-     `MESH_STREAM_LIMIT = 4`), never queued.
+     `MESH_STREAM_LIMIT = 4`), or all sandboxes of this seat together hold
+     the cap for that target (`mesh_target_stream_limit`,
+     `MESH_TARGET_STREAM_LIMIT = 16`); never queued.
 
    **Rows 6f–6g, for every host outside `.mesh`** (future/0158, 2026-10-29;
    §"The resolved-address floor" below). **6f** resolves the name ONCE and
@@ -478,8 +480,9 @@ The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `capability_expired`, `policy_disagrees_with_capability`,
 `mitm_with_brokered_credentials`, `bandwidth_exceeded` (reserved),
 `dns_resolution_failed`, `destination_unreachable`, `internal`, and the `.mesh`
-branch's four — `mesh_unavailable` (gortyn/5.1), `mesh_self_target`,
-`mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.3) — and the
+branch's five — `mesh_unavailable` (gortyn/5.1), `mesh_self_target`,
+`mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.3),
+`mesh_target_stream_limit` (`future/0165`, 2026-12-24) — and the
 resolved-address floor's two, `destination_address_forbidden` and
 `destination_address_private` (future/0158, 2026-10-29; the same change is
 the first emitter of `dns_resolution_failed`). A round-trip

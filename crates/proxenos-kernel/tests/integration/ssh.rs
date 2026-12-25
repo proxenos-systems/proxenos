@@ -128,7 +128,7 @@ impl FakeSshDialer {
 /// — so a rig over this fake sees a slot freed exactly when the stream drops.
 struct SlottedStream {
     inner: DuplexStream,
-    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
+    _slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
 }
 
 impl tokio::io::AsyncRead for SlottedStream {
@@ -172,7 +172,7 @@ impl SshDialer for FakeSshDialer {
         peer_device_uuid: String,
         target_service: String,
         actor: SshDialActor,
-        slot: Option<tokio::sync::OwnedSemaphorePermit>,
+        slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     ) -> Result<SshDialed, SshDialError> {
         self.calls
             .lock()

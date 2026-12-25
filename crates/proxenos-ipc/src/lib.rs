@@ -164,9 +164,11 @@ pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 pub use transport::{
     AdmissionHook, BindAddr, BoundAdmissionHook, COORD_ALPN, Candidate, CloseCause, ConnSide,
     ExemptTransport, INBOUND_HANDSHAKE_DEADLINE, IrohBiStream, IrohConn, IrohTransport,
-    KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MembershipView, MeshConn, MeshError,
-    MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream, Registrar,
+    KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MESH_CONNECTION_STREAMS,
+    MESH_CONNECTION_WINDOW, MESH_STREAM_WINDOW, MembershipView, MeshConn, MeshError, MeshId,
+    MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream, Registrar,
     RegistrationExemption, STREAM_RESET_PROTOCOL_ERROR, SUBMIT_ALPN, SourceCap, keyless_rule,
+    mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]

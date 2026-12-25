@@ -1586,7 +1586,9 @@ message JobProto {
 // bytes_up/bytes_down are the door's own tallies of relayed payload
 // (client→target / target→client). The client closing its side ends the
 // relay with NO closed frame (nobody to send it to) and the daemon FINs the
-// mesh stream. Seq-2 grants are UNCOUNTED on this door (the named deferred
+// mesh stream. A client that does not read gets none either when its OK still
+// waits, because a part of it may be out, or when `closed` cannot be sent
+// within 10 s. Seq-2 grants are UNCOUNTED on this door (the named deferred
 // pair: counted ssh budgets + the tag-99 spent-count read).
 
 message SshDialRequest {
