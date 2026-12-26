@@ -397,6 +397,13 @@ fn open_fid(proc: &File, path: &File, p9_flags: u32) -> io::Result<File> {
         flags |= libc::O_RDONLY;
     }
 
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): an open does not wait for the other
+    // end of a named pipe. Files keep the open that waits: with O_NONBLOCK, one on a file that
+    // holds a lease fails at once.
+    if FileType::from(stat(path)?.st_mode) == FileType::Other {
+        flags |= libc::O_NONBLOCK;
+    }
+
     // Safe because this doesn't modify any memory and we check the return value. We need to
     // clear the O_NOFOLLOW flag because we want to follow the proc symlink.
     let fd = syscall!(unsafe {

@@ -1253,6 +1253,75 @@ mod tests {
         );
     }
 
+    /// An open does not wait for the other end of a named pipe, so the serving
+    /// thread comes back to its connection and ends with it. A file and a folder
+    /// are opened without O_NONBLOCK.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_open_does_not_wait_for_the_other_end_of_a_pipe() {
+        use rustix::fs::{CWD, FileType, Mode, OFlags, fcntl_getfl, mknodat};
+        use std::os::fd::BorrowedFd;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap();
+        std::fs::write(root.join("file"), b"").unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        let pipe = root.join("pipe");
+        mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        // The server runs in this process, so its descriptors are ours to look at.
+        let opened = |path: &Path| -> Vec<OFlags> {
+            std::fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == path))
+                .map(|entry| {
+                    let fd = entry.file_name().to_str().unwrap().parse().unwrap();
+                    // SAFETY: the server keeps this descriptor until the client hangs up below.
+                    fcntl_getfl(unsafe { BorrowedFd::borrow_raw(fd) }).unwrap()
+                })
+                .filter(|flags| !flags.contains(OFlags::PATH))
+                .collect()
+        };
+        for (fid, name) in [(1, "file"), (2, "folder")] {
+            assert_eq!(walk(&mut c, 0, fid, &[name]).0, RWALK, "walk to {name}");
+            assert_eq!(lopen_rdonly(&mut c, fid).0, RLOPEN, "open of {name}");
+            let flags = opened(&root.join(name));
+            assert_eq!(flags.len(), 1, "{name}: {flags:?}");
+            assert!(!flags[0].contains(OFlags::NONBLOCK), "{name}: {flags:?}");
+        }
+
+        assert_eq!(walk(&mut c, 0, 3, &["pipe"]).0, RWALK, "walk to pipe");
+        let mut open = 3u32.to_le_bytes().to_vec();
+        open.extend_from_slice(&0u32.to_le_bytes()); // O_RDONLY
+        let answer = c.try_rpc(TLOPEN, 0, &open);
+        drop(c);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !server.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = server.is_finished();
+        if !ended {
+            // Let an open that waits go before any assert.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pipe)
+                .unwrap();
+        }
+        server.join().unwrap();
+        assert!(ended, "the serving thread ends with its connection");
+        assert_eq!(answer.unwrap().0, RLOPEN, "open of the pipe");
+    }
+
     /// No request reaches the attributes of a file outside the share: they are
     /// neither changed nor read, by whatever name the file is asked for.
     #[test]

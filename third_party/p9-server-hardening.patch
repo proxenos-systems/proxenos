@@ -1,5 +1,5 @@
 p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off,
-and four rules that always hold)
+and five rules that always hold)
 ========================================================================
 
 Vendored interim patch, carried via [patch.crates-io] in the proxenos
@@ -129,6 +129,12 @@ check no path. The root fd is therefore kept at every attach, not only with
 RULE 4 -- an open or a create asks for read, write or both. The fourth
 value of the access mode, which asks for neither, refuses EINVAL.
 
+RULE 5 -- an open of what is neither a regular file nor a directory adds
+O_NONBLOCK (open_fid, by the type that fstat gives for the fid), so it does
+not wait for the other end of a named pipe. Files and directories are opened
+as before: with the flag, an open of a file that holds a lease fails at once
+where it now waits.
+
 
 THE ROOT HANDLE -- Server::with_root(cfg, root) serves the directory that
 `root` is open on, and does not read `cfg.root`. Without it the root is
@@ -231,7 +237,21 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      let pathname = string_to_cstring(format!("self/fd/{}", path.as_raw_fd()))?;
  
      // We always open files with O_CLOEXEC.
-@@ -378,8 +420,37 @@
+@@ -355,6 +397,13 @@
+         flags |= libc::O_RDONLY;
+     }
+ 
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): an open does not wait for the other
++    // end of a named pipe. Files keep the open that waits: with O_NONBLOCK, one on a file that
++    // holds a lease fails at once.
++    if FileType::from(stat(path)?.st_mode) == FileType::Other {
++        flags |= libc::O_NONBLOCK;
++    }
++
+     // Safe because this doesn't modify any memory and we check the return value. We need to
+     // clear the O_NOFOLLOW flag because we want to follow the proc symlink.
+     let fd = syscall!(unsafe {
+@@ -378,8 +427,37 @@
      pub gid_map: ServerGidMap,
  
      pub ascii_casefold: bool,
@@ -269,7 +289,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  impl FromStr for Config {
      type Err = &'static str;
  
-@@ -401,6 +472,17 @@
+@@ -401,6 +479,17 @@
                          .map_err(|_| "`ascii_casefold` must be a boolean")?;
                      cfg.ascii_casefold = ascii_casefold;
                  }
@@ -287,7 +307,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  _ => return Err("unrecognized option for p9 config"),
              }
          }
-@@ -416,6 +498,9 @@
+@@ -416,6 +505,9 @@
              uid_map: Default::default(),
              gid_map: Default::default(),
              ascii_casefold: false,
@@ -297,7 +317,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          }
      }
  }
-@@ -423,6 +508,11 @@
+@@ -423,6 +515,11 @@
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
@@ -309,7 +329,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  }
  
  impl Server {
-@@ -437,6 +527,9 @@
+@@ -437,6 +534,9 @@
              uid_map,
              gid_map,
              ascii_casefold: false,
@@ -319,7 +339,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -459,9 +552,18 @@
+@@ -459,9 +559,18 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -338,7 +358,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      pub fn keep_fds(&self) -> Vec<RawFd> {
          vec![self.proc.as_raw_fd()]
      }
-@@ -538,21 +640,34 @@
+@@ -538,21 +647,34 @@
  
      fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
          // TODO: Check attach parameters
@@ -384,7 +404,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  let st = stat(&root_path)?;
  
                  let fid = Fid {
-@@ -616,6 +731,14 @@
+@@ -616,6 +738,14 @@
              Ok(end) => {
                  // Store the new fid if the full walk succeeded.
                  if mds.len() == expected_len {
@@ -399,7 +419,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                      let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                      self.fids.insert(
                          walk.newfid,
-@@ -734,6 +857,11 @@
+@@ -734,6 +864,11 @@
      }
  
      fn lcreate(&mut self, lcreate: Tlcreate) -> io::Result<Rlcreate> {
@@ -411,7 +431,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get_mut(&lcreate.fid).ok_or_else(ebadf)?;
  
          if fid.filetype != FileType::Directory {
-@@ -777,11 +905,94 @@
+@@ -777,11 +912,94 @@
          })
      }
  
@@ -509,7 +529,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
          // No nodes either.
          Err(io::Error::from_raw_os_error(libc::EACCES))
-@@ -845,6 +1056,9 @@
+@@ -845,6 +1063,9 @@
  
      fn set_attr(&mut self, set_attr: &Tsetattr) -> io::Result<()> {
          let fid = self.fids.get(&set_attr.fid).ok_or_else(ebadf)?;
@@ -519,7 +539,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let path = string_to_cstring(format!("self/fd/{}", fid.path.as_raw_fd()))?;
  
          if set_attr.valid & P9_SETATTR_MODE != 0 {
-@@ -1073,6 +1287,7 @@
+@@ -1073,6 +1294,7 @@
      }
  
      fn link(&mut self, link: Tlink) -> io::Result<()> {
@@ -527,7 +547,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let target = self.fids.get(&link.fid).ok_or_else(ebadf)?;
          let path = string_to_cstring(format!("self/fd/{}", target.path.as_raw_fd()))?;
  
-@@ -1092,6 +1307,7 @@
+@@ -1092,6 +1314,7 @@
      }
  
      fn mkdir(&mut self, mkdir: Tmkdir) -> io::Result<Rmkdir> {
@@ -535,7 +555,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get(&mkdir.dfid).ok_or_else(ebadf)?;
  
          // Safe because this doesn't modify any memory and we check the return value.
-@@ -1102,6 +1318,8 @@
+@@ -1102,6 +1325,8 @@
      }
  
      fn rename_at(&mut self, rename_at: Trenameat) -> io::Result<()> {
@@ -544,7 +564,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let olddir = self.fids.get(&rename_at.olddirfid).ok_or_else(ebadf)?;
          let newdir = self.fids.get(&rename_at.newdirfid).ok_or_else(ebadf)?;
  
-@@ -1119,6 +1337,7 @@
+@@ -1119,6 +1344,7 @@
      }
  
      fn unlink_at(&mut self, unlink_at: Tunlinkat) -> io::Result<()> {
