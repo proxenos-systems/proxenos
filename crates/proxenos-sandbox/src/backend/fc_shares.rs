@@ -830,6 +830,12 @@ mod tests {
     /// of at most `count` bytes a time until a reply is empty. `Err` is the
     /// server's error code.
     fn list(c: &mut Client, fid: u32, count: u32) -> Result<Vec<String>, u32> {
+        let listed = list_with_qids(c, fid, count)?;
+        Ok(listed.into_iter().map(|(name, _, _)| name).collect())
+    }
+
+    /// [`list`] with the type and the path of each entry's qid.
+    fn list_with_qids(c: &mut Client, fid: u32, count: u32) -> Result<Vec<(String, u8, u64)>, u32> {
         let mut names = Vec::new();
         let mut offset = 0u64;
         loop {
@@ -850,9 +856,12 @@ mod tests {
             while !entries.is_empty() {
                 offset = u64::from_le_bytes(entries[13..21].try_into().unwrap());
                 let name = get_str(&entries[22..]);
+                // qid: type[1] version[4] path[8].
+                let (kind, path) = (entries[0], &entries[5..13]);
+                let path = u64::from_le_bytes(path.try_into().unwrap());
                 entries = &entries[24 + name.len()..];
                 if name != "." && name != ".." {
-                    names.push(name);
+                    names.push((name, kind, path));
                 }
             }
         }
@@ -1241,7 +1250,8 @@ mod tests {
     }
 
     /// A file that is gone by the time a listing looks at it is left out; a link
-    /// that leads nowhere is still there. Any other failure ends the listing.
+    /// that leads nowhere is still there. `stat_listed` gives any other failure as an
+    /// error.
     #[test]
     fn p9_share_listing_leaves_out_a_file_that_is_gone() {
         let root = tempfile::tempdir().unwrap();
@@ -1288,6 +1298,72 @@ mod tests {
         assert_eq!(list(&mut c, 1, 8192), Err(libc::EINVAL as u32));
         drop(c);
         server.join().unwrap();
+    }
+
+    /// An entry whose attributes the host does not give is listed all the same, with
+    /// the number and the kind that the folder has for it.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_listing_gives_an_entry_without_its_attributes() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        const QTFILE: u8 = 0;
+        const QTDIR: u8 = 0x80;
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("closed");
+        std::fs::create_dir_all(closed.join("folder")).unwrap();
+        std::fs::write(closed.join("file.txt"), b"x").unwrap();
+        let want: Vec<(String, u8, u64)> = [("file.txt", QTFILE), ("folder", QTDIR)]
+            .map(|(name, kind)| {
+                let number = std::fs::metadata(closed.join(name)).unwrap().ino();
+                (name.to_string(), kind, number)
+            })
+            .into();
+        let allow = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        assert_eq!(walk(&mut c, 0, 1, &["closed"]).0, RWALK);
+        assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+        // Its owner may read it and not enter it, so no attribute of an entry is given.
+        allow(0o400);
+        let got = list_with_qids(&mut c, 1, 8192);
+        allow(0o700);
+        assert_eq!(got, Ok(want));
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// What was read before an error of the folder is the reply. Without such entries
+    /// the error is, so the next request meets it.
+    #[test]
+    fn p9_share_listing_gives_what_it_read_before_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        // One below, so that `..` is this test's own: its time is in the reply too.
+        let folder = root.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("file.txt"), b"x").unwrap();
+        let dir = File::open(&folder).unwrap();
+        let listing = |entries: bool, fails: bool| {
+            let mut folder = p9::read_dir(&mut File::open(&folder).unwrap(), 0).unwrap();
+            let mut error = fails.then(|| std::io::Error::from_raw_os_error(libc::EIO));
+            p9::listing(&dir, 8192, &mut false, || {
+                let entry = if entries { folder.next() } else { None };
+                entry.or_else(|| error.take().map(Err))
+            })
+            .map_err(|error| error.raw_os_error())
+        };
+
+        let whole = listing(true, false).unwrap();
+        assert!(!whole.is_empty());
+        assert_eq!(listing(true, true), Ok(whole));
+        assert_eq!(listing(false, true), Err(Some(libc::EIO)));
+        assert_eq!(listing(false, false), Ok(Vec::new()));
     }
 
     /// A name is read up to its end, also one that is longer than the C library's
