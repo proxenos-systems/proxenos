@@ -121,6 +121,11 @@ Severity is the reviewer's; every one is FOLDED unless marked otherwise.
    > the unedited ruling because editing a closed review rewrites the record of
    > what that phase believed.
 
+   > **Errata (2026-12-25, coordinator-roles part 1).** `revoked` now also
+   > stands for a lost capability key, the key-holding seat's own or the dialing
+   > seat's. Neither is a detach; the closing seat's log says
+   > `keyless(local)` or `keyless(peer)`.
+
 3. **Device detach is delivery-bound, and membership is time-blind between
    installs (lens g; verified in the tree).** *Ruled:* stated in G6; the
    key-holding seat checks the requester's cert expiry per request from the

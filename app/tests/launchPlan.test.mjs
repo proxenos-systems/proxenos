@@ -29,3 +29,20 @@ test("a KNOWN non-pickable required role is never called unknown", () => {
   const roles = [role({ role: "future", pickable: false, required: true, known: true })];
   assert.equal(mod.unknownRoleRefusal(roles), null);
 });
+
+test("a remembered folder that is not filled in is explained, optional or not", () => {
+  const plan = (o) => ({ remembered_missing: false, remembered_link: false, ...o });
+  const ask = "Choose a workspace folder.";
+  const link = "The remembered workspace folder goes through a link.";
+  const gone = "The remembered workspace folder is gone.";
+  const line = (o, required, cleared = false) => mod.noWorkspaceLine(plan(o), required, cleared);
+  assert.equal(line({}, true), ask);
+  assert.equal(line({}, false), "");
+  assert.equal(line({ remembered_link: true }, true), `${link} ${ask}`);
+  assert.equal(line({ remembered_link: true }, false), link);
+  assert.equal(line({ remembered_missing: true }, true), `${gone} ${ask}`);
+  assert.equal(line({ remembered_missing: true }, false), gone);
+  // Cleared by the user: the remembered folder is no longer the reason.
+  assert.equal(line({ remembered_link: true }, false, true), "");
+  assert.equal(line({ remembered_missing: true }, true, true), ask);
+});

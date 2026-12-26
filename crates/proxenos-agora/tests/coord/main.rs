@@ -317,12 +317,10 @@ async fn member_conn(
         .unwrap()
         .0,
     );
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        transport
-            .dial(agora.id, &agora.hints, COORD_ALPN)
-            .await
-            .unwrap(),
-    );
+    let conn: Arc<dyn MeshConn> = transport
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+        .unwrap();
     (transport, conn)
 }
 
@@ -623,7 +621,10 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
     .await
     .unwrap()
     .0;
-    match redial.dial(agora.id, &agora.hints, COORD_ALPN).await {
+    match redial
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+    {
         Err(_) => {}
         Ok(conn) => {
             let cause = tokio::time::timeout(PATIENCE, conn.closed())
@@ -676,7 +677,10 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     .await
     .unwrap()
     .0;
-    match stranger.dial(agora.id, &agora.hints, COORD_ALPN).await {
+    match stranger
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+    {
         Err(_) => {}
         Ok(conn) => {
             let cause = tokio::time::timeout(PATIENCE, conn.closed())
@@ -757,7 +761,7 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
         .0
     };
     let lapsed = member(1).await;
-    match lapsed.dial(id_agora, &hints, COORD_ALPN).await {
+    match lapsed.dial_for_test(id_agora, &hints, COORD_ALPN).await {
         // A refusal that surfaces as the dial's own error must still be the
         // membership one: a refusal for another reason does not pass.
         Err(e) => {
@@ -782,7 +786,10 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
     }
 
     let live = member(2).await;
-    let _live_conn = live.dial(id_agora, &hints, COORD_ALPN).await.unwrap();
+    let _live_conn = live
+        .dial_for_test(id_agora, &hints, COORD_ALPN)
+        .await
+        .unwrap();
     let first = tokio::time::timeout(PATIENCE, yielded.recv())
         .await
         .expect("the live member is yielded")
@@ -1389,12 +1396,11 @@ async fn install_gate_parity_across_personas() {
     .await
     .unwrap()
     .0;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        tokio::time::timeout(PATIENCE, t.dial(id_sup, &sup_hints, COORD_ALPN))
+    let conn: Arc<dyn MeshConn> =
+        tokio::time::timeout(PATIENCE, t.dial_for_test(id_sup, &sup_hints, COORD_ALPN))
             .await
             .expect("coord dial timed out")
-            .unwrap(),
-    );
+            .unwrap();
     while ev_rx.try_recv().is_ok() {} // drain the boot install
 
     // Refusal attribution is asserted in aggregate, not per case: since
@@ -1567,12 +1573,10 @@ mod hosted_multitenant {
             .unwrap()
             .0,
         );
-        let conn: Arc<dyn MeshConn> = Arc::from(
-            transport
-                .dial(agora.id, &agora.hints, COORD_ALPN)
-                .await
-                .unwrap(),
-        );
+        let conn: Arc<dyn MeshConn> = transport
+            .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+            .await
+            .unwrap();
         (transport, conn)
     }
 

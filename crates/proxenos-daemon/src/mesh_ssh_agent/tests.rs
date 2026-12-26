@@ -318,6 +318,9 @@ impl Rig {
                     chain_depth: 1,
                     not_before_unix: now - 60,
                     not_after_unix: now + 3600,
+                    capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                        .public_bytes()
+                        .to_vec(),
                     ..Default::default()
                 })
                 .unwrap()
@@ -588,6 +591,9 @@ impl Rig {
                         chain_depth: 1,
                         not_before_unix: now - 60,
                         not_after_unix: now + 3600,
+                        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec(),
                         ..Default::default()
                     })
                     .unwrap()
@@ -840,6 +846,13 @@ fn lapsed_membership(rig: &Rig) -> AuthorizedSet {
 /// The same membership, re-signed as epoch 2 with the PEER's cert ending at
 /// `peer_not_after`.
 fn membership_with_peer_cert(rig: &Rig, peer_not_after: u64) -> AuthorizedSet {
+    let key = proxenos_mesh_cert::CapabilityKey::generate();
+    resigned_membership(rig, key.public_bytes().to_vec(), peer_not_after)
+}
+
+/// The same membership as epoch 2, with `seat_key` in this seat's capability
+/// slot and the PEER's cert ending at `peer_not_after`.
+fn resigned_membership(rig: &Rig, seat_key: Vec<u8>, peer_not_after: u64) -> AuthorizedSet {
     let now = now_unix();
     let seat = rig
         .root
@@ -849,6 +862,7 @@ fn membership_with_peer_cert(rig: &Rig, peer_not_after: u64) -> AuthorizedSet {
             chain_depth: 1,
             not_before_unix: now - 7200,
             not_after_unix: now + 3600,
+            capability_pubkey: seat_key,
             ..Default::default()
         })
         .unwrap();
@@ -860,6 +874,9 @@ fn membership_with_peer_cert(rig: &Rig, peer_not_after: u64) -> AuthorizedSet {
             chain_depth: 1,
             not_before_unix: now - 7200,
             not_after_unix: peer_not_after,
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             ..Default::default()
         })
         .unwrap();
@@ -878,6 +895,35 @@ fn membership_with_peer_cert(rig: &Rig, peer_not_after: u64) -> AuthorizedSet {
          than expiry"
     );
     set
+}
+
+/// This seat's own lost capability key ends the retention of every key it
+/// served, with the grant still installed and the requester keyed
+/// (coordinator-roles part 1). There is no `audit` exception here, as there is
+/// for an ssh stream. The same re-signed epoch with the key is the control.
+#[tokio::test]
+async fn a_seat_that_lost_its_own_key_retains_no_served_key_at_any_posture() {
+    for posture in [
+        EnforcePosture::Off,
+        EnforcePosture::Audit,
+        EnforcePosture::On,
+    ] {
+        let rig = Rig::new(posture).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let served = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+        let ends = now_unix() + 3600;
+        for (set, retained) in [
+            (membership_with_peer_cert(&rig, ends), true),
+            (resigned_membership(&rig, vec![], ends), false),
+        ] {
+            assert_eq!(
+                rig.handler
+                    .retains_key(endpoint(2), &set, &served, now_unix()),
+                retained,
+                "{posture:?}"
+            );
+        }
+    }
 }
 
 /// **P4-13 / ruling 3, the per-REQUEST halves.** A stream accepted while the

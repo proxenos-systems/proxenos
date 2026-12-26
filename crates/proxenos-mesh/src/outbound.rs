@@ -9,30 +9,38 @@
 //! It funnels the dialed connection into the supervisor loop and waits for
 //! the registration's ANSWER: a completed channel send only queues the event
 //! and says nothing about whether the peer is still in the installed set. No
-//! stream opens, and so no request byte leaves, before a positive answer. The
-//! ssh and ssh-agent legs wait the same way, on events that also choose
-//! between cached connections (`crate::ssh::open_registered_stream`).
+//! stream opens, and so no request byte leaves, before a positive answer: a
+//! dial gives a [`Candidate`], which has no stream, and the answer brings the
+//! usable connection. The ssh and ssh-agent legs wait the same way, on events
+//! that also choose between cached connections
+//! (`crate::ssh::open_registered_stream`).
 
 use std::sync::Arc;
 
-use proxenos_ipc::{MeshConn, MeshStream};
+use proxenos_ipc::{Candidate, MeshConn, MeshStream};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::supervisor::Event;
 use crate::{CLOSE_SHUTDOWN, MeshCallError};
 
-/// One request's dialed connection, closed with its leg's reason when this
-/// handle drops. A drop guard because the request can end on paths no
+/// The close of one request's dialed connection, with its leg's reason, when
+/// this handle drops. A drop guard because the request can end on paths no
 /// explicit close call would see: the caller abandoning an inference request
 /// mid-dial or before the header (its future is dropped), the reader task
 /// ending by any of its arms, or an aborted leg. The close itself must be
 /// explicit: dropping a handle closes nothing while the registry entry and
 /// its watcher hold theirs, and iroh's transport keepalive holds a reachable
 /// peer's idle connection open past the QUIC idle timeout.
-pub(crate) struct RequestConn {
-    conn: Arc<dyn MeshConn>,
+struct CloseOnDrop {
+    candidate: Arc<Candidate>,
     /// The close reason the serving seat's `conn_closed` line names.
     done: &'static [u8],
+}
+
+/// One request's registered connection. It closes when this handle drops.
+pub(crate) struct RequestConn {
+    conn: Arc<dyn MeshConn>,
+    _close: CloseOnDrop,
 }
 
 impl RequestConn {
@@ -45,9 +53,9 @@ impl RequestConn {
     }
 }
 
-impl Drop for RequestConn {
+impl Drop for CloseOnDrop {
     fn drop(&mut self) {
-        self.conn.close(CLOSE_SHUTDOWN, self.done);
+        self.candidate.close(CLOSE_SHUTDOWN, self.done);
     }
 }
 
@@ -58,18 +66,18 @@ impl Drop for RequestConn {
 /// and the first close is the one the peer sees), an answer that never comes,
 /// the supervisor stopping, and an abort of the leg.
 pub(crate) async fn register(
-    conn: Box<dyn MeshConn>,
+    candidate: Candidate,
     done: &'static [u8],
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<RequestConn, MeshCallError> {
-    let request = RequestConn {
-        conn: Arc::from(conn),
+    let close = CloseOnDrop {
+        candidate: Arc::new(candidate),
         done,
     };
     let (registered, registration) = oneshot::channel();
     let queued = loop_tx
         .send(Event::RequestOutbound {
-            conn: request.conn.clone(),
+            conn: close.candidate.clone(),
             registered,
         })
         .await;
@@ -84,13 +92,23 @@ pub(crate) async fn register(
         },
     };
     match answer {
-        Some(true) => Ok(request),
-        Some(false) => Err(MeshCallError::Unreachable(
-            "the installed authorized set stopped admitting the peer during the dial".into(),
+        Some(Some(conn)) => Ok(RequestConn {
+            conn,
+            _close: close,
+        }),
+        Some(None) => Err(MeshCallError::Unreachable(
+            "the installed authorized set stopped admitting this connection during the dial".into(),
         )),
         None => {
-            request.conn.close(CLOSE_SHUTDOWN, b"shutdown");
+            close.candidate.close(CLOSE_SHUTDOWN, b"shutdown");
             Err(MeshCallError::SupervisorStopped)
         }
     }
+}
+
+/// A test's own connection as a dial leg holds it before registration.
+#[cfg(test)]
+pub(crate) fn dialed(conn: Arc<dyn MeshConn>) -> Arc<Candidate> {
+    let registrar = proxenos_ipc::Registrar::detached();
+    Arc::new(registrar.candidate_over(conn, proxenos_ipc::ConnSide::Outgoing))
 }

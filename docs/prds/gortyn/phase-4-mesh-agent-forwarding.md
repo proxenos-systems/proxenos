@@ -387,7 +387,8 @@ seat** is the seat whose sandbox or host-side shell asks.
    spares the connection; the membership and relay-ceiling clauses still
    apply to every kind and direction. There is no advisory collapse (decision
    4). Triggers: omission, TTL expiry, membership loss; an exhausted budget
-   is NOT one. *Residuals,
+   is NOT one. *(2026-12-25, coordinator-roles part 1: a lost capability key,
+   this seat's or the peer's, is one too.)* *Residuals,
    stated:* (i) the guarantee is RELEASE-side — bytes the key-holding seat
    already put on the wire are an on-path party's to deliver, before or after
    the close; (ii) the install→effective-sweep interval: a request whose
@@ -992,6 +993,9 @@ leg and with `agent-connection-limit` for a connection over the per-peer
 connection bound (closed at registration, P4-7).
 The corresponding supervisor `GoneReason` strings are `grant_revoked` and
 `revoked`; these are distinct from the agent row's `mesh_closed` reason.
+*(2026-12-25, coordinator-roles part 1: `revoked` also closes for a lost
+capability key; the closing seat's own log then says `keyless(local)` for its
+own key and `keyless(peer)` for the peer's.)*
 
 ### Registry, kind, handler seam
 
@@ -2374,6 +2378,10 @@ budgeted-refusal rows/day per peer**, or **4,250,880 across nine members**.
 That is **49.2 rows/s**, about **113× below** the measured standalone writer
 capacity. On the measured denial path, unbudgeted demand is 29,508 rows/s,
 above that capacity; demand and sustainable throughput are separate figures.
+*(2026-12-25, coordinator-roles part 1: 47 reasons are registered now. The same
+derivation gives 541,440 rows/day per peer, 4,872,960 across nine members,
+56.4 rows/s, about 98× below the measured capacity, and 1.46 GB/day. The budget
+is unchanged.)*
 At the explicitly assumed 300 B/row, the budgeted-refusal component is
 **1,275,264,000 bytes/day (1.28 GB/day)**. Physical SQLite/log growth was not
 measured. These figures exclude the deliberately unbudgeted allowed, spent,
@@ -4707,6 +4715,12 @@ authoring source for the release body. Nothing ships at this PRD's landing
   > membership ended; a lapse is named in each side's lapse report, a
   > removal in neither. Left beside the unedited bullet because editing a
   > closed phase's PRD body rewrites the record of what that phase believed.
+
+  > **Errata (2026-12-25, coordinator-roles part 1).** `revoked` is no longer
+  > a membership loss alone. A key-holding seat that is a member but has lost
+  > its own capability key retains nothing for any peer and closes with
+  > `revoked` too, its grants still installed; its log says `keyless(local)`.
+  > For a dialing seat that lost its key it says `keyless(peer)`.
 
 - **Member certs are a 30-day constant** (`future/0130`): every ceremony
   re-mints every cert for 30 days, so a fleet lapses 30 days after its last
