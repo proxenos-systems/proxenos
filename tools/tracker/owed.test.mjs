@@ -1184,3 +1184,39 @@ test('the own-repository check: on a file system with no inode numbers, it compa
   assert.throws(() => mod.ownRepository(() => `${dir}\n`, sub, noInodes), /git reads the repository at .*, not this tree's own/);
   assert.doesNotThrow(() => mod.ownRepository(() => `${dir}\n`, dir, noInodes));
 });
+
+// The throwaway repos hold none of the fixture suites, so each suite that lint starts is a finding.
+test('lint --no-fixtures skips the fixture suites and says so; another option is refused', async (t) => {
+  const { dir } = await lint(t);
+  const { dir: clean } = await lint(t, { files: {}, phase: null });
+  for (const d of [dir, clean]) {
+    for (const rel of ['CLAUDE.md', 'CHANGELOG.md', 'docs/decisions/rulings.md', 'changelog.d/README.md']) write(d, rel, '# A file lint reads\n');
+    gitIn(d)(['init', '-q', '-b', 'main']);
+  }
+  write(clean, 'CLAUDE.md', '## Normative invariants (checklist)\n');
+  write(clean, 'CHANGELOG.md', '## 0.29.0 — 2026-10-01\n');
+  const cliIn = (cwd, ...args) => {
+    // Without NODE_TEST_CONTEXT, which could make the suites' own `node --test` run nothing and pass.
+    const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+    const r = spawnSync('node', ['tools/tracker/tracker.mjs', 'lint', ...args], { cwd, encoding: 'utf8', env });
+    return { ...r, failed: r.stderr.match(/fixtures failed/g)?.length ?? 0 };
+  };
+  const cli = (...args) => cliIn(dir, ...args);
+  const full = cli();
+  assert.equal(full.failed, 7);
+  assert.doesNotMatch(full.stdout, /SKIPPED/);
+  const quick = cli('--no-fixtures');
+  assert.equal(quick.failed, 0);
+  assert.match(quick.stderr, /tracker lint: \d+ finding/); // the documents were read
+  assert.match(quick.stdout, /^tracker fixtures: SKIPPED \(--no-fixtures\)/m);
+  // Only a run with no finding reaches the OK lines, so only there can the fixtures' one be missing.
+  const green = cliIn(clean, '--no-fixtures');
+  assert.equal(green.status, 0, green.stderr);
+  assert.match(green.stdout, /^tracker lint: OK /m);
+  assert.match(green.stdout, /\ntracker fixtures: SKIPPED \(--no-fixtures\).*\n$/); // the last line, where a full run says OK
+  assert.doesNotMatch(green.stdout, /fixtures: OK/);
+  const typo = cli('--no-fixture');
+  assert.equal(typo.status, 1);
+  assert.equal(typo.stdout, '');
+  assert.equal(typo.stderr, 'tracker lint: unknown option --no-fixture (usage: lint [--no-fixtures])\n');
+});
