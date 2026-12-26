@@ -366,15 +366,10 @@ impl ComputeSystemDocument {
         self
     }
 
-    /// Add a `vp9fs` Plan9 share exposing host `host_path` to the guest, muxed on
-    /// [`PLAN9_PORT`] under `aname` (the guest's 9p `aname`, carried as `AccessName`
-    /// and echoed in the `proxenos.mount9p` cmdline token). `readonly` sets the
-    /// host-side `PLAN9_FLAG_READ_ONLY`; every share carries
-    /// `PLAN9_FLAG_LINUX_METADATA` + `PLAN9_FLAG_CASE_SENSITIVE` (byzantion/9.8
-    /// — the recorded A3 case-probe finding). Multiple shares append (they materialize as
-    /// `Devices.Plan9.Shares[]`); the caller also adds the [`PLAN9_PORT`] service
-    /// entry (scoped, never World) via [`Self::service`]. (byzantion/9.7)
-    pub fn plan9_share(
+    /// List a share in the document, as proxd did until owed release-readiness/t6/03:
+    /// the helper refuses such a document, and the tests build one here.
+    #[cfg(test)]
+    pub(crate) fn plan9_share(
         mut self,
         aname: impl Into<String>,
         host_path: impl Into<String>,
@@ -646,6 +641,24 @@ pub fn check_no_plan9_share(document_json: &str) -> Result<(), String> {
         ),
         _ => Ok(()),
     }
+}
+
+/// The host files that the VM boots from: its kernel, and the read-only disk at
+/// controller 0, LUN 0. The owner check of the disks leaves both out.
+pub fn document_boot_files(document_json: &str) -> Result<Vec<String>, String> {
+    let document: Document =
+        serde_json::from_str(document_json).map_err(|e| format!("document is not proxd's: {e}"))?;
+    let kernel = document
+        .virtual_machine
+        .chipset
+        .linux_kernel_direct
+        .kernel_file_path;
+    let disk = document_disk_attachments(document_json)?
+        .into_iter()
+        .find(|disk| disk.controller == "0" && disk.lun == "0" && disk.read_only);
+    Ok(std::iter::once(kernel)
+        .chain(disk.map(|disk| disk.path))
+        .collect())
 }
 
 /// `value[name]`, refusing a key that matches `name` only ignoring ASCII case:
@@ -1184,6 +1197,19 @@ mod tests {
             check_document_keys(&json).unwrap();
             check_no_plan9_share(&json).unwrap();
         }
+    }
+
+    #[test]
+    fn the_boot_files_are_the_kernel_and_the_read_only_boot_disk() {
+        assert_eq!(
+            document_boot_files(&every_device_json()).unwrap(),
+            [r"C:\k", r"C:\g\rootdisk.vhdx"]
+        );
+        let image_only = ComputeSystemDocument::new("proxenos")
+            .kernel(r"C:\k", "")
+            .scsi_harness_image(r"C:\r\id\harness_image.vhdx")
+            .to_json();
+        assert_eq!(document_boot_files(&image_only).unwrap(), [r"C:\k"]);
     }
 
     /// serde_json keeps the last of two equal keys, so without the strict

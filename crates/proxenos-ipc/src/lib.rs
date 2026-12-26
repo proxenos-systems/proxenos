@@ -97,6 +97,8 @@ mod transport;
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
 mod user_lookup;
+// The spelling of a path that Windows gave back (owed release-readiness/t6/03).
+mod verbatim_path;
 // Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
@@ -192,5 +194,6 @@ pub use transport::{
     mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
+pub use verbatim_path::without_verbatim_drive_prefix;
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

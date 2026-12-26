@@ -85,8 +85,8 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 /// The scoped principals for the port-564 Plan9 service-table entry: LocalSystem +
-/// the vmwp virtual account (`SID_VIRTUAL_MACHINES`) that vp9fs serves under — the
-/// recorded S2 set (Mjolnir 2026-07-21), NEVER World. Unlike the daemon-bound
+/// the vmwp virtual account (`SID_VIRTUAL_MACHINES`) that vp9fs binds the port under —
+/// the recorded S2 set (Mjolnir 2026-07-21), NEVER World. Unlike the daemon-bound
 /// control/egress/inference entries, this omits the daemon's own user SID: the
 /// daemon binds no listener on 564 (vp9fs serves the share host-side), so it is not
 /// a party on this plane. (byzantion/9.7; the as-built recast of ledger 9.)
@@ -698,8 +698,9 @@ impl NativeWindowsVmBackend {
         // Translate spec mounts into cmdline tokens + Plan9 shares (byzantion/9.7).
         // `Tmpfs` -> a guest-side `proxenos.tmpfs.<n>` token; a writable/ro `Bind`
         // -> a `proxenos.mount9p.<i>=564:<aname>:<guest>:<ro|rw>` token plus a Plan9
-        // share the document carries (Windows' vp9fs serves it host-side over
-        // HvSocket port 564 — the AVF-twin shape; the daemon binds no 564 listener).
+        // share that goes to the helper with the start (Windows' vp9fs serves it
+        // host-side over HvSocket port 564 — the AVF-twin shape; the daemon binds no
+        // 564 listener).
         // `DaemonSocket` is vsock-only (never bind-mounted, ADR-0007 D1);
         // `InferenceSocket` gates the inference data-plane, not a mount. More than
         // MAX_PLAN9_SHARES Binds is a typed refusal here — returned before any HCS
@@ -753,12 +754,12 @@ impl NativeWindowsVmBackend {
         // omitted from the document. (The `.initrd()` builder is the control-only
         // HCS smoke test's path, which this VHDX boot does not use.)
         let mut doc_builder = ComputeSystemDocument::new("proxenos")
-            .kernel(self.guest_kernel.to_string_lossy().into_owned(), cmdline)
+            .kernel(own_path(&self.guest_kernel)?, cmdline)
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
             .service(&control_svc, true, &bind_principals);
         if let Some(rootdisk) = &self.guest_rootdisk {
-            doc_builder = doc_builder.scsi_rootdisk(rootdisk.to_string_lossy().into_owned());
+            doc_builder = doc_builder.scsi_rootdisk(own_path(rootdisk)?);
         }
         if let Some(hold) = &image_hold {
             doc_builder =
@@ -778,28 +779,30 @@ impl NativeWindowsVmBackend {
                 &bind_principals,
             );
         }
-        // Plan9 shares (byzantion/9.7): each host `Bind` rides the document as a
-        // `Devices.Plan9.Shares[]` entry muxed on port 564 (vp9fs serves host-side).
-        // The single 564 service-table entry is scoped to `PLAN9_SERVICE_PRINCIPALS`
-        // (LocalSystem + the vmwp virtual account — the recorded S2 set, never
-        // World) and DELIBERATELY omits the daemon's own SID that the
+        // Plan9 shares (byzantion/9.7): each host `Bind` is one, muxed on port 564
+        // (vp9fs serves host-side). The document holds the device and lists none: the
+        // helper adds them after the start, with this user's own rights (owed
+        // release-readiness/t6/03). The single 564 service-table entry is scoped to
+        // `PLAN9_SERVICE_PRINCIPALS` (LocalSystem + the vmwp virtual account — the
+        // recorded S2 set, never World) and DELIBERATELY omits the daemon's own SID that the
         // control/egress/inference entries carry: the daemon binds no listener on
         // 564, so it is not a party on the share plane.
-        for s in &plan9_shares {
-            doc_builder = doc_builder.plan9_share(
-                s.aname.clone(),
-                s.host.to_string_lossy().into_owned(),
-                s.readonly,
-            );
-        }
         if !plan9_shares.is_empty() {
-            doc_builder = doc_builder.service(
+            doc_builder = doc_builder.plan9_device().service(
                 &proxenos_hcs::service_guid_for_port(proxenos_hcs::PLAN9_PORT),
                 true,
                 PLAN9_SERVICE_PRINCIPALS,
             );
         }
         let document = doc_builder.to_json();
+        let shares: Vec<_> = plan9_shares
+            .into_iter()
+            .map(|s| proxenos_proto::hcs_helper::SharedFolder {
+                name: s.aname,
+                host_path: s.host.to_string_lossy().into_owned(),
+                read_only: Some(s.readonly),
+            })
+            .collect();
 
         // 1. Ask the privileged helper to create the compute system. The helper
         //    holds the HCS handle (process-bound; last-handle-close terminates the
@@ -923,14 +926,16 @@ impl NativeWindowsVmBackend {
 
         // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
         //    the host is already accepting when the guest dials.
+        let (gate, shares_ready) = SharesGate::new(shares.is_empty());
         let control_accept_task = tokio::spawn(run_hvsocket_control_loop(
             listener,
             Arc::clone(self),
             sandbox_id,
+            shares_ready,
         ));
 
-        // 5. Boot the compute system — delegated to the helper.
-        if let Err(e) = self.helper.start_uvm(vm_id).await {
+        // 5. Boot the compute system and add its shares — delegated to the helper.
+        if let Err(e) = start_with_shares(&self.helper, vm_id, shares, gate).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
             self.control
@@ -946,9 +951,8 @@ impl NativeWindowsVmBackend {
             // Ask the helper to shut the created-but-unbooted UVM down.
             self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
-            self.audit_create_failed(&spec, "hcs_start", &format!("{e:#}"), pass)
-                .await;
-            return Err(SandboxError::Backend(format!("helper start: {e:#}")));
+            self.audit_create_failed(&spec, "hcs_start", &e, pass).await;
+            return Err(SandboxError::Backend(format!("helper start: {e}")));
         }
         if let Some(hold) = &mut image_hold {
             hold.started();
@@ -1913,10 +1917,14 @@ const HVSOCKET_ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_m
 /// (`proxenos_hcs::classify_accept_error`, future/0089) — at WARN; aborting the
 /// [`tokio::task::JoinHandle`] drops the moved-in listener, whose `Drop` closes
 /// the socket and releases the parked `accept`.
+///
+/// Each connection has a task of its own, which ending this loop does not end. One that
+/// waits for the UVM's shares ends with `shares_ready` (see [`SharesGate`]).
 async fn run_hvsocket_control_loop(
     listener: HvSocketListener,
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
+    shares_ready: tokio::sync::watch::Receiver<bool>,
 ) {
     loop {
         let owned = match listener.accept().await {
@@ -1944,8 +1952,9 @@ async fn run_hvsocket_control_loop(
             },
         };
         let backend = Arc::clone(&backend);
+        let shares_ready = shares_ready.clone();
         tokio::spawn(async move {
-            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned).await {
+            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned, shares_ready).await {
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
@@ -2152,12 +2161,70 @@ async fn handshake_one_conn(
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
     owned: OwnedHvSocket,
+    shares_ready: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), SandboxError> {
     let (sock, peer_vm_id) = owned.into_parts();
-    let mut conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
+    let conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
         .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
+    handshake_once_shared(&backend, sandbox_id, conn, shares_ready).await
+}
+
+/// The handshake on `conn`, answered only once the UVM's shares are there: the guest
+/// mounts them on the answer. If they never come, the connection closes unanswered.
+async fn handshake_once_shared(
+    backend: &Arc<NativeWindowsVmBackend>,
+    sandbox_id: SandboxId,
+    mut conn: Connection,
+    mut shares_ready: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), SandboxError> {
     let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's UVM").await?;
+    shares_ready.wait_for(|ready| *ready).await.map_err(|_| {
+        SandboxError::Backend("the UVM did not start with its shared folders".into())
+    })?;
     backend.accept_control_handshake(conn, hello).await
+}
+
+/// Holds a guest's hello back while the helper starts its UVM and adds the shares (owed
+/// release-readiness/t6/03). Every connection of that guest waits on it. It goes with
+/// the start: opened when the shares are there, and dropped when they are not or the
+/// create itself is dropped, which ends each wait.
+struct SharesGate(tokio::sync::watch::Sender<bool>);
+
+impl SharesGate {
+    /// The gate and what waits on it. Without shares it is `open` from the beginning.
+    fn new(open: bool) -> (Self, tokio::sync::watch::Receiver<bool>) {
+        let (gate, ready) = tokio::sync::watch::channel(open);
+        (Self(gate), ready)
+    }
+}
+
+/// Ask the helper to start the UVM with its shares, and let the guest go on only when
+/// all are there. After an error every waiting connection is let go, before the caller
+/// turns to stopping the UVM, which can take minutes.
+async fn start_with_shares(
+    helper: &HelperClient,
+    vm_id: Guid,
+    shares: Vec<proxenos_proto::hcs_helper::SharedFolder>,
+    gate: SharesGate,
+) -> Result<(), String> {
+    // `{e:#}`: the reason is the chain's inner context, as at the create.
+    let started = helper.start_uvm(vm_id, shares).await;
+    started.map_err(|e| format!("{e:#}"))?;
+    gate.0.send_replace(true);
+    Ok(())
+}
+
+/// The path that the file at `path` has on the disk, with every link followed. The
+/// helper refuses a VM that boots from a file by any other path (owed
+/// release-readiness/t6/03), and a user's profile can lie behind a junction.
+fn own_path(path: &Path) -> Result<String, SandboxError> {
+    let own = std::fs::canonicalize(path).map_err(|e| {
+        SandboxError::Backend(format!("find the guest image's {}: {e}", path.display()))
+    })?;
+    proxenos_ipc::without_verbatim_drive_prefix(&own)
+        .into_os_string()
+        .into_string()
+        .map_err(|own| SandboxError::Backend(format!("{own:?} is not valid Unicode")))
 }
 
 #[cfg(test)]
@@ -2702,6 +2769,183 @@ mod tests {
         assert!(!env.backend.has_live_control_channel(sandbox_id).await);
     }
 
+    /// How a start with one shared folder ends, for the guest that waits for it.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum StartEnds {
+        Shared,
+        Refused,
+        /// A helper from before shares came with the start: it does not count them.
+        WithoutACount,
+        CreateDropped,
+    }
+
+    /// Owed release-readiness/t6/03: no hello is answered while the helper still starts
+    /// the UVM and adds its shares. Two connections of the guest wait here. After a good
+    /// start the first to come is let in, and the other finds the nonce used. After any
+    /// other end both are closed unanswered, and nothing waits on.
+    #[tokio::test]
+    async fn a_guest_waits_for_its_shares_and_is_let_go_without_them() {
+        use proxenos_proto::hcs_helper::{
+            HelperRequest, HelperResponse, SharedFolder, helper_request,
+        };
+        use proxenos_proto::ipc::{ClientFrame, client_frame};
+
+        const PATIENCE: Duration = Duration::from_secs(10);
+        for ends in [
+            StartEnds::Shared,
+            StartEnds::Refused,
+            StartEnds::WithoutACount,
+            StartEnds::CreateDropped,
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let pipe = scripted_helper_pipe("start");
+            let listener = proxenos_ipc::Listener::bind_pipe(pipe.clone()).expect("bind");
+            let helper = HelperClient::new(pipe);
+            let env = test_env_with_helper(&tmp, helper.clone()).await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let nonce = [7u8; 32];
+            let control = &env.backend.control;
+            control
+                .pending_nonces
+                .write()
+                .await
+                .insert(sandbox_id, nonce);
+            let attribution = &env.backend.vm_attribution;
+            attribution.write().await.insert(vm_id, sandbox_id);
+
+            let (gate, shares_ready) = SharesGate::new(false);
+            let folder = SharedFolder {
+                name: "proxenos_mount_0".into(),
+                host_path: r"D:\ws".into(),
+                read_only: Some(false),
+            };
+            let start =
+                tokio::spawn(
+                    async move { start_with_shares(&helper, vm_id, vec![folder], gate).await },
+                );
+            let (_, mut request) = tokio::time::timeout(PATIENCE, listener.accept())
+                .await
+                .expect("the start reaches the helper")
+                .expect("accept");
+            let start_request: HelperRequest = request.recv().await.unwrap().unwrap();
+            assert!(matches!(
+                &start_request.body,
+                Some(helper_request::Body::Start(s)) if s.shares.len() == 1
+            ));
+
+            let mut guests = Vec::new();
+            for _ in 0..2 {
+                let (daemon, mut guest) = loopback_conn_pair(vm_id);
+                let hello = ClientFrame {
+                    request_id: 42,
+                    body: Some(client_frame::Body::SandboxControlHello(
+                        proxenos_proto::ipc::SandboxControlHello {
+                            sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                            nonce: nonce.to_vec(),
+                        },
+                    )),
+                };
+                guest.send(&hello).await.unwrap();
+                let (backend, ready) = (Arc::clone(&env.backend), shares_ready.clone());
+                let served = tokio::spawn(async move {
+                    handshake_once_shared(&backend, sandbox_id, daemon, ready).await
+                });
+                guests.push((guest, served));
+            }
+            for (guest, served) in &mut guests {
+                let early =
+                    tokio::time::timeout(Duration::from_millis(200), guest.recv::<ServerFrame>());
+                assert!(early.await.is_err(), "{ends:?}: answered during the start");
+                assert!(!served.is_finished(), "{ends:?}: gave up during the start");
+            }
+
+            if ends == StartEnds::CreateDropped {
+                start.abort();
+                assert!(start.await.unwrap_err().is_cancelled());
+            } else {
+                let answer = HelperResponse {
+                    request_id: start_request.request_id,
+                    ok: ends != StartEnds::Refused,
+                    error: String::new(),
+                    shares_added: (ends == StartEnds::Shared).then_some(1),
+                };
+                request.send(&answer).await.unwrap();
+                let started = start.await.unwrap();
+                assert_eq!(started.is_ok(), ends == StartEnds::Shared, "{started:?}");
+            }
+
+            let mut let_in = 0;
+            for (mut guest, served) in guests {
+                let served = tokio::time::timeout(PATIENCE, served)
+                    .await
+                    .unwrap_or_else(|_| panic!("{ends:?}: a guest still waits"))
+                    .unwrap();
+                let answer = tokio::time::timeout(PATIENCE, guest.recv::<ServerFrame>())
+                    .await
+                    .unwrap_or_else(|_| panic!("{ends:?}: the connection stays open"));
+                if served.is_ok() {
+                    let answer = answer.unwrap().unwrap();
+                    assert!(matches!(
+                        answer.body,
+                        Some(server_frame::Body::SandboxControlReady(_))
+                    ));
+                    let_in += 1;
+                } else if ends != StartEnds::Shared {
+                    assert!(!matches!(answer, Ok(Some(_))), "{ends:?}: {answer:?}");
+                }
+            }
+            let shared = ends == StartEnds::Shared;
+            assert_eq!(let_in, usize::from(shared), "{ends:?}");
+            assert_eq!(
+                env.backend.has_live_control_channel(sandbox_id).await,
+                shared
+            );
+        }
+    }
+
+    /// Without shares nothing waits: the guest may say hello while the start is still
+    /// open, as it always could.
+    #[tokio::test]
+    async fn a_guest_without_shares_does_not_wait() {
+        let (_gate, mut ready) = SharesGate::new(true);
+        let ready = tokio::time::timeout(Duration::from_secs(5), ready.wait_for(|ready| *ready));
+        ready.await.expect("at once").expect("open");
+    }
+
+    /// The path that goes into the document is the file's own, without the prefix, also
+    /// through a junction. The helper refuses any other. Windows can forbid a process to
+    /// follow a junction that a user made (seen in one started over SSH): then there is
+    /// no path to name.
+    #[test]
+    fn a_boot_file_is_named_by_its_own_path() {
+        let tmp = TempDir::new().unwrap();
+        let folder = tmp.path().join("image");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("bzImage"), b"x").unwrap();
+        let link = tmp.path().join("link");
+        let done = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &folder])
+            .output()
+            .expect("INSTRUMENT: mklink runs");
+        assert!(done.status.success(), "INSTRUMENT: mklink {done:?}");
+
+        let own = own_path(&folder.join("bzImage")).unwrap();
+        assert!(!own.starts_with(r"\\"), "{own}");
+        match std::fs::metadata(link.join("bzImage")) {
+            // ERROR_UNTRUSTED_MOUNT_POINT
+            Err(e) if e.raw_os_error() == Some(448) => {
+                own_path(&link.join("bzImage")).expect_err("the junction is not followed");
+            }
+            there => {
+                there.expect("INSTRUMENT: the junction leads there");
+                assert_eq!(own_path(&link.join("bzImage")).unwrap(), own);
+            }
+        }
+        assert!(own_path(&folder.join("missing")).is_err());
+    }
+
     /// A handleless row names no UVM the helper can address, so a successful
     /// all-or-nothing shutdown pass marks it `Orphaned` without guessing an HCS
     /// identity. Store-only; no UVM.
@@ -2783,6 +3027,7 @@ mod tests {
                             request_id,
                             ok: true,
                             error: String::new(),
+                            shares_added: None,
                         })
                         .await;
                 }
@@ -2880,6 +3125,7 @@ mod tests {
                             request_id,
                             ok,
                             error: if ok { String::new() } else { "injected".into() },
+                            shares_added: None,
                         })
                         .await;
                 }
@@ -3480,6 +3726,7 @@ mod tests {
                             request_id,
                             ok,
                             error: if ok { String::new() } else { "injected".into() },
+                            shares_added: None,
                         })
                         .await;
                 }
@@ -3735,6 +3982,7 @@ mod tests {
                             request_id: req.request_id,
                             ok,
                             error: if ok { String::new() } else { "injected".into() },
+                            shares_added: None,
                         })
                         .await;
                 }
@@ -4759,6 +5007,7 @@ mod tests {
                             request_id: req.request_id,
                             ok,
                             error: if ok { String::new() } else { "injected".into() },
+                            shares_added: None,
                         })
                         .await;
                 }

@@ -5,25 +5,37 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::Context;
 use proxenos_hcs::ComputeSystem;
-use proxenos_ipc::{Connection, Listener, PeerInfo};
+use proxenos_ipc::{Connection, Listener};
 use proxenos_proto::hcs_helper::{
     CreateUvm, HelperRequest, HelperResponse, ShutdownUvm, StartUvm, helper_request,
 };
 use proxenos_types::Guid;
 use tokio_util::sync::CancellationToken;
 
+use crate::shares::Client;
 use crate::stop_policy::Stop;
 
-/// The helper's per-VM handle table. The `ComputeSystem` handle is process-bound
-/// and last-handle-close terminates the UVM, so the helper holds it for the UVM's
-/// lifetime; `Arc` so a lifecycle op can clone the handle out and drop the lock
-/// before the (blocking, up-to-60s) HCS call.
-type VmMap = Arc<Mutex<HashMap<Guid, Arc<ComputeSystem>>>>;
+/// One UVM. The `ComputeSystem` handle is process-bound and last-handle-close
+/// terminates the UVM, so the helper holds it for the UVM's lifetime.
+struct Vm {
+    system: ComputeSystem,
+    /// The kernel and the boot disk, held open from the check at the create until
+    /// Windows has started the UVM from them (owed release-readiness/t6/03).
+    boot_files: Mutex<Vec<File>>,
+}
+
+/// The helper's per-VM table; `Arc` so a lifecycle op can clone the entry out and drop
+/// the lock before the (blocking, up-to-60s) HCS call. Nothing opens a path of the
+/// client's under this lock either: one on a share that does not answer blocks for as
+/// long as Windows waits.
+type VmMap = Arc<Mutex<HashMap<Guid, Arc<Vm>>>>;
 
 /// Run the helper server until `shutdown` is cancelled: bind the scoped pipe
 /// (`pipe_name`, ACL'd by [`crate::sddl::helper_pipe_sddl`] to `LocalSystem` +
@@ -54,11 +66,11 @@ pub async fn run_helper(
                 tracing::info!("helper shutdown requested; exiting accept loop");
                 break;
             }
-            res = listener.accept() => match res {
-                Ok((peer, conn)) => {
+            res = listener.accept_with_client_process() => match res {
+                Ok((peer, conn, process)) => {
                     let vms = vms.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = handle_connection(conn, peer, vms).await {
+                        if let Err(e) = handle_connection(conn, Client::new(peer, process), vms).await {
                             tracing::warn!(error = format!("{e:#}"), "helper connection error");
                         }
                     });
@@ -72,31 +84,32 @@ pub async fn run_helper(
 
 /// Serve exactly one request on `conn` (the daemon opens a fresh connection per
 /// lifecycle op; the helper holds VM handles across connections).
-async fn handle_connection(mut conn: Connection, peer: PeerInfo, vms: VmMap) -> anyhow::Result<()> {
+async fn handle_connection(mut conn: Connection, client: Client, vms: VmMap) -> anyhow::Result<()> {
     let req: HelperRequest = match conn.recv().await.context("recv helper request")? {
         Some(r) => r,
         None => return Ok(()), // peer closed without a request
     };
     let request_id = req.request_id;
-    let resp = process(req, &vms, peer).await;
+    let resp = process(req, &vms, client).await;
     conn.send(&resp).await.context("send helper response")?;
     tracing::debug!(request_id, ok = resp.ok, "helper request served");
     Ok(())
 }
 
-async fn process(req: HelperRequest, vms: &VmMap, peer: PeerInfo) -> HelperResponse {
+async fn process(req: HelperRequest, vms: &VmMap, client: Client) -> HelperResponse {
     let request_id = req.request_id;
     let result = match req.body {
-        Some(helper_request::Body::Create(c)) => do_create(c, vms, peer).await,
-        Some(helper_request::Body::Start(s)) => do_start(s, vms).await,
-        Some(helper_request::Body::Shutdown(s)) => do_shutdown(s, vms).await,
+        Some(helper_request::Body::Create(c)) => do_create(c, vms, client).await.map(|()| None),
+        Some(helper_request::Body::Start(s)) => do_start(s, vms, client).await.map(Some),
+        Some(helper_request::Body::Shutdown(s)) => do_shutdown(s, vms).await.map(|()| None),
         None => Err(anyhow::anyhow!("empty helper request body")),
     };
     match result {
-        Ok(()) => HelperResponse {
+        Ok(shares_added) => HelperResponse {
             request_id,
             ok: true,
             error: String::new(),
+            shares_added,
         },
         Err(e) => {
             tracing::warn!(request_id, error = format!("{e:#}"), "helper op failed");
@@ -104,12 +117,13 @@ async fn process(req: HelperRequest, vms: &VmMap, peer: PeerInfo) -> HelperRespo
                 request_id,
                 ok: false,
                 error: format!("{e:#}"),
+                shares_added: None,
             }
         }
     }
 }
 
-async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<()> {
+async fn do_create(c: CreateUvm, vms: &VmMap, client: Client) -> anyhow::Result<()> {
     let vm_id = Guid::from_str(&c.vm_id).context("parse create vm_id")?;
     if vms.lock().expect("vm map poisoned").contains_key(&vm_id) {
         anyhow::bail!("vm_id {vm_id} already created");
@@ -121,51 +135,83 @@ async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<
     // back from the document itself, never trusted from its builder, and a
     // document HCS could read differently (a repeated key, a device proxd
     // never emits) is refused outright. So is any other setting proxd does not
-    // write, at every level (owed release-readiness/t6/02), and a RAM disk, which
-    // the document's types admit and proxd never sends.
+    // write, at every level (owed release-readiness/t6/02), and a RAM disk and a
+    // listed share, which the document's types admit and proxd never sends.
     let attachments =
         proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
     proxenos_hcs::check_document_keys(&document).map_err(|e| anyhow::anyhow!(e))?;
     proxenos_hcs::check_no_ram_disk(&document).map_err(|e| anyhow::anyhow!(e))?;
-    let peer_sid = peer.sid.clone();
+    proxenos_hcs::check_no_plan9_share(&document).map_err(|e| anyhow::anyhow!(e))?;
+    let boot_files =
+        proxenos_hcs::document_boot_files(&document).map_err(|e| anyhow::anyhow!(e))?;
+    let client_pid = client.peer.pid;
     // HcsCreateComputeSystem is blocking and needs the elevated token the helper
     // holds; spawn_blocking keeps the accept loop responsive. The owner reads
     // are file I/O too, so they ride the same task.
-    let cs = tokio::task::spawn_blocking(move || {
-        crate::attachment_policy::check_disk_owners(&attachments, peer_sid.as_deref(), |path| {
-            proxenos_hcs::file_owner_sid(std::path::Path::new(path)).map_err(|e| e.to_string())
-        })
+    let vm = tokio::task::spawn_blocking(move || {
+        crate::attachment_policy::check_disk_owners(
+            &attachments,
+            client.peer.sid.as_deref(),
+            |path| {
+                proxenos_hcs::file_owner_sid(std::path::Path::new(path)).map_err(|e| e.to_string())
+            },
+        )
         .map_err(|e| anyhow::anyhow!(e))?;
-        ComputeSystem::create(vm_id, &document).context("HcsCreateComputeSystem")
+        // The owner check leaves the boot files out, so they are opened as the
+        // client's user (owed release-readiness/t6/03).
+        let boot_files = client.open_boot_files(&boot_files)?;
+        let system = ComputeSystem::create(vm_id, &document).context("HcsCreateComputeSystem")?;
+        anyhow::Ok(Vm {
+            system,
+            boot_files: Mutex::new(boot_files),
+        })
     })
     .await
     .context("join create task")??;
     vms.lock()
         .expect("vm map poisoned")
-        .insert(vm_id, Arc::new(cs));
+        .insert(vm_id, Arc::new(vm));
     tracing::info!(
         %vm_id,
         sandbox_id = %c.sandbox_id,
-        client_pid = ?peer.pid,
+        ?client_pid,
         "helper created UVM (holding handle)"
     );
     Ok(())
 }
 
-async fn do_start(s: StartUvm, vms: &VmMap) -> anyhow::Result<()> {
+/// Start a UVM and add its shared folders, each with the rights of the client's user
+/// (owed release-readiness/t6/03): opened before the start, so that a folder closed to
+/// them starts nothing, and added after it, since Windows takes none before. After an
+/// error the UVM may run; the daemon's shutdown ends it.
+async fn do_start(s: StartUvm, vms: &VmMap, client: Client) -> anyhow::Result<u32> {
     let vm_id = Guid::from_str(&s.vm_id).context("parse start vm_id")?;
-    let cs = vms
+    let vm = vms
         .lock()
         .expect("vm map poisoned")
         .get(&vm_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("start: unknown vm_id {vm_id}"))?;
-    tokio::task::spawn_blocking(move || cs.start())
-        .await
-        .context("join start task")?
-        .context("HcsStartComputeSystem")?;
-    tracing::info!(%vm_id, "helper started UVM");
-    Ok(())
+    let (shares, took) = tokio::task::spawn_blocking(move || {
+        let shares = client.open_shares(s.shares)?;
+        vm.system.start().context("HcsStartComputeSystem")?;
+        vm.boot_files.lock().expect("boot files poisoned").clear();
+        let started = Instant::now();
+        let added = match shares {
+            Some(shares) => shares.add_to(&vm.system)?,
+            None => 0,
+        };
+        anyhow::Ok((added, started.elapsed()))
+    })
+    .await
+    .context("join start task")??;
+    tracing::info!(
+        %vm_id,
+        shares,
+        shares_ms = took.as_millis() as u64,
+        "helper started UVM"
+    );
+    Ok(shares)
 }
 
 async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
@@ -178,8 +224,8 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
         crate::stop_policy::stop_uvm(
             &vms,
             vm_id,
-            ComputeSystem::shutdown,
-            ComputeSystem::terminate,
+            |vm: &Vm| vm.system.shutdown(),
+            |vm: &Vm| vm.system.terminate(),
         )
     })
     .await
@@ -198,6 +244,22 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxenos_ipc::PeerInfo;
+
+    /// Each refusal below comes before anything is asked of the client.
+    fn unknown_client() -> Client {
+        Client::new(
+            PeerInfo {
+                uid: 0,
+                pid: None,
+                cid: None,
+                vm_id: None,
+                mesh_id: None,
+                sid: None,
+            },
+            Err(std::io::Error::other("no client")),
+        )
+    }
 
     /// Owed release-readiness/t6/02, the helper's own call: a create whose
     /// document holds a setting proxd does not write is refused by name, and
@@ -214,14 +276,6 @@ mod tests {
             );
         assert!(document.contains("GuestState"), "INSTRUMENT: {document}");
         let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
-        let peer = PeerInfo {
-            uid: 0,
-            pid: None,
-            cid: None,
-            vm_id: None,
-            mesh_id: None,
-            sid: None,
-        };
         let request = HelperRequest {
             request_id: 7,
             body: Some(helper_request::Body::Create(CreateUvm {
@@ -230,7 +284,7 @@ mod tests {
                 document_json: document,
             })),
         };
-        let response = process(request, &vms, peer).await;
+        let response = process(request, &vms, unknown_client()).await;
         assert!(!response.ok);
         assert!(
             response.error.contains("unknown field `GuestState`"),
@@ -244,14 +298,6 @@ mod tests {
     #[tokio::test]
     async fn a_create_with_a_ram_disk_is_refused_before_hcs() {
         let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
-        let peer = PeerInfo {
-            uid: 0,
-            pid: None,
-            cid: None,
-            vm_id: None,
-            mesh_id: None,
-            sid: None,
-        };
         let request = HelperRequest {
             request_id: 8,
             body: Some(helper_request::Body::Create(CreateUvm {
@@ -262,7 +308,7 @@ mod tests {
                     .to_json(),
             })),
         };
-        let response = process(request, &vms, peer).await;
+        let response = process(request, &vms, unknown_client()).await;
         assert!(!response.ok);
         assert!(
             response.error.contains("RAM disk (InitRdPath)"),
@@ -270,6 +316,89 @@ mod tests {
             response.error
         );
         assert!(vms.lock().unwrap().is_empty());
+    }
+
+    /// The same for a shared folder: a proxd from before owed release-readiness/t6/03
+    /// still lists it, and is told that it is the older one. Its documents without
+    /// a share have no Plan9 device and get past this check.
+    #[tokio::test]
+    async fn a_create_that_lists_a_share_is_refused_before_hcs() {
+        let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
+        let mut answers = Vec::new();
+        for shares in [
+            r#""Plan9":{"Shares":[{"Name":"proxenos_mount_0","AccessName":"proxenos_mount_0","Path":"C:\\ws","Port":564,"Flags":12}]}"#,
+            r#""Plan9":{"Shares":[]}"#,
+        ] {
+            let document = proxenos_hcs::ComputeSystemDocument::new("proxenos")
+                .plan9_device()
+                .to_json()
+                .replacen(r#""Plan9":{"Shares":[]}"#, shares, 1);
+            assert!(document.contains(shares), "INSTRUMENT: {document}");
+            let request = HelperRequest {
+                request_id: 9,
+                body: Some(helper_request::Body::Create(CreateUvm {
+                    sandbox_id: "test".to_string(),
+                    vm_id: Guid::from_bytes([0x5d; 16]).to_string(),
+                    document_json: document,
+                })),
+            };
+            let response = process(request, &vms, unknown_client()).await;
+            assert!(!response.ok);
+            answers.push(response.error);
+        }
+        assert!(answers[0].contains("lists a shared folder"), "{answers:?}");
+        // The empty device goes on to the next check, which needs the client.
+        assert!(answers[1].contains("no client"), "{answers:?}");
+        assert!(vms.lock().unwrap().is_empty());
+    }
+
+    /// A path of the client's that does not answer holds its own request and nothing
+    /// else: while a create waits for one, the helper answers a stop. The runtime has one
+    /// thread, so an open on it would hold the stop too, and so would one under the
+    /// table's lock.
+    #[tokio::test]
+    async fn an_open_that_does_not_answer_holds_no_other_request() {
+        let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
+        let vm_id = Guid::from_bytes([0x5e; 16]).to_string();
+        let (answer, hold) = std::sync::mpsc::channel();
+        let mut client = unknown_client();
+        client.hold_opens = Some(Mutex::new(hold));
+        let create = tokio::spawn({
+            let (vms, vm_id) = (Arc::clone(&vms), vm_id.clone());
+            async move {
+                let body = helper_request::Body::Create(CreateUvm {
+                    sandbox_id: "test".to_string(),
+                    vm_id,
+                    document_json: proxenos_hcs::ComputeSystemDocument::new("proxenos").to_json(),
+                });
+                let request = HelperRequest {
+                    request_id: 10,
+                    body: Some(body),
+                };
+                process(request, &vms, client).await
+            }
+        });
+        // Let the create get to its open.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let stop = HelperRequest {
+            request_id: 11,
+            body: Some(helper_request::Body::Shutdown(ShutdownUvm { vm_id })),
+        };
+        // Well before the open gives up by itself, after 5 s.
+        let stopped = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            process(stop, &vms, unknown_client()),
+        )
+        .await
+        .expect("the stop does not wait for the open");
+        assert!(stopped.ok, "{}", stopped.error);
+        assert!(
+            !create.is_finished(),
+            "the stop was answered while the create still waited"
+        );
+        answer.send(()).expect("the create waits");
+        let refused = create.await.expect("the create ends");
+        assert!(refused.error.contains("no client"), "{}", refused.error);
     }
 
     /// Review W1 through the real helper: `run_helper`'s pipe reads back as

@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::Context;
 use proxenos_ipc::Connection;
 use proxenos_proto::hcs_helper::{
-    CreateUvm, HelperRequest, HelperResponse, ShutdownUvm, StartUvm, helper_request,
+    CreateUvm, HelperRequest, HelperResponse, SharedFolder, ShutdownUvm, StartUvm, helper_request,
 };
 use proxenos_types::Guid;
 
@@ -69,19 +69,37 @@ impl HelperClient {
             })),
         })
         .await
+        .map(drop)
         .context("helper create_uvm")
     }
 
-    /// Ask the helper to `HcsStartComputeSystem`.
-    pub async fn start_uvm(&self, vm_id: Guid) -> anyhow::Result<()> {
-        self.call(HelperRequest {
-            request_id: 0,
-            body: Some(helper_request::Body::Start(StartUvm {
-                vm_id: vm_id.to_string(),
-            })),
-        })
-        .await
-        .context("helper start_uvm")
+    /// Ask the helper to `HcsStartComputeSystem` and to add `shares`, each with this
+    /// process's own rights, without admin rights. `Ok` means that the guest can mount
+    /// every one: a helper from before owed release-readiness/t6/03 starts the UVM,
+    /// drops the shares and does not say how many it added, and that is an error.
+    pub async fn start_uvm(&self, vm_id: Guid, shares: Vec<SharedFolder>) -> anyhow::Result<()> {
+        let asked = shares.len();
+        let answer = self
+            .call(HelperRequest {
+                request_id: 0,
+                body: Some(helper_request::Body::Start(StartUvm {
+                    vm_id: vm_id.to_string(),
+                    shares,
+                })),
+            })
+            .await
+            .context("helper start_uvm")?;
+        match answer.shares_added {
+            _ if asked == 0 => Ok(()),
+            Some(added) if usize::try_from(added) == Ok(asked) => Ok(()),
+            Some(added) => Err(anyhow::anyhow!(
+                "the helper shared {added} of {asked} folders with the sandbox"
+            )),
+            None => Err(anyhow::anyhow!(
+                "the installed helper is older than proxd and cannot share folders: install it \
+                 again"
+            )),
+        }
     }
 
     /// Ask the helper to shut down + drop the handle (terminating the UVM).
@@ -110,10 +128,11 @@ impl HelperClient {
                     self.stop_deadline
                 ))
             })
+            .map(drop)
             .context("helper shutdown_uvm")
     }
 
-    async fn call(&self, req: HelperRequest) -> anyhow::Result<()> {
+    async fn call(&self, req: HelperRequest) -> anyhow::Result<HelperResponse> {
         let name = self.pipe_name.to_string_lossy();
         let mut conn = Connection::connect_pipe(&name)
             .await
@@ -125,7 +144,7 @@ impl HelperClient {
             .context("recv helper response")?
             .ok_or_else(|| anyhow::anyhow!("helper closed without a response"))?;
         if resp.ok {
-            Ok(())
+            Ok(resp)
         } else {
             anyhow::bail!("helper returned error: {}", resp.error)
         }
@@ -140,6 +159,63 @@ mod tests {
 
     const DEADLINE: Duration = Duration::from_millis(300);
     const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Owed release-readiness/t6/03: a start is good only when the helper says that it
+    /// added every folder. No number is an older helper's answer, and without folders
+    /// it is good enough.
+    #[tokio::test]
+    async fn a_start_fails_unless_every_folder_was_added() {
+        let vm = Guid::from_bytes([0x5b; 16]);
+        for (n, (asked, added, wanted)) in [
+            (2, Some(2), None),
+            (0, None, None),
+            (0, Some(0), None),
+            (2, None, Some("older than proxd")),
+            (2, Some(1), Some("shared 1 of 2 folders")),
+            (1, Some(2), Some("shared 2 of 1 folders")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!(
+                r"\\.\pipe\proxenos-hcs-helper-test-count-{}-{n}",
+                std::process::id()
+            );
+            let listener = Listener::bind_pipe(name.clone()).expect("bind");
+            let folder = SharedFolder {
+                name: "proxenos_mount_0".into(),
+                host_path: r"D:\ws".into(),
+                read_only: Some(false),
+            };
+            let helper = async {
+                let (_, mut conn) = listener.accept().await.expect("accept");
+                let request: HelperRequest = conn.recv().await.expect("recv").expect("a request");
+                let Some(helper_request::Body::Start(start)) = request.body else {
+                    panic!("not a start: {request:?}");
+                };
+                assert_eq!(start.shares, vec![folder.clone(); asked]);
+                let answer = HelperResponse {
+                    request_id: request.request_id,
+                    ok: true,
+                    error: String::new(),
+                    shares_added: added,
+                };
+                conn.send(&answer).await.expect("send");
+            };
+            let client = HelperClient::new(name.clone());
+            let start = client.start_uvm(vm, vec![folder.clone(); asked]);
+            let (start, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(start, helper) })
+                .await
+                .expect("in time");
+            match wanted {
+                None => start.unwrap_or_else(|e| panic!("{asked} asked, {added:?} added: {e:#}")),
+                Some(wanted) => {
+                    let error = format!("{:#}", start.expect_err("not every folder"));
+                    assert!(error.contains(wanted), "{error}");
+                }
+            }
+        }
+    }
 
     /// A helper that never answers: its pipe is bound and nothing accepts. A
     /// client connects and waits for the answer, or, with the one instance taken,
@@ -180,7 +256,7 @@ mod tests {
 
             let (client, _listener, _taken) = mute("start");
             assert!(
-                tokio::time::timeout(DEADLINE * 3, client.start_uvm(vm))
+                tokio::time::timeout(DEADLINE * 3, client.start_uvm(vm, Vec::new()))
                     .await
                     .is_err(),
                 "{case}: a start has no deadline"

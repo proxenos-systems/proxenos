@@ -55,8 +55,8 @@ mod token_rule;
 
 pub use document::{
     ComputeSystemDocument, DiskAttachment, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
-    check_document_keys, check_no_plan9_share, check_no_ram_disk, document_disk_attachments,
-    scoped_dacl,
+    check_document_keys, check_no_plan9_share, check_no_ram_disk, document_boot_files,
+    document_disk_attachments, scoped_dacl,
 };
 pub use error::HcsError;
 pub use image::{
