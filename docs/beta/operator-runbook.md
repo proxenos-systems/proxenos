@@ -757,6 +757,7 @@ notice's matching row first, so it says what is actually true.
 | (no relay event file) | the `events_jsonl` count is `0` |
 | The web proxy's error log: memory only, about 8 days | on the entitlement host, the same three journald settings and a `0` count outside `/run` |
 | The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
+| Your first member list and your root's public key: deleted at the end of the setup session | no check here: this row is kept by hand, in Part E step 7 of each tester's session |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
 drop-in on fsn1 is the operator's decision (Q1); without it, change the
@@ -775,9 +776,14 @@ or `--adopt`. B3's `--mint` is for our own test mesh only.
 
 The first tester's session is the first time that this request is signed on a
 real phone. If the phone or the relay refuses it, the session ends there: do
-step 7, and remove the comp grant (A9) if it was added.
+step 7, and remove the comp grant (A9) if it was added. If `proxd join` has
+been run on a machine by then, undo the joins first (after step 6).
 
-**Before the session.** Send the tester
+**Before the session.** The tester's proxd and desktop app come from a build
+that holds coordinator roles part 1 whole (DIST-18), and every other line of
+the list "Before outside distribution" in
+`docs/prds/release-readiness/README.md` holds for what the tester gets,
+except what only this session can show (owed t13/85, point 4). Send the tester
 `first-request.example.json`, `seat-config.toml` and the relay's three
 values: the name `usw1-1`, the address
 `https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Build
@@ -871,7 +877,36 @@ off before step 2, and on again at the end of step 6.
    Coordinator, the row that begins with the first 8 characters of
    agora-beta's endpoint id must show Connected "yes". If it does not, the
    machine has not reached the coordinator, and the session ends there:
-   step 7, and remove the comp grant (A9).
+   undo the joins (below), then step 7, and remove the comp grant (A9).
+
+**Undoing the joins.** If the session ends after `proxd join` has been run on
+any machine, whatever the reason (a join that stopped part-way, a daemon that
+does not start with the new lines, a machine that does not reach the
+coordinator, a relay that refuses), the tester does this on each machine on
+which it was run, before step 7:
+
+- turns the "Start the daemon at login" switch off, as before step 2;
+- takes the whole `[mesh]` table out of `config.toml`, with everything under
+  it: the line that `proxd join` printed, a relay choice made in the app's
+  Fleet pane, and the `[mesh.entitlement]` and `[[mesh.coordinators]]`
+  tables. Where nothing was added yet, there is nothing to take out. This
+  comes first because `proxd leave` reads `config.toml` and stops at a
+  mistyped line;
+- runs `proxd leave` with the full path, on a Mac
+  `/Applications/Proxenos.app/Contents/MacOS/proxd leave`. It prints "Left
+  the mesh. Removed:" and the files: the root key, the member list, its
+  record of the join, and proxd's own copy of the list if the daemon had
+  started. Where the join installed nothing, it says that this machine has
+  no join record and removes nothing, which is right there. If it says that
+  it could not take the state directory's lock, proxd has not stopped yet:
+  wait until the switch shows off, and run it again. If it refuses for
+  another reason, it removes nothing and says what to do by hand
+  ([`adding-a-machine.md`](../user/adding-a-machine.md), "Leaving a mesh");
+- turns the switch on again.
+
+The machine's own keys stay. The phone keeps the list it signed, and the way
+on from that is not written yet.
+
 7. **Clean up.** The tester deletes the request file, on the computer and on
    the phone, and the copies of the two files given to `proxd join` (proxd
    installed its own). Delete your copies of `root-pub.sec1` and
