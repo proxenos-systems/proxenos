@@ -368,30 +368,55 @@ mod tests {
         UserToken::of_process(this_process(), &user).expect("this test's own token, cut")
     }
 
-    /// A folder of the test's own, removed at its end.
+    /// A folder of the test's own, removed at its end with the one above it. That one
+    /// passes the user's entry down, so that a new folder in it has only inherited
+    /// entries. Straight in the temp folder it can have entries of its own for its maker,
+    /// which stay when the inherited ones are taken away.
     struct Folder(PathBuf);
+
+    /// Give `path` the entries that it inherits and no others, take those away, and name
+    /// `sid` in it.
+    fn icacls(path: &Path, sid: &str) {
+        let named = format!("*{sid}:(OI)(CI)F");
+        for args in [&["/reset"][..], &["/inheritance:r", "/grant:r", &named]] {
+            let done = std::process::Command::new("icacls")
+                .arg(path)
+                .args(args)
+                .output()
+                .expect("INSTRUMENT: icacls runs");
+            assert!(done.status.success(), "INSTRUMENT: icacls {done:?}");
+        }
+    }
 
     impl Folder {
         fn new(tag: &str) -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
+            let above = std::env::temp_dir().join(format!(
                 "proxenos-user-token-{tag}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
+            std::fs::create_dir(&above).expect("INSTRUMENT: create");
+            icacls(
+                &above,
+                &crate::current_user_sid().expect("INSTRUMENT: the user"),
+            );
+            let path = above.join("folder");
             std::fs::create_dir(&path).expect("INSTRUMENT: create");
             Self(path)
         }
 
-        /// Take the inherited access list away and name `sid` in the folder's own.
+        /// Name `sid` in the folder's access list, and nobody else: read back.
         fn open_to(&self, sid: &str) {
-            let done = std::process::Command::new("icacls")
-                .arg(&self.0)
-                .args(["/inheritance:r", "/grant:r"])
-                .arg(format!("*{sid}:(OI)(CI)F"))
-                .output()
-                .expect("INSTRUMENT: icacls runs");
-            assert!(done.status.success(), "INSTRUMENT: icacls {done:?}");
+            use proxenos_ipc::DaclEntry;
+
+            icacls(&self.0, sid);
+            let read = proxenos_ipc::read_object_security(&self.0).expect("INSTRUMENT: read");
+            let entries = read.security().dacl.as_deref();
+            assert!(
+                matches!(entries, Some([DaclEntry::Allow { sid: named, .. }]) if named == sid),
+                "INSTRUMENT: not {sid} alone: {entries:?}"
+            );
         }
     }
 
@@ -402,7 +427,7 @@ mod tests {
                 .arg(&self.0)
                 .arg("/reset")
                 .output();
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(self.0.parent().expect("the one above"));
         }
     }
 

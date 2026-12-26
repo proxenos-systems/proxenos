@@ -195,35 +195,62 @@ mod tests {
         Client::new(peer, process)
     }
 
-    /// Give `path` an access list with `grant` alone.
-    fn only_for(path: &Path, grant: &str) {
+    /// Take the inherited entries of `path` away and name `sid` in it, with full rights
+    /// and `passed_on` to what is below.
+    fn icacls(path: &Path, sid: &str, passed_on: &str) {
         let done = Command::new("icacls")
             .arg(path)
-            .args(["/inheritance:r", "/grant:r", grant])
+            .args(["/inheritance:r", "/grant:r"])
+            .arg(format!("*{sid}:{passed_on}F"))
             .output()
             .expect("INSTRUMENT: icacls runs");
         assert!(done.status.success(), "INSTRUMENT: icacls {done:?}");
     }
 
-    /// A folder whose access list names `sid` alone, removed at the end.
+    /// Name `sid` in the access list of `path`, and nobody else: read back.
+    fn only_for(path: &Path, sid: &str, passed_on: &str) {
+        use proxenos_ipc::DaclEntry;
+
+        icacls(path, sid, passed_on);
+        let read = proxenos_ipc::read_object_security(path).expect("INSTRUMENT: read");
+        let entries = read.security().dacl.as_deref();
+        assert!(
+            matches!(entries, Some([DaclEntry::Allow { sid: named, .. }]) if named == sid),
+            "INSTRUMENT: not {sid} alone: {entries:?}"
+        );
+    }
+
+    const PASSED_ON: &str = "(OI)(CI)";
+
+    fn the_user() -> String {
+        proxenos_ipc::current_process_user_sid().expect("INSTRUMENT: the user")
+    }
+
+    /// A folder whose access list names `sid` alone, removed at the end with the one above
+    /// it. That one passes the user's entry down, so that a new folder in it has only
+    /// inherited entries. Straight in the temp folder it can have entries of its own for
+    /// its maker, which stay when the inherited ones are taken away.
     struct Folder(PathBuf);
 
     impl Folder {
         fn only_for(sid: &str) -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
+            let above = std::env::temp_dir().join(format!(
                 "proxenos-helper-share-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
+            std::fs::create_dir(&above).expect("INSTRUMENT: create");
+            icacls(&above, &the_user(), PASSED_ON);
+            let path = above.join("folder");
             std::fs::create_dir(&path).expect("INSTRUMENT: create");
             std::fs::write(path.join("file"), b"x").expect("INSTRUMENT: write");
-            only_for(&path, &format!("*{sid}:(OI)(CI)F"));
+            only_for(&path, sid, PASSED_ON);
             Self(path)
         }
 
         fn own() -> Self {
-            Self::only_for(&proxenos_ipc::current_process_user_sid().expect("the user"))
+            Self::only_for(&the_user())
         }
 
         fn share(&self, read_only: Option<bool>) -> SharedFolder {
@@ -239,7 +266,7 @@ mod tests {
         fn drop(&mut self) {
             // The owner may always give the folder its inherited list back.
             let _ = Command::new("icacls").arg(&self.0).arg("/reset").output();
-            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_dir_all(self.0.parent().expect("the one above"));
         }
     }
 
@@ -318,7 +345,7 @@ mod tests {
         let client = this_client().await;
         let (own, closed) = (Folder::own(), Folder::own());
         let (open, shut) = (file_in(&own.0), file_in(&closed.0));
-        only_for(Path::new(&shut), &format!("*{LOCAL_SYSTEM}:F"));
+        only_for(Path::new(&shut), LOCAL_SYSTEM, "");
         client
             .open_boot_files(std::slice::from_ref(&open))
             .expect("the user's own");
