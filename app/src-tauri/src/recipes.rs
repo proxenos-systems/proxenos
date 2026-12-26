@@ -798,18 +798,43 @@ pub async fn recipe_launch_plan(
         _ => None,
     };
     let kept_home = kept_home(account_root(&app), &recipe.id);
-    let (remembered_workspace, remembered_missing) = match remembered {
-        Some(path) if std::path::Path::new(&path).is_dir() => (Some(path), false),
-        Some(_) => (None, true),
-        None => (None, false),
-    };
+    let remembered = remembered.map(Remembered::judge);
     Ok(LaunchPlanView {
         roles,
         harness_home,
         kept_home,
-        remembered_workspace,
-        remembered_missing,
+        remembered_missing: matches!(remembered, Some(Remembered::Missing)),
+        remembered_link: matches!(remembered, Some(Remembered::Link)),
+        remembered_workspace: match remembered {
+            Some(Remembered::Folder(path)) => Some(path),
+            _ => None,
+        },
     })
+}
+
+/// What a remembered workspace path is today.
+#[derive(Debug, PartialEq)]
+enum Remembered {
+    /// A folder that proxd may share, by the path as remembered.
+    Folder(String),
+    /// Gone, or no folder any more.
+    Missing,
+    /// A link, or a path through one: proxd refuses it, and the target is not
+    /// offered, since something else may have made the link.
+    Link,
+}
+
+impl Remembered {
+    fn judge(path: String) -> Self {
+        // `is_dir` follows links, so the path itself is judged first, by proxd's
+        // own rule. A path that cannot be looked at is proxd's to refuse.
+        let as_given = std::path::Path::new(&path);
+        match proxenos_ipc::resolve_shared_path(as_given) {
+            Err(proxenos_ipc::SharedPathError::Link { .. }) => Self::Link,
+            _ if as_given.is_dir() => Self::Folder(path),
+            _ => Self::Missing,
+        }
+    }
 }
 
 /// Submit an async recipe launch (tag 92) and watch it; returns the
@@ -3071,6 +3096,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept_home(root(), other_id), None, "a link is not a home");
+    }
+
+    /// A remembered workspace is offered again only while proxd would share it: a
+    /// path that is a link now, or goes through one, is not, whatever it leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_remembered_workspace_behind_a_link_is_not_offered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        std::fs::create_dir_all(base.join("real/sub")).unwrap();
+        std::fs::write(base.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink("real", base.join("link")).unwrap();
+        std::os::unix::fs::symlink("nowhere", base.join("dangling")).unwrap();
+        let judge = |name: &str| Remembered::judge(base.join(name).display().to_string());
+        // As remembered: the scratch folder lies behind `/var` on macOS.
+        let same = |name: &str| Remembered::Folder(base.join(name).display().to_string());
+        assert_eq!(judge("real"), same("real"));
+        assert_eq!(judge("real/sub"), same("real/sub"));
+        assert_eq!(judge("link"), Remembered::Link);
+        assert_eq!(judge("link/sub"), Remembered::Link);
+        assert_eq!(judge("dangling"), Remembered::Link);
+        assert_eq!(judge("gone"), Remembered::Missing);
+        assert_eq!(judge("file"), Remembered::Missing);
     }
 
     /// PR #632 F7 (operator ruling): the dialog's plan is the kernel's

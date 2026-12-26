@@ -510,11 +510,9 @@ See also `docs/architecture/capabilities.md`,
   spellings — as given and, when it differs, canonical — because the rule is
   lexical and the daemon's own string is an alias on a stock Mac
   (`/var/folders/…` is `/private/var/folders/…`). One `canonicalize` at
-  startup, never a probe per create. NOT closed, and named here so nobody
-  reads the hook as complete: a bind that reaches the directory through an
-  alias of its OWN — `/var/run/user/<uid>` for `/run/user/<uid>`, universal
-  on usrmerge Linux — is not detected, exactly as for the state dir, and it
-  is likelier here because that alias is standard. An empty or relative
+  startup, never a probe per create. A bind that reaches the directory through
+  an alias of its own, `/var/run/user/<uid>` for `/run/user/<uid>`, is detected:
+  each bind is tested as given and by its resolved path. An empty or relative
   `XDG_RUNTIME_DIR` sets no hook (the empty path lexically overlaps
   everything). What a runtime-dir bind hands over is more than the door: the
   directory typically also holds the operator's own `ssh-agent` socket and
@@ -549,14 +547,15 @@ See also `docs/architecture/capabilities.md`,
   name (`Kernel::ipc_socket_name`, set by the daemon beside
   `Kernel::runtime_dir` from the same listener path; the door from it by
   `proxenos_ipc::agent_door_socket_path`). With the name unset, as in
-  kernel-level rigs, only the directory and its ancestors match. Both
-  directions share one normalization: `.` and `..` are collapsed before the
-  component-prefix test, and because NO symlink is resolved that collapse is unsound in BOTH
-  directions — it can MISS a real overlap (`~/.ssh/../x` collapses to
-  `~/x`, but if `~/.ssh` is a symlink the kernel walks the LINK's parent)
-  and it can REPORT one that does not exist (`~/link/../.ssh` collapses to
-  `~/.ssh` even when `link` points elsewhere); a bind reached through a
-  symlink is not detected at all. Advisory-only is what makes that
+  kernel-level rigs, only the directory and its ancestors match. Both directions share
+  one normalization: `.` and `..` are collapsed before the component-prefix test. On a
+  bind's path as given that can REPORT an overlap that does not exist: `/var/run/../x`
+  collapses to `/var/x`, and is `/x` where `/var/run` leads to `/run`. The resolved
+  path, in which no link is left, is tested as well, so a bind that reaches a hook
+  through a link is not missed. Two cases are: a bind that names the place behind a hook
+  whose own path holds a link (a home behind `/home` for `/var/home`, a `~/.ssh` that is
+  a link; not the runtime directory, which is tested in both spellings), and an alias
+  that is no link. Advisory-only is what makes that
   acceptable: the cost is a spurious or a missing log line, never an
   admission decision — the house precedent is ADR 0027's recorded residual
   for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
@@ -566,6 +565,7 @@ See also `docs/architecture/capabilities.md`,
   the runtime directory, tmpfs and platform
   socket directives are skipped by this warning; the separate brokered
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
+  `a_bind_warns_by_either_of_its_spellings_once`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
   `read_only_state_binds_emit_a_socket_warning_without_agent_brokering`.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
@@ -1444,12 +1444,43 @@ See also `docs/architecture/sandboxing.md`,
   uid 0 inside a user namespace. Pinned by
   `a_container_starts_only_in_its_own_cgroup` and
   `a_container_that_is_not_started_leaves_nothing`.
+- **A host path that a sandbox is given holds no link.** The create core resolves every
+  `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a
+  recipe launch, read-only included; the look is over before the capability checks
+  begin, and its refusal is told only to a caller that has passed them. A recipe launch
+  also looks before it mints anything. A link is followed only when root owns it and the
+  folder that holds it, and nobody else may write in that folder (`/tmp` and `/var` on
+  macOS, `/home` on some Linux systems). Any other link is refused `bad_request`, the
+  message naming the link and its target. A part that proxd cannot look at is refused
+  too, with the reason; an end that does not exist is left to the backend. On Windows
+  every symbolic link, junction and mounted volume is refused; the placeholder of a
+  cloud folder is none. Where proxd runs as root, every link is refused. The backend and
+  the audit record get the resolved path; N12 tests both. The managed harness folder,
+  and on Linux the harness image, are looked at before anything is made or minted: a
+  link of the operator's above the collection is followed as long as it leads where it
+  led at startup; one that came later, leads elsewhere now, or stands in the
+  collection's own place or below it, is refused. Who holds the folder or the image goes
+  by its configured path, so moving it frees nothing. Nothing looks again after the
+  create. One path is waited for at most 30 seconds, 64 looks at once. Pinned in
+  `proxenos-ipc` by `shared_path_table.rs`
+  (`a_users_link_is_refused_wherever_it_stands`, `a_link_of_the_system_is_followed`, on
+  Windows `a_junction_is_refused_and_a_cloud_placeholder_is_not`), its property twin
+  `shared_path_proptest.rs` and the walk's table in `src/shared_path_tests.rs`; in
+  `proxenos-kernel` by `a_raw_create_shares_nothing_through_a_link`,
+  `a_workspace_that_became_a_link_is_not_launched_into`,
+  `a_launch_warns_by_the_path_as_given_and_records_the_resolved_one`,
+  `a_collection_that_is_a_link_is_not_adopted`,
+  `a_link_above_the_collection_is_followed_only_where_it_led_at_the_start`,
+  `a_capability_revoked_during_the_look_creates_nothing`,
+  `a_caller_gone_during_the_look_gets_no_sandbox` and
+  `a_look_without_an_answer_keeps_its_place`.
 - **A container sandbox's bind source is a directory or a regular file.** The
   native-Linux backend refuses any other host path at create: a socket, a pipe or
   a device node (`refuse_special_bind_sources`), `bad_request` through
   `InvalidSpec`, before anything is allocated. It fails closed: a path whose
   metadata proxd cannot read, a missing one included, is refused with the reason.
-  Symbolic links are followed, so a link to a socket is refused too. The check is
+  The create core has resolved the path before, so no link is left in it. The
+  check is
   made at create and not at the mount: it does not bind a caller who swaps the path
   in between. A directory that holds such files is still mounted whole.
   libcontainer 0.6.0 could not mount a single one; 0.7.0 can, and the rule keeps it
@@ -1462,13 +1493,17 @@ See also `docs/architecture/sandboxing.md`,
   `C:\Users\<you>`, `%LOCALAPPDATA%`) is refused `bad_request`, the message naming the
   fix ("choose a folder that does not contain <collection>"), unless it is the HARNESS
   role's path to this recipe's own folder `<collection>/<recipe id>/harness` (mutual
-  `inside`, configured spelling only: the path the launch plans and reserves). Any other
+  `inside`, one spelling only: the configured one, which the launch reserves, for the
+  path as given; for the resolved path the place where the folder lies at this launch).
+  Any other
   role naming that folder is refused, which keeps the one-sandbox-per-folder reservation
   whole.
-  The comparison folds as `harness_folder::inside` does and runs against the collection's
-  configured AND canonical spellings (the runtime-dir precedent), so a collection-side alias
-  is caught; a caller-side one (a symlink, a Windows short name, a `/proc/self/root` path,
-  …) is not, and an identity test is owed for when a launch-only principal is built
+  The comparison folds as `harness_folder::inside` does and runs against the
+  collection's configured, bound (what stands above it resolved at startup, its own name
+  kept) and canonical spellings (the runtime-dir precedent), so a collection-side alias
+  is caught; a caller-side link is caught too, since the check runs again on the
+  resolved path; a Windows short name or another alias without a link is not, and an
+  identity test is owed for when a launch-only principal is built
   (`owed/release-readiness/t13/07`). It is deliberately stricter than N12, which only WARNS
   on a bind containing the state directory: here the paths are the daemon's own and the
   operator's, and a spurious refusal names its way out. The collection follows proxd's own
@@ -2386,7 +2421,8 @@ See also `docs/architecture/sandboxing.md`,
   IS the daemon's uid on the Linux container tier, and so the door lives beside
   the IPC socket in the runtime directory. Configuring the door refuses startup
   when that directory is lexically at or under state, removing the routinely
-  shared state directory from the exposure (N12's alias residual remains;
+  shared state directory from the exposure (the comparison is lexical, so an
+  alias of either directory is not seen;
   admission was MEASURED through a read-only state-dir bind before the move,
   `docs/prds/gortyn/results/M4.4-door-location.md`). The owner is read at the
   connection's entry, so even a connect-and-close with no request names it on
@@ -3542,7 +3578,7 @@ Capabilities above; this section covers the app + the distribution build.)
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
   reconciliation; relative paths and dot components are normalized without
-  resolving symlinks, retaining N12's alias residual.
+  resolving symlinks, so an alias of either directory is not seen.
   `a_configured_door_refuses_runtime_at_or_under_state_table` pins the one-way
   containment check, including the `/state2` versus `/state` boundary.
   The directory check verifies the runtime directory itself,

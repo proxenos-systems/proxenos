@@ -173,6 +173,7 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
             (error_codes::BAD_REQUEST, e.to_string())
         }
         RecipeLaunchError::HarnessFolder(e) => harness_folder_error_wire_code(e),
+        RecipeLaunchError::SharedPath(e) => (error_codes::BAD_REQUEST, e.to_string()),
         RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
         RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
         // A recipe-declared credential handle could not be issued (missing /
@@ -795,6 +796,16 @@ mod tests {
                 E::Recipe(RecipeError::NotFound("recipe")),
                 error_codes::NOT_FOUND,
                 "recipe not found",
+            ),
+            (
+                E::SharedPath(proxenos_ipc::SharedPathError::Unreadable {
+                    path: "/h/u".into(),
+                    part: "/h".into(),
+                    source: std::io::ErrorKind::PermissionDenied.into(),
+                }),
+                error_codes::BAD_REQUEST,
+                "cannot share \"/h/u\" with the sandbox: \"/h\" cannot be checked: permission \
+                 denied",
             ),
             (
                 E::Capability(CapabilityError::NotFound),

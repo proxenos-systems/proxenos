@@ -688,6 +688,9 @@ pub struct LaunchPlanView {
     pub remembered_workspace: Option<String>,
     /// A workspace was remembered but is no longer a folder: re-select.
     pub remembered_missing: bool,
+    /// A workspace was remembered, but its path is a link or goes through one,
+    /// which proxd does not share: re-select.
+    pub remembered_link: bool,
 }
 
 /// One declared role in a [`LaunchPlanView`].
