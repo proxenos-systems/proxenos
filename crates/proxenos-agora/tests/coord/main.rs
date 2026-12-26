@@ -436,8 +436,8 @@ async fn the_single_mesh_coordinator_admits_a_keyless_member() {
 
 /// owed/release-readiness/t13/85: agora coordinates when its OWN certificate
 /// holds no capability key. A control, not a pin: agora reads no capability
-/// slot, so no change to today's code turns this red. It stands against a
-/// later change that would make the coordinator need a key.
+/// slot, so it has no check of its own that this holds in place. It stands
+/// against a later change that would make the coordinator need a key.
 #[tokio::test]
 async fn the_single_mesh_coordinator_serves_with_no_capability_key_of_its_own() {
     let dir = tempfile::tempdir().unwrap();

@@ -1098,13 +1098,13 @@ mod tests {
         }
     }
 
-    /// owed/release-readiness/t13/85: nobody can speak for a member whose
-    /// capability slot is empty, as a relay's coordinator's is. An audit read
-    /// issued in its name is refused by that reason, whoever signs it. The
-    /// control puts the signing key's public half into the slot, and the same
-    /// request is served: that is the exposure an empty slot removes. A keyed
-    /// member presents both requests, because the issuer is not tied to the
-    /// connection (owed/release-readiness/t13/89).
+    /// owed/release-readiness/t13/85: an audit read issued in the name of a
+    /// member whose capability slot is empty is refused for the empty slot. By
+    /// that item's rule a tester's relay coordinator is such a member. One key
+    /// signs here and stands for any other: `verify_envelope` judges the slot
+    /// (clause 2) before the signature. The control puts the key's public half
+    /// into the slot, and the request is served. The issuer is not tied to the
+    /// connection (owed/release-readiness/t13/89): a keyed member presents both.
     #[tokio::test]
     async fn a_request_in_a_keyless_coordinators_name_is_refused_whoever_signs_it() {
         const SEAT: &str = "00000000-0000-4000-8000-0000000000da";
