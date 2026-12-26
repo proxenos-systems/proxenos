@@ -39,9 +39,9 @@ no network call: no gh call (the base is --base, else main) and no fetch; it mer
 and the header names it as local and not fetched. With no local origin/<base> it is a FAIL and the stage takes
 its no-merge fallback, whose scan still refuses a real hit. A hand run, range and CI keep the fresh fetch.
 What a range changes (rows rX, r10, r14, rL and r20) is read from the merge base of the head and the base, not
-from the base's tip: what main did since the fork is not the branch's change. With no merge base, or with
-several (read from one of them, a change the branch makes can show as none), the report is a FAIL (row rB) and
-ends there.
+from the base's tip: what main did since the fork is not the branch's change. The header names that commit. With
+several merge bases (read from one of them, a change the branch makes can show as none) the report is a FAIL (row
+rB) and ends there. With none, git refuses the merge before that: row rM is the FAIL, and rB stands behind it.
 
 Row verdicts: PASS; JUDGE (a reader rules on the listed lines); FAIL; SKIPPED (the row could not run:
 never a pass); N/A (the row does not apply, with the reason); WAIVERS (range: answered-stop lines the range
@@ -1478,9 +1478,11 @@ def stage_range(a):
         cb = current_branch(repo)
         branch = a.branch or os.environ.get("GITHUB_HEAD_REF") or (
             cb if cb and git_out(repo, "rev-parse", "HEAD") == head else "")
-        rep.header.append("%d commit(s) in %s..head; answered file %s" % (
-            len(commits), bt[:12], answered_name(branch) if branch else "(no branch named: none read)"))
-        changed = sorted(set(p for p in git_out(trial.dir, "diff", "--name-only", mb, head).splitlines() if p))
+        rep.header.append("%d commit(s) in %s..head; changes read from the merge base %s; answered file %s" % (
+            len(commits), bt[:12], mb[:12], answered_name(branch) if branch else "(no branch named: none read)"))
+        # Both names of a renamed file, and each name as it is: a file moved away or quoted by git is still seen.
+        changed = sorted(set(p for p in git_out(trial.dir, "diff", "--name-only", "--no-renames", "-z", mb,
+                                                head).split("\0") if p))
         selfc = [p for p in changed if SELF_CHANGE.match(p)]
         if selfc:
             rep.row("rX", "self-change: the range changes the checks the merge runs (tier judged again)", "JUDGE", selfc)
@@ -3064,7 +3066,9 @@ def plants(t):
 
     listed = ("docs/listed.md", "tools/tracker/listed.md")
     census = os.path.join(t.tmp, "census-range.md")
-    open(census, "w").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | docs/listed.md |\n")
+    accented = ("docs/n\xe9.md", "tools/tracker/n\xe9.md")
+    open(census, "w", encoding="utf-8").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | docs/listed.md |\n"
+                                              "| 2 | %s |\n" % accented[0])
     t.g(W, "config", "proxenos.checks.census", census)
     add_three(t.remote, "main")
     for rel in listed:
@@ -3087,6 +3091,8 @@ def plants(t):
                             ("r14", "PASS", "an address line removed"), ("rL", "N/A", "a ledger row removed"),
                             ("r20", "N/A", "a test removed")):
         t.expect("range, main ahead: %s only on main is not the branch's" % what, body, rid, (want,))
+    t.check("range, main ahead: the header names the merge base, not only the base's tip",
+            "changes read from the merge base %s;" % fork[:12] in body)
     reset(fork)
     add_three(W, "branch")
     for rel in listed:
@@ -3098,6 +3104,16 @@ def plants(t):
                             ("r14", "FAIL", "an address line added"), ("rL", "FAIL", "a ledger row added"),
                             ("r20", "JUDGE", "a test added")):
         t.expect("range, main ahead: %s by the branch is still read" % what, body, rid, (want,))
+    for what, change in (("moves away", lambda i, rel: t.g(W, "mv", rel, "docs/moved-%d.md" % i)),
+                         ("adds under a non-ASCII name", lambda i, rel: t.write(W, accented[i], "a\n"))):
+        reset(fork)
+        for i, rel in enumerate(listed):
+            change(i, rel)
+        t.g(W, "add", "-A")
+        t.g(W, "commit", "-q", "-m", "docs: two files\n\n" + co)
+        rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+        t.expect("range: a census file the branch %s is a FLAG" % what, body, "r10", ("FAIL",))
+        t.expect("range: a file of the checks the branch %s is a self-change" % what, body, "rX", ("JUDGE",))
     # no merge base: git refuses such a merge (rM), so the answer is planted
     asked, out = Trial.merge_base, io.StringIO()
     Trial.merge_base = lambda self, head: None
