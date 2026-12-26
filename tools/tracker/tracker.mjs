@@ -1945,7 +1945,6 @@ async function cmdLint(options) {
   // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails. `--no-fixtures` skips them, and the output says so.
-  if (!fixtures) console.log('tracker fixtures: SKIPPED (--no-fixtures): not a full lint; CI runs them');
   for (const [cmd, args] of !fixtures ? [] : [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
@@ -1962,8 +1961,10 @@ async function cmdLint(options) {
       findings.push({ rel: `${cmd} ${args.join(' ')}`, line: 0, msg: 'fixtures failed (output above)' });
     }
   }
+  const skipped = 'tracker fixtures: SKIPPED (--no-fixtures): not a full lint; CI runs them';
   if (findings.length > 0) {
     report(findings);
+    if (!fixtures) console.log(skipped);
     console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog, rulings privacy, rulings fragments`);
     process.exit(1);
   }
@@ -1972,7 +1973,7 @@ async function cmdLint(options) {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  if (fixtures) console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, rulings-fold.test.mjs, tools/context-footprint/test_*.py)');
+  console.log(fixtures ? 'tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, rulings-fold.test.mjs, tools/context-footprint/test_*.py)' : skipped);
 }
 
 async function cmdCite() {

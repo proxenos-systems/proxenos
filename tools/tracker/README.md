@@ -402,8 +402,8 @@ LF and CRLF are equivalent. It checks shape, never a byte budget.
 
 `lint --no-fixtures` skips these suites and prints `tracker fixtures: SKIPPED`
 in place of their OK line. It is for a quick local read of the documents. A
-change under `tools/tracker`, `tools/release` or `tools/context-footprint` runs
-the plain `lint`, as CI always does.
+change to anything else, such as a tool, a script or a hook, runs the plain
+`lint`, as CI always does.
 
 ## Files many PRs add to
 
