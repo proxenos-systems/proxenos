@@ -5079,6 +5079,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   its own. Pinned by
   `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind` and
   `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
+- **A seat limits how many connections of one member it keeps at a time:** 16 for stoa,
+  288 for inference (it serves 256 of them, the rest are only told `saturated`), and 4
+  each for SSH, the SSH agent, presence and the seat's own coordinator. One more is
+  closed before it is registered, with the reason `stoa-`, `inference-`, `ssh-`,
+  `agent-`, `presence-` or `coord-connection-limit`. The member's other connections
+  stand, and those that this seat dialed itself are not counted. Pinned by
+  `a_member_s_connections_are_counted_per_protocol`,
+  `a_member_s_289th_connection_is_closed` and
+  `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`.
 - **`iroh` resolves from crates.io at a floor of `1.7.0`.** 1.4.0 is the first
   release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
   rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
