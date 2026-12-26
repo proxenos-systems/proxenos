@@ -88,9 +88,12 @@ churn) — over a systemd **user** service:
 `resolve_proxd()` resolves the binary the service runs, in precedence order:
 
 1. `PROXENOS_PROXD` (explicit operator/dev override),
-2. a `proxd` on `PATH`, passing over an AppImage's own: AppRun puts
+2. a `proxd` on `PATH`, passing over one in the temporary folder of an
+   AppImage's run: AppRun puts
    `$APPDIR/usr/bin` first on `PATH`, and the app that an update starts again
-   inherits the `PATH` of the one before (`PROXENOS_PROXD` is held to the same),
+   inherits the `PATH` of the one before (`PROXENOS_PROXD` is held to the same;
+   one in a folder that a person unpacked counts as installed, unless this app
+   itself runs from it),
 3. a known location (`/usr/local/bin/proxd`, `/usr/bin/proxd`),
 4. the AppImage-bundled copy (`$APPDIR/usr/bin/proxd`, or a `usr/bin` sibling of
    the running exe — a `cargo run` dev build returns `None`, the Linux form of
@@ -142,9 +145,10 @@ twice — by the offer (`proxd_refresh_status`) and again inside the
 `proxd --version` with the CONNECTED daemon's `daemon_version`, never the
 installed binary's (the command runs no installed binary). Both also act only
 where the unit is the connected daemon: the unit runs, the app is connected to
-the default state dir's daemon, and the unit starts the stable copy, an
-AppImage's `proxd` (an earlier build wrote such units) or a program that is
-gone. A unit state that cannot be read counts as not running here, and when
+the default state dir's daemon, and the unit starts the stable copy, a `proxd`
+in the temporary folder of an AppImage's run (an earlier build wrote such units)
+or a program that is gone. That folder is known by the name the AppImage runtime
+gives it, `.mount_*` or `appimage_extracted_*`. A unit state that cannot be read counts as not running here, and when
 systemd does not tell the unit's program, no refresh is offered: it may be the
 operator's own. Two known limits, on macOS too. A daemon run by hand on the
 default state dir, while the login service keeps failing beside it, counts as

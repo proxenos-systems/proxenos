@@ -52,7 +52,6 @@
   // Launch-at-login (LaunchAgent) state — local to this machine, no
   // daemon connection needed. Shared, since a refresh changes it too.
   const launchAgent = $derived(proxdRefresh.loginItem);
-  let launchBusy = $state(false);
 
   // Loopback inference-endpoint launch default — read from the CONNECTED
   // daemon's config.toml (v1.0/8r, Finding A; connection-scoped since the
@@ -102,12 +101,6 @@
       cancelled = true;
     };
   });
-
-  async function setLaunchAtLogin(enabled: boolean) {
-    launchBusy = true;
-    await setLoginItem(enabled);
-    launchBusy = false;
-  }
 
   const setEndpoint = (enabled: boolean) =>
     changeEndpoint(() => endpointListenSet(enabled));
@@ -298,7 +291,7 @@
          right now (the state word's second half) are distinct facts. -->
     <Switch
       checked={launchAgent?.registered ?? false}
-      disabled={launchBusy || launchAgent === null}
+      disabled={proxdRefresh.switchBusy || launchAgent === null}
       label="Start the daemon at login"
       stateWord={launchAgent === null
         ? "…"
@@ -307,7 +300,7 @@
             ? "On · running now"
             : "On · not running now"
           : "Off"}
-      onchange={(next) => setLaunchAtLogin(next)}
+      onchange={(next) => setLoginItem(next)}
     />
     <!-- Reserved slot (no-CLS): the toggle's kept-daemon notice (Linux)
          arrives with the toggle's response; the old `{#if}` block INSERTED a

@@ -3732,10 +3732,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   `proxd` wins, is marked non-bundled, and works identically — bundling is a
   convenience, not a dependency. This is the standalone-`proxd` split-out seam
   (`docs/future/0028`); an externally-managed `proxd` is never force-refreshed.
-  A `proxd` inside an AppImage's folder is never an external one, whichever
-  variable leads to it: this app's own is the bundled one, and an earlier
-  version's, whose mount can outlive an update, is passed over (test
-  `the_appimages_own_proxd_on_the_path_is_not_an_installed_one`).
+  A `proxd` in the temporary folder of an AppImage's run is never an external
+  one, whichever variable leads to it: this app's own is the bundled one, and an
+  earlier version's, whose folder can outlive an update, is passed over. One in a
+  folder that a person unpacked is external, unless this app itself runs from it
+  (tests `the_appimages_own_proxd_on_the_path_is_not_an_installed_one`,
+  `a_newer_bundle_is_offered_where_the_unit_is_the_connected_daemon`).
 - **A bundled `proxd` is copied to a stable path; the unit never `ExecStart`s the
   `$APPDIR` FUSE mount.** That mount exists only while the GUI runs, so
   `deploy_unit` copies a *bundled* `proxd` to `<state_dir>/bin/proxd`

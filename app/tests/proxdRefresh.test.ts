@@ -264,6 +264,20 @@ describe("the switch", () => {
     expect(proxdRefresh.loginItem).toEqual({ registered: false });
   });
 
+  it("is busy until its use ends, for a pane opened meanwhile too", async () => {
+    let end: (s: object) => void = () => {};
+    ipc.launchAgentSet.mockReturnValueOnce(new Promise((r) => (end = r)));
+    const use = setLoginItem(false);
+    expect(proxdRefresh.switchBusy).toBe(true);
+    end({ registered: false });
+    await use;
+    expect(proxdRefresh.switchBusy).toBe(false);
+
+    ipc.launchAgentSet.mockRejectedValue({ code: "io", message: "no" });
+    await setLoginItem(true);
+    expect(proxdRefresh.switchBusy).toBe(false);
+  });
+
   it("takes the offer away with the daemon that it stopped", async () => {
     await checkRefresh();
     expect(proxdRefresh.state?.refresh_available).toBe(true);

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { RecipeView } from "../src/lib/bindings/RecipeView";
-import { argvField, argvOf, recipeToSave } from "../src/lib/recipeDraft";
+import { argvField, argvOf, clearedField, recipeToSave } from "../src/lib/recipeDraft";
 
 // The shapes of the shipped setup commands: one script as one argument, on
 // one line (claude-code) or on several (pi, opencode).
@@ -68,7 +68,7 @@ describe("a save", () => {
   it("sends none, or what was typed, for a shipped setup that was cleared", () => {
     const loaded = recipe();
     const entrypoint = argvField(loaded.entrypoint);
-    const cleared = argvField([]);
+    const cleared = clearedField();
     expect(cleared.editable).toBe(true);
     expect(recipeToSave(loaded, entrypoint, cleared).setup_command).toBeNull();
     const typed = recipeToSave(loaded, entrypoint, { ...cleared, text: "npm i" });
@@ -102,6 +102,12 @@ describe("a command's field", () => {
     for (const cmd of [...Object.values(SHIPPED), ["echo", ""], ["a\tb"], [" a"]]) {
       expect(argvField(cmd).editable).toBe(false);
     }
+  });
+
+  it("that was cleared keeps its hint's place, and one editable from the start has none", () => {
+    expect(clearedField().cleared).toBe(true);
+    expect(argvField([]).cleared).toBe(false);
+    expect(argvField(SHIPPED.pi).cleared).toBe(false);
   });
 
   it("that is not editable stands for the loaded command, whatever its text", () => {

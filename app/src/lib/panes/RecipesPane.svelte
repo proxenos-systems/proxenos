@@ -62,7 +62,7 @@
   } from "../ipc";
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
-  import { argvField, recipeToSave } from "../recipeDraft";
+  import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -1394,14 +1394,17 @@
   </span>
 {/snippet}
 
-<!-- Decided when the editor opens: only the person's own Clear takes it away.
+<!-- Decided when the editor opens: only the person's own Clear takes it away,
+     and then its place stays until the editor opens again (no-CLS).
      Clear is how such a command is removed, or another typed in its place. -->
-{#snippet notEditable(clear: () => void)}
-  <span class="hint tight">
-    This command has an argument with spaces in it, so it can't be edited here.
-    Saving keeps it as it is.
-    <button class="btn small" onclick={clear}>Clear</button>
-  </span>
+{#snippet notEditable(field: ArgvField, clear: () => void)}
+  {#if !field.editable || field.cleared}
+    <span class="hint tight" class:invisible={field.cleared}>
+      This command has an argument with spaces in it, so it can't be edited here.
+      Saving keeps it as it is.
+      <button class="btn small" disabled={field.cleared} onclick={clear}>Clear</button>
+    </span>
+  {/if}
 {/snippet}
 
 <dialog bind:this={editorEl} class="editor wide">
@@ -1431,7 +1434,7 @@
           disabled={!entrypoint.editable}
           placeholder="claude"
         />
-        {#if !entrypoint.editable}{@render notEditable(() => (entrypoint = argvField([])))}{/if}
+        {@render notEditable(entrypoint, () => (entrypoint = clearedField()))}
       </label>
       <label>
         Setup command <span class="optional">(optional, runs at every launch; arguments split on spaces)</span>
@@ -1441,7 +1444,7 @@
           disabled={!setup.editable}
           placeholder="npm install -g @anthropic-ai/claude-code"
         />
-        {#if !setup.editable}{@render notEditable(() => (setup = argvField([])))}{/if}
+        {@render notEditable(setup, () => (setup = clearedField()))}
       </label>
     </div>
 

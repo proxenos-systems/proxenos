@@ -75,8 +75,8 @@ pub(crate) fn resolve_proxd_with(
 }
 
 /// [`resolve_proxd_with`] for what the environment holds: `env_override` is
-/// `PROXENOS_PROXD`, `path` is `PATH`. A `proxd` of an AppImage is never an
-/// external one, whichever of the two leads to it ([`in_an_appimage`]).
+/// `PROXENOS_PROXD`, `path` is `PATH`. A `proxd` of a running AppImage is never
+/// an external one, whichever of the two leads to it ([`in_an_appimage`]).
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn resolve_proxd_from(
     env_override: Option<PathBuf>,
@@ -98,13 +98,15 @@ pub(crate) fn resolve_proxd_from(
     )
 }
 
-/// Whether `proxd` is an AppImage's: `bundled` itself, one under `appdir`, or
-/// one in another AppImage's folder. AppRun puts its `usr/bin` first on
+/// Whether `proxd` is a running AppImage's: `bundled` itself, one under
+/// `appdir`, or one in another run's folder. AppRun puts its `usr/bin` first on
 /// `PATH`, and the app that an update starts again inherits the `PATH` of the
-/// one before, whose mount can still be there. Such a mount ends with its app,
-/// so its `proxd` is not an installed one. The folder is known by its form: an
-/// `AppRun` at the root, the programs in `usr/bin`. All are resolved first:
-/// AppRun and the runtime may spell the same folder differently.
+/// one before, whose folder can still be there. It ends with its app, so its
+/// `proxd` is not an installed one. It is known by its form, an `AppRun` at the
+/// root and the programs in `usr/bin`, and by the name the runtime gives it
+/// ([`names_a_run`]). One that a person unpacked has the form alone and stays:
+/// its `proxd` is theirs. All are resolved first: AppRun and the runtime may
+/// spell the same folder differently.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn in_an_appimage(proxd: &Path, appdir: Option<&Path>, bundled: Option<&Path>) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).ok();
@@ -115,7 +117,18 @@ pub(crate) fn in_an_appimage(proxd: &Path, appdir: Option<&Path>, bundled: Optio
                 .and_then(real)
                 .is_some_and(|dir| proxd.starts_with(dir))
             || proxd.ends_with("usr/bin/proxd")
-                && root.is_some_and(|root| root.join("AppRun").exists())
+                && root.is_some_and(|root| names_a_run(root) && root.join("AppRun").exists())
+    })
+}
+
+/// Whether `root` has a name that the AppImage runtime gives the folder of one
+/// run: its mount, or what it unpacks where there is no FUSE (type2-runtime
+/// 20251108, `runtime.c`).
+#[cfg(any(target_os = "linux", test))]
+fn names_a_run(root: &Path) -> bool {
+    root.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        name.starts_with(".mount_") || name.starts_with("appimage_extracted_")
     })
 }
 
@@ -1077,9 +1090,17 @@ mod tests {
         };
         let mount = dir.path().join("mount_a");
         let own = bin("mount_a/usr/bin");
+        let unpacked_app = |root: &str| {
+            let bin = bin(&format!("{root}/usr/bin"));
+            std::fs::write(dir.path().join(root).join("AppRun"), b"").unwrap();
+            bin
+        };
         // The version before an update: its mount is still there.
-        let old = bin("mount_old/usr/bin");
-        std::fs::write(dir.path().join("mount_old/AppRun"), b"").unwrap();
+        let old = unpacked_app(".mount_Proxenab12CD");
+        // The same, started where the system has no FUSE.
+        let ran = unpacked_app("appimage_extracted_0123abcd");
+        // Unpacked by a person, to stay (`--appimage-extract`).
+        let unpacked = unpacked_app("squashfs-root");
         let installed = bin("installed");
         // Its name only begins like the mount's.
         let near = bin("mount_ab/usr/bin");
@@ -1123,6 +1144,18 @@ mod tests {
                 Some(&mount),
                 Some(&installed),
             ),
+            (
+                "started again without FUSE",
+                vec![&own, &ran],
+                Some(&mount),
+                None,
+            ),
+            (
+                "one that a person unpacked",
+                vec![&own, &old, &unpacked],
+                Some(&mount),
+                Some(&unpacked),
+            ),
         ];
         let stable = Path::new("/state/bin/proxd");
         for (row, path, appdir, want) in rows {
@@ -1140,7 +1173,13 @@ mod tests {
                 "{row}: what the unit runs"
             );
             // `PROXENOS_PROXD` goes through the same question.
-            for (dir, external) in [(&own, false), (&old, false), (&installed, true)] {
+            for (dir, external) in [
+                (&own, false),
+                (&old, false),
+                (&ran, false),
+                (&unpacked, true),
+                (&installed, true),
+            ] {
                 let named = dir.join("proxd");
                 let (got, is_bundled) = resolve(Some(named.clone()), empty.as_os_str());
                 assert_eq!(

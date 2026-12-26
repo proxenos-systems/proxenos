@@ -28,6 +28,9 @@ export const proxdRefresh = $state({
   error: null as string | null,
   /** Why the last use of the login switch failed. */
   switchError: null as string | null,
+  /** The login switch is in use. Here, not in the pane, for the reason below:
+   * turning it off waits for the daemon to end. */
+  switchBusy: false,
   /** The login item, as last read. Here, not in the pane: a refresh outlives a
    * pane that is left and opened again. */
   loginItem: null as LaunchAgentStatus | null,
@@ -52,6 +55,7 @@ let switchedOff = false;
  * so the login item is read again. */
 export async function setLoginItem(enabled: boolean): Promise<void> {
   proxdRefresh.switchError = null;
+  proxdRefresh.switchBusy = true;
   try {
     const status = await launchAgentSet(enabled);
     reads++;
@@ -62,6 +66,8 @@ export async function setLoginItem(enabled: boolean): Promise<void> {
   } catch (e) {
     proxdRefresh.switchError = describeError(e);
     void readLoginItem();
+  } finally {
+    proxdRefresh.switchBusy = false;
   }
   // The connected daemon may be gone, and the offer with it. A refresh that
   // runs asks at its own end.

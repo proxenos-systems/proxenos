@@ -697,8 +697,9 @@ fn active_state(
 /// A state that cannot be read counts as NOT running here, unlike in
 /// [`unit_running`]: the safe direction is no offer. The same holds for a
 /// program that systemd does not tell: it may be the operator's own. One that
-/// is gone, or in an AppImage's folder (an earlier build wrote such units),
-/// does not count against the refresh, which repairs it.
+/// is gone, or in the folder of an AppImage's run (an earlier build wrote such
+/// units), does not count against the refresh, which repairs it. One in a
+/// folder that a person unpacked is theirs.
 fn refresh_reaches_it(
     state: Result<String, String>,
     program: Option<PathBuf>,
@@ -1098,11 +1099,17 @@ mod tests {
         let another = dir.path().join("another-proxd");
         std::fs::write(&stable, b"").unwrap();
         std::fs::write(&another, b"").unwrap();
-        let mounted = dir.path().join("mount_old/usr/bin/proxd");
-        std::fs::create_dir_all(mounted.parent().unwrap()).unwrap();
-        std::fs::write(&mounted, b"").unwrap();
-        std::fs::write(dir.path().join("mount_old/AppRun"), b"").unwrap();
-        let mounted = Some(mounted);
+        let in_appimage = |root: &str| {
+            let root = dir.path().join(root);
+            let program = root.join("usr/bin/proxd");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, b"").unwrap();
+            std::fs::write(root.join("AppRun"), b"").unwrap();
+            Some(program)
+        };
+        let mounted = in_appimage(".mount_Proxenab12CD");
+        // Unpacked by a person, whose unit runs it.
+        let unpacked = in_appimage("squashfs-root");
         let own = Some(stable.clone());
         let gone = Some(dir.path().join("mount/usr/bin/proxd"));
         // (row, the unit's ActiveState, its program, the default state dir's
@@ -1126,6 +1133,7 @@ mod tests {
             ),
             ("gone", Ok("active"), &gone, true, "0.31.2", true),
             ("in a mount", Ok("active"), &mounted, true, "0.31.2", true),
+            ("unpacked", Ok("active"), &unpacked, true, "0.31.2", false),
             ("not told", Ok("active"), &None, true, "0.31.2", false),
         ];
         for (row, state, program, default_daemon, bundled, want) in rows {
