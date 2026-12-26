@@ -727,12 +727,19 @@ struct AnEpochFolderThatExists {
         let listed = rig.files.listed
         try fm.setAttributes([.posixPermissions: 0o300], ofItemAtPath: listed.path)
         defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: listed.path) }
+        let told =
+            "Nothing was signed now. The list of signed artifacts could not be read. Restart this phone and try again."
         let model = rig.model()
+        #expect(model.lastError?.message == told, "at the start")
+
+        model.lastError = nil
         try model.review(Rig.request())
+        #expect(model.lastError?.message == told, "at the import")
+        #expect(model.request != nil)
+
+        model.lastError = nil
         model.approveAndSign()
-        #expect(
-            model.lastError?.message
-                == "Nothing was signed. The list of signed artifacts could not be read. Restart this phone and try again.")
+        #expect(model.lastError?.message == told, "at the signing")
         #expect(rig.signer.asked == 0)
         #expect(try rig.store.load()?.lastSignedEpoch == 3)
     }
