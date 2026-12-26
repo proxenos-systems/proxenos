@@ -606,9 +606,20 @@ pub(crate) enum Event {
     /// `(stream, host_keys)` back through the oneshot. **The loop never pumps
     /// ssh bytes** — the pump
     /// runs on the client caller's task (proxd never terminates SSH).
+    ///
+    /// The request goes to a `reuse` leg if there is such a connection, and to the
+    /// peer's one fresh dial leg if not. A `reuse` leg whose connection missed sends
+    /// it back through here, once, as the agent's does.
     SshDial {
         peer_device_uuid: String,
         target_service: String,
+        /// The exact cached connection this request already missed on; `None` on
+        /// its first pass. The request is never handed it again (pointer identity),
+        /// and it is retired only when a fresh one registers.
+        stale: Option<Arc<dyn MeshConn>>,
+        /// The peer whose fresh dial by another request this one waited for: that
+        /// was a dial for this one too ([`crate::ssh::SshDialed::reused`]).
+        waited_for: Option<MeshId>,
         reply: oneshot::Sender<crate::ssh::SshDialReply>,
     },
     /// The ssh dial leg's FRESH physical candidate, funneled back for
@@ -741,11 +752,13 @@ pub(crate) enum Event {
     /// A COLD agent dial leg (one the loop tracked as its peer's single
     /// flight) has finished, whatever its outcome (gortyn/4.6 review F-25).
     AgentDialSettled { peer: MeshId, flight: u64 },
+    /// The same of a COLD ssh dial leg.
+    SshDialSettled { peer: MeshId, flight: u64 },
 }
 
-/// The agent dials parked behind a peer's one in-flight COLD dial
-/// (gortyn/4.6 review F-25). Without it, N simultaneous first crossings to
-/// a peer with no cached connection dial N connections, and the key-holding
+/// The dials of one protocol, agent or ssh, parked behind a peer's one in-flight
+/// COLD dial (gortyn/4.6 review F-25). Without it, N simultaneous first crossings
+/// to a peer with no cached connection dial N connections, and the far
 /// seat refuses those past its per-peer connection bound
 /// (`agent-connection-limit`) — WARNing about an honest peer, and failing
 /// a step whenever the canonical this seat kept is one it refused.
@@ -755,11 +768,39 @@ pub(crate) enum Event {
 /// the same moment, which is the same burst. Each keeps that connection as its
 /// `stale` while it is parked, through both ways out: re-run onto the canonical
 /// the flight registered, or released to dial by itself when the flight failed.
-#[derive(Default)]
-struct AgentDialFlights {
+struct DialFlights<P> {
     next: u64,
     /// Per peer: the in-flight cold dial's id, and the dials parked behind it.
-    by_peer: HashMap<MeshId, (u64, Vec<ParkedAgentDial>)>,
+    by_peer: HashMap<MeshId, (u64, Vec<P>)>,
+}
+
+impl<P> Default for DialFlights<P> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            by_peer: HashMap::new(),
+        }
+    }
+}
+
+struct ParkedSshDial {
+    peer_device_uuid: String,
+    target_service: String,
+    stale: Option<Arc<dyn MeshConn>>,
+    reply: oneshot::Sender<crate::ssh::SshDialReply>,
+}
+
+impl ParkedSshDial {
+    /// The request again, for the loop. It was parked behind a dial of `peer`.
+    fn into_event(self, peer: MeshId) -> Event {
+        Event::SshDial {
+            peer_device_uuid: self.peer_device_uuid,
+            target_service: self.target_service,
+            stale: self.stale,
+            waited_for: Some(peer),
+            reply: self.reply,
+        }
+    }
 }
 
 struct ParkedAgentDial {
@@ -1475,7 +1516,8 @@ pub(crate) struct SupervisorCore {
     /// connections it dialed.
     inference_rooms: inference::MemberRooms,
     /// Cold agent dials: one in flight per peer, the rest parked behind it.
-    agent_dial_flights: AgentDialFlights,
+    agent_dial_flights: DialFlights<ParkedAgentDial>,
+    ssh_dial_flights: DialFlights<ParkedSshDial>,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
     /// `Some` iff the coord ALPN is bound — the same fail-closed
     /// construction, built in `start()` over the supervisor's own Arcs
@@ -3978,12 +4020,15 @@ impl SupervisorCore {
             Event::SshDial {
                 peer_device_uuid,
                 target_service,
+                stale,
+                waited_for,
                 reply,
             } => {
                 // The InferenceDial discipline MINUS the mint: membership +
-                // address resolution in the loop, then spawn the dial leg —
-                // which registers or coalesces any fresh physical candidate
-                // and hands the raw stream to the client's pump. The loop
+                // address resolution in the loop, then a leg, which hands the
+                // raw stream to the client's pump. A fresh leg registers or
+                // coalesces its candidate first; a `reuse` leg that misses
+                // comes back through this arm with `stale` set. The loop
                 // never pumps.
                 let audience = self
                     .authorized
@@ -3995,33 +4040,88 @@ impl SupervisorCore {
                         let _ = reply.send(Err(MeshCallError::UnknownPeer(peer_device_uuid)));
                     }
                     Some(audience) => {
-                        let cached = self.live_dialed_ssh(audience).map(|(_, conn)| conn);
-                        // The peer's other connections, any kind: the leg
-                        // logs their receive count beside the cached one's
-                        // (observation only, rr-t13-12-4).
-                        let others = match &cached {
-                            None => Vec::new(),
-                            Some(cached) => self
+                        if let Some(conn) = self.reusable_ssh(audience, stale.as_ref()) {
+                            // The peer's other connections, any kind: the leg
+                            // logs their receive count beside the cached one's
+                            // (observation only, rr-t13-12-4).
+                            let others = self
                                 .registry
                                 .get(&audience)
                                 .into_iter()
                                 .flatten()
                                 .filter_map(|e| e.conn.usable().cloned())
-                                .filter(|c| !Arc::ptr_eq(cached, c))
-                                .collect(),
-                        };
-                        let (relay_url, hints) = self.address_for_peer(audience);
-                        self.tasks.spawn(crate::ssh::dial(
-                            self.transport.clone(),
-                            audience,
-                            relay_url,
-                            hints,
-                            cached,
-                            others,
-                            target_service,
-                            self.tx.clone(),
-                            reply,
-                        ));
+                                .filter(|c| !Arc::ptr_eq(&conn, c))
+                                .collect();
+                            self.tasks.spawn(crate::ssh::reuse(
+                                conn,
+                                others,
+                                stale.is_some(),
+                                waited_for == Some(audience),
+                                peer_device_uuid,
+                                target_service,
+                                self.tx.clone(),
+                                reply,
+                            ));
+                            return;
+                        }
+                        // A COLD dial: single-flight per peer, as the agent's.
+                        if let Some((_, parked)) = self.ssh_dial_flights.by_peer.get_mut(&audience)
+                        {
+                            parked.push(ParkedSshDial {
+                                peer_device_uuid,
+                                target_service,
+                                stale,
+                                reply,
+                            });
+                            return;
+                        }
+                        let flight = self.ssh_dial_flights.next;
+                        self.ssh_dial_flights.next += 1;
+                        self.ssh_dial_flights
+                            .by_peer
+                            .insert(audience, (flight, Vec::new()));
+                        let leg = self.ssh_dial_leg(audience, stale, target_service, reply);
+                        let tx = self.tx.clone();
+                        self.tasks.spawn(async move {
+                            leg.await;
+                            let _ = tx
+                                .send(Event::SshDialSettled {
+                                    peer: audience,
+                                    flight,
+                                })
+                                .await;
+                        });
+                    }
+                }
+            }
+            Event::SshDialSettled { peer, flight } => {
+                // As `AgentDialSettled`, its residual included: still in flight
+                // means that the cold dial FAILED, and its parked dials then dial
+                // in parallel, unparked. The member list may have changed while they
+                // waited: one whose device is no longer at `peer` goes through the
+                // loop as a new request does, and this peer is not dialed for it.
+                if self
+                    .ssh_dial_flights
+                    .by_peer
+                    .get(&peer)
+                    .is_some_and(|(current, _)| *current == flight)
+                    && let Some((_, parked)) = self.ssh_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        let audience = self
+                            .authorized
+                            .read()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .endpoint_of(&dial.peer_device_uuid);
+                        if audience != Some(peer)
+                            || self.reusable_ssh(peer, dial.stale.as_ref()).is_some()
+                        {
+                            self.on_event(dial.into_event(peer));
+                            continue;
+                        }
+                        let leg =
+                            self.ssh_dial_leg(peer, dial.stale, dial.target_service, dial.reply);
+                        self.tasks.spawn(leg);
                     }
                 }
             }
@@ -4031,7 +4131,9 @@ impl SupervisorCore {
                 registered,
             } => {
                 let candidate = conn.clone();
+                let peer = candidate.peer_id();
                 let selected = self.select_dialed_ssh(conn, stale);
+                let canonical = selected.is_some();
                 // A failed send means the dial leg was torn down after this
                 // event was queued. A retained candidate belongs to the
                 // registry, and a rejected one was already closed; only a
@@ -4040,6 +4142,14 @@ impl SupervisorCore {
                     && !candidate.is(&selected)
                 {
                     candidate.close(CLOSE_SHUTDOWN, b"ssh-cache-coalesced");
+                }
+                // As for the agent: the dials parked behind the peer's cold flight
+                // re-run, and find this connection cached.
+                if canonical && let Some((_, parked)) = self.ssh_dial_flights.by_peer.remove(&peer)
+                {
+                    for dial in parked {
+                        self.on_event(dial.into_event(peer));
+                    }
                 }
             }
             Event::SshAdmitted {
@@ -4873,6 +4983,38 @@ impl SupervisorCore {
         Some((ConnKey { peer, id: entry.id }, entry.conn.usable()?.clone()))
     }
 
+    /// The live cached ssh connection a request may ride: any but the one it already
+    /// missed on ([`Self::reusable_agent`]'s reasoning).
+    fn reusable_ssh(
+        &self,
+        peer: MeshId,
+        stale: Option<&Arc<dyn MeshConn>>,
+    ) -> Option<Arc<dyn MeshConn>> {
+        let (_, conn) = self.live_dialed_ssh(peer)?;
+        (!stale.is_some_and(|missed| Arc::ptr_eq(missed, &conn))).then_some(conn)
+    }
+
+    /// One fresh ssh dial leg, at the peer's address as it is now.
+    fn ssh_dial_leg(
+        &mut self,
+        peer: MeshId,
+        stale: Option<Arc<dyn MeshConn>>,
+        target_service: String,
+        reply: oneshot::Sender<crate::ssh::SshDialReply>,
+    ) -> impl Future<Output = ()> + Send + use<> {
+        let (relay_url, hints) = self.address_for_peer(peer);
+        crate::ssh::dial(
+            self.transport.clone(),
+            peer,
+            relay_url,
+            hints,
+            stale,
+            target_service,
+            self.tx.clone(),
+            reply,
+        )
+    }
+
     /// After a host sleep past [`QUIC_MAX_IDLE`], terminate every cached
     /// outbound connection a dial leg reuses — ssh and agent — through the
     /// same stale path a failed cached exchange takes (`ssh-cache-stale` /
@@ -4953,7 +5095,7 @@ impl SupervisorCore {
                 .is_some_and(|failed| Arc::ptr_eq(failed, &canonical))
             {
                 // A cached exchange that failed or never answered within
-                // its bound (`ssh::dial`'s cached arm) is direct evidence
+                // its bound (`ssh::reuse`) is direct evidence
                 // that THIS cached Arc is dying. Remove it now so registering
                 // the fallback candidate cannot leave two canonical entries
                 // until its watcher event arrives. Close is idempotent at the
@@ -5828,7 +5970,8 @@ impl MeshSupervisor {
             ssh_agent_handler: cfg.ssh_agent_handler.map(Served::new),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             coord,
             coord_clients: HashMap::new(),
             static_coordinator_ids: cfg.coordinators.iter().map(|c| c.id).collect(),
@@ -8046,7 +8189,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -8189,7 +8333,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -9480,7 +9625,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -9631,7 +9777,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -9890,7 +10037,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -11449,7 +11597,8 @@ mod tests {
             ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
-            agent_dial_flights: AgentDialFlights::default(),
+            agent_dial_flights: DialFlights::default(),
+            ssh_dial_flights: DialFlights::default(),
             capability_key: None,
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
@@ -12843,9 +12992,347 @@ mod tests {
         drop(replies);
     }
 
+    /// Cold ssh dials are single-flight per peer, as the agent's are
+    /// (`cold_agent_dials_are_single_flight_per_peer`): three at once spawn one leg,
+    /// and its connection releases the two that parked. An older flight's end does
+    /// not release a newer one's.
+    #[tokio::test]
+    async fn cold_ssh_dials_are_single_flight_per_peer() {
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        let dial = |core: &mut SupervisorCore| {
+            let (reply, rx) = oneshot::channel();
+            core.on_event(Event::SshDial {
+                peer_device_uuid: registration_order::TARGET_UUID.into(),
+                target_service: "ssh".into(),
+                stale: None,
+                waited_for: None,
+                reply,
+            });
+            rx
+        };
+        let _first = dial(&mut core);
+        let older = core.ssh_dial_flights.by_peer[&id_d].0;
+        let over = |flight| Event::SshDialSettled { peer: id_d, flight };
+        core.on_event(over(older));
+        assert!(core.ssh_dial_flights.by_peer.is_empty());
+
+        let before = core.tasks.len();
+        let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
+        assert_eq!(core.tasks.len(), before + 1, "one cold leg for three");
+        assert_eq!(core.ssh_dial_flights.by_peer[&id_d].1.len(), 2);
+        core.on_event(over(older));
+        assert_eq!(core.ssh_dial_flights.by_peer[&id_d].1.len(), 2);
+
+        let (registered, selected) = oneshot::channel();
+        core.on_event(Event::SshOutbound {
+            conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, SSH_ALPN))),
+            stale: None,
+            registered,
+        });
+        assert!(selected.await.unwrap().is_some());
+        assert!(
+            core.ssh_dial_flights.by_peer.is_empty(),
+            "the flight is over"
+        );
+        for mut rx in replies {
+            assert!(
+                matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+                "a parked dial's reply is carried by a leg, never dropped"
+            );
+        }
+    }
+
+    /// A request that waits for a peer's dial while the peer leaves the member list is
+    /// answered as a new one is when that dial fails, and the peer is not dialed again.
+    #[tokio::test]
+    async fn a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list() {
+        let (mut core, root, id_self, id_d) = registration_order::serving_core().await;
+        let mut replies = Vec::new();
+        for _ in 0..2 {
+            let (reply, answer) = oneshot::channel();
+            core.on_event(Event::SshDial {
+                peer_device_uuid: registration_order::TARGET_UUID.into(),
+                target_service: "ssh".into(),
+                stale: None,
+                waited_for: None,
+                reply,
+            });
+            replies.push(answer);
+        }
+        let flight = core.ssh_dial_flights.by_peer[&id_d].0;
+        let me = [(id_self, registration_order::SELF_UUID)];
+        let without = snapshot_bytes(&root, 2, &me, &[]);
+        assert!(
+            core.try_install(&without, SnapshotSource::File, now_unix())
+                .installed()
+        );
+
+        let before = core.tasks.len();
+        core.on_event(Event::SshDialSettled { peer: id_d, flight });
+        assert_eq!(core.tasks.len(), before, "no dial to a peer that has left");
+        assert!(core.ssh_dial_flights.by_peer.is_empty());
+        let mut parked = replies.pop().unwrap();
+        assert!(
+            matches!(parked.try_recv(), Ok(Err(MeshCallError::UnknownPeer(_)))),
+            "the parked request is answered at once, as for an unknown device"
+        );
+    }
+
+    /// `reused` says that the connection was there before the request. It is not for one
+    /// that waited for the peer's shared dial, nor for one that comes back after a miss.
+    /// It is for a later request, and for one whose device has moved, while it waited, to
+    /// an endpoint with a connection, whether the dial it waited for fails or not.
+    #[tokio::test]
+    async fn an_ssh_request_that_waited_for_the_shared_dial_is_not_reused() {
+        fn accepting(peer: MeshId) -> Arc<SeededConn> {
+            let streams = (0..4).map(|_| {
+                let (near, mut far) = tokio::io::duplex(1 << 12);
+                tokio::spawn(async move {
+                    let _: crate::ssh::SshOpenFrame =
+                        crate::coord::read_frame(&mut far).await.unwrap();
+                    let accepted = crate::ssh::SshAccepted {
+                        host_keys: vec!["a-test".into()],
+                    };
+                    let decision = crate::ssh::SshDecision {
+                        body: Some(crate::ssh::ssh_decision::Body::Accepted(accepted)),
+                    };
+                    crate::coord::write_frame(&mut far, &decision)
+                        .await
+                        .unwrap();
+                });
+                Box::new(PlainMeshStream::new(near)) as Box<dyn MeshStream>
+            });
+            Arc::new(SeededConn::new(peer, streams.collect()))
+        }
+        let request = |core: &mut SupervisorCore, stale| {
+            let (reply, answer) = oneshot::channel();
+            core.on_event(Event::SshDial {
+                peer_device_uuid: registration_order::TARGET_UUID.into(),
+                target_service: "ssh".into(),
+                stale,
+                waited_for: None,
+                reply,
+            });
+            answer
+        };
+        let reused = async |answer: oneshot::Receiver<crate::ssh::SshDialReply>| {
+            let answer = tokio::time::timeout(PATIENCE, answer).await;
+            let dialed = answer.expect("an answer").expect("by a leg");
+            dialed.unwrap_or_else(|e| panic!("{e}")).reused
+        };
+
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        let _leader = request(&mut core, None);
+        let parked = request(&mut core, None);
+        let (registered, _selected) = oneshot::channel();
+        core.on_event(Event::SshOutbound {
+            conn: core.dialed(accepting(id_d)),
+            stale: None,
+            registered,
+        });
+        assert!(!reused(parked).await, "it waited for this connection");
+        let missed: Arc<dyn MeshConn> = accepting(id_d);
+        let back = request(&mut core, Some(missed));
+        assert!(!reused(back).await, "it comes back after a miss");
+        let later = request(&mut core, None);
+        assert!(reused(later).await, "the connection was there");
+
+        for fails in [true, false] {
+            let (mut core, root, id_self, id_d) = registration_order::serving_core().await;
+            let _leader = request(&mut core, None);
+            let parked = request(&mut core, None);
+            let moved = *random_secret().public().as_bytes();
+            let members = [
+                (id_self, registration_order::SELF_UUID),
+                (moved, registration_order::TARGET_UUID),
+                (id_d, "00000000-0000-4000-8000-0000000000ee"),
+            ];
+            let snapshot = snapshot_bytes(&root, 2, &members, &[]);
+            assert!(
+                core.try_install(&snapshot, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            assert!(core.register_stub(accepting(moved), Direction::WeDialed));
+            let (registered, _selected) = oneshot::channel();
+            let end = if fails {
+                let flight = core.ssh_dial_flights.by_peer[&id_d].0;
+                Event::SshDialSettled { peer: id_d, flight }
+            } else {
+                Event::SshOutbound {
+                    conn: core.dialed(accepting(id_d)),
+                    stale: None,
+                    registered,
+                }
+            };
+            core.on_event(end);
+            assert!(reused(parked).await, "fails={fails}: it was there");
+        }
+    }
+
+    /// Three requests miss on one silent cached connection at the same moment and
+    /// share one fresh dial. When that fails, the two that parked dial by themselves,
+    /// each is answered, and none is handed the silent connection again, which only a
+    /// fresh one replaces.
+    #[tokio::test(start_paused = true)]
+    async fn ssh_requests_that_miss_together_share_one_fresh_dial() {
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        let (tx, mut rx) = mpsc::channel(64);
+        core.tx = tx;
+        let (near, _far): (Vec<_>, Vec<_>) = (0..6)
+            .map(|_| {
+                let (near, far) = tokio::io::duplex(1 << 12);
+                let near: Box<dyn MeshStream> = Box::new(PlainMeshStream::new(near));
+                (near, far)
+            })
+            .unzip();
+        let silent = SeededConn::new(id_d, near);
+        assert!(core.register_stub(Arc::new(silent.clone()), Direction::WeDialed));
+        let replies: Vec<_> = (0..3)
+            .map(|_| {
+                let (reply, answer) = oneshot::channel();
+                core.on_event(Event::SshDial {
+                    peer_device_uuid: registration_order::TARGET_UUID.into(),
+                    target_service: "ssh".into(),
+                    stale: None,
+                    waited_for: None,
+                    reply,
+                });
+                answer
+            })
+            .collect();
+        // The outer limits turn an event or an answer that is missing into a failure.
+        let limit = Duration::from_secs(60);
+        let mut next = async || {
+            let event = tokio::time::timeout(limit, rx.recv()).await;
+            event
+                .expect("a leg sends an event")
+                .expect("the core holds a sender")
+        };
+        let mut missed = Vec::new();
+        while missed.len() < 3 {
+            let event = next().await;
+            if matches!(event, Event::SshDial { stale: Some(_), .. }) {
+                missed.push(event);
+            }
+        }
+        let before = core.tasks.len();
+        for event in missed {
+            core.on_event(event);
+        }
+        assert_eq!(core.tasks.len(), before + 1, "three misses, one fresh dial");
+        assert_eq!(core.ssh_dial_flights.by_peer[&id_d].1.len(), 2);
+
+        // The member has no address here, so the dial fails.
+        let settled = loop {
+            let event = next().await;
+            if matches!(event, Event::SshDialSettled { .. }) {
+                break event;
+            }
+        };
+        let before = core.tasks.len();
+        core.on_event(settled);
+        assert_eq!(core.tasks.len(), before + 2, "one leg each");
+        assert!(core.ssh_dial_flights.by_peer.is_empty());
+        for reply in replies {
+            let answer = tokio::time::timeout(limit, reply).await;
+            let answer = answer.expect("an answer").expect("by a leg, never dropped");
+            assert!(
+                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+                "got {:?}",
+                answer.map(|_| ())
+            );
+        }
+        assert_eq!(
+            silent.streams.lock().unwrap().len(),
+            3,
+            "each tried it once"
+        );
+        assert!(silent.closes.lock().unwrap().is_empty());
+    }
+
+    /// Eight ssh sessions started at once, with no connection to the target yet,
+    /// reach it over one connection.
+    #[tokio::test]
+    async fn ssh_sessions_started_at_once_share_one_connection() {
+        const TARGET: &str = "00000000-0000-4000-8000-0000000000b1";
+        let dir = custody_tempdir();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_target = random_secret();
+        let id_target = *sk_target.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [
+            (id, "00000000-0000-4000-8000-0000000000a1"),
+            (id_target, TARGET),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let set = Arc::new(RwLock::new(set_from(&snapshot, &root.root_public_sec1())));
+        let hook = AdmissionHook::new(set);
+        let target = IrohTransport::bind_local(sk_target, vec![SSH_ALPN.to_vec()], hook);
+        let target = target.await.unwrap().0;
+        let peer = StaticPeer {
+            id: id_target,
+            relay_url: None,
+            hints: target.bound_sockets(),
+        };
+        // The target: it refuses every stream by name and counts its connections.
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tokio::spawn({
+            let connections = connections.clone();
+            async move {
+                while let Ok(conn) = target.accept().await {
+                    connections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let conn = conn.into_conn_for_test();
+                    tokio::spawn(async move {
+                        while let Ok(mut stream) = conn.accept_stream().await {
+                            let _: crate::ssh::SshOpenFrame =
+                                crate::coord::read_frame(&mut stream).await.unwrap();
+                            let refused = crate::ssh::SshRefused {
+                                reason: "a-test".into(),
+                            };
+                            let decision = crate::ssh::SshDecision {
+                                body: Some(crate::ssh::ssh_decision::Body::Refused(refused)),
+                            };
+                            crate::coord::write_frame(&mut stream, &decision)
+                                .await
+                                .unwrap();
+                        }
+                    });
+                }
+            }
+        });
+        let paths = write_paths(dir.path(), &root, &snapshot);
+        let cfg = config(&paths, inert_keepalive(), vec![peer]);
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        let client = sup.ssh_client();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        let sessions: Vec<_> = (0..8)
+            .map(|_| {
+                let client = client.clone();
+                tokio::spawn(async move { client.open(TARGET.into(), "ssh".into()).await })
+            })
+            .collect();
+        for session in sessions {
+            let answer = tokio::time::timeout(PATIENCE, session)
+                .await
+                .expect("every session is answered")
+                .unwrap();
+            assert!(
+                matches!(&answer, Err(MeshCallError::Refused(r)) if r == "a-test"),
+                "got {:?}",
+                answer.map(|_| ())
+            );
+        }
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1);
+        token.cancel();
+        run.await.unwrap();
+    }
+
     /// A core whose one other member has a cached outbound agent connection
-    /// that opens streams and never answers on them, with the loop's queue in
-    /// the test's hands.
+    /// (or, with [`Self::over`], an ssh one) that opens streams and never answers
+    /// on them, with the loop's queue in the test's hands.
     struct SilentAgentRig {
         core: SupervisorCore,
         id_d: MeshId,
@@ -12876,6 +13363,10 @@ mod tests {
 
         /// `target` is the member's own transport key.
         async fn new(target: &iroh::SecretKey) -> Self {
+            Self::over(target, SSH_AGENT_ALPN).await
+        }
+
+        async fn over(target: &iroh::SecretKey, alpn: &[u8]) -> Self {
             let sk = random_secret();
             let id_self = *sk.public().as_bytes();
             let id_d = *target.public().as_bytes();
@@ -12884,7 +13375,7 @@ mod tests {
             let transport = Arc::new(
                 IrohTransport::bind_local(
                     sk,
-                    vec![SSH_AGENT_ALPN.to_vec()],
+                    vec![alpn.to_vec()],
                     AdmissionHook::new(authorized.clone()),
                 )
                 .await
@@ -12900,7 +13391,8 @@ mod tests {
             );
             let (tx, rx) = mpsc::channel(64);
             core.tx = tx;
-            let (silent, far) = Self::silent_conn(id_d);
+            let (mut silent, far) = Self::silent_conn(id_d);
+            silent.alpn = alpn.to_vec();
             let silent_conn: Arc<dyn MeshConn> = Arc::new(silent.clone());
             let mut rig = Self {
                 core,
@@ -12943,6 +13435,22 @@ mod tests {
                     principal: None,
                 },
                 stale,
+                reply,
+            });
+            rx
+        }
+
+        /// The same for ssh.
+        fn ssh_request(
+            &mut self,
+            stale: Option<Arc<dyn MeshConn>>,
+        ) -> oneshot::Receiver<crate::ssh::SshDialReply> {
+            let (reply, rx) = oneshot::channel();
+            self.core.on_event(Event::SshDial {
+                peer_device_uuid: registration_order::TARGET_UUID.into(),
+                target_service: "ssh".into(),
+                stale,
+                waited_for: None,
                 reply,
             });
             rx
@@ -13187,6 +13695,105 @@ mod tests {
             assert_eq!(
                 rig.silent.closes.lock().unwrap().as_slice(),
                 &[(CLOSE_SHUTDOWN, b"agent-cache-stale".to_vec())],
+                "released={released}"
+            );
+            accepting.abort();
+        }
+    }
+
+    /// The ssh twin of `an_agent_miss_is_dialed_at_the_address_of_its_return`.
+    #[tokio::test(start_paused = true)]
+    async fn an_ssh_miss_is_dialed_at_the_address_of_its_return() {
+        let mut rig = SilentAgentRig::over(&random_secret(), SSH_ALPN).await;
+        let (tap_tx, mut tap) = mpsc::unbounded_channel();
+        rig.core.tap = Some(tap_tx);
+        rig.core.static_peers = vec![StaticPeer {
+            id: rig.id_d,
+            relay_url: Some(SilentAgentRig::RELAY.into()),
+            hints: vec![],
+        }];
+        let _reply = rig.ssh_request(None);
+        rig.install(2, &[]);
+        while tap.try_recv().is_ok() {}
+        // Whatever the legs send, until they fall silent.
+        while let Ok(Some(event)) =
+            tokio::time::timeout(Duration::from_secs(60), rig.rx.recv()).await
+        {
+            rig.core.on_event(event);
+        }
+        assert_eq!(
+            tap.try_recv().ok(),
+            Some(TapEvent::RelayHintStripped {
+                peer: rig.id_d,
+                url: SilentAgentRig::RELAY.into(),
+            }),
+            "the fresh dial's address is read under the ceiling in force now"
+        );
+    }
+
+    /// The ssh twin of `shutdown_during_a_cached_agent_exchange_starts_no_dial`.
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_during_a_cached_ssh_exchange_starts_no_dial() {
+        let mut rig = SilentAgentRig::over(&random_secret(), SSH_ALPN).await;
+        let reply = rig.ssh_request(None);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(rig.opened(), 1, "the exchange is under way");
+        let stopped = tokio::time::Instant::now();
+        rig.core.shutdown();
+        rig.rx.close();
+        rig.far.clear();
+        let answer = tokio::time::timeout(Duration::from_secs(60), reply)
+            .await
+            .expect("the leg ends");
+        assert!(
+            answer.is_err(),
+            "a stopping seat dials nobody, got {:?}",
+            answer.map(|answer| answer.map(|_| ()))
+        );
+        assert_eq!(stopped.elapsed(), Duration::ZERO, "nothing holds the drain");
+    }
+
+    /// The ssh twin of `a_fresh_agent_dial_after_a_miss_replaces_the_silent_conn`:
+    /// the leader of the flight, and a request released by a flight that failed.
+    #[tokio::test]
+    async fn a_fresh_ssh_dial_after_a_miss_replaces_the_silent_conn() {
+        for released in [false, true] {
+            let target = random_secret();
+            let mut rig = SilentAgentRig::over(&target, SSH_ALPN).await;
+            let hook = AdmissionHook::new(rig.core.authorized.clone());
+            let peer = IrohTransport::bind_local(target, vec![SSH_ALPN.to_vec()], hook);
+            let peer = peer.await.unwrap().0;
+            rig.core.static_peers = vec![StaticPeer {
+                id: rig.id_d,
+                relay_url: None,
+                hints: peer.bound_sockets(),
+            }];
+            let accepting = tokio::spawn(async move {
+                let conn = peer.accept().await.unwrap().into_conn_for_test();
+                conn.closed().await
+            });
+            if released {
+                let ahead = (7, Vec::new());
+                rig.core.ssh_dial_flights.by_peer.insert(rig.id_d, ahead);
+            }
+            let _reply = rig.ssh_request(Some(rig.silent_conn.clone()));
+            if released {
+                rig.core.on_event(Event::SshDialSettled {
+                    peer: rig.id_d,
+                    flight: 7,
+                });
+            }
+            let outbound = rig.next().await;
+            assert!(
+                matches!(&outbound, Event::SshOutbound { stale: Some(conn), .. }
+                    if Arc::ptr_eq(conn, &rig.silent_conn)),
+                "released={released}: the fresh dial names the connection it replaces"
+            );
+            assert!(rig.silent.closes.lock().unwrap().is_empty(), "not before");
+            rig.core.on_event(outbound);
+            assert_eq!(
+                rig.silent.closes.lock().unwrap().as_slice(),
+                &[(CLOSE_SHUTDOWN, b"ssh-cache-stale".to_vec())],
                 "released={released}"
             );
             accepting.abort();
@@ -17339,6 +17946,8 @@ mod tests {
         core.on_event(Event::SshDial {
             peer_device_uuid: UUID_D.into(),
             target_service: "ssh".into(),
+            stale: None,
+            waited_for: None,
             reply,
         });
         let mut dialed = tokio::time::timeout(Duration::from_secs(5), rx)
@@ -17407,6 +18016,8 @@ mod tests {
         core.on_event(Event::SshDial {
             peer_device_uuid: "00000000-0000-4000-8000-0000000000ee".into(),
             target_service: "ssh".into(),
+            stale: None,
+            waited_for: None,
             reply,
         });
         match tokio::time::timeout(Duration::from_secs(5), rx)
@@ -17466,6 +18077,8 @@ mod tests {
         core.on_event(Event::SshDial {
             peer_device_uuid: UUID_SELF.into(),
             target_service: "ssh".into(),
+            stale: None,
+            waited_for: None,
             reply,
         });
         match tokio::time::timeout(Duration::from_secs(40), rx)
@@ -17541,6 +18154,8 @@ mod tests {
         core.on_event(Event::SshDial {
             peer_device_uuid: UUID_D.into(),
             target_service: "ssh".into(),
+            stale: None,
+            waited_for: None,
             reply,
         });
         assert_eq!(
@@ -19523,7 +20138,8 @@ mod tests {
                 ssh_agent_handler: None,
                 agent_slots: HashMap::new(),
                 inference_rooms: Default::default(),
-                agent_dial_flights: AgentDialFlights::default(),
+                agent_dial_flights: DialFlights::default(),
+                ssh_dial_flights: DialFlights::default(),
                 capability_key: None,
                 capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
@@ -21071,18 +21687,8 @@ mod tests {
                 Leg::Ssh => tokio::spawn(async move {
                     let (reply, answer) = oneshot::channel();
                     let service = "ssh".to_string();
-                    crate::ssh::dial(
-                        transport,
-                        target,
-                        None,
-                        hints,
-                        None,
-                        vec![],
-                        service,
-                        tx,
-                        reply,
-                    )
-                    .await;
+                    crate::ssh::dial(transport, target, None, hints, None, service, tx, reply)
+                        .await;
                     answer.await.expect("the leg answers").map(|_| ())
                 }),
                 Leg::Agent => tokio::spawn(async move {
@@ -21480,6 +22086,8 @@ mod tests {
                 self.core.on_event(Event::SshDial {
                     peer_device_uuid: TARGET_UUID.into(),
                     target_service: "ssh".into(),
+                    stale: None,
+                    waited_for: None,
                     reply,
                 });
                 answer(rx)
@@ -21499,13 +22107,14 @@ mod tests {
                 answer(rx)
             }
 
-            /// One call of each kind, and a second agent call, which parks
+            /// One call of each kind, and a second ssh and agent call, which park
             /// behind the first one's dial.
             fn call_all(&mut self) -> Vec<(&'static str, Answer)> {
                 vec![
                     ("stoa", self.stoa()),
                     ("inference", self.inference()),
                     ("ssh", self.ssh()),
+                    ("ssh, parked", self.ssh()),
                     ("agent", self.agent()),
                     ("agent, parked", self.agent()),
                 ]

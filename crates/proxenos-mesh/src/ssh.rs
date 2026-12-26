@@ -599,8 +599,9 @@ const DIALER_GONE_GRACE: Duration = Duration::from_secs(5);
 /// Direction lifecycle: a direction ending in EOF (`Ok`) shuts down its write
 /// side and the OTHER direction keeps running — `ssh` clients half-close
 /// stdin while output is still draining. A direction ending in an ERROR stops
-/// the whole splice: the peer or the destination is gone, and dropping both
-/// halves propagates the reset. The one exception is a dialer that has left, below.
+/// the whole splice: the peer or the destination is gone. Dropping both halves then
+/// ends the stream for the dialer like any other end, and only the flow report says
+/// that it was cut. The one exception is a dialer that has left, below.
 /// `clean` is "both directions reached EOF".
 ///
 /// `dialer_gone` ends it too. A destination that neither reads nor writes keeps
@@ -821,7 +822,8 @@ pub struct SshDialed {
     /// existed (`true`: the registry's cached `WeDialed` conn) or a
     /// connection dialed for this request (`false`). Defined by the
     /// observable, not the mechanism: a stale-cache fall-through and a
-    /// coalesced-loser dial both dialed, so both are `false` — the dialed
+    /// coalesced-loser dial both dialed, so both are `false`, and so is a
+    /// request that waited for the peer's one shared dial — the dialed
     /// flow row's `dial_kind` datum (gortyn/2.3 P2-13).
     pub reused: bool,
 }
@@ -829,49 +831,78 @@ pub struct SshDialed {
 /// What the dial leg hands back through the oneshot.
 pub type SshDialReply = Result<SshDialed, MeshCallError>;
 
-/// The outbound dial leg — spawned by the supervisor loop (which resolved
+/// The leg of a request that was handed the loop's cached live `WeDialed` conn. It
+/// answers the request, or on a miss sends it back to the loop as
+/// `Event::SshDial` with that connection as `stale`: only the loop can put the
+/// fresh dial in the peer's single flight, at the address and under the relay
+/// ceiling as they are now (`crate::ssh_agent::reuse`, the same leg).
+///
+/// A connection whose stream open fails, or that stays SILENT through
+/// `CACHED_ANSWER_TIMEOUT` (nothing received from its peer), is dying (or dead
+/// after a network move) under us: a miss. One that was heard is never a miss
+/// (`cached_exchange`). A decoded decision, a refusal included, is final.
+///
+/// `returned` says the request has been sent back once already. A second miss is its
+/// answer, so every request ends. `waited` says it waited for another one's fresh dial.
+/// Either way this connection was dialed after the request had come, not before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn reuse(
+    conn: Arc<dyn MeshConn>,
+    others: Vec<Arc<dyn MeshConn>>,
+    returned: bool,
+    waited: bool,
+    peer_device_uuid: String,
+    target_service: String,
+    loop_tx: mpsc::Sender<Event>,
+    reply: oneshot::Sender<SshDialReply>,
+) {
+    if let Some(answer) = cached_exchange(&*conn, &others, &target_service).await {
+        let reused = !returned && !waited;
+        let _ = reply.send(answer.map(|dialed| SshDialed { reused, ..dialed }));
+        return;
+    }
+    if returned {
+        let _ = reply.send(Err(MeshCallError::Unreachable(
+            "a second cached ssh connection did not answer".into(),
+        )));
+        return;
+    }
+    let _ = loop_tx
+        .send(Event::SshDial {
+            peer_device_uuid,
+            target_service,
+            stale: Some(conn),
+            waited_for: None,
+            reply,
+        })
+        .await;
+}
+
+/// The fresh dial leg — spawned by the supervisor loop (which resolved
 /// membership and the dial address; NO mint — admission authority lives on
-/// the target). Reuses the loop's cached live `WeDialed` conn when one was
-/// handed over; otherwise dials `proxenos/ssh/1` fresh and funnels that
+/// the target). Dials `proxenos/ssh/1` and funnels that
 /// physical candidate back into the loop. The loop either registers it as
 /// the canonical `ConnKind::Ssh` connection (membership/ceiling-sweep
 /// covered, with insert-then-check against a mid-dial revocation) or selects
 /// a concurrent winner. The leg then opens the bidi stream, runs the one-frame
 /// open/decision handshake, and hands [`SshDialed`] to the caller's pump
 /// through the oneshot.
+///
+/// `stale` is the connection this request already missed on, if any. It is handed on
+/// to the registration: if it is STILL canonical the loop removes it before
+/// installing the candidate; if another dial already replaced it, this leg joins
+/// that newer winner instead. A dial that fails leaves it standing.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
     peer: MeshId,
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
-    cached: Option<Arc<dyn MeshConn>>,
-    others: Vec<Arc<dyn MeshConn>>,
+    stale: Option<Arc<dyn MeshConn>>,
     target_service: String,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
 ) {
-    // The cached path: a live registry conn to the peer. A connection whose
-    // stream open fails, or that stays SILENT through
-    // `CACHED_ANSWER_TIMEOUT` (nothing received from its peer), is dying (or
-    // dead after a network move) under us — treat it as a cache miss and
-    // fall through to a fresh dial IN THE SAME request. One that was heard
-    // is never a miss (`cached_exchange`). A decoded decision, a refusal
-    // included, is final. Carry
-    // the exact failed Arc into registration: if it is STILL canonical the
-    // loop removes it before installing the candidate; if another dial
-    // already replaced it, this leg must join that newer winner instead.
-    let stale = if let Some(conn) = cached {
-        match cached_exchange(&*conn, &others, &target_service).await {
-            Some(answer) => {
-                let _ = reply.send(answer);
-                return;
-            }
-            None => Some(conn),
-        }
-    } else {
-        None
-    };
     let dial = async {
         match &relay_url {
             Some(url) => transport.dial_with_relay(peer, url, &hints, SSH_ALPN).await,
@@ -1272,6 +1303,8 @@ impl SshClient {
             .send(Event::SshDial {
                 peer_device_uuid,
                 target_service,
+                stale: None,
+                waited_for: None,
                 reply,
             })
             .await
@@ -2932,7 +2965,7 @@ mod dial_tests {
             let (loop_tx, mut loop_rx) = mpsc::channel(8);
             let (reply, rx) = oneshot::channel();
             let started = tokio::time::Instant::now();
-            let leg = tokio::spawn(dial(
+            let leg = tokio::spawn(dial_through_cache(
                 inert_transport().await,
                 [7u8; 32],
                 None,
@@ -2979,7 +3012,7 @@ mod dial_tests {
         });
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        let leg = tokio::spawn(dial(
+        let leg = tokio::spawn(dial_through_cache(
             inert_transport().await,
             [7u8; 32],
             None,
@@ -3028,7 +3061,7 @@ mod dial_tests {
         });
         let (loop_tx, _loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        let leg = tokio::spawn(dial(
+        let leg = tokio::spawn(dial_through_cache(
             inert_transport().await,
             [7u8; 32],
             None,
@@ -3152,6 +3185,98 @@ mod dial_tests {
         drop(registered);
     }
 
+    /// A request that finds `cached`, with the loop's part played here: a miss comes
+    /// back and gets its fresh dial, whose own events go to `loop_tx`.
+    #[allow(clippy::too_many_arguments)]
+    async fn dial_through_cache(
+        transport: Arc<IrohTransport>,
+        peer: MeshId,
+        relay_url: Option<String>,
+        hints: Vec<SocketAddr>,
+        cached: Option<Arc<dyn MeshConn>>,
+        others: Vec<Arc<dyn MeshConn>>,
+        target_service: String,
+        loop_tx: mpsc::Sender<Event>,
+        reply: oneshot::Sender<SshDialReply>,
+    ) {
+        let Some(conn) = cached else {
+            return dial(
+                transport,
+                peer,
+                relay_url,
+                hints,
+                None,
+                target_service,
+                loop_tx,
+                reply,
+            )
+            .await;
+        };
+        let (back, mut returned) = mpsc::channel(1);
+        let uuid = "the-peer".to_string();
+        reuse(
+            conn,
+            others,
+            false,
+            false,
+            uuid,
+            target_service,
+            back,
+            reply,
+        )
+        .await;
+        if let Some(event) = returned.recv().await {
+            let Event::SshDial {
+                target_service,
+                stale: stale @ Some(_),
+                reply,
+                ..
+            } = event
+            else {
+                panic!("a miss sends the request back, naming the connection");
+            };
+            dial(
+                transport,
+                peer,
+                relay_url,
+                hints,
+                stale,
+                target_service,
+                loop_tx,
+                reply,
+            )
+            .await;
+        }
+    }
+
+    /// One return per request: a second cached connection that says nothing is the
+    /// request's answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_silent_ssh_conn_is_the_requests_answer() {
+        let (loop_tx, mut loop_rx) = mpsc::channel(8);
+        let (reply, rx) = oneshot::channel();
+        let conn = Arc::new(WedgedConn::default());
+        let (uuid, service) = ("the-peer".to_string(), "ssh".to_string());
+        let leg = reuse(conn, vec![], true, false, uuid, service, loop_tx, reply);
+        tokio::time::timeout(PATIENCE, leg)
+            .await
+            .expect("the leg has ended");
+        let answer = tokio::time::timeout(PATIENCE, rx)
+            .await
+            .expect("the leg has answered")
+            .unwrap();
+        assert!(
+            matches!(&answer, Err(MeshCallError::Unreachable(m))
+                if m == "a second cached ssh connection did not answer"),
+            "got {:?}",
+            answer.map(|_| ())
+        );
+        assert!(
+            loop_rx.recv().await.is_none(),
+            "a second miss is not sent back"
+        );
+    }
+
     /// Run the dial leg over a seeded cached conn against a scripted far
     /// end, returning the reply and every observation channel.
     async fn drive_cached(
@@ -3170,7 +3295,7 @@ mod dial_tests {
         let transport = inert_transport().await;
         let (loop_tx, loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        dial(
+        dial_through_cache(
             transport,
             [7u8; 32], // unreachable: only the cached path can answer in bound
             None,
@@ -3362,7 +3487,7 @@ mod dial_tests {
             let (loop_tx, _loop_rx) = mpsc::channel(8);
             let (reply, rx) = oneshot::channel();
             let started = tokio::time::Instant::now();
-            let leg = tokio::spawn(dial(
+            let leg = tokio::spawn(dial_through_cache(
                 inert_transport().await,
                 [7u8; 32],
                 None,
@@ -3517,7 +3642,7 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
         let started = tokio::time::Instant::now();
-        let leg = tokio::spawn(dial(
+        let leg = tokio::spawn(dial_through_cache(
             inert_transport().await,
             [7u8; 32],
             None,
@@ -3564,7 +3689,7 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
         let started = tokio::time::Instant::now();
-        let leg = tokio::spawn(dial(
+        let leg = tokio::spawn(dial_through_cache(
             inert_transport().await,
             [7u8; 32],
             None,
@@ -3660,7 +3785,7 @@ mod dial_tests {
         let cached_for_assert: Arc<dyn MeshConn> = cached.clone();
         let (loop_tx, mut loop_rx) = mpsc::channel(8);
         let (reply, rx) = oneshot::channel();
-        let dial_task = tokio::spawn(dial(
+        let dial_task = tokio::spawn(dial_through_cache(
             // The clone keeps the endpoint driver alive past the leg's
             // return (production's supervisor holds the transport; the
             // leg dropping ITS handle must not kill the conn).
