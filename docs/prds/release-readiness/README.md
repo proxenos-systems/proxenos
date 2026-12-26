@@ -261,6 +261,8 @@ outside user reaches runs a build that holds it.
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
   testing. The source gate takes its first two milestones (SRC-8).
+  *(2026-12-25: the rest is built, in a second PR. What stays open here is
+  that every build an outside tester gets holds it.)*
 - **DIST-19** The app half of `owed/release-readiness/t13/208` is done,
   before any outside tester gets a build of the Mac app: the app keeps
   proxd's log. The rest of that item is after 1.0.

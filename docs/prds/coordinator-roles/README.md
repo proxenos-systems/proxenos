@@ -1615,6 +1615,7 @@ these milestones enforce.
 background scheduling and its on-demand pins, the local-slot clauses of the sweep and of
 registration, and J1), and milestone 4's G1 and E1. Pins 7, 9, 10, 11, 12 and 15 go with them.
 The sentences of the approved texts that describe these parts are left out until then.
+*(2026-12-25: built. See "The rest of part 1 as built" below.)*
 
 | Pin | What shipped | Pinned by | Deviation |
 |---|---|---|---|
@@ -1750,3 +1751,46 @@ below. The patches, the predictions and the run order were frozen by hash before
 - No splice gives a seat's two presence tasks a gate each.
 - Nothing proves that a refusal is marked under the lock that judged the peer.
 - The splice of a private promotion needs J1, so it comes with milestone 3.
+
+## The rest of part 1 as built (close text, 2026-12-25)
+
+This closes what #864 left: milestone 3 (J1, the local-slot clauses of the sweep and of
+registration, F1) and milestone 4's G1 and E1, with pins 7, 9, 10, 11, 12 and 15 and the rest of
+pins 3 and 8. The sentences left out of the approved texts are back in their files, with stoa for
+a2a.
+
+**Whom it concerns.** A seat whose own certificate has no capability key. A peer with no key was
+already refused by #864's hook and its check at each request. So this part closes no way in for a
+stranger or for a relay's coordinator. It restrains the keyless seat itself, and it makes one order
+(registration before use) a matter of types.
+
+| Pin | What shipped | Pinned by | Deviation |
+|---|---|---|---|
+| 3, rest | A dialed connection that is used is always registered, so the sweep finds it | `a_held_outbound_stoa_call_ends_when_its_target_loses_its_key` | none |
+| 7 | A grant covers an operation only while this seat and the peer it names have a key, on every path that reads coverage | `a_peer_with_no_key_is_denied_and_the_grants_other_peer_is_not`, `a_seat_with_no_key_authorizes_nothing`, `membership_is_reported_before_a_missing_key`, `a_lost_key_denies_whichever_of_the_two_lists_came_first`, and own and peer key as dimensions of `the_two_reads_match_the_oracle_and_the_naming_read` | none |
+| 8, rest | A keyless seat's calls reach nobody after a rebind either | `a_seat_without_a_key_dials_nobody_but_for_coordination` | none |
+| 9 | A keyless seat schedules no presence dial and polls no learned coordinator; its configured coordinators stay; a key brings both back with no restart | `a_seat_without_a_key_schedules_no_dial_until_it_has_one`, `a_seat_that_starts_without_a_key_still_polls_its_configured_coordinator`, `the_key_is_back_only_with_a_list_that_gives_the_seat_one`, `a_scheduled_dial_asks_the_latest_list_before_it_leaves`, `a_keyless_peer_is_never_scheduled_for_presence` | The last test is for the site row on keyed targets, which had no pin |
+| 10 | No ordinary call of a keyless seat reaches a target | `a_seat_without_a_key_dials_nobody_but_for_coordination` | The join protocol has no case: choice C is coordination only |
+| 11 | A seat that loses its key closes what it dialed; what a peer dialed stays, unless it rests on a grant | `a_seat_that_loses_its_key_closes_what_it_dialed_and_nothing_else`, `a_call_after_the_key_is_lost_rides_no_cached_connection`, `the_connection_close_table` | See "What it served under a grant" |
+| 12, 15 | A dialed connection carries nothing before registration's yes, across the loss of either end's key, a removal and a lost answer | `a_dialed_connection_carries_nothing_before_registrations_yes`, and three `compile_fail` doctests in `proxenos-ipc` | none |
+
+**What the design did not say, and what was built:**
+
+- **What it served under a grant.** The design gives the local close to connections the seat dialed.
+  With G1 no grant covers anything on a keyless seat, so its sweep also closes the ssh-agent
+  connections on which it had served a key and, except under the `audit` posture, the ssh connections
+  on which it had admitted a service. The seat's log says `keyless(local)` and the peer reads
+  `revoked` (`rr-dist-18-label-1`). Pinned by
+  `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` for the closes and their
+  reasons, and in the daemon by `a_seat_that_lost_its_own_key_retains_no_stream_but_at_audit` and
+  `a_seat_that_lost_its_own_key_retains_no_served_key_at_any_posture` for what the real handlers keep.
+- **E1's name.** The reason is `no_capability_key`, and it has a sentence for the reader inside a
+  sandbox, which every reason needs since the design was written (`rr-operator-e1-name-2`).
+- **The coordinator client's dial.** It is never registered, so J1 gives it a call of its own,
+  `dial_coordination`, which speaks `proxenos/coord/1` and nothing else.
+- **The text of a refused registration.** The caller reads that the seat "stopped admitting this
+  connection", not "the peer", because the seat's own key may be the one that is gone.
+
+### The proofs of this part
+
+Not run yet. One batch runs at the last reviewed commit, and its run ids and counts then stand here.
