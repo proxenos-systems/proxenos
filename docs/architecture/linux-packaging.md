@@ -145,11 +145,12 @@ twice — by the offer (`proxd_refresh_status`) and again inside the
 `proxd --version` with the CONNECTED daemon's `daemon_version`, never the
 installed binary's (the command runs no installed binary). Both also act only
 where the unit is the connected daemon: the unit runs, the app is connected to
-the default state dir's daemon, and the unit starts the stable copy, a `proxd`
-in the temporary folder of an AppImage's run (an earlier build wrote such units)
-or a program that is gone. That folder is known by the name the AppImage runtime
-gives it, `.mount_*` or `appimage_extracted_*`. A unit state that cannot be read counts as not running here, and when
-systemd does not tell the unit's program, no refresh is offered: it may be the
+the default state dir's daemon, and the unit starts the stable copy, this app's
+own bundled `proxd`, one in the temporary folder of an AppImage's run (an earlier
+build wrote units of both kinds) or a program that is gone. That folder is known
+by the name the AppImage runtime gives it, `.mount_*` or `appimage_extracted_*`.
+A unit state that cannot be read counts as not running here, and when systemd
+does not tell the unit's program, no refresh is offered: it may be the
 operator's own. Two known limits, on macOS too. A daemon run by hand on the
 default state dir, while the login service keeps failing beside it, counts as
 the service's: the refresh restarts the service, and the old daemon stays

@@ -699,17 +699,19 @@ fn active_state(
 /// program that systemd does not tell: it may be the operator's own. One that
 /// is gone, or in the folder of an AppImage's run (an earlier build wrote such
 /// units), does not count against the refresh, which repairs it. One in a
-/// folder that a person unpacked is theirs.
+/// folder that a person unpacked is theirs, unless this app runs from it: then
+/// it is `bundled`, this app's own.
 fn refresh_reaches_it(
     state: Result<String, String>,
     program: Option<PathBuf>,
     stable: &Path,
+    bundled: &Path,
     default_daemon: bool,
 ) -> bool {
     let runs = state.is_ok_and(|s| !matches!(s.trim(), "" | "inactive" | "failed"));
     let own = match login_item(program, Some(stable)) {
         LoginItem::Own | LoginItem::Gone(_) => true,
-        LoginItem::Other(program) => in_an_appimage(&program, None, None),
+        LoginItem::Other(program) => in_an_appimage(&program, None, Some(bundled)),
         LoginItem::Unknown => false,
     };
     runs && default_daemon && own
@@ -725,6 +727,7 @@ fn resolve_refresh(at: Option<&ConnectedAt>) -> Option<(PathBuf, bool)> {
             active_state(&mut systemctl),
             unit_program(),
             &stable_proxd_path().ok()?,
+            &proxd,
             is_default_daemon(at),
         );
     Some((proxd, reaches))
@@ -1108,7 +1111,9 @@ mod tests {
             Some(program)
         };
         let mounted = in_appimage(".mount_Proxenab12CD");
-        // Unpacked by a person, whose unit runs it.
+        // Unpacked by a person: the one this app runs from, and another one.
+        let ours = in_appimage("ours/squashfs-root");
+        let bundled_proxd = ours.clone().unwrap();
         let unpacked = in_appimage("squashfs-root");
         let own = Some(stable.clone());
         let gone = Some(dir.path().join("mount/usr/bin/proxd"));
@@ -1133,6 +1138,14 @@ mod tests {
             ),
             ("gone", Ok("active"), &gone, true, "0.31.2", true),
             ("in a mount", Ok("active"), &mounted, true, "0.31.2", true),
+            (
+                "its own, unpacked",
+                Ok("active"),
+                &ours,
+                true,
+                "0.31.2",
+                true,
+            ),
             ("unpacked", Ok("active"), &unpacked, true, "0.31.2", false),
             ("not told", Ok("active"), &None, true, "0.31.2", false),
         ];
@@ -1140,7 +1153,13 @@ mod tests {
             let state = state
                 .map(|s: &str| format!("{s}\n"))
                 .map_err(str::to_string);
-            let reaches = refresh_reaches_it(state, program.clone(), &stable, default_daemon);
+            let reaches = refresh_reaches_it(
+                state,
+                program.clone(),
+                &stable,
+                &bundled_proxd,
+                default_daemon,
+            );
             assert_eq!(
                 refresh_offered(!reaches, Some("0.31.1"), Some(bundled)),
                 want,
