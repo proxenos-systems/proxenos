@@ -1921,10 +1921,16 @@ impl AgentClientStream {
                     message: std::mem::take(&mut *message),
                 })),
             };
-            self.wire
-                .write_frame(&frame)
-                .await
-                .map_err(|e| AgentClientError::Lost(e.to_string()))?;
+            // Under the reads' own deadline: a key-holding seat that does not read
+            // holds this write as one that says nothing holds a read.
+            let written = tokio::time::timeout_at(self.gap_deadline, self.wire.write_frame(&frame));
+            match written.await {
+                Ok(written) => written.map_err(|e| AgentClientError::Lost(e.to_string()))?,
+                Err(_) => {
+                    self.wire.reset();
+                    return Err(AgentClientError::Lost("gap timeout".into()));
+                }
+            }
             loop {
                 match self.read_body().await? {
                     Some(agent_frame::Body::Reply(mut reply)) => {
@@ -7358,6 +7364,27 @@ mod tests {
             );
             far.abort();
         }
+    }
+
+    /// A key-holding seat that does not read a request loses its stream when the gap
+    /// deadline passes, as one that does not answer: reset, and the caller told.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_nobody_reads_ends_at_the_gap_deadline() {
+        let (_unread, ours) = tokio::io::duplex(8);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(ours)));
+        let started = tokio::time::Instant::now();
+        let answer = tokio::time::timeout(GAP_TIMEOUT * 2, stream.request(vec![11; 64]))
+            .await
+            .expect("the request's write has a limit");
+        assert!(
+            matches!(&answer, Err(AgentClientError::Lost(m)) if m == "gap timeout"),
+            "{:?}",
+            answer.map(|_| ())
+        );
+        assert_eq!(started.elapsed(), GAP_TIMEOUT);
+        assert!(reset.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// A connection whose `open_stream` never completes: a peer that grants
