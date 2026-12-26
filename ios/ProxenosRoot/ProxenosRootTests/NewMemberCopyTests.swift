@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // A new member's approval row (the keyless plan's item 11): the operator's
-// words of 2026-11-14, the no-key line as shortened on 2026-12-25, pinned so
+// words of 2026-11-14, the no-key line of 2026-12-26, pinned so
 // a quiet edit to what the approver reads fails here, and the row's key line
 // derived from the request alone.
 
@@ -20,8 +20,8 @@ struct NewMemberCopyTests {
             NewMemberCopy.capabilityLine(Self.key) == "Capability key 1a2b3c4d5e6f7a8b…")
         #expect(
             NewMemberCopy.capabilityLine(nil)
-                == "No capability key. Other machines will refuse requests issued in "
-                + "this member's name for their audit logs, model lists or inference.")
+                == "No capability key. This member can only coordinate. Other machines "
+                + "refuse its other connections and any request issued in its name.")
         #expect(NewMemberCopy.endpointLine(Self.endpoint) == "endpoint 0123456789abcdef…")
     }
 

@@ -4,19 +4,21 @@
 import Foundation
 
 /// The words the membership rows show for a member's keys: a new member's
-/// row (the keyless plan's item 11, the operator's wording of 2026-11-14)
-/// and an existing member's endpoint-change row (2026-11-15). A new
+/// row (the keyless plan's item 11, the operator's wording of 2026-11-14, the
+/// no-key line of 2026-12-26) and an existing member's
+/// endpoint-change row (2026-11-15). A new
 /// member's lines come from the request alone, so an imported request's row
 /// says exactly what a composed one's does: whether it holds a capability
 /// key and the key's short form when it does. The change row sets the
 /// phone's recorded endpoint beside the requested one. Kept out of the view
 /// so a quiet edit to what the approver reads fails a test.
 enum NewMemberCopy {
-    /// The no-key line, as the operator shortened it on 2026-12-25: what a
-    /// missing key costs, never that every request is impossible.
+    /// The no-key line, as the operator approved it on 2026-12-26. It says the
+    /// seats' rule for such a member (`invariants.md`, "A member with no
+    /// capability key coordinates and does nothing else").
     static let noCapabilityKey =
-        "No capability key. Other machines will refuse requests issued in this "
-        + "member's name for their audit logs, model lists or inference."
+        "No capability key. This member can only coordinate. Other machines "
+        + "refuse its other connections and any request issued in its name."
 
     /// The new-member row's heading when its keys match no member: a new
     /// machine, or, when it re-adds the endpoint of a member the request
