@@ -28,7 +28,11 @@ use crate::config::GrantsFileConfig;
 #[cfg(feature = "mesh")]
 mod install;
 #[cfg(feature = "mesh")]
+mod kept;
+#[cfg(feature = "mesh")]
 pub(crate) use install::{grant_set_file_task, refuse_grant_set_out_of_custody};
+#[cfg(feature = "mesh")]
+pub(crate) use kept::{KEPT_SET_FILE, KEPT_SET_TEMP, keep_grant_set, read_kept_grant_set};
 
 // The gortyn/1.1 increment-0 spike's live leg (Chunk D): the G3 teardown
 // instrument — test-only, and mesh-gated like the installer it drives.

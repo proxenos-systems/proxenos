@@ -599,7 +599,7 @@ Other tracks carry their own inventories in their PRDs.
 | A tester's first member list and root key, for the operator's check | the two files the phone shares at the first signing. `snapshot-<number>.bin`: one certificate per machine and one for the coordinator (endpoint id, device uuid, capability public key or none, the fixed user id `operator`, the role `member`, no routes, the date the certificate ends), the relay set (name, address, region) and any revoked ids. `root-pub.sec1`: the root's public key. Public values, no secret; the names typed on the phone are not in the list | tester → operator, in the setup session | the operator's Mac | Deleted at the end of that session, also when it ends early, and no copy of what the check printed is kept (`docs/beta/operator-runbook.md` Part E step 7). The root's hash stays in the comp row and the mapping (the two rows above) |
 | Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; one bind line was read at W2b on 2026-11-18 (`subscription bound`, `outcome="updated"`; rr-w2b-0061-verdicts-1); the re-bind and refused forms are from source. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
 | Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
-| Beta relay (agora-beta) | slots in RAM, each with the newest signed member list it has been given for its mesh (what a list holds: the row "A tester's first member list and root key" above); no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
+| Beta relay (agora-beta) | slots in RAM, each with its root's public key and a hash of it, and with the newest signed member list it has been given for its mesh (what a list holds: the row "A tester's first member list and root key" above); for each root whose member list it has installed, that hash with the number of the newest one, also when the slot is gone; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
 | Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
 | Relay QUIC address discovery (agora on UDP 7842, the beta relay and fsn1, from the redeploy) | a prober's source IP and UDP port as the relay sees them, and the QUIC/TLS connection state; no endpoint id and no certificate (the prober presents none), though the relay could join the UDP port to a seat's relay connection by IP and timing | any prober → the relay, which returns that address to the prober | relay RAM only; not the journal, not `events.jsonl` | the connection's life: a seat keeps one connection per address family open while that relay is in its map; it ends when the seat stops, when the relay restarts, or after 35 s without traffic |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple; Apple passes the crash logs and feedback on to us, and we use them only to fix bugs | Apple; the crash logs and feedback passed to us are kept in App Store Connect | Apple's policy; the app adds no analytics |
@@ -642,8 +642,8 @@ first epoch of the re-root is an unusual shape.
   production mesh; sandbox purchases cost nothing and access is a
   time-limited comp grant; what the beta box and relay log (the inventory
   above); TestFlight sends crash data and feedback to Apple, the desktop app
-  reports nothing; the desktop app does not update itself during the beta,
-  since no release is published; the AppImage is not signed and comes from the
+  reports nothing; the desktop app does not update itself while no release is
+  published; the AppImage is not signed and comes from the
   operator directly; member certs need a ceremony every 90 days; a machine can
   stay off the mesh after its network returns, until proxd restarts
   (`future/0157`); losing the phone means re-pairing; no Windows testers; the
@@ -1080,7 +1080,7 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **R5 cutover** | the `selfhost:112` signing default; docs; CHANGELOG fragments | Merges after W3 |
 | **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
 
-R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
+R2 owns `PrivacyInfo.xcprivacy`,
 brand-color AppIcon/AppIconBeta placeholders until operator art arrives
 (*2026-11-04: the operator's art is the symbolon mark, blue and purple,
 drawn by `ios/tools/make-app-icons.py`*),
@@ -1917,6 +1917,14 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
+  *2026-12-25: a fourth drift point was found after this close, by the review
+  of #1088: the notice and the plan's inventory did not say that the relay
+  holds each mesh's newest member list in memory. #1088 corrects both rows.
+  The sweep of 2026-11-27 did not search for the member list. #1094 adds what
+  both rows still left out: the root's public key and its fingerprint, which
+  the relay holds for every mesh that has reached it, and the number of the
+  mesh's newest list, which it keeps beside the fingerprint also when the list
+  itself is gone.*
 
 *Gate BETA and outside distribution, 2026-12-12 (beta-records). Each item has a
 close text when every leg was read at its source. Otherwise it has a dated
@@ -7491,6 +7499,55 @@ d98236eb's, and only `ios/` and documents changed between the two. CI at 72d953e
   - **Deviations:** the fixture puts the 64-byte name in the field, not in the request's proposal;
     the step from the proposal to the field is read from the code (`ContentView.swift`), not pinned.
     The field itself stays one line and outside the check, by rr-petname-field-1.
+
+*Close texts (2026-12-26, release-readiness/T6 — the referenced form, as T9f's block above: the item
+below is indexed by `results/T6.jsonl`, registered in `results/evidence-registry.json`, and its
+cited runs' verdicts are `results/transcripts/T6/evidence/verdicts.jsonl`. PR #1092's branch, its
+cited head 797c2039. Every run is a panoptest `discriminate-package` run (0.6.0-dev) on a clean
+tree, dirty only by the splice, with the predictions written first. The live runs were made on
+Windows 11 with admin rights, the test's own process doing the helper's work; the others on Windows
+11 without admin rights, on a Mac (macOS 27.2.1, arm64) and on native Linux. The patches are in
+`results/transcripts/T6/splices/`. CI at 797c2039: run 51923791870, passed.)*
+
+- **owed/release-readiness/t6/03 — on Windows, a sandbox has only the user's own rights in a folder
+  shared with it**
+  - **What shipped** (PR #1092): the helper opens each shared folder as the connecting user, without
+    admin rights, before the VM starts, and refuses one that this user may not open. After the start
+    it adds each folder with that user's token and the flag `UseShareRootIdentity`. The guest mounts
+    only after proxd has confirmed every folder. Ruling rr-operator-t6-03-texts-1.
+  - **Live, on Windows:** the eleven live tests, `20261226-192303Z-2644-000000` VIOLATED, 11 run /
+    11 passed. `live_hcs_a_share_has_only_the_users_rights`, control `20261226-192344Z-12448-000000`
+    VIOLATED, 1 run / 1 passed. Without the flag: `20261226-192406Z-27212-000000` MET, 1 run / 1
+    failed, the guest lists a folder that is open to LocalSystem alone. Without the token:
+    `20261226-192356Z-4312-000000` MET, 1 run / 1 failed, Windows does not add the folder to the
+    running VM. `live_hcs_a_folder_closed_to_the_user_fails_the_create`, control
+    `20261226-192351Z-10160-000000` VIOLATED, 1 run / 1 passed. Without the helper's check:
+    `20261226-192419Z-13052-000000` MET, 1 run / 1 failed, the VM starts and Windows refuses the
+    closed folder.
+  - **On Windows, no VM,** each a control (VIOLATED, 1 run / 1 passed) and its splice (MET, 1 run /
+    1 failed): `the_cut_token_is_the_users_without_admin_rights` `20261226-191604Z-22636-000000`,
+    `20261226-191622Z-3444-000000`; `a_create_that_lists_a_share_is_refused_before_hcs`
+    `20261226-191625Z-7508-000000`, `20261226-191631Z-14172-000000`;
+    `a_start_with_a_folder_closed_to_the_user_is_refused` `20261226-191634Z-15484-000000`,
+    `20261226-191638Z-34300-000000`; `a_start_fails_unless_every_folder_was_added`
+    `20261226-191641Z-25392-000000`, `20261226-191644Z-17976-000000`;
+    `a_boot_file_closed_to_the_user_is_refused` `20261226-191647Z-3596-000000`,
+    `20261226-191650Z-2664-000000`; `a_boot_file_by_another_path_than_its_own_is_refused`
+    `20261226-191654Z-31904-000000`, `20261226-191657Z-27848-000000`;
+    `a_guest_waits_for_its_shares_and_is_let_go_without_them` `20261226-191700Z-5960-000000`,
+    `20261226-191730Z-32512-000000`.
+  - **On the Mac,** in the same form: `a_share_is_added_with_the_flag_for_the_users_rights`
+    `20261226-191617Z-35359-000000`, `20261226-191621Z-37319-000000`;
+    `local_system_gives_no_share_its_rights` `20261226-191623Z-38551-000000`,
+    `20261226-191624Z-39775-000000`; `translate_windows_mounts_emits_tokens_and_share_plans`
+    `20261226-191626Z-41046-000000`, `20261226-191645Z-50425-000000`;
+    `each_right_counts_at_the_steps_where_it_changes_what_runs_table`
+    `20261226-191652Z-50914-000000`, `20261226-191658Z-51616-000000`. **On native Linux:**
+    `nothing_is_mounted_before_the_host_says_ready` `20261226-193245Z-1721262-000000`,
+    `20261226-193251Z-1722966-000000`.
+  - **Deviations:** without the token and without the helper's check, the live test failed at
+    another place than predicted, because Windows itself refused to add the folder; in both the
+    create failed and the VM was ended. proxd with the installed helper was not run.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

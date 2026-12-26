@@ -175,6 +175,18 @@ impl LiveControlChannel {
         notices: Option<crate::agent::NoticeSlot>,
         egress_notices: Option<crate::egress::EgressNoticeSlot>,
     ) -> LiveControlChannel {
+        Self::spawn_with_hello(sandbox_id, conn, notices, egress_notices).0
+    }
+
+    /// [`Self::spawn`], and what tells of the guest's `EntrypointHello`: it resolves
+    /// when that frame has come, and fails when the connection has ended without it.
+    pub(crate) fn spawn_with_hello(
+        sandbox_id: proxenos_types::SandboxId,
+        conn: proxenos_ipc::Connection,
+        notices: Option<crate::agent::NoticeSlot>,
+        egress_notices: Option<crate::egress::EgressNoticeSlot>,
+    ) -> (LiveControlChannel, oneshot::Receiver<()>) {
+        let (hello_tx, hello_rx) = oneshot::channel();
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<SandboxControlFrame>(OUTGOING_CAPACITY);
         let active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -192,14 +204,16 @@ impl LiveControlChannel {
             active_execs.clone(),
             active_attaches.clone(),
             pending_flushes.clone(),
+            hello_tx,
         ));
 
-        LiveControlChannel {
+        let channel = LiveControlChannel {
             outgoing: outgoing_tx,
             active_execs,
             active_attaches,
             pending_flushes,
-        }
+        };
+        (channel, hello_rx)
     }
 
     /// Ask the entrypoint to `syncfs` every harness-image mount and wait
@@ -478,8 +492,10 @@ async fn owner_task(
     active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
     active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
     pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>>,
+    hello_tx: oneshot::Sender<()>,
 ) {
     {
+        let mut hello_tx = Some(hello_tx);
         let (mut tx, mut rx) = conn.split();
         // The write half's ONE writer: the two notice slots and the FIFO.
         let writer = async {
@@ -571,6 +587,11 @@ async fn owner_task(
                         }
                         Some(ScfBody::EntrypointHello(_)) => {
                             tracing::debug!(sandbox_id = %sandbox_id, "entrypoint hello received");
+                            // Nobody waits for it but the handshake of a guest that
+                            // mounts after the answer.
+                            if let Some(hello_tx) = hello_tx.take() {
+                                let _ = hello_tx.send(());
+                            }
                         }
                         // A reply whose id is not pending (a flush that
                         // already timed out) is dropped: it can never

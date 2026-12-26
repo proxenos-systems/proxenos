@@ -410,8 +410,10 @@ fn prepare_service(
 /// folder and the folders above by the time these are looked at.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
-/// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
-/// narrower target is the `Hyper-V Administrators` group (`S-1-5-32-578`). That is
+/// helper needs the HCS VM-lifecycle rights and has to add shared folders with the
+/// connecting user's token (owed release-readiness/t6/03), which `LocalSystem` can; the
+/// narrower target is the `Hyper-V Administrators` group (`S-1-5-32-578`; whether an
+/// account in that group can add the shares was not measured). That is
 /// a *group*, not a runnable service account, so narrowing isn't a one-liner — it
 /// means a dedicated service account (or a virtual account) ADDED to that group,
 /// and whether the HvSocket/HCS rights survive that drop has to be measured on a

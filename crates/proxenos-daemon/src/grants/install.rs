@@ -34,14 +34,19 @@ use prost::Message as _;
 use proxenos_audit::{AuditLog, AuditLogExt as _, build_event};
 use proxenos_kernel::{GrantPlane, GrantSetDisposition};
 use proxenos_mesh::GrantSweepClient;
-use proxenos_mesh_cert::{GrantError, GrantSet, GrantSetPayload, verify_grant_set};
+use proxenos_mesh_cert::{
+    GRANT_SET_MAX_SEQ, GrantError, GrantSet, GrantSetPayload, grant_set_root_signature,
+    verify_grant_set,
+};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::hex;
 use tokio_util::sync::CancellationToken;
 
+use super::kept::{KeptSet, SetKeeper};
+
 /// Where a delivered grant set came from.
 ///
-/// All three arms registered from birth, on `SnapshotSource`'s shape: the two
+/// The three delivery arms registered from birth, on `SnapshotSource`'s shape: the two
 /// distribution paths the phase-1 PRD sequences after the file land as a new
 /// VALUE here — and as a new value in the `grant.set_installed` payload's
 /// append-only `source` vocabulary — rather than as a second installer with its
@@ -55,8 +60,9 @@ use tokio_util::sync::CancellationToken;
 /// remote-driven, the three `grant.*` kinds are append-only, and the audit chain
 /// has no retention, prune or vacuum path — so an unbounded refusal row is a
 /// permanent disk fill plus a growing `verify_chain` cost. Today the only
-/// production caller is pinned to `File` and dedups on a `last_bytes` memo,
-/// which is the whole reason this is latent. `docs/future/0077`. A file it
+/// production caller offers `File`, deduped on a `last_bytes` memo, and
+/// `Kept`, once in a run, which is the whole reason this is latent.
+/// `docs/future/0077`. A file it
 /// could not read rows on `on_read`'s budget instead, which is keyed on the
 /// file's version and so is no bound against a writer that keeps changing
 /// it: an account that can touch or append to a refused file, a holder that
@@ -65,7 +71,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GrantSetSource {
     /// The on-disk artifact at `[grants].set_path`, polled by
-    /// [`grant_set_file_task`]. The only source that exists today.
+    /// [`grant_set_file_task`]. The only source a set is delivered by today.
     File,
     /// Fetched from a coordinator.
     #[allow(
@@ -79,6 +85,9 @@ pub(crate) enum GrantSetSource {
         reason = "the distribution path lands as a value on this frozen vocabulary"
     )]
     Publish,
+    /// The set this seat kept of its own (`grants::kept`), offered at a
+    /// start by [`GrantSetPoller::first_offer`].
+    Kept,
 }
 
 impl GrantSetSource {
@@ -88,6 +97,7 @@ impl GrantSetSource {
             Self::File => "file",
             Self::Coordinator => "coordinator",
             Self::Publish => "publish",
+            Self::Kept => "kept",
         }
     }
 }
@@ -130,9 +140,10 @@ pub(crate) enum GrantSetOutcome {
         /// The newly installed sequence.
         seq: u64,
     },
-    /// Verified, but at or below the installed sequence.
+    /// Verified, but at or below the installed sequence, or below the run's
+    /// floor.
     RollbackRefused {
-        /// The sequence still installed.
+        /// The sequence still installed, or the floor when no set is.
         current: u64,
         /// The refused candidate's sequence.
         candidate: u64,
@@ -188,16 +199,30 @@ pub(crate) enum GrantSetOutcome {
 /// file today, the coordinator arms when they land — inherits it without
 /// remembering to. `None` is the rig posture (and a stopped supervisor's):
 /// the every-tick sweep remains the load-bearing backstop.
+///
+/// `keeper` is where an installed set goes to be saved for the next start
+/// (`grants::kept`), also on this gate and for the same reason. The install
+/// never waits for the disk: holding it back would keep the older set, which
+/// is more authority. A set that came from the kept file is not saved again.
+///
+/// `seat` is this seat's name as the caller read it from the plane
+/// ([`GrantPlane::seat_device_uuid`]), once. The gate does not read it a
+/// second time: what the caller judged before the offer (the poller's first
+/// offer and its floor) and what the gate judges are then of one reading,
+/// whatever member list is installed in between.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn install_grant_set(
     plane: &GrantPlane,
+    seat: Option<&str>,
     audit: &dyn AuditLog,
     root_pub_sec1: &[u8],
     bytes: &[u8],
     source: GrantSetSource,
     sweep: Option<&GrantSweepClient>,
     serve_ssh_agent: bool,
+    keeper: Option<&SetKeeper>,
 ) -> GrantSetOutcome {
-    let Some(seat) = plane.seat_device_uuid() else {
+    let Some(seat) = seat else {
         // DEBUG, not WARN: on a seat that is simply not enrolled this is the
         // steady state and every tick would repeat it. Named all the same —
         // "the grant set is right there and nothing installed it" is otherwise
@@ -226,7 +251,7 @@ pub(crate) async fn install_grant_set(
             };
         }
     };
-    let verified = match verify_grant_set(&set, root_pub_sec1, &seat) {
+    let verified = match verify_grant_set(&set, root_pub_sec1, seat) {
         Ok(v) => v,
         Err(e) => {
             // A set composed for another seat is the refusal an operator is
@@ -275,6 +300,11 @@ pub(crate) async fn install_grant_set(
             seq,
             revoked_grant_ids,
         } => {
+            if let Some(keeper) = keeper
+                && source != GrantSetSource::Kept
+            {
+                keeper.keep(seq, bytes);
+            }
             #[cfg(feature = "mesh")]
             if let Some((previous, installed)) = warning_sets {
                 crate::mesh_ssh_agent::warn_changed_requester_rows(
@@ -316,7 +346,7 @@ pub(crate) async fn install_grant_set(
                         dropped_duplicate_ids,
                         refresh_interval_secs,
                         scope_device_uuid,
-                        seat_device_uuid: seat,
+                        seat_device_uuid: seat.to_owned(),
                         authority_key_hex: hex(root_pub_sec1),
                         revoked_grant_ids,
                         source: source.as_str().to_owned(),
@@ -405,6 +435,21 @@ pub(crate) struct GrantSetPoller {
     /// Windows sharing or lock violation): one held poll is a copy still
     /// writing, two in a row are reported.
     held_at_last_poll: bool,
+    /// The set this seat kept, as the start read it, until this run's first
+    /// offer ([`Self::first_offer`]).
+    kept: Option<KeptSet>,
+    /// The kept set's bytes while it is the set in force: it installed at
+    /// this run's first offer and no set has installed since. The same bytes
+    /// at the operator's path are then the set in force, not a rollback.
+    kept_in_force: Option<Vec<u8>>,
+    /// Whether the read behind this tick found the file there and did not
+    /// read it ([`Self::on_read`] says so for the one tick it hands on).
+    file_unread: bool,
+    /// Where an installed set goes to be saved. `None` on rigs without a
+    /// state folder.
+    keeper: Option<SetKeeper>,
+    /// Whether this run's first offer was made.
+    started: bool,
     /// The clock the aging band is judged against.
     ///
     /// A field rather than a direct `now_unix()` call, because the band is the
@@ -433,8 +478,21 @@ impl GrantSetPoller {
             refusals: proxenos_ipc::RefusalLatch::default(),
             read_failure: None,
             held_at_last_poll: false,
+            kept: None,
+            kept_in_force: None,
+            file_unread: false,
+            keeper: None,
+            started: false,
             clock: super::now_unix,
         }
+    }
+
+    /// Wire the set the start read from the seat's own kept file, and where
+    /// installs are saved to it (production always does).
+    fn with_kept(mut self, kept: Option<KeptSet>, keeper: Option<SetKeeper>) -> Self {
+        self.kept = kept;
+        self.keeper = keeper;
+        self
     }
 
     /// Wire the supervisor's install-triggered sweep wake (production always
@@ -594,6 +652,7 @@ impl GrantSetPoller {
                 self.refusals = proxenos_ipc::RefusalLatch::default();
             }
         }
+        self.file_unread = !rearms;
         self.on_tick(bytes).await
     }
 
@@ -621,20 +680,186 @@ impl GrantSetPoller {
 
     /// The install half of a tick — the artifact's own early returns.
     async fn install_tick(&mut self, bytes: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
-        let bytes = bytes?;
+        let seat = self.plane.seat_device_uuid();
+        self.tick_for(seat.as_deref(), bytes).await
+    }
+
+    /// A tick with the seat's name as this tick read it, once; the gate gets
+    /// that reading and takes no other. Until a member list names the seat
+    /// nothing can be judged and the file parks at the gate; the first tick
+    /// that finds it named is [`Self::first_offer`]'s. A tick that found it
+    /// unnamed parks even if a list names the seat a moment later: a second
+    /// look at the gate would let the file's set in ahead of the first offer
+    /// and its floor.
+    async fn tick_for(
+        &mut self,
+        seat: Option<&str>,
+        bytes: Option<Vec<u8>>,
+    ) -> Option<GrantSetOutcome> {
+        // A file that is there but was not read is not an absent one. This
+        // run's first offer waits for a tick that reads the file or finds
+        // none: made now, it would bring the kept set in ahead of a newer
+        // set that the file may hold.
+        let unread = std::mem::take(&mut self.file_unread);
+        if !self.started
+            && !unread
+            && let Some(seat) = seat
+        {
+            self.started = true;
+            return self.first_offer(seat, bytes).await;
+        }
+        self.offer_file(seat, bytes?, true).await
+    }
+
+    /// This run's first offer, made once a member list names the seat: the
+    /// newest set the pinned root signed for this seat, of the one the seat
+    /// kept and the one in the operator's file as this tick read it. That
+    /// set's number is the run's floor ([`GrantPlane::set_floor`]) whatever
+    /// the gate goes on to say of the set, so at no moment of the run is an
+    /// older set in force. Returns that set's outcome.
+    ///
+    /// A set of another root, or signed for another seat, does not count: a
+    /// file copied to the wrong seat must not hold back this seat's own. The
+    /// operator's file that does not count still goes to the gate, for the
+    /// WARN and the row it has always had.
+    async fn first_offer(&mut self, seat: &str, file: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
+        let kept = self.kept.take().filter(|kept| self.kept_counts(kept, seat));
+        let file_seq = file
+            .as_deref()
+            .and_then(|bytes| self.counting_seq(bytes, seat));
+        let seat = Some(seat);
+        let Some(kept) = kept else {
+            if let Some(seq) = file_seq {
+                self.plane.set_floor(seq);
+            }
+            return self.offer_file(seat, file?, true).await;
+        };
+        let kept_seq = kept.signed.seq;
+        self.plane.set_floor(kept_seq.max(file_seq.unwrap_or(0)));
+        if file_seq.is_some_and(|file_seq| file_seq > kept_seq) {
+            return self.offer_file(seat, file?, true).await;
+        }
+        // The file holds the very set that was kept: it installs from the
+        // file, as it did before this start, and is not saved a second time.
+        if file.as_deref() == Some(kept.bytes.as_slice()) {
+            return self.offer_file(seat, file?, false).await;
+        }
+        let outcome = self
+            .offer(seat, &kept.bytes, GrantSetSource::Kept, false)
+            .await;
+        if matches!(outcome, GrantSetOutcome::Installed { .. }) {
+            self.kept_in_force = Some(kept.bytes);
+        }
+        match (file, file_seq) {
+            (Some(file), Some(file_seq)) if file_seq < kept_seq => {
+                tracing::info!(
+                    target: "grants",
+                    file_seq,
+                    kept_seq,
+                    "the grant set file is older than the grant set this seat had installed \
+                     before this start, and is not installed"
+                );
+                self.last_bytes = Some(file);
+            }
+            // The kept set's number with other content, or a file that does
+            // not count: the gate says what it is, once.
+            (Some(file), _) => {
+                self.offer_file(seat, file, true).await;
+            }
+            (None, _) => {}
+        }
+        Some(outcome)
+    }
+
+    /// Whether the kept set is one the pinned root signed for this seat. One
+    /// that is not is said once and ignored; the next install replaces it.
+    fn kept_counts(&self, kept: &KeptSet, seat: &str) -> bool {
+        if kept.signed.authority_key_sec1 != self.root_pub_sec1 {
+            tracing::warn!(
+                target: "grants",
+                "proxd's own copy of the grant set is signed by another root than this \
+                 seat's and is ignored; the next grant set this seat installs replaces it"
+            );
+            return false;
+        }
+        let other_seat = kept
+            .signed
+            .scope_device_uuid
+            .as_deref()
+            .filter(|scope| *scope != seat);
+        if let Some(composed_for) = other_seat {
+            tracing::warn!(
+                target: "grants",
+                seat,
+                composed_for,
+                "proxd's own copy of the grant set was signed for another seat and is \
+                 ignored; the next grant set this seat installs replaces it"
+            );
+            return false;
+        }
+        true
+    }
+
+    /// The number of a set the pinned root signed for this seat, whatever
+    /// the gate goes on to say of it: everything [`verify_grant_set`] accepts
+    /// counts. A number outside the range the gate accepts does not: as the
+    /// run's floor it would be above every set that can install.
+    fn counting_seq(&self, bytes: &[u8], seat: &str) -> Option<u64> {
+        let signed = GrantSet::decode(bytes)
+            .ok()
+            .and_then(|set| grant_set_root_signature(&set).ok())?;
+        (signed.authority_key_sec1 == self.root_pub_sec1
+            && (1..=GRANT_SET_MAX_SEQ).contains(&signed.seq)
+            && signed
+                .scope_device_uuid
+                .as_deref()
+                .is_none_or(|scope| scope == seat))
+        .then_some(signed.seq)
+    }
+
+    /// One set to the gate, with the seat's name as this tick read it.
+    async fn offer(
+        &self,
+        seat: Option<&str>,
+        bytes: &[u8],
+        source: GrantSetSource,
+        keep: bool,
+    ) -> GrantSetOutcome {
+        install_grant_set(
+            &self.plane,
+            seat,
+            self.audit.as_ref(),
+            &self.root_pub_sec1,
+            bytes,
+            source,
+            self.sweep.as_ref(),
+            self.serve_ssh_agent,
+            self.keeper.as_ref().filter(|_| keep),
+        )
+        .await
+    }
+
+    /// The file's set to the gate, unless these bytes were judged before.
+    async fn offer_file(
+        &mut self,
+        seat: Option<&str>,
+        bytes: Vec<u8>,
+        keep: bool,
+    ) -> Option<GrantSetOutcome> {
         if self.last_bytes.as_deref() == Some(bytes.as_slice()) {
             return None;
         }
-        let outcome = install_grant_set(
-            &self.plane,
-            self.audit.as_ref(),
-            &self.root_pub_sec1,
-            &bytes,
-            GrantSetSource::File,
-            self.sweep.as_ref(),
-            self.serve_ssh_agent,
-        )
-        .await;
+        // The kept set this run installed, put at the operator's path while
+        // it is still the set in force: the gate would refuse it as a
+        // rollback to its own number.
+        if self.kept_in_force.as_deref() == Some(bytes.as_slice()) {
+            self.last_bytes = Some(bytes);
+            return None;
+        }
+        let outcome = self.offer(seat, &bytes, GrantSetSource::File, keep).await;
+        if matches!(outcome, GrantSetOutcome::Installed { .. }) {
+            self.kept_in_force = None;
+        }
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
         // must not re-log every tick — but a park is not a verdict about these
         // bytes at all: the seat could not name itself, and the tick after the
@@ -705,11 +930,14 @@ pub(crate) async fn grant_set_file_task(
     interval: Duration,
     sweep: Option<GrantSweepClient>,
     serve_ssh_agent: bool,
+    kept: Option<KeptSet>,
+    keeper: SetKeeper,
     shutdown: CancellationToken,
 ) {
     let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1)
         .with_sweep(sweep)
-        .with_serve_ssh_agent(serve_ssh_agent);
+        .with_serve_ssh_agent(serve_ssh_agent)
+        .with_kept(kept, Some(keeper));
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -877,6 +1105,17 @@ mod tests {
             };
             assert_eq!(event.kind, P::KIND);
             P::decode(event.payload.as_slice()).expect("decode payload")
+        }
+
+        /// Every appended event of `P`'s kind, decoded, oldest first.
+        fn all<P: proxenos_audit::AuditPayload + Default>(&self) -> Vec<P> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == P::KIND)
+                .map(|event| P::decode(event.payload.as_slice()).expect("decode payload"))
+                .collect()
         }
 
         /// The most recent appended event, decoded as `P` — for the one tick
@@ -1343,6 +1582,12 @@ mod tests {
         audit: Arc<RecordingAudit>,
         authorized: Arc<RwLock<AuthorizedSet>>,
         root: MeshRoot,
+        /// The seat's state folder, for the tests that stop and start it.
+        state: tempfile::TempDir,
+        /// The keeper and its writer, once [`Rig::seat_poller`] started them.
+        keeping: Mutex<Option<(SetKeeper, tokio::task::JoinHandle<()>)>>,
+        /// What the last start read from the kept file, until a poller takes it.
+        kept: Mutex<Option<KeptSet>>,
     }
 
     impl Rig {
@@ -1357,24 +1602,135 @@ mod tests {
                 proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
                 EnforcePosture::Off,
             ));
+            let state = tempfile::tempdir().expect("a state folder");
+            crate::custody_dir(state.path());
             Self {
                 plane,
                 audit: Arc::new(RecordingAudit::default()),
                 authorized,
                 root: MeshRoot::generate(),
+                state,
+                keeping: Mutex::new(None),
+                kept: Mutex::new(None),
             }
+        }
+
+        fn mesh_dir(&self) -> PathBuf {
+            self.state.path().join("mesh")
+        }
+
+        fn kept_path(&self) -> PathBuf {
+            self.mesh_dir().join(super::super::kept::KEPT_SET_FILE)
+        }
+
+        /// What the kept file holds, if it is there.
+        fn kept_bytes(&self) -> Option<Vec<u8>> {
+            std::fs::read(self.kept_path()).ok()
+        }
+
+        /// Put `bytes` where the seat's own writer puts a set, by its write.
+        fn put_kept(&self, bytes: &[u8]) {
+            crate::kept_list::write_kept(
+                &self.kept_path(),
+                super::super::kept::KEPT_SET_TEMP,
+                bytes,
+            )
+            .expect("write the kept set");
+        }
+
+        /// [`Rig::enroll`], and the subject [`Rig::record`]'s grants name.
+        fn enroll_subject(&self) {
+            self.enroll();
+            self.plane
+                .observe_subject(proxenos_types::UserId(USER.parse().expect("fixture uuid")));
+        }
+
+        /// Whether the plane admits [`OTHER`] to this seat's ssh: the one
+        /// thing [`Rig::record`] grants.
+        async fn admits(&self) -> bool {
+            let admission = proxenos_grants::ClassOperation::SshAdmission {
+                dialer: OTHER,
+                target_service: "ssh",
+            };
+            matches!(
+                self.plane.verify(&admission, NOW).await,
+                proxenos_grants::Verdict::Allow { .. }
+            )
+        }
+
+        /// A poller wired as main wires it: what it installs is saved in the
+        /// state folder, and after [`Rig::restart`] it holds what that start
+        /// read back. The clock is [`NOW`].
+        fn seat_poller(&self) -> GrantSetPoller {
+            let keeper = self
+                .keeping
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| {
+                    let (keeper, writer) = super::super::kept::keep_grant_set(&self.mesh_dir());
+                    (keeper, tokio::spawn(writer))
+                })
+                .0
+                .clone();
+            self.poller_at(|| NOW)
+                .with_kept(self.kept.lock().unwrap().take(), Some(keeper))
+        }
+
+        /// proxd stops: the writer saves what still waits and ends. Every
+        /// poller must be dropped first, as the poller task is when proxd
+        /// stops.
+        async fn stop(&self) {
+            let Some((keeper, writer)) = self.keeping.lock().unwrap().take() else {
+                return;
+            };
+            drop(keeper);
+            tokio::time::timeout(Duration::from_secs(15), writer)
+                .await
+                .expect("INSTRUMENT: a poller still holds the keeper")
+                .expect("the writer");
+        }
+
+        /// proxd starts again on the same state folder: nothing that was
+        /// held in memory is left, the root and the audit log are the same,
+        /// and the kept set is read as main reads it. `Err` is a start that
+        /// refuses.
+        async fn start(&mut self) -> anyhow::Result<()> {
+            let kept = super::super::kept::read_kept_grant_set(
+                &self.mesh_dir(),
+                &self.mesh_dir().join("grant-set.bin"),
+            )
+            .await?;
+            *self.kept.lock().unwrap() = kept;
+            self.authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+            self.plane = Arc::new(GrantPlane::new(
+                Arc::new(NeverSpends),
+                self.authorized.clone(),
+                endpoint(1),
+                None,
+                proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+                EnforcePosture::Off,
+            ));
+            Ok(())
+        }
+
+        /// [`Rig::stop`], then a [`Rig::start`] that does not refuse.
+        async fn restart(&mut self) {
+            self.stop().await;
+            self.start().await.expect("the start");
         }
 
         /// Run the gate the way the poller does, with this rig's audit log.
         async fn install(&self, bytes: &[u8]) -> GrantSetOutcome {
             install_grant_set(
                 &self.plane,
+                self.plane.seat_device_uuid().as_deref(),
                 self.audit.as_ref(),
                 &self.root_pub(),
                 bytes,
                 GrantSetSource::File,
                 None,
                 false,
+                None,
             )
             .await
         }
@@ -2603,9 +2959,893 @@ mod tests {
         assert_eq!((rollback.current_seq, rollback.candidate_seq), (5, 5));
     }
 
-    /// The task's own two properties: the first tick is immediate (a seat that
-    /// restarts holding a set installs it now, not a cadence later) and the
-    /// shutdown arm actually exits.
+    /// A grant is revoked by leaving it out of the next set, and the seat
+    /// refuses to go back to the set before. A restart must not undo that: the
+    /// older set, still lying at the path or put back there, does not install
+    /// again, and the grant it holds stays revoked.
+    #[tokio::test]
+    async fn a_restart_does_not_go_back_behind_the_set_it_had_installed() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let two = rig.set_bytes(2, None);
+
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert!(
+            rig.admits().await,
+            "the control: set 1 grants the admission"
+        );
+        assert_eq!(
+            poller.on_tick(Some(two)).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert!(!rig.admits().await, "set 2 leaves the grant out");
+        drop(poller);
+
+        rig.restart().await;
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one)).await;
+        assert_ne!(
+            rig.installed_seq(),
+            Some(1),
+            "the set before the one this seat had installed is in force again"
+        );
+        assert!(
+            !rig.admits().await,
+            "the grant that set 2 left out is granted again"
+        );
+    }
+
+    /// A thread-local log sink for one test, and the file it writes.
+    fn log_sink() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
+        let log = tempfile::NamedTempFile::new().expect("a log file");
+        // Thread-local, never global (F-51); the poller runs on this thread.
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(log.reopen().expect("reopen the log"))
+                .finish(),
+        );
+        (log, guard)
+    }
+
+    /// After a restart the set the seat had installed is in force again: from
+    /// the operator's file when that still holds it, from the seat's own kept
+    /// file when the operator's file is gone. A newer set without records is
+    /// what ends every grant, and it too stays in force over a restart.
+    #[tokio::test]
+    async fn the_set_a_seat_had_installed_is_in_force_again_after_a_restart() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        assert_eq!(rig.kept_bytes(), None, "INSTRUMENT: no kept set yet");
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        drop(poller);
+        rig.restart().await;
+        assert_eq!(
+            rig.kept_bytes().as_deref(),
+            Some(one.as_slice()),
+            "a first install is saved"
+        );
+
+        // The operator's file still holds the set: from the file, as before.
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert_eq!(
+            rig.audit
+                .last::<audit_proto::GrantSetInstalledPayload>()
+                .source,
+            "file"
+        );
+        assert!(rig.admits().await);
+        drop(poller);
+        rig.restart().await;
+
+        // The operator's file is gone: from the kept file.
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(None).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        let row = rig.audit.last::<audit_proto::GrantSetInstalledPayload>();
+        assert_eq!((row.source.as_str(), row.seq), ("kept", 1));
+        assert!(
+            row.revoked_grant_ids.is_empty(),
+            "the first install of a run revokes nothing"
+        );
+        assert!(rig.admits().await);
+
+        let two = rig.set_bytes(2, None);
+        assert_eq!(
+            poller.on_tick(Some(two)).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert!(!rig.admits().await, "a newer set without records");
+        drop(poller);
+        rig.restart().await;
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(None).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert!(!rig.admits().await, "and none after a restart");
+    }
+
+    /// At a start the operator's file holds the kept set's number with other
+    /// content: the kept set is the one in force, and the file's set is
+    /// refused by the gate's own WARN and row, once and not at every tick.
+    #[tokio::test]
+    async fn the_kept_set_stays_when_the_file_holds_its_number_with_other_content() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let kept = rig.set_bytes_with(2, &["g-1"]);
+        let other = rig.set_bytes(2, None);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(kept.clone())).await;
+        drop(poller);
+        rig.restart().await;
+        rig.enroll_subject();
+        let rows = rig.audit.kinds().len();
+
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(other.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert!(rig.admits().await, "the kept set's grant is in force");
+        let installed = rig.audit.all::<audit_proto::GrantSetInstalledPayload>();
+        assert_eq!(installed.last().expect("an install row").source, "kept");
+        let refused = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+        let [refused] = refused.as_slice() else {
+            panic!("one refusal row, got {}", refused.len());
+        };
+        assert_eq!(
+            (
+                refused.reason.as_str(),
+                refused.source.as_str(),
+                refused.current_seq,
+                refused.candidate_seq
+            ),
+            ("rollback_refused", "file", 2, 2)
+        );
+        assert_eq!(poller.on_tick(Some(other)).await, None, "silent after that");
+        assert_eq!(rig.audit.kinds().len(), rows + 2);
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(kept.as_slice()));
+    }
+
+    /// An older file at a start is passed over with one INFO line and no row,
+    /// at the first tick and at every one after it. Another older file is
+    /// then the gate's to refuse, as in a run that never stopped.
+    #[tokio::test]
+    async fn an_older_file_at_a_start_is_passed_over_without_an_alarm() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        poller.on_tick(Some(rig.set_bytes(2, None))).await;
+        drop(poller);
+        rig.restart().await;
+        rig.enroll_subject();
+        let rows = rig.audit.kinds().len();
+
+        let (log, _sink) = log_sink();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert_eq!(poller.on_tick(Some(one)).await, None);
+        assert_eq!(
+            rig.audit.kinds()[rows..],
+            ["grant.set_installed"],
+            "the kept set's install and nothing of the file"
+        );
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(
+            said.matches("is older than the grant set this seat had installed")
+                .count(),
+            1,
+            "{said}"
+        );
+        assert!(
+            said.contains("file_seq=1") && said.contains("kept_seq=2"),
+            "{said}"
+        );
+        assert!(!said.contains("WARN"), "{said}");
+
+        let another = rig.set_bytes_with(1, &["g-2"]);
+        assert_eq!(
+            poller.on_tick(Some(another)).await,
+            Some(GrantSetOutcome::RollbackRefused {
+                current: 2,
+                candidate: 1
+            })
+        );
+    }
+
+    /// A newer file at a start is the newest set: it installs from the file,
+    /// by one row, and is saved. The kept set before it is not installed
+    /// first, so its grants are at no moment in force in this run.
+    #[tokio::test]
+    async fn a_newer_file_at_a_start_installs_alone_and_is_saved() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await;
+        drop(poller);
+        rig.restart().await;
+        rig.enroll_subject();
+        let rows = rig.audit.kinds().len();
+        let two = rig.set_bytes(2, None);
+
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(two.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert_eq!(rig.audit.kinds()[rows..], ["grant.set_installed"]);
+        let row = rig.audit.last::<audit_proto::GrantSetInstalledPayload>();
+        assert_eq!((row.source.as_str(), row.seq), ("file", 2));
+        assert_eq!(rig.plane.floor(), 2);
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(two.as_slice()));
+    }
+
+    /// A file that does not count beside a kept set (undecodable, of another
+    /// root, for another seat): the kept set is in force, and the file gets
+    /// the gate's own refusal, at the start and not again.
+    #[tokio::test]
+    async fn a_file_that_does_not_count_leaves_the_kept_set_in_force_and_is_refused_once() {
+        let stranger = MeshRoot::generate();
+        for (case, reason) in [
+            ("undecodable", REJECT_REASON_DECODE),
+            ("another root", GrantError::AuthorityMismatch.reason()),
+            ("another seat", GrantError::ScopeMismatch.reason()),
+        ] {
+            let mut rig = Rig::new();
+            rig.enroll_subject();
+            let mut poller = rig.seat_poller();
+            poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await;
+            drop(poller);
+            rig.restart().await;
+            rig.enroll_subject();
+            let file = match case {
+                "undecodable" => b"not a grant set".to_vec(),
+                "another root" => rig.set_bytes_from(&stranger, 9, None, vec![]),
+                _ => rig.set_bytes(9, Some(OTHER)),
+            };
+
+            let mut poller = rig.seat_poller();
+            assert_eq!(
+                poller.on_tick(Some(file.clone())).await,
+                Some(GrantSetOutcome::Installed { seq: 1 }),
+                "{case}"
+            );
+            assert!(rig.admits().await, "{case}");
+            assert_eq!(rig.plane.floor(), 1, "{case}");
+            assert_eq!(poller.on_tick(Some(file)).await, None, "{case}");
+            let refused = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+            let [refused] = refused.as_slice() else {
+                panic!("{case}: one refusal row, got {}", refused.len());
+            };
+            assert_eq!(
+                (refused.reason.as_str(), refused.source.as_str()),
+                (reason, "file"),
+                "{case}"
+            );
+        }
+    }
+
+    /// A kept set that another root signed is not this seat's: it is said
+    /// once and holds back nothing. The seat's own set installs at any number
+    /// and takes its place in the file.
+    #[tokio::test]
+    async fn a_kept_set_of_another_root_is_ignored_and_replaced() {
+        let mut rig = Rig::new();
+        let stranger = MeshRoot::generate();
+        rig.put_kept(&rig.set_bytes_from(&stranger, 9, None, vec![]));
+        rig.start()
+            .await
+            .expect("a set that verifies under the key it names starts");
+        rig.enroll_subject();
+        let one = rig.set_bytes(1, None);
+
+        let (log, _sink) = log_sink();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert_eq!(rig.plane.floor(), 1, "the stranger's 9 is no floor");
+        poller.on_tick(Some(one.clone())).await;
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(said.matches("signed by another root").count(), 1, "{said}");
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(one.as_slice()));
+    }
+
+    /// A set the root signed for another seat does not count here, at the
+    /// operator's path (refused by name, as before) or as the kept file (one
+    /// WARN): neither holds back this seat's own lower set.
+    #[tokio::test]
+    async fn a_set_for_another_seat_holds_back_nothing() {
+        let mut rig = Rig::new();
+        let theirs = rig.set_bytes(9, Some(OTHER));
+        let ours = rig.set_bytes(1, Some(SEAT));
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(theirs.clone())).await,
+            Some(GrantSetOutcome::Rejected {
+                reason: "scope_mismatch"
+            })
+        );
+        assert_eq!(rig.plane.floor(), 0);
+        assert_eq!(
+            poller.on_tick(Some(ours.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        drop(poller);
+        rig.stop().await;
+
+        rig.put_kept(&theirs);
+        rig.start().await.expect("the root's own set starts");
+        rig.enroll_subject();
+        let (log, _sink) = log_sink();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(ours)).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert_eq!(rig.plane.floor(), 1);
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(said.matches("signed for another seat").count(), 1, "{said}");
+        assert!(said.contains(OTHER), "{said}");
+    }
+
+    /// Until a member list names the seat nothing is judged: no set installs
+    /// and no floor is set. When one does, the newest set is judged first,
+    /// and the older one that lay at the path in between is not installed.
+    #[tokio::test]
+    async fn the_newest_set_waits_until_a_list_names_the_seat() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(rig.set_bytes(2, None))).await;
+        drop(poller);
+        rig.restart().await;
+
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Parked)
+        );
+        assert_eq!((rig.installed_seq(), rig.plane.floor()), (None, 0));
+        rig.enroll_subject();
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert_eq!(
+            rig.audit
+                .last::<audit_proto::GrantSetInstalledPayload>()
+                .source,
+            "kept"
+        );
+        assert!(!rig.admits().await);
+    }
+
+    /// A tick judges with one reading of the seat's name. A tick that found
+    /// the seat unnamed parks, also when a member list names the seat by the
+    /// time the gate is reached: the gate does not look again, so no set gets
+    /// in ahead of the first offer and its floor, and the kept file is not
+    /// written over.
+    #[tokio::test]
+    async fn a_tick_that_found_no_seat_parks_though_a_list_names_it_by_then() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let two = rig.set_bytes(2, None);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        poller.on_tick(Some(two.clone())).await;
+        drop(poller);
+        rig.restart().await;
+
+        // The list is in by now; the tick's own look was before it.
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.tick_for(None, Some(one.clone())).await,
+            Some(GrantSetOutcome::Parked)
+        );
+        assert_eq!((rig.installed_seq(), rig.plane.floor()), (None, 0));
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        assert!(!rig.admits().await);
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(two.as_slice()));
+    }
+
+    /// The floor holds at this gate while no set is in force: an older set is
+    /// refused, the row names the floor, and a newer set installs.
+    #[tokio::test]
+    async fn the_floor_holds_at_the_gate_while_no_set_is_in_force() {
+        let rig = Rig::new();
+        rig.enroll_subject();
+        rig.plane.set_floor(2);
+        let mut poller = rig.poller_at(|| NOW);
+        assert_eq!(
+            poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await,
+            Some(GrantSetOutcome::RollbackRefused {
+                current: 2,
+                candidate: 1
+            })
+        );
+        assert!(!rig.admits().await);
+        let row = rig.audit.sole::<audit_proto::GrantSetRejectedPayload>();
+        assert_eq!((row.current_seq, row.candidate_seq), (2, 1));
+        assert_eq!(
+            poller.on_tick(Some(rig.set_bytes(3, None))).await,
+            Some(GrantSetOutcome::Installed { seq: 3 })
+        );
+    }
+
+    /// A grant set under `root`'s signature that the mint would not sign:
+    /// `edit` changes the bytes to be signed before the signature is made.
+    fn root_signed(
+        root: &p256::ecdsa::SigningKey,
+        seq: u64,
+        issued_at: u64,
+        edit: impl FnOnce(&mut Vec<u8>),
+    ) -> Vec<u8> {
+        use p256::ecdsa::signature::Signer as _;
+
+        let mut message = proxenos_mesh_cert::grant_set_signing_bytes(
+            GRANT_SET_PROFILE_V1,
+            seq,
+            issued_at,
+            None,
+            None,
+            vec![],
+            &root.verifying_key().to_sec1_bytes(),
+        )
+        .expect("signing bytes");
+        edit(&mut message);
+        let signature: p256::ecdsa::Signature = root.sign(&message);
+        proxenos_mesh_cert::assemble_grant_set(
+            GRANT_SET_PROFILE_V1,
+            message,
+            signature.to_bytes().to_vec(),
+        )
+        .expect("assemble set")
+        .encode_to_vec()
+    }
+
+    /// The gate can refuse the newest set although the root signed it (here
+    /// for a refresh cadence of zero, which the mint does not sign). Then no
+    /// set is in force: whichever of the two files holds the older set, it
+    /// does not come in, and a newer one does. A file that holds the refused
+    /// kept set's own number with other content is not older: it installs.
+    #[tokio::test]
+    async fn a_newest_set_that_the_gate_refuses_lets_no_older_one_in() {
+        let root = p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).expect("fixture key");
+        let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+        let signed = |seq: u64, issued_at: u64, zero_cadence: bool| {
+            root_signed(&root, seq, issued_at, |message| {
+                if zero_cadence {
+                    // `refresh_interval_secs`, tag 7 and the payload's last: 0.
+                    message.extend_from_slice(&[0x38, 0x00]);
+                }
+            })
+        };
+        let refused = Some(GrantSetOutcome::Rejected {
+            reason: GrantError::ZeroRefreshInterval.reason(),
+        });
+        let (older, newest) = (signed(1, NOW, false), signed(2, NOW, true));
+        // The refused set's number on a set that the gate takes.
+        let twin = signed(2, NOW - 1, false);
+        for (case, kept, file, taken) in [
+            ("the kept set is the newest", &newest, &older, false),
+            ("the file's set is the newest", &older, &newest, false),
+            (
+                "the file holds the refused kept set's number",
+                &newest,
+                &twin,
+                true,
+            ),
+        ] {
+            let kept_is_newest = kept == &newest;
+            let mut rig = Rig::new();
+            rig.put_kept(kept);
+            rig.start().await.expect("the root's own set starts");
+            rig.enroll();
+            let kept = rig.kept.lock().unwrap().take();
+            let (plane, audit) = (rig.plane.clone(), rig.audit.clone());
+            let (keeper, writer) = taken
+                .then(|| super::super::kept::keep_grant_set(&rig.mesh_dir()))
+                .map(|(keeper, writer)| (keeper, tokio::spawn(writer)))
+                .unzip();
+            let mut poller = GrantSetPoller::new(plane, audit, root_pub.clone())
+                .with_clock(|| NOW)
+                .with_kept(kept, keeper);
+            assert_eq!(poller.on_tick(Some(file.clone())).await, refused, "{case}");
+            assert_eq!(rig.plane.floor(), 2, "{case}");
+            // No older set, but the refused set's own number is not below
+            // the floor: that file's set installs, and is saved in the
+            // refused one's place.
+            if let Some(writer) = writer {
+                assert_eq!(rig.installed_seq(), Some(2), "{case}");
+                drop(poller);
+                tokio::time::timeout(Duration::from_secs(15), writer)
+                    .await
+                    .expect("INSTRUMENT: a poller still holds the keeper")
+                    .expect("the writer");
+                assert_eq!(rig.kept_bytes().as_deref(), Some(twin.as_slice()), "{case}");
+                continue;
+            }
+            assert_eq!(rig.installed_seq(), None, "{case}");
+            // Only a kept set that installed is absorbed at the path: the
+            // refused one put there is the gate's to refuse.
+            if kept_is_newest {
+                assert_eq!(
+                    poller.on_tick(Some(newest.clone())).await,
+                    refused,
+                    "{case}"
+                );
+            }
+            // Another older set: these bytes were not judged before.
+            assert_eq!(
+                poller.on_tick(Some(signed(1, NOW + 1, false))).await,
+                Some(GrantSetOutcome::RollbackRefused {
+                    current: 2,
+                    candidate: 1
+                }),
+                "{case}"
+            );
+            assert_eq!(rig.installed_seq(), None, "{case}");
+            assert_eq!(
+                poller.on_tick(Some(signed(3, NOW, false))).await,
+                Some(GrantSetOutcome::Installed { seq: 3 }),
+                "{case}"
+            );
+        }
+    }
+
+    /// A number that the gate can never accept is not the newest set's: a
+    /// file that the root signed with a number above the maximum does not
+    /// count, so it is no floor for the run. It gets the gate's own refusal,
+    /// a kept set stays in force beside it, and the next set installs.
+    #[tokio::test]
+    async fn a_number_the_gate_can_never_accept_is_no_floor_table() {
+        let root = p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).expect("fixture key");
+        let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+        let signed = |seq: u64| root_signed(&root, seq, NOW, |_| {});
+        let above = root_signed(&root, 1, NOW, |message| {
+            // The number is the payload's second field (tag 2, here 1), and
+            // the root's key (tag 3) follows it.
+            let at = message
+                .windows(3)
+                .position(|w| w == [0x10, 0x01, 0x1a])
+                .expect("INSTRUMENT: the number's field");
+            let mut number = Vec::new();
+            prost::encoding::encode_varint(GRANT_SET_MAX_SEQ + 1, &mut number);
+            message.splice(at + 1..at + 2, number);
+        });
+        let over_max = GrantError::SeqExceedsMax.reason();
+        for (case, kept, in_force) in [
+            ("beside a kept set", Some(signed(1)), Some(1)),
+            ("with nothing kept", None, None),
+        ] {
+            let mut rig = Rig::new();
+            if let Some(kept) = &kept {
+                rig.put_kept(kept);
+                rig.start().await.expect("the root's own set starts");
+            }
+            rig.enroll();
+            let kept = rig.kept.lock().unwrap().take();
+            let (plane, audit) = (rig.plane.clone(), rig.audit.clone());
+            let mut poller = GrantSetPoller::new(plane, audit, root_pub.clone())
+                .with_clock(|| NOW)
+                .with_kept(kept, None);
+            let first = match in_force {
+                Some(seq) => GrantSetOutcome::Installed { seq },
+                None => GrantSetOutcome::Rejected { reason: over_max },
+            };
+            assert_eq!(
+                poller.on_tick(Some(above.clone())).await,
+                Some(first),
+                "{case}"
+            );
+            assert_eq!(rig.installed_seq(), in_force, "{case}");
+            assert_eq!(rig.plane.floor(), in_force.unwrap_or(0), "{case}");
+            let refused = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+            let [row] = refused.as_slice() else {
+                panic!("{case}: one refusal row, got {}", refused.len());
+            };
+            assert_eq!(
+                (row.reason.as_str(), row.source.as_str()),
+                (over_max, "file"),
+                "{case}"
+            );
+            assert_eq!(
+                poller.on_tick(Some(signed(2))).await,
+                Some(GrantSetOutcome::Installed { seq: 2 }),
+                "{case}"
+            );
+        }
+    }
+
+    /// A file at the operator's path that is there but was not read (a
+    /// failed read, a custody refusal, another program's hold) is not an
+    /// absent one: the start makes no choice at that tick, so the kept set
+    /// does not come in ahead of a newer set in that file. When the file is
+    /// read, the newer set installs and the kept one never did. Only a file
+    /// that is not there lets the kept set in.
+    #[tokio::test]
+    async fn a_start_makes_no_choice_while_the_file_is_there_but_unread_table() {
+        use std::io::{Error, ErrorKind};
+        let path = Path::new("mesh/grant-set.bin");
+        type Unread = fn(&Path) -> Error;
+        let rows: [(&str, Unread); 3] = [
+            ("a failed read", |_| Error::other("the disk went away")),
+            ("a custody refusal", |path| {
+                Error::from(proxenos_ipc::CustodyRefusal {
+                    path: path.to_path_buf(),
+                    found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                    account: "S-1-5-21-1-2-3-1000".to_string(),
+                })
+            }),
+            ("held by another program", |_| {
+                Error::from_raw_os_error(proxenos_ipc::ERROR_SHARING_VIOLATION)
+            }),
+        ];
+        let from_kept = |rig: &Rig| {
+            rig.audit
+                .all::<audit_proto::GrantSetInstalledPayload>()
+                .iter()
+                .filter(|row| row.source == "kept")
+                .count()
+        };
+        for (case, unread) in rows {
+            let mut rig = Rig::new();
+            rig.enroll_subject();
+            let mut poller = rig.seat_poller();
+            poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await;
+            drop(poller);
+            rig.restart().await;
+            rig.enroll_subject();
+
+            let mut poller = rig.seat_poller();
+            assert_eq!(
+                poller.on_read(path, Err(unread(path)), None).await,
+                None,
+                "{case}: no choice at this tick"
+            );
+            assert_eq!(
+                (rig.installed_seq(), rig.plane.floor()),
+                (None, 0),
+                "{case}: no set and no floor yet"
+            );
+            assert!(!rig.admits().await, "{case}: the kept set's grant");
+            assert_eq!(
+                poller.on_read(path, Ok(rig.set_bytes(2, None)), None).await,
+                Some(GrantSetOutcome::Installed { seq: 2 }),
+                "{case}: read, the newer set installs"
+            );
+            assert_eq!(from_kept(&rig), 0, "{case}: the kept set never installed");
+            assert!(!rig.admits().await, "{case}");
+        }
+
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await;
+        drop(poller);
+        rig.restart().await;
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller
+                .on_read(path, Err(Error::from(ErrorKind::NotFound)), None)
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 }),
+            "the control: no file, the kept set installs"
+        );
+        assert_eq!(from_kept(&rig), 1, "the control");
+        assert!(rig.admits().await, "the control");
+    }
+
+    /// The kept set put at the operator's path while it is the set in force
+    /// is not a rollback: no WARN, no row, after a start with no file and
+    /// after one with an older file. Once a newer set has installed, the
+    /// kept set put back is a rollback like any other.
+    #[tokio::test]
+    async fn the_kept_set_put_back_at_the_path_is_a_rollback_only_after_a_newer_install() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let two = rig.set_bytes(2, None);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        poller.on_tick(Some(two.clone())).await;
+        drop(poller);
+
+        // A start with no file.
+        rig.restart().await;
+        rig.enroll_subject();
+        let rows = rig.audit.kinds().len();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(None).await,
+            Some(GrantSetOutcome::Installed { seq: 2 }),
+            "INSTRUMENT: the kept set installs"
+        );
+        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "no file");
+        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "no file");
+        assert_eq!(
+            rig.audit.kinds()[rows..],
+            ["grant.set_installed"],
+            "no file"
+        );
+        drop(poller);
+
+        // A start with an older file.
+        rig.restart().await;
+        rig.enroll_subject();
+        let rows = rig.audit.kinds().len();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one.clone())).await,
+            Some(GrantSetOutcome::Installed { seq: 2 }),
+            "INSTRUMENT: the kept set installs, the older file is passed over"
+        );
+        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "older file");
+        assert_eq!(
+            rig.audit.kinds()[rows..],
+            ["grant.set_installed"],
+            "older file"
+        );
+        // The older file again is then a file not judged before.
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::RollbackRefused {
+                current: 2,
+                candidate: 1
+            })
+        );
+        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "and back");
+
+        // A newer set installs: the kept set is no longer the one in force.
+        assert_eq!(
+            poller.on_tick(Some(rig.set_bytes(3, None))).await,
+            Some(GrantSetOutcome::Installed { seq: 3 })
+        );
+        assert_eq!(
+            poller.on_tick(Some(two)).await,
+            Some(GrantSetOutcome::RollbackRefused {
+                current: 3,
+                candidate: 2
+            })
+        );
+    }
+
+    /// What a person can still do on the seat without the root: with proxd
+    /// stopped, both files removed. The start then has no set, and no floor:
+    /// the next set it finds at the path installs at any number.
+    #[tokio::test]
+    async fn with_both_files_removed_a_start_has_no_set_and_no_floor() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        poller.on_tick(Some(rig.set_bytes(2, None))).await;
+        drop(poller);
+        rig.stop().await;
+        std::fs::remove_file(rig.kept_path()).expect("the kept set was there");
+
+        rig.start().await.expect("no kept set starts");
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(poller.on_tick(None).await, None);
+        assert_eq!((rig.installed_seq(), rig.plane.floor()), (None, 0));
+        assert!(!rig.admits().await);
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert!(rig.admits().await, "an older set, once it lies there");
+    }
+
+    /// The kept file's limit: a start knows of a set only once it was saved.
+    /// A set that was installed and not yet saved when proxd was killed is
+    /// not there at the next start, which is then on the operator's file.
+    #[tokio::test]
+    async fn a_start_knows_only_of_the_sets_that_were_saved() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        // No keeper: what this poller installs never reaches the file.
+        let mut killed = rig.poller_at(|| NOW);
+        assert_eq!(
+            killed.on_tick(Some(rig.set_bytes(2, None))).await,
+            Some(GrantSetOutcome::Installed { seq: 2 })
+        );
+        drop((poller, killed));
+        rig.restart().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(one.as_slice()));
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+    }
+
+    /// The other limit: a state folder put back as a whole from an older copy
+    /// holds an older kept set, and nothing in the folder shows that. The
+    /// start is on what the folder holds.
+    #[tokio::test]
+    async fn a_state_folder_put_back_as_a_whole_starts_on_what_it_holds() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let one = rig.set_bytes_with(1, &["g-1"]);
+        let two = rig.set_bytes(2, None);
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(one.clone())).await;
+        drop(poller);
+        rig.stop().await;
+        let older = rig.kept_bytes().expect("the kept set");
+        rig.start().await.unwrap();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(two.clone())).await;
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(two.as_slice()));
+
+        rig.put_kept(&older);
+        rig.start().await.unwrap();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller.on_tick(Some(one)).await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+    }
+
+    /// The task's own properties: the first tick is immediate (a seat that
+    /// restarts holding a set installs it now, not a cadence later), the
+    /// shutdown arm actually exits, and its end releases the keeper, so the
+    /// kept set's writer saves what the task installed and ends too.
     ///
     /// Deliberately NOT `start_paused`: the only wait here is a `spawn_blocking`
     /// file read, which is not a timer and which a paused clock cannot make
@@ -2620,8 +3860,11 @@ mod tests {
         // The poller reads in custody (Astra review A8-02).
         crate::custody_dir(dir.path());
         let path = dir.path().join("grant-set.bin");
-        std::fs::write(&path, rig.set_bytes(7, None)).unwrap();
+        let bytes = rig.set_bytes(7, None);
+        std::fs::write(&path, &bytes).unwrap();
 
+        let (keeper, writer) = super::super::kept::keep_grant_set(&rig.mesh_dir());
+        let writer = tokio::spawn(writer);
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(grant_set_file_task(
             rig.plane.clone(),
@@ -2631,6 +3874,8 @@ mod tests {
             Duration::from_secs(3600),
             None,
             false,
+            None,
+            keeper,
             shutdown.clone(),
         ));
         for _ in 0..1000 {
@@ -2646,6 +3891,11 @@ mod tests {
             .await
             .expect("the poller exits on shutdown rather than outliving the daemon")
             .expect("the poller does not panic");
+        tokio::time::timeout(Duration::from_secs(15), writer)
+            .await
+            .expect("the ended task released the keeper, so the writer ends")
+            .expect("the writer does not panic");
+        assert_eq!(rig.kept_bytes().as_deref(), Some(bytes.as_slice()));
     }
 
     /// SV-Y3's G-A, the task's glue on every Unix lane: a grant-set file the
@@ -2719,6 +3969,8 @@ mod tests {
             Duration::from_millis(20),
             None,
             false,
+            None,
+            SetKeeper::unwritten(),
             shutdown.clone(),
         ));
         wait_for(1).await;
@@ -2785,6 +4037,8 @@ mod tests {
             Duration::from_millis(20),
             None,
             false,
+            None,
+            SetKeeper::unwritten(),
             shutdown.clone(),
         ));
         for _ in 0..500 {

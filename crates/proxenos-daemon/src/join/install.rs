@@ -43,9 +43,10 @@
 //! recorded root; the snapshot is the join's while it verifies under the
 //! recorded root (a membership update the courier wrote in place included).
 //! A pathname or equal contents is never proof: with no record, an occupied
-//! destination refuses. The one exception is proxd's own kept member list
-//! (`kept_list.rs`), whose name is proxd's: leave removes it by name, a
-//! regular file only, and a join refuses beside it.
+//! destination refuses. The one exception is what proxd keeps of its own,
+//! the member list (`kept_list.rs`) and the grant set (`grants/kept.rs`),
+//! whose names are proxd's: leave removes them by name, regular files only,
+//! and a join refuses beside either.
 
 use std::fs::File;
 use std::io::Write;
@@ -54,6 +55,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::grants::{KEPT_SET_FILE, KEPT_SET_TEMP};
 use crate::kept_list::{KEPT_LIST_FILE, KEPT_LIST_TEMP};
 
 /// The trust files' names under `<state_dir>/mesh/` (the daemon's defaults,
@@ -227,6 +229,9 @@ pub struct Paths {
     /// so no record names them. Their names are proxd's own.
     kept: PathBuf,
     kept_temp: PathBuf,
+    /// proxd's own kept grant set and its temporary file, on the same terms.
+    kept_set: PathBuf,
+    kept_set_temp: PathBuf,
 }
 
 impl Paths {
@@ -243,6 +248,8 @@ impl Paths {
             snapshot_temp: mesh.join(SNAPSHOT_TEMP),
             kept: mesh.join(KEPT_LIST_FILE),
             kept_temp: mesh.join(KEPT_LIST_TEMP),
+            kept_set: mesh.join(KEPT_SET_FILE),
+            kept_set_temp: mesh.join(KEPT_SET_TEMP),
         }
     }
 
@@ -270,12 +277,12 @@ impl Paths {
 
     /// The by-hand removal, for every refusal that leaves it to the person:
     /// it names only `proved` files (proved to be this join's), or none, and
-    /// says apart from them that proxd's own copy goes with the member list.
-    /// Left behind, that copy refuses the next join.
+    /// says apart from them that proxd's own copies go with the member list.
+    /// Left behind, either copy refuses the next join.
     pub fn by_hand(&self, proved: &[&PathBuf]) -> String {
         format!(
-            "{}. proxd's own copy of the member list, {KEPT_LIST_FILE}, goes too if you remove \
-             the member list.",
+            "{}. proxd's own copies of the member list and of the grant set, {KEPT_LIST_FILE} \
+             and {KEPT_SET_FILE}, go too if you remove the member list.",
             self.by_hand_files(proved)
         )
     }
@@ -362,6 +369,15 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
         if exists(path)? {
             bail!(
                 "{} is there: a member list kept from an earlier mesh. Nothing was changed. \
+                 Remove it by hand with the daemon stopped, then join again.",
+                path.display()
+            );
+        }
+    }
+    for path in [&paths.kept_set, &paths.kept_set_temp] {
+        if exists(path)? {
+            bail!(
+                "{} is there: a grant set kept from an earlier mesh. Nothing was changed. \
                  Remove it by hand with the daemon stopped, then join again.",
                 path.display()
             );
@@ -652,6 +668,8 @@ pub fn leave(
         &paths.snapshot_temp,
         &paths.kept,
         &paths.kept_temp,
+        &paths.kept_set,
+        &paths.kept_set_temp,
     ] {
         match std::fs::symlink_metadata(path) {
             Ok(meta) if !meta.file_type().is_file() => bail!(
@@ -682,6 +700,8 @@ pub fn leave(
             &paths.snapshot_temp,
             &paths.kept,
             &paths.kept_temp,
+            &paths.kept_set,
+            &paths.kept_set_temp,
         ];
         // A temp that might be this machine's first record cannot be judged
         // without this machine's key: say so, naming the key, rather than
@@ -891,6 +911,8 @@ pub fn leave(
         record.files[1].linked.then_some(&paths.snapshot),
         Some(&paths.kept),
         Some(&paths.kept_temp),
+        Some(&paths.kept_set),
+        Some(&paths.kept_set_temp),
         Some(&paths.record_temp),
         Some(&paths.record),
     ]

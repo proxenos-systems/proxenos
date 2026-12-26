@@ -1078,12 +1078,23 @@ mod tests {
         assert!(!win.contains("LANDLOCK") && !win.contains("/run/proxenos"));
         assert!(!win.contains("data_pieces"));
         assert!(win.ends_with(
-            "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
+            " proxenos.mounts=after-ready \
+             proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
              proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw"
         ));
 
+        // The word is for a Windows guest with shares, and for no other.
+        let bare = guest_kernel_cmdline(
+            GuestCmdlineShape::WindowsVm,
+            &spec_with_mounts(vec![]),
+            EGRESS_AND_INFERENCE,
+        )
+        .unwrap();
+        assert!(!bare.contains("proxenos.mounts") && !fc.contains("proxenos.mounts"));
+
         let avf =
             guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
+        assert!(!avf.contains("proxenos.mounts"));
         assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
         assert!(!avf.contains("data_pieces"));
     }

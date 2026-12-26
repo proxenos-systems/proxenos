@@ -8,9 +8,11 @@ syntax = "proto3";
 // raw `proxenos_ipc::Connection` — exactly as `proxenos.sandbox_control.v1` does —
 // so it adds NO `proxenos.ipc.v1` ClientFrame/ServerFrame `oneof` tag (the
 // append-only IPC-tag guardrail holds). The helper acts ONLY on these three
-// VM-lifecycle requests from the authenticated per-user broker; it never gains the
-// daemon's RPC surface. See docs/architecture/strong-isolation-windows-milestone-
-// scaffold.md (the resolved service model) and the M12.5b PRD section.
+// VM-lifecycle requests from the authenticated per-user broker, and adds the folders
+// that a start names, with that user's own rights (owed release-readiness/t6/03); it
+// never gains the daemon's RPC surface. See
+// docs/architecture/strong-isolation-windows-milestone-scaffold.md (the resolved
+// service model) and the M12.5b PRD section.
 package proxenos.hcs_helper.v1;
 
 // Daemon -> helper. One request per connection (the daemon opens a fresh pipe
@@ -31,16 +33,29 @@ message HelperRequest {
 // per-service SDDL grants the daemon's own user SID so the daemon can bind the
 // HvSocket data-planes itself). The helper calls `HcsCreateComputeSystem` and HOLDS
 // the resulting handle (process-bound; last-handle-close terminates the UVM) keyed
-// by `vm_id`. `sandbox_id` is for attribution/logging only.
+// by `vm_id`. `sandbox_id` is for attribution/logging only. The document lists no
+// shared folder: the helper refuses one that does (they come with the start).
 message CreateUvm {
   string sandbox_id = 1;
   string vm_id = 2;
   string document_json = 3;
 }
 
-// Start a previously-created compute system (`HcsStartComputeSystem`).
+// Start a previously-created compute system (`HcsStartComputeSystem`), then add each
+// of `shares` with the rights of the user whose process sent this, without admin
+// rights. A folder that this user may not open fails the call before the start. After
+// any error the daemon shuts the compute system down.
 message StartUvm {
   string vm_id = 1;
+  repeated SharedFolder shares = 2;
+}
+
+// One host folder for the guest. `name` is the 9p `aname` that the guest mounts it by.
+// `read_only` is always set: a missing one is refused, never read as writable.
+message SharedFolder {
+  string name = 1;
+  string host_path = 2;
+  optional bool read_only = 3;
 }
 
 // Shut down + drop the helper-held handle for a compute system
@@ -52,8 +67,12 @@ message ShutdownUvm {
 
 // Helper -> daemon. `ok = false` carries a human-readable `error` (the helper maps
 // HCS HRESULT failures to a string; it never leaks a handle or token to the daemon).
+// `shares_added` answers a start: how many of its folders the guest can now mount. A
+// helper from before it knew `StartUvm.shares` leaves it out, and the daemon then
+// fails the create.
 message HelperResponse {
   uint64 request_id = 1;
   bool ok = 2;
   string error = 3;
+  optional uint32 shares_added = 4;
 }

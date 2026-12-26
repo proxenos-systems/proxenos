@@ -392,7 +392,7 @@ struct GrantPlaneCeremony {
                 grants: GrantPlaneBaseline(lastSignedSeq: 1, records: [])))
         #expect(
             refusals.contains {
-                $0.contains("grant set seq 2") && $0.contains("installed grant seq 7")
+                $0.contains("given as 7, but this phone would sign grant set 2 next")
             })
         #expect(refusals.contains { $0.contains("not part of this ceremony's membership") })
     }

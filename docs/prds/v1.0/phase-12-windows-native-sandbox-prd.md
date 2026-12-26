@@ -348,6 +348,9 @@ firmware virtualization, **not** Windows edition.
 > `invariants.md` / `CLAUDE.md` windows section lands at **M12.6** (the merge gate).
 > No new IPC tags; audit kinds stay 43; no proto/migration; no version bump
 > (`0.11.0`).
+>
+> **Update (2026-12-25, PR #1092):** the helper also adds a VM's shared folders, with
+> the connecting user's own rights, without admin rights.
 
 **M12.6 — Recorded brokered flagship on Mjolnir (phase acceptance).** Claude Code in
 an HCS UVM → daemon → **LM Studio backend (existing adapter; run LM Studio on

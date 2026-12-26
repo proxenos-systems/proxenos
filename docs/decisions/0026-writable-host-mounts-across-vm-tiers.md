@@ -202,6 +202,12 @@ guest-mount half — the current Windows guest kernel still lacks 9p until
 9.8 — in the PRD risk table S1/S2.) RO is enforced host-side by the flag
 — stronger than any guest mount option.
 
+> **Amended (2026-12-25, PR #1092):** the helper adds the shares after the
+> start, with the connecting user's token, so it does more than the VM's
+> lifecycle. A share without that token is served past the access lists inside
+> the folder (measured 2026-12-23). The S2 finding above, `S-1-5-83-0`, says
+> which account opens the port, not whose rights hold the guest.
+
 ### 4. The new planes carry no identity claim; attribution stays structural
 
 No nonce, no handshake on any 9p connection — the guest asserts nothing

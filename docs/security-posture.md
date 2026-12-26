@@ -18,15 +18,6 @@ programs. Create warns about such a bind when it recognises the folder, and does
 program in such a sandbox can do more than the rows say (`future/0125`,
 `owed/release-readiness/t7/15`).
 
-## Accepted until the first published Windows build
-
-An item here does not block the source gate (PRD SRC-2). It is fixed before the first published
-Windows build ships, signed or not.
-
-| Item | What | Why accepted | Ruling |
-|---|---|---|---|
-| `owed/release-readiness/t6/03` | On Windows, a guest can read and change files inside a folder shared with it that its user's own account may not open (measured) | Accepted at the source gate (PRD SRC-2); fixed before the first published Windows build, signed or not. | rr-sweep-picks-1, rr-windows-gate-1, rr-posture-rows-16 |
-
 ## Accepted and named
 
 ### Someone outside the trust given to them crosses a boundary
