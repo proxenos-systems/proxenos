@@ -2,8 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // A new member's approval row (the keyless plan's item 11): the operator's
-// words of 2026-11-14, pinned so a quiet edit to what the approver reads
-// fails here, and the row's key line derived from the request alone.
+// words of 2026-11-14, the no-key line as shortened on 2026-12-25, pinned so
+// a quiet edit to what the approver reads fails here, and the row's key line
+// derived from the request alone.
 
 import Foundation
 import Testing

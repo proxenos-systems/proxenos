@@ -12,8 +12,8 @@ import Foundation
 /// phone's recorded endpoint beside the requested one. Kept out of the view
 /// so a quiet edit to what the approver reads fails a test.
 enum NewMemberCopy {
-    /// The no-key line, in the operator's words: what a missing key costs,
-    /// never that every request is impossible.
+    /// The no-key line, as the operator shortened it on 2026-12-25: what a
+    /// missing key costs, never that every request is impossible.
     static let noCapabilityKey =
         "No capability key. Other machines will refuse requests issued in this "
         + "member's name for their audit logs, model lists or inference."
