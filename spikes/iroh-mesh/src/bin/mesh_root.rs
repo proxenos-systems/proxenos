@@ -60,7 +60,7 @@
 //!
 //! `provision --from-request` is the re-root REHEARSAL's stand-in for that
 //! fresh phone (`tools/reroot/rehearse-loopback.sh`): it signs a genesis
-//! request's `new` rows under a fresh in-process root, allocating fresh
+//! request's `new` rows under a fresh in-process root, with fresh
 //! uuids and the keys the request gives (a row with no capability key is
 //! minted with none, and the output names it). Dev-software custody, never a
 //! ceremony tool.
