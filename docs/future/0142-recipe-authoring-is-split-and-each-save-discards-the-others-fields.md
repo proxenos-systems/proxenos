@@ -44,7 +44,8 @@ Found building the Hermes probe and demo recipes (2026-09-24, S1–S3):
   It has no flags for setup, entrypoint, `extra_env`, limits or HTTPS hosts,
   and it always builds from a built-in harness.
 - **The app's editor** edits flavor, HTTPS hosts (443 only), `extra_env`,
-  setup and entrypoint (split on whitespace, so quoting breaks) and limits. It
+  setup and entrypoint (split at spaces; a command with a space inside an
+  argument is shown and kept, or cleared, not edited) and limits. It
   cannot add Ssh rows; it preserves rows the CLI added. Its limits are fixed
   lists: memory 1–64 GiB in powers of two, 1/2/4/8/16 cores, up to 24 h.
 - **Saving is remove-then-register** from the saver's own view of the

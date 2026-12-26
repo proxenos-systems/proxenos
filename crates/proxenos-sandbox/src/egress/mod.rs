@@ -445,6 +445,12 @@ impl EgressProxy {
             .await;
     }
 
+    /// The policy map itself, for a test that parks a `create` on it.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn registry_for_test(&self) -> &PolicyRegistry {
+        &self.registry
+    }
+
     /// The registered entry for `sandbox_id`, if any — a read for tests and
     /// diagnostics (the proxy reads its own registry directly).
     #[doc(hidden)]

@@ -137,6 +137,17 @@ pub(crate) async fn handle_sandbox_create(
     // call live connection-free in `sandbox_create` since v1.0/4.3
     // (recipe_launch is the second caller); the mapping below sends the
     // exact frames the pre-extraction handler sent.
+    if let Some(refusal) = refused_before_the_look(
+        kernel,
+        user_id,
+        session_id,
+        &spec,
+        &req.lifecycle_capability_id,
+    )
+    .await?
+    {
+        return map_create_refusal_to_wire(conn, request_id, refusal).await;
+    }
     let looked_at = look_at_shares(kernel, spec).await;
     match create_sandbox_in_process(
         kernel,

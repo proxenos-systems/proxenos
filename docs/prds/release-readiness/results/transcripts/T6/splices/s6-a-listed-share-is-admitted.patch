@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-hcs-helper/src/server.rs b/crates/proxenos-hcs-helper/src/server.rs
+index 018035859..6a4987496 100644
+--- a/crates/proxenos-hcs-helper/src/server.rs
++++ b/crates/proxenos-hcs-helper/src/server.rs
+@@ -141,7 +141,6 @@ async fn do_create(c: CreateUvm, vms: &VmMap, client: Client) -> anyhow::Result<
+         proxenos_hcs::document_disk_attachments(&document).map_err(|e| anyhow::anyhow!(e))?;
+     proxenos_hcs::check_document_keys(&document).map_err(|e| anyhow::anyhow!(e))?;
+     proxenos_hcs::check_no_ram_disk(&document).map_err(|e| anyhow::anyhow!(e))?;
+-    proxenos_hcs::check_no_plan9_share(&document).map_err(|e| anyhow::anyhow!(e))?;
+     let boot_files =
+         proxenos_hcs::document_boot_files(&document).map_err(|e| anyhow::anyhow!(e))?;
+     let client_pid = client.peer.pid;

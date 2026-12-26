@@ -90,6 +90,12 @@ impl PolicyRegistry {
         self.inner.write().await.insert(sandbox, entry);
     }
 
+    /// Hold the map, so that a test can park a `create` at its registration.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) async fn hold(&self) -> impl Drop + '_ {
+        self.inner.write().await
+    }
+
     /// Drop the policy for `sandbox` and return it. Idempotent on absent
     /// entries.
     pub async fn unregister(&self, sandbox: SandboxId) -> Option<RegisteredPolicy> {

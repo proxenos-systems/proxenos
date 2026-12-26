@@ -162,7 +162,8 @@ without the (gitignored, build-only) sidecar.
   builds get the advisory.
 - **Updater.** `tauri-plugin-updater` + `tauri-plugin-process`: download +
   signature-verify in the Rust core (the CSP stays no-remote-content),
-  then relaunch — the bundled daemon updates alongside the app. Endpoint
+  then relaunch. The running daemon stays the old one until it is started
+  again, which Settings offers as a refresh. Endpoint
   is GitHub Releases `latest.json` (zero-infra); the public key is pinned
   in the app. Keygen, the `plugins.updater` config block, the signed
   manifest, and the end-to-end are in
@@ -196,6 +197,7 @@ analysis and the revisit rule are in [`landscape.md`](landscape.md).
 - The four oMLX tenets; zero engine-management UI.
 - The updater key is pinned, no remote content in the WebView, the
   lockfile is committed, `bun audit` runs in the scheduled advisories lane.
-- The daemon helper updates with the app — one version, one bundle.
+- The daemon helper ships with the app — one version, one bundle — and
+  the app never restarts a running one unasked.
 - `config.toml` is the only sanctioned daemon-behaviour addition outside
   8.1/8.2; the codesign self-probe is startup-logging only.

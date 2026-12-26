@@ -349,6 +349,9 @@ World-bind default (`D:P(A;;FA;;;WD)`) is forbidden here; **never
 World**. If S2 shows vp9fs binds under a different principal, add the
 observed SID to the entry.
 
+**Update (2026-12-25, PR #1092):** the helper now adds the shares after
+the start, because only then does Windows take the user's token with them.
+
 **10 — The mount record: one proto message, both payloads, kinds stay
 51.** `MountRecordProto { guest_path = 1, host_path = 2 (empty for
 tmpfs), read_write = 3, realization = 4 ("bind" | "virtiofs" | "9p" |
@@ -952,6 +955,10 @@ cwd setup so a failed `cd` can never false-pass a probe off-share).
 Kinds stay 51; no wire/proto/migration/dep change; no version bump (the
 phase closes at 0.21.0 at 9.10).
 
+**Update (2026-12-25, PR #1092):** with the user's token these links are
+of WSL's kind, which Windows programs cannot read through (measured with
+Developer Mode off).
+
 **byzantion/9.9 — the VHDX rootdisk (droppable with 9.10's VHDX half;
 three commits: pipeline, hcs device, boot).** *What lands where:*
 `assets/windows-guest/build.sh` + Containerfile builder-stage tools —
@@ -1175,6 +1182,8 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   `847ed7b`) and the flag alone flips the probe to case-sensitive with
   every other arm still green (`results/M9.8.jsonl` PASS on all seven).
   Rungs 2–3 never fired: `/harness` keeps riding the share on Windows.
+  **Update (2026-12-25, PR #1092):** a share now also carries
+  `UseShareRootIdentity` (0x10): rw→28, ro→29.
 - **S1 — static `Plan9.Shares` at create** is off hcsshim's trodden path
   (they hot-add). Fallback: the narrow `ModifyUvm` helper op (ledger 9).
   **PROBED on Mjolnir 2026-07-21 — RESOLVED, no fallback: `HcsCreateComputeSystem`
@@ -1184,6 +1193,8 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   The recorded static-at-create path stands; the `ModifyUvm` hot-add fallback is
   NOT needed. (Elevated High-integrity token creates directly — no SYSTEM helper;
   the M12.5b split stays lifecycle-only.) `Flags:4` = hcsshim `Plan9FlagLinuxMetadata`.
+  **Update (2026-12-25, PR #1092):** the helper now adds the shares after the
+  start, because only then does Windows take the user's token with them.
 - **S2 — vp9fs's 564 bind under scoped SDDL** (hcsshim ships World).
   Fallback: add the observed vmwp principal; never World.
   **PROBED on Mjolnir 2026-07-21 — RESOLVED, no fallback: the UVM creates + starts
@@ -1196,6 +1207,9 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   agent's `proxenos.mount9p` branch is already hvsock-ready since 9.4). The spike:
   a throwaway `proxenos-hcs` example injecting the Plan9 block via `serde_json`
   (the crate's Plan9 builder lands at 9.7), run + removed.
+  **Update (2026-12-25, PR #1092):** this probe settled the port's access list
+  only. Inside a shared folder no access list held the guest (measured
+  2026-12-23). Since PR #1092 every share carries the user's own token.
 - **S8 — FC `cache=mmap` exec:** execve/dlopen from the share must work
   (the esbuild probe at 9.4). Fallback: `cache=loose` + the coherence
   caveat.

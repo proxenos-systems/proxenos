@@ -58,7 +58,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   dedicated landlocked thread, refused at create where landlock cannot be ARMED
   (the LSM's answer, never a kernel-version parse) or the source is missing, no
   folder, a link or gives no answer in 30 s; names, attribute changes and the
-  symlink policy (ADR 0027) are the vendored `p9`'s own checks.
+  symlink policy (ADR 0027: no link or folder moves nearer to the root, `EXDEV`)
+  are the vendored `p9`'s own checks.
 - The share ceiling and the descriptor budget are ONE change: the bounded fid
   table, the per-share reservation and `NOFILE_TARGET` move together, and a
   create that cannot reserve refuses with the existing `unavailable` code.
@@ -99,6 +100,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
+  The helper refuses a VM document that lists a share or names a RAM disk.
 - The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
   `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
   system folder only, never from beside themselves. The helper installs no helper
@@ -116,4 +118,5 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   Reached by `NativeVm` only (`Native` is refused): harness role = the
   recipe's harness image on SCSI LUN 1 (per-VM write ACE set by proxd, never
   the helper; READ handle + `LockFileEx`); workspace = vp9fs share when
-  supplied (the one 564 port), guest tmpfs otherwise.
+  supplied (the one 564 port; the helper adds it after the start with the
+  user's own token, never without), guest tmpfs otherwise.

@@ -78,19 +78,24 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   a read-only `Bind` is refused typed (rw-only on this tier). Each serving
   connection runs on a dedicated landlocked `std::thread`, which confines every
   open, create, remove, rename and link; fail-closed on landlock-less kernels.
-  One connection per share for the VM's life. The guest mounts via the
-  `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
-  CREATION is admitted under the ADR 0027 target-containment policy.
+  One connection per share for the VM's life. A listing leaves out a name that
+  is not valid UTF-8 (one WARN per share) and a file that vanishes meanwhile.
+  The guest mounts via the `proxenos.mount9p.<i>` cmdline branch (`trans=fd`,
+  `cache=mmap`); symlink CREATION is admitted under the ADR 0027
+  target-containment policy.
   `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before
   `InstanceStart` iff the directive (an unrequested channel has no listener)
   and served by the container tier's own accept loop; `/run/proxenos` is a
   backend-synthesized tmpfs over the rootdisk's baked directory and in the
   guest's landlock RW set unconditionally.
-- **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share entry in the
-  compute-system document (`Devices.Plan9.Shares[]`): the PLATFORM serves, the
-  daemon runs no file server. ALL of a UVM's shares mux on HvSocket port 564,
+- **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share that the
+  helper adds to the started VM with the user's own token, without admin
+  rights: the PLATFORM serves, with that user's rights, and the daemon runs
+  no file server. A folder that the user may not open fails the create. ALL
+  of a UVM's shares mux on HvSocket port 564,
   distinguished by `AccessName` (the 9p `aname`); flags
-  `LinuxMetadata | CaseSensitive (| ReadOnly)` — rw→12, ro→13 (RO admitted,
+  `LinuxMetadata | CaseSensitive | UseShareRootIdentity (| ReadOnly)` —
+  rw→28, ro→29 (RO admitted,
   enforced host-side by vp9fs). Same guest `proxenos.mount9p.<i>` branch as
   Firecracker (dial CID 2:564 over hv_sock). `AgentSocket` is **refused
   typed** at two doors with one text (`WINDOWS_AGENT_SOCKET_REFUSAL`: the

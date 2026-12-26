@@ -155,7 +155,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   + `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
 - Join, leave and daemon startup share exclusion before reads or mutations;
   base join refuses installed roots and uses default trust paths; leave
-  removes only proven join-owned files and proxd's own kept member list.
+  removes only proven join-owned files and proxd's own kept member list and
+  kept grant set.
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on
   the read handle) are judged (owner + DACL) before use; only NotFound is

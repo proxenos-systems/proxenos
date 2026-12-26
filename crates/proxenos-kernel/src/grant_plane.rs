@@ -38,7 +38,7 @@
 //! inbound access.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use proxenos_grants::approval::EnrolledFactor;
@@ -131,7 +131,7 @@ pub enum GrantSetDisposition {
     /// owns the counter and advances it by exactly one; a collision is its bug,
     /// and refusing to the set already held is the safe direction.
     RollbackRefused {
-        /// The sequence still installed.
+        /// The sequence still installed, or the floor when no set is.
         current: u64,
         /// The refused candidate's sequence.
         candidate: u64,
@@ -200,6 +200,12 @@ pub struct GrantPlane {
     /// so that clone can outlive the guard — a `RwLockReadGuard` is `!Send` and
     /// must never be held across the ledger await.
     installed: RwLock<Option<Arc<VerifiedGrantSet>>>,
+    /// The lowest sequence this run installs: the number of the newest set
+    /// the seat knew of at its start, which the daemon reads from what it
+    /// kept on disk. 0 until [`Self::set_floor`], never lowered. It holds
+    /// while no set is installed, when the installed set cannot refuse an
+    /// older one.
+    floor: AtomicU64,
     /// This process's transport `EndpointId`. Fixed for the daemon run; all
     /// zeroes on a mesh-less seat, which no snapshot binds, so the plane names
     /// no seat and authorizes nothing.
@@ -256,6 +262,7 @@ impl GrantPlane {
             ledger,
             authorized,
             installed: RwLock::new(None),
+            floor: AtomicU64::new(0),
             local_endpoint_id,
             subject_user: RwLock::new(subject_user.map(canonical_subject)),
             max_set_staleness_secs,
@@ -384,8 +391,22 @@ impl GrantPlane {
             .clone()
     }
 
+    /// Raise the floor to `seq`: from here on this run installs no set below
+    /// it, also while none is installed. A lower `seq` changes nothing.
+    pub fn set_floor(&self, seq: u64) {
+        self.floor.fetch_max(seq, Ordering::AcqRel);
+    }
+
+    /// The floor [`Self::set_floor`] set, 0 if it never ran.
+    pub fn floor(&self) -> u64 {
+        self.floor.load(Ordering::Acquire)
+    }
+
     /// Install `candidate` iff its sequence is strictly greater than the
-    /// installed one (ADR 0029 decision 4). Signature and shape verification
+    /// installed one (ADR 0029 decision 4), and not below the floor. With no
+    /// set installed, a candidate AT the floor installs: the floor is the
+    /// number of the newest set the start found, and that set is offered
+    /// first. Signature and shape verification
     /// already happened in `proxenos_mesh_cert::verify_grant_set`; this is the
     /// cross-set monotonicity check the ADR assigns to the consumer, and it is
     /// what makes revocation-by-omission irreversible.
@@ -412,12 +433,11 @@ impl GrantPlane {
                 .installed
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let current = slot.as_ref().map_or(0, |s| s.seq());
-            if let Some(held) = slot.as_ref()
-                && seq <= held.seq()
-            {
+            let floor = self.floor.load(Ordering::Acquire);
+            let held = slot.as_ref().map(|s| s.seq());
+            if seq < floor || held.is_some_and(|held| seq <= held) {
                 return GrantSetDisposition::RollbackRefused {
-                    current,
+                    current: held.map_or(floor, |held| held.max(floor)),
                     candidate: seq,
                 };
             }
@@ -1285,6 +1305,72 @@ mod tests {
             None,
             "an endpoint the snapshot does not bind names no seat"
         );
+    }
+
+    /// The floor is what a run knows of the sets before it. Below it nothing
+    /// installs, also while no set is installed; at it, the set installs once;
+    /// above it, the gate's own rule decides.
+    #[test]
+    fn nothing_below_the_floor_installs_table() {
+        let root = MeshRoot::generate();
+        let installed = |seq| GrantSetDisposition::Installed {
+            seq,
+            revoked_grant_ids: vec![],
+        };
+        let refused =
+            |current, candidate| GrantSetDisposition::RollbackRefused { current, candidate };
+        // (floor, the offers in order, each with the answer it gets)
+        let table: &[(u64, &[(u64, GrantSetDisposition)])] = &[
+            (
+                0,
+                &[(1, installed(1)), (1, refused(1, 1)), (2, installed(2))],
+            ),
+            (
+                2,
+                &[(1, refused(2, 1)), (2, installed(2)), (2, refused(2, 2))],
+            ),
+            (
+                2,
+                &[(1, refused(2, 1)), (1, refused(2, 1)), (3, installed(3))],
+            ),
+            (
+                2,
+                &[(3, installed(3)), (2, refused(3, 2)), (1, refused(3, 1))],
+            ),
+            (
+                5,
+                &[(4, refused(5, 4)), (6, installed(6)), (5, refused(6, 5))],
+            ),
+        ];
+        for (floor, offers) in table {
+            let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+            p.set_floor(*floor);
+            let mut highest = None;
+            for (seq, answer) in *offers {
+                let at = format!("floor {floor}, offer {seq}, after {highest:?}");
+                assert_eq!(
+                    &p.install_if_greater(set_with(&root, *seq, &[])),
+                    answer,
+                    "{at}"
+                );
+                if matches!(answer, GrantSetDisposition::Installed { .. }) {
+                    highest = Some(*seq);
+                }
+                assert_eq!(p.installed().map(|s| s.seq()), highest, "{at}");
+                assert!(highest.is_none_or(|held| held >= *floor), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_floor_is_never_lowered() {
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        assert_eq!(p.floor(), 0);
+        p.set_floor(5);
+        p.set_floor(3);
+        assert_eq!(p.floor(), 5);
+        p.set_floor(6);
+        assert_eq!(p.floor(), 6);
     }
 
     #[test]

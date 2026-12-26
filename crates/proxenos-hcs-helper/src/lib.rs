@@ -7,14 +7,15 @@
 //! the whole broker daemon elevated (the M12.5a dev posture — the large,
 //! partly-network-facing broker surface on the OS's most-privileged token,
 //! inverting capability-least-authority), M12.5b splits the elevated bracket into
-//! this tiny helper. It does **only** create / start / stop UVMs (the four HCS
-//! call sites), holds each `proxenos_hcs::ComputeSystem` handle for the UVM's
-//! lifetime (the handle is process-bound and last-handle-close terminates the
-//! UVM), and exposes nothing else. The per-user daemon (NOT SYSTEM, NOT elevated)
-//! mints the `vm_id`, builds the compute-system document, delegates these three
-//! calls over a scoped named pipe, and binds the HvSocket data-planes itself —
-//! which works because HvSocket bind/accept is gated by the per-service SDDL
-//! principal, not by process elevation (M12.5b slice-A spike, E1).
+//! this tiny helper. It does **only** create / start / stop UVMs and add the
+//! folders that a start shares (the five HCS call sites), holds each
+//! `proxenos_hcs::ComputeSystem` handle for the UVM's lifetime (the handle is
+//! process-bound and last-handle-close terminates the UVM), and exposes nothing
+//! else. The per-user daemon (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds
+//! the compute-system document, delegates these three calls over a scoped named
+//! pipe, and binds the HvSocket data-planes itself — which works because HvSocket
+//! bind/accept is gated by the per-service SDDL principal, not by process elevation
+//! (M12.5b slice-A spike, E1).
 //!
 //! ## Trust boundary
 //!
@@ -24,7 +25,8 @@
 //! helper / `LocalSystem` via `sddl::helper_pipe_sddl`, and OWNED by the
 //! helper's own token user so the daemon's owner check admits it — review W1),
 //! so only the authenticated broker can reach it; it acts solely on the three
-//! VM-lifecycle requests of `proxenos.hcs_helper.v1`. The control-channel
+//! VM-lifecycle requests of `proxenos.hcs_helper.v1`, and shares a folder only with
+//! the rights of the user whose process asked (`shares`). The control-channel
 //! nonce + the per-VM `Guid` attribution in the backend remain the inner
 //! authenticators.
 //!
@@ -44,6 +46,8 @@ pub mod client;
 pub mod sddl;
 #[cfg(windows)]
 pub mod server;
+#[cfg(windows)]
+mod shares;
 // v1.0/phase-12 (M12.5b slice D): the SCM ServiceMain + install/uninstall tooling.
 // Exposed from the lib (not buried in the bin) so `main.rs` calls into it and the
 // install/uninstall/ServiceMain logic is unit-testable on Windows.

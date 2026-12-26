@@ -6027,6 +6027,7 @@ version = "0.31.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "proptest",
  "prost",
  "proxenos-audit",
  "proxenos-backends",

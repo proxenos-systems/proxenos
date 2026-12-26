@@ -4,9 +4,9 @@
 > **Kind:** deferred-refinement
 > **Blocking:** Not blocking. The two legs share one discipline (register
 > before first use, reuse, stale fall-through, revoked-at-register: P4-44 for
-> the agent leg) and each now pins its own copy of it. They no longer behave
-> identically: the gortyn/4.6 review gave the AGENT leg alone a per-peer
-> single-flight for cold dials (F-25). The cost is maintenance: a fix to one
+> the agent leg) and each now pins its own copy of it. The gortyn/4.6 review
+> gave the agent leg a per-peer single-flight for cold dials (F-25), and the
+> ssh leg has had its own since 2026-12-26. The cost is maintenance: a fix to one
 > leg that misses the other leaves two dial disciplines that claim to be
 > one. Raised by the gortyn/4.6
 > whole-branch review (F-95, cleanup, verified) and filed rather than done
@@ -34,7 +34,7 @@ Five pairs of sites mirror each other:
 They differ in the ALPN, the `ConnKind`, the open frame and its reply type,
 and the agent arm's lack of a mint. Since the gortyn/4.6 review (`1e36bed3`,
 F-25) they also differ in BEHAVIOUR: the agent arm is single-flight per peer
-for COLD dials. The supervisor keeps `AgentDialFlights` (the one in-flight
+for COLD dials. The supervisor keeps `DialFlights` (the one in-flight
 cold dial per peer and the dials parked behind it), releases the parked dials
 when an `AgentOutbound` registers a canonical, and on `AgentDialSettled` for
 a flight that never registered one lets them dial in parallel. The ssh arm
@@ -54,10 +54,23 @@ silence test on a cached connection (`ssh::wait_heard`), and differ in a second
 way. On the agent leg the `dial` row above is two functions. `reuse` holds the
 cache reuse, and after a miss it sends the request back to the supervisor, which
 reads the address again and dials under the peer's single flight. `dial` only
-dials fresh. On the ssh leg `dial` still does all three, so after a miss it dials
-from the leg: at the address it was given at the start, once per waiting
-request, and also while proxd stops. A leg generic over the kind has to decide
+dials fresh. On the ssh leg `dial` did all three until 2026-12-26, so after a miss
+it dialed from the leg: at the address it was given at the start, once per waiting
+request, and also while proxd stopped. A leg generic over the kind has to decide
 that too.
+
+*Since 2026-12-26 (release-readiness):* the ssh leg has a `reuse` and a `dial` of
+its own, and after a miss its request goes back to the supervisor, once per
+request. Cold ssh dials are single-flight per peer. Pinned by
+`ssh_requests_that_miss_together_share_one_fresh_dial` and
+`ssh_sessions_started_at_once_share_one_connection`. A request that comes while such
+a dial runs waits for its end, at most 30 s. When the dial has failed, that request
+looks its device up again
+(`a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list`), and those still
+at that endpoint dial in parallel: a peer that recovers in that moment refuses the
+ones past four connections with `ssh-connection-limit`. What this note says
+elsewhere of an ssh arm without a single flight is how it was before. The copy
+stays, so the note stays open.
 
 ## Why it matters
 
@@ -82,7 +95,7 @@ the kind. The house rule against premature abstraction is met: this is the
 second implementer. The existing pins for both legs, and their twins, must
 stay green unchanged. The single-flight is the one asymmetry a
 parametrization must decide explicitly: keep it PER KIND (agent only, as
-today), or give it to ssh too, with its own pins
+until 2026-12-26), or give it to ssh too, with its own pins
 (`cold_agent_dials_are_single_flight_per_peer` is the agent one) and the same
 stated residual. Folding it in silently in either direction changes a
 behaviour.

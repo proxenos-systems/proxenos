@@ -4392,7 +4392,8 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
 }
 
 /// A file name or link target that is not UTF-8 is an error for the guest program
-/// that uses it, and the share goes on working. Skips unless
+/// that uses it, and the share goes on working. A file that the host has given
+/// such a name is missing from a listing, which gives the others. Skips unless
 /// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
@@ -4400,6 +4401,9 @@ async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
         return;
     };
     let host_share = TempDir::new().unwrap();
+    let unreadable = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"h\xff");
+    std::fs::write(host_share.path().join(unreadable), b"x").unwrap();
+    std::fs::write(host_share.path().join("listed.txt"), b"x").unwrap();
     let spec = SandboxSpec {
         mounts: vec![Mount::Bind {
             host: host_share.path().to_path_buf(),
@@ -4424,6 +4428,7 @@ async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
         .expect("create a Firecracker sandbox with a 9p share");
     let script = r#"
 cd /workspace
+ls; echo "LS rc=$?"
 bad="$(printf '\377\376')"
 ln -s "$bad" link; echo "LINK rc=$?"
 echo x > "$bad"; echo "FILE rc=$?"
@@ -4453,6 +4458,8 @@ echo "READ $(cat after.txt)"
     let (stdout, stderr) = (out(&report), err(&report));
     eprintln!("FC-LIVE-9P-NAMES:\n{stdout}{stderr}");
     for (line, there) in [
+        ("listed.txt", true),
+        ("LS rc=0", true),
         ("LINK rc=0", false),
         ("FILE rc=0", false),
         ("WRITE rc=0", true),
@@ -4801,6 +4808,47 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     assert!(
         wo.contains("SHADOW-MOUNT rc=32"),
         "an exec'd guest process must not be able to mount; workarounds:\n{wo}"
+    );
+
+    // ---- 5. moves to a place nearer to the share's root ------------------
+    // The server does not move a link or a folder there (EXDEV), so `mv`
+    // copies: it ends well, and each link is made anew at its new place. One
+    // that the share refuses there stays where it is, and so does a folder that
+    // holds one: a link that would lead out, and an absolute one of the host's.
+    let up = host_share.path().join("up");
+    std::fs::create_dir_all(up.join("a/b/venv")).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", up.join("a/b/venv/tool")).unwrap();
+    let moves = r#"
+mkdir -p /workspace/up/a/b/tree && cd /workspace/up || exit 9
+echo file > a/b/file; ln -s file a/b/link
+echo leaf > a/b/tree/leaf; ln -s leaf a/b/tree/to-leaf
+echo top > /workspace/top; ln -s ../../../top a/b/to-top
+for name in file link tree to-top venv; do
+  mv "a/b/$name" "$name"; echo "MV-UP $name rc=$?"
+done
+"#;
+    let u = exec_with_wall(&fx, sandbox.id, &["sh", "-c", moves], vec![], long).await;
+    let uo = format!("{}--- stderr ---\n{}", out(&u), err(&u));
+    eprintln!("FC-LIVE-LINKS: moves up:\n{uo}");
+    for (name, read_at, text) in [
+        ("file", "file", "file\n"),
+        ("link", "link", "file\n"),
+        ("tree", "tree/to-leaf", "leaf\n"),
+    ] {
+        assert!(uo.contains(&format!("MV-UP {name} rc=0")), "{uo}");
+        assert!(up.join("a/b").join(name).symlink_metadata().is_err());
+        assert_eq!(std::fs::read_to_string(up.join(read_at)).unwrap(), text);
+    }
+    assert!(uo.contains("MV-UP to-top rc=1"), "{uo}");
+    assert!(uo.contains("MV-UP venv rc=1"), "{uo}");
+    assert_eq!(
+        std::fs::read_link(up.join("a/b/venv/tool")).unwrap(),
+        std::path::Path::new("/usr/bin/env")
+    );
+    assert!(up.join("to-top").symlink_metadata().is_err());
+    assert_eq!(
+        std::fs::read_to_string(up.join("a/b/to-top")).unwrap(),
+        "top\n"
     );
 
     // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers

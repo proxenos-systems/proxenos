@@ -24,12 +24,17 @@ use std::os::unix::io::FromRawFd;
 use std::os::unix::io::RawFd;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 #[cfg(target_os = "android")]
 use libc::__fsid_t as fsid_t;
 #[cfg(not(target_os = "android"))]
 use libc::fsid_t;
-use read_dir::read_dir;
+pub use read_dir::dirent_name;
+pub use read_dir::read_dir;
+use read_dir::DirEntry;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -201,6 +206,86 @@ fn statat(d: &File, name: &CStr, flags: libc::c_int) -> io::Result<libc::stat64>
     }
 }
 
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the attributes of a name that a listing
+// of `dir` has just given, or `None` if its file is gone by now. Public for its test, which lives
+// with the others in fc_shares.rs.
+pub fn stat_listed(dir: &File, name: &CStr) -> io::Result<Option<libc::stat64>> {
+    match statat(dir, name, 0) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        st => st.map(Some),
+    }
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the number and the kind of an entry as
+// the folder itself has them, for one whose attributes cannot be read.
+fn qid_in_folder(dirent: &DirEntry) -> Qid {
+    Qid {
+        ty: match dirent.type_ {
+            libc::DT_DIR => P9_QTDIR,
+            libc::DT_LNK => P9_QTSYMLINK,
+            _ => P9_QTFILE,
+        },
+        version: 0,
+        path: dirent.ino,
+    }
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the loop of readdir(), with the source of
+// the entries as an argument: at most `count` bytes of entries of `dir`, for one reply. Public for
+// its test, which lives with the others in fc_shares.rs.
+pub fn listing(
+    dir: &File,
+    count: u32,
+    left_out_a_name: &mut bool,
+    mut next: impl FnMut() -> Option<io::Result<DirEntry>>,
+) -> io::Result<Vec<u8>> {
+    let mut cursor = Cursor::new(Vec::with_capacity(count as usize));
+
+    while let Some(dirent) = next() {
+        // One entry that cannot be given does not end the listing: its name is not UTF-8, or its
+        // file is gone. EINVAL from the folder itself has the same kind as such a name, but it has
+        // an errno.
+        let given = match dirent {
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput && e.raw_os_error().is_none() => {
+                *left_out_a_name = true;
+                None
+            }
+            // What was read before the error goes first. The next request starts behind it and
+            // meets the error.
+            Err(_) if !cursor.get_ref().is_empty() => break,
+            dirent => {
+                let dirent = dirent?;
+                match stat_listed(dir, dirent.name.as_c_str()) {
+                    Ok(st) => st.map(|st| (Qid::from(st), dirent)),
+                    // As a local listing does, which asks for no attributes.
+                    Err(_) => Some((qid_in_folder(&dirent), dirent)),
+                }
+            }
+        };
+        let Some((qid, dirent)) = given else {
+            continue;
+        };
+
+        let entry = Dirent {
+            qid,
+            offset: dirent.offset,
+            ty: dirent.type_,
+            name: dirent.name,
+        };
+
+        let byte_size = entry.byte_size() as usize;
+
+        if cursor.get_ref().capacity() - cursor.get_ref().len() < byte_size {
+            // No more room in the buffer.
+            break;
+        }
+
+        entry.encode(&mut cursor)?;
+    }
+
+    Ok(cursor.into_inner())
+}
+
 fn stat(f: &File) -> io::Result<libc::stat64> {
     // Safe because this is a constant value and a valid C string.
     let pathname = unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") };
@@ -322,6 +407,57 @@ fn fd_path(proc: &File, fd: &File) -> io::Result<Vec<u8>> {
     }
     buf.truncate(len);
     Ok(buf)
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): how many names `below_root` has, a path
+// that `path_below_root` gave: for a folder, how far it lies below the root.
+fn depth(below_root: &[u8]) -> usize {
+    below_root
+        .split(|b| *b == b'/')
+        .filter(|name| !name.is_empty())
+        .count()
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): what must not come nearer to the root,
+// where the ".." of a link would lead further up: a link, and a folder, since it may hold one.
+fn may_hold_a_link(st: &libc::stat64) -> bool {
+    matches!(st.st_mode & libc::S_IFMT, libc::S_IFLNK | libc::S_IFDIR)
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the lock under which symlink(), link()
+// and rename_at() look at depths and names and then act on them, for the whole process, since two
+// servers may serve the same folder. One for each file system, by its device number: these calls
+// may never return on a network folder whose server is gone, and then only its own shares wait.
+// The table grows by file systems, not by requests.
+//
+// create, unlink, mkdir and a second name of a plain file go without it: they put a plain file,
+// nothing or an empty folder under a name, and a link comes into that folder only by an act that
+// takes the lock.
+//
+// Not covered: a share inside another share, where a mount or a btrfs subvolume lies between the
+// outer root and the link. A folder on that way can move, under another lock, while
+// `path_below_root` compares the root with a path. Nor one folder that the host shows under two
+// device numbers: its shares take two locks.
+//
+// Public for its tests, which live in proxenos-sandbox.
+pub fn names_lock(device: u64) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<BTreeMap<u64, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    // A poisoned lock goes on, here and at its users: it guards an order and no data.
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry(device).or_default())
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the lock for a move between two folders,
+// by their device numbers, or EXDEV when these differ: no one lock covers both. The kernel gives
+// EXDEV there too, but may move between the subvolumes of one btrfs.
+//
+// Public for its test, which lives in proxenos-sandbox.
+pub fn names_lock_of_both(old: u64, new: u64) -> io::Result<Arc<Mutex<()>>> {
+    if old == new {
+        Ok(names_lock(old))
+    } else {
+        Err(io::Error::from_raw_os_error(libc::EXDEV))
+    }
 }
 
 // PROXENOS PATCH (third_party/p9-server-hardening.patch): a name in a request is one component.
@@ -520,6 +656,8 @@ pub struct Server {
     // with it (/proc/self/fd readlinks of BOTH fds compare
     // canonical-vs-canonical, however `cfg.root` is spelled).
     root_fd: Option<File>,
+    // PROXENOS PATCH: see `left_out_a_name`.
+    left_out_a_name: bool,
 }
 
 impl Server {
@@ -560,6 +698,7 @@ impl Server {
             proc,
             cfg,
             root_fd: None,
+            left_out_a_name: false,
         })
     }
 
@@ -569,6 +708,12 @@ impl Server {
         let mut server = Server::with_config(cfg)?;
         server.root_fd = Some(root);
         Ok(server)
+    }
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): whether a listing has left out a name
+    // because it is not UTF-8, so that the caller can say so.
+    pub fn left_out_a_name(&self) -> bool {
+        self.left_out_a_name
     }
 
     pub fn keep_fds(&self) -> Vec<RawFd> {
@@ -938,17 +1083,19 @@ impl Server {
     // PROXENOS PATCH (third_party/p9-server-hardening.patch): TSYMLINK under a
     // target-containment policy, opt-in via `Config.allow_symlinks`.
     //
-    // Policy: absolute targets refuse EACCES; relative targets are walked
-    // lexically from the link's parent directory and refuse EACCES if the walk
-    // ascends past the attach root (landing AT the root is allowed); the parent
-    // fid itself must be under the attach root (the host can move a directory
-    // out of it) or the request refuses EACCES; malformed names (empty, ".",
-    // "..", or containing '/') refuse EINVAL. EACCES is upstream's own
-    // TSYMLINK errno, so refusal semantics stay one errno. The check is
-    // creation-time and lexical — a later rename of the parent can make a
-    // contained ".."-target escape on host-side resolution; the caller's own
-    // confinement (proxenos: per-thread landlock) remains the boundary for
-    // every operation the SERVER performs.
+    // Policy: absolute targets refuse EACCES; the ".." parts of a relative
+    // target come first, and there are no more of them than folders between the
+    // link and the attach root (landing AT the root is allowed), or it refuses
+    // EACCES; the parent fid itself must be under the attach root (the host can
+    // move a directory out of it) or the request refuses EACCES; malformed names
+    // (empty, ".", "..", or containing '/') refuse EINVAL. EACCES is upstream's
+    // own TSYMLINK errno, so refusal semantics stay one errno.
+    //
+    // So who follows the link goes up over real folders only, to the root at
+    // most, and then down, into folders or into links that this server made, for
+    // which the same holds. link() and rename_at() keep it so: neither brings a
+    // link nearer to the root. The caller's own confinement (proxenos: per-thread landlock) remains
+    // the boundary for every operation the SERVER performs.
     fn symlink(&mut self, symlink: &Tsymlink) -> io::Result<Rsymlink> {
         if !self.cfg.allow_symlinks {
             // symlinks are not allowed.
@@ -964,22 +1111,21 @@ impl Server {
         }
 
         let fid = self.fids.get(&symlink.fid).ok_or_else(ebadf)?;
-        let parent_rel = self.path_below_root(&fid.path)?;
+
+        // Held until the link stands: its folder does not move meanwhile.
+        let names = names_lock(stat(&fid.path)?.st_dev);
+        let _names = names.lock().unwrap_or_else(PoisonError::into_inner);
 
         // /proc/self/fd paths are canonical (no ".", "..", "//"), so the
         // parent's depth below the root is its component count.
-        let mut depth = parent_rel.split(|b| *b == b'/').filter(|c| !c.is_empty()).count() as i64;
+        let mut ups_left = depth(&self.path_below_root(&fid.path)?);
         for comp in target.split(|b| *b == b'/') {
-            if comp.is_empty() || comp == &b"."[..] {
-                continue;
-            }
-            if comp == &b".."[..] {
-                depth -= 1;
-                if depth < 0 {
-                    return Err(io::Error::from_raw_os_error(libc::EACCES));
-                }
-            } else {
-                depth += 1;
+            match comp {
+                b"" | b"." => {}
+                b".." if ups_left > 0 => ups_left -= 1,
+                b".." => return Err(io::Error::from_raw_os_error(libc::EACCES)),
+                // What stands under a name may be a link itself, so no ".." after it.
+                _ => ups_left = 0,
             }
         }
 
@@ -1188,33 +1334,14 @@ impl Server {
         }
         .byte_size();
         let count = min(self.cfg.msize - header_size, readdir.count);
-        let mut cursor = Cursor::new(Vec::with_capacity(count as usize));
 
         let dir = fid.file.as_mut().ok_or_else(ebadf)?;
         let mut dirents = read_dir(dir, readdir.offset as libc::c_long)?;
-        while let Some(dirent) = dirents.next().transpose()? {
-            let st = statat(&fid.path, dirent.name.as_c_str(), 0)?;
+        let data = listing(&fid.path, count, &mut self.left_out_a_name, || {
+            dirents.next()
+        })?;
 
-            let entry = Dirent {
-                qid: st.into(),
-                offset: dirent.offset,
-                ty: dirent.type_,
-                name: dirent.name,
-            };
-
-            let byte_size = entry.byte_size() as usize;
-
-            if cursor.get_ref().capacity() - cursor.get_ref().len() < byte_size {
-                // No more room in the buffer.
-                break;
-            }
-
-            entry.encode(&mut cursor)?;
-        }
-
-        Ok(Rreaddir {
-            data: Data(cursor.into_inner()),
-        })
+        Ok(Rreaddir { data: Data(data) })
     }
 
     fn fsync(&mut self, fsync: &Tfsync) -> io::Result<()> {
@@ -1300,6 +1427,24 @@ impl Server {
 
         let dir = self.fids.get(&link.dfid).ok_or_else(ebadf)?;
 
+        // PROXENOS PATCH (third_party/p9-server-hardening.patch): a second name of a link does not
+        // come nearer to the root either, by the same steps as in rename_at(). What a fid holds
+        // keeps its kind, so a plain file needs no lock. The kernel refuses a second name on
+        // another file system or btrfs subvolume.
+        let names;
+        let _names = if may_hold_a_link(&stat(&target.path)?) {
+            names = names_lock(stat(&dir.path)?.st_dev);
+            let held = names.lock().unwrap_or_else(PoisonError::into_inner);
+            let new = depth(&self.path_below_root(&dir.path)?);
+            let old = depth(&self.path_below_root(&target.path)?).saturating_sub(1);
+            if new < old {
+                return Err(io::Error::from_raw_os_error(libc::EXDEV));
+            }
+            Some(held)
+        } else {
+            None
+        };
+
         // Safe because this doesn't modify any memory and we check the return value.
         syscall!(unsafe {
             libc::linkat(
@@ -1329,6 +1474,25 @@ impl Server {
         validate_path_component(&rename_at.newname)?;
         let olddir = self.fids.get(&rename_at.olddirfid).ok_or_else(ebadf)?;
         let newdir = self.fids.get(&rename_at.newdirfid).ok_or_else(ebadf)?;
+
+        // PROXENOS PATCH (third_party/p9-server-hardening.patch): a link or a folder does not move
+        // nearer to the root (see symlink()). EXDEV, which tools know as "copy instead".
+        let names = names_lock_of_both(stat(&olddir.path)?.st_dev, stat(&newdir.path)?.st_dev)?;
+        // Where a network folder whose server is gone is mounted on the name, a look at it may never
+        // return: so one look comes before the lock, where only this share waits. A server that goes
+        // between the two looks holds up the others too.
+        statat(&olddir.path, rename_at.oldname.as_c_str(), 0)?;
+        let _names = names.lock().unwrap_or_else(PoisonError::into_inner);
+        if may_hold_a_link(&statat(&olddir.path, rename_at.oldname.as_c_str(), 0)?) {
+            // The new depth first. A folder above both, on another file system, may move between the
+            // two reads, under another lock; a guest moves it only deeper, so only the old depth
+            // grows.
+            let new = depth(&self.path_below_root(&newdir.path)?);
+            let old = depth(&self.path_below_root(&olddir.path)?);
+            if new < old {
+                return Err(io::Error::from_raw_os_error(libc::EXDEV));
+            }
+        }
 
         // Safe because this doesn't modify any memory and we check the return value.
         syscall!(unsafe {

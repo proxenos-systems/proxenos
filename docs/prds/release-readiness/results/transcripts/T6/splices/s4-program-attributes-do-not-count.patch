@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/dir_custody.rs b/crates/proxenos-ipc/src/dir_custody.rs
+index 35f8622af..9c4b73bc3 100644
+--- a/crates/proxenos-ipc/src/dir_custody.rs
++++ b/crates/proxenos-ipc/src/dir_custody.rs
+@@ -307,7 +307,7 @@ impl ProgramStep {
+             Self::Root => FILE_DELETE_CHILD,
+             Self::DirectoryAbove => DELETE | FILE_DELETE_CHILD,
+             Self::Directory => DELETE | FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+-            Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES,
++            Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA,
+         }
+     }
+ }

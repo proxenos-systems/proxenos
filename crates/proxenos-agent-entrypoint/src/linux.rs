@@ -101,9 +101,10 @@ pub fn run() {
     // could constrain the mounted paths) and before any exec. No-op on
     // the Linux container path. A mount failure aborts (exit 64) rather
     // than serve a workload missing its workspace.
-    if let Err(e) = mount_shares_from_cmdline() {
-        eprintln!("proxenos-agent-entrypoint: mount setup failed: {e}");
-        std::process::exit(64);
+    // The one exception is an HCS guest with shared folders: it mounts after
+    // proxd's answer to its hello (`daemon_main`).
+    if !mounts_after_ready(&parse_cmdline(&read_proc_cmdline())) {
+        mount_shares_or_exit();
     }
     // Apply the literal spec env the AVF backend declared as
     // `proxenos.env.<i>=` cmdline tokens. Raw `NAME=value` cmdline
@@ -442,6 +443,15 @@ fn rootfs_is_read_only() -> bool {
         } else {
             false
         }
+    }
+}
+
+/// [`mount_shares_from_cmdline`], or the end of the guest: serving a workload
+/// without its workspace is worse than refusing to boot.
+fn mount_shares_or_exit() {
+    if let Err(e) = mount_shares_from_cmdline() {
+        eprintln!("proxenos-agent-entrypoint: mount setup failed: {e}");
+        std::process::exit(64);
     }
 }
 
@@ -842,9 +852,13 @@ fn mount_harness_image(disk: &DiskToken<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Run a disk tool by its absolute path, without this process's environment: on an HCS
+/// guest with shared folders the mounts come after `apply_env_from_cmdline`, so the
+/// environment holds the sandbox's own variables by then.
 fn run_tool(program: &str, args: &[&str], ok: &[i32]) -> Result<(), String> {
     let status = Command::new(program)
         .args(args)
+        .env_clear()
         .status()
         .map_err(|e| format!("{program}: {e}"))?;
     match status.code() {
@@ -1501,32 +1515,27 @@ fn daemon_main() -> Result<(), String> {
     let armed_guest = seccomp_allowlist_requested();
     #[cfg(not(target_arch = "x86_64"))]
     let armed_guest = false;
-    start_relays(identity.transport, armed_guest);
-
-    // future/0192: collect adopted orphans for the sandbox's life. Started
-    // after `start_relays`, whose capability drop needs a single thread.
-    crate::reaper::start();
+    let start_threads = || {
+        start_relays(identity.transport, armed_guest);
+        // future/0192: collect adopted orphans for the sandbox's life. Started
+        // after `start_relays`, whose capability drop needs a single thread.
+        crate::reaper::start();
+    };
+    let after_ready = mounts_after_ready(&parse_cmdline(&read_proc_cmdline()));
+    if !after_ready {
+        start_threads();
+    }
 
     let mut stream = DaemonStream::connect(identity.transport)?;
-
-    // Send SandboxControlHello as a ClientFrame at tag 50.
     let hello = build_hello_frame(identity.sandbox_id, identity.nonce);
-    send_framed(&mut stream, &hello)?;
-
-    // Expect SandboxControlReady. Anything else (Error or other
-    // body) means rejection.
-    let ready: proxenos_proto::ipc::ServerFrame = recv_framed(&mut stream)?;
-    match ready.body {
-        Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_)) => {}
-        Some(proxenos_proto::ipc::server_frame::Body::Error(err)) => {
-            return Err(format!("handshake rejected: {} {}", err.code, err.message));
+    say_hello(&mut stream, &hello, || {
+        if after_ready {
+            // Before the threads, as in `run`: a harness image's format and check
+            // are children that this process waits for itself.
+            mount_shares_or_exit();
+            start_threads();
         }
-        other => {
-            return Err(format!(
-                "handshake rejected: unexpected ServerFrame body: {other:?}"
-            ));
-        }
-    }
+    })?;
 
     // Switch to SandboxControlFrame protocol. Send EntrypointHello
     // first, then enter the dispatch loop.
@@ -1550,6 +1559,33 @@ fn daemon_main() -> Result<(), String> {
     )?;
 
     control_loop(&mut stream, &writer, std::path::Path::new(CLIENT_FILES_DIR))
+}
+
+/// Send the `SandboxControlHello` (a ClientFrame at tag 50) and wait for proxd's
+/// `SandboxControlReady`; only then run `ready`. Anything else, or a closed
+/// connection, is a rejection, and `ready` does not run.
+///
+/// The wait has no limit of its own: proxd holds its answer back while the shares
+/// are being added, and ends the VM or closes the connection when that fails.
+fn say_hello<S: Read + Write>(
+    stream: &mut S,
+    hello: &proxenos_proto::ipc::ClientFrame,
+    ready: impl FnOnce(),
+) -> Result<(), String> {
+    send_framed(stream, hello)?;
+    let answer: proxenos_proto::ipc::ServerFrame = recv_framed(stream)?;
+    match answer.body {
+        Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_)) => {
+            ready();
+            Ok(())
+        }
+        Some(proxenos_proto::ipc::server_frame::Body::Error(err)) => {
+            Err(format!("handshake rejected: {} {}", err.code, err.message))
+        }
+        other => Err(format!(
+            "handshake rejected: unexpected ServerFrame body: {other:?}"
+        )),
+    }
 }
 
 /// Where the guest keeps the SSH client plumbing a VM backend delivers
@@ -2045,6 +2081,19 @@ const VM_TRANSPORTS: [&str; 2] = ["vsock", "hvsock"];
 fn is_vm_transport(toks: &HashMap<&str, &str>) -> bool {
     toks.get("proxenos.transport")
         .is_some_and(|t| VM_TRANSPORTS.contains(t))
+}
+
+/// Whether the mounts wait for proxd's answer to the hello (owed
+/// release-readiness/t6/03): the HCS backend writes `proxenos.mounts=after-ready`
+/// when the sandbox has shared folders. Windows adds a share, with the user's
+/// rights, only to a VM that runs, so at boot none is there yet, and proxd answers
+/// once all are.
+///
+/// On `hvsock` alone: a Firecracker guest has to mount before its landlock and
+/// seccomp, which forbid it.
+fn mounts_after_ready(toks: &HashMap<&str, &str>) -> bool {
+    toks.get("proxenos.transport") == Some(&"hvsock")
+        && toks.get("proxenos.mounts") == Some(&"after-ready")
 }
 
 /// Whether `/proc/cmdline` carries `proxenos.seccomp=allowlist` — the
@@ -4114,6 +4163,85 @@ mod tests {
         );
         let err = identity_from_cmdline(&toks).unwrap_err();
         assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
+    }
+
+    #[test]
+    fn a_disk_tool_gets_none_of_the_environment() {
+        let name = ["NEXTEST", "HOME", "CARGO"]
+            .into_iter()
+            .find(|name| std::env::var_os(name).is_some())
+            .expect("INSTRUMENT: this test has an environment");
+        let unset = format!("[ -z \"${{{name}+x}}\" ]");
+        run_tool("/bin/sh", &["-c", &unset], &[0]).unwrap();
+    }
+
+    #[test]
+    fn mounts_wait_for_the_answer_only_on_hvsock_with_the_word() {
+        for (cmdline, waits) in [
+            (
+                "proxenos.transport=hvsock proxenos.mounts=after-ready",
+                true,
+            ),
+            ("proxenos.transport=hvsock", false),
+            ("proxenos.transport=hvsock proxenos.mounts=first", false),
+            (
+                "proxenos.transport=vsock proxenos.mounts=after-ready",
+                false,
+            ),
+            ("proxenos.mounts=after-ready", false),
+        ] {
+            assert_eq!(
+                mounts_after_ready(&parse_cmdline(cmdline)),
+                waits,
+                "{cmdline}"
+            );
+        }
+    }
+
+    /// Owed release-readiness/t6/03: the mounts are what `ready` does. proxd's side
+    /// of the socket sees none while it holds its answer back, one after the
+    /// answer, and none at all after a refusal or a closed connection.
+    #[test]
+    fn nothing_is_mounted_before_the_host_says_ready() {
+        use proxenos_proto::ipc::{ClientFrame, ServerFrame, client_frame, server_frame};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let ready = server_frame::Body::SandboxControlReady(Default::default());
+        let refusal = server_frame::Body::Error(proxenos_proto::ipc::Error {
+            code: "permission_denied".into(),
+            message: "no".into(),
+        });
+        for (answer, mounts) in [(Some(ready), 1), (Some(refusal), 0), (None, 0)] {
+            let (mut guest, mut host) = UnixStream::pair().unwrap();
+            let mounted = Arc::new(AtomicUsize::new(0));
+            let seen = Arc::clone(&mounted);
+            let accepted = answer.is_some() && mounts == 1;
+            let guest = std::thread::spawn(move || {
+                say_hello(&mut guest, &build_hello_frame([7; 16], [9; 32]), || {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                })
+            });
+            let hello: ClientFrame = recv_framed(&mut host).unwrap();
+            assert!(matches!(
+                hello.body,
+                Some(client_frame::Body::SandboxControlHello(_))
+            ));
+            // Long enough for a guest that does not wait to have mounted.
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(mounted.load(Ordering::SeqCst), 0, "before the answer");
+            if let Some(body) = answer {
+                let frame = ServerFrame {
+                    request_id: 1,
+                    body: Some(body),
+                };
+                send_framed(&mut host, &frame).unwrap();
+            }
+            drop(host);
+            let said = guest.join().unwrap();
+            assert_eq!(said.is_ok(), accepted, "{said:?}");
+            assert_eq!(mounted.load(Ordering::SeqCst), mounts, "after the answer");
+        }
     }
 
     #[test]

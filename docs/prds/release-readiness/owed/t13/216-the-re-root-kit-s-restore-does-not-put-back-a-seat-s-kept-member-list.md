@@ -16,6 +16,9 @@ After a switch to a new root and a rollback, the live kept file is the new root'
 starts on the kit's `snapshot.bin`. If the old root's newest list had come over the mesh, that file can be older, and a
 machine removed in between is accepted until the seat fetches the newer list.
 
+The same holds for the seat's kept grant set, `mesh/grant-set.kept.bin`: the restore does not put it back, the new
+root's is ignored with a WARN, and the seat starts on the kit's grant set, which can be older; a fix covers both files.
+
 ## Bounds
 
 - Only a re-root that is rolled back, and only a seat whose `snapshot.bin` was behind when the kit was taken.

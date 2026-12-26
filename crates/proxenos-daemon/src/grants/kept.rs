@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The grant set a seat keeps of its own:
+//! `<state_dir>/mesh/grant-set.kept.bin`, the newest set it installed, byte
+//! for byte, beside the kept member list and written by the same writer
+//! ([`crate::kept_list`]). The file at `[grants] set_path` is the operator's
+//! and proxd never writes it. The installed set's number lives in memory, so
+//! this file is what a start knows of the sets installed before it.
+//!
+//! The start reads the file here; what the start then makes of it and of the
+//! operator's file is the poller's (`install.rs`).
+
+use std::future::Future;
+use std::path::Path;
+
+use prost::Message as _;
+use proxenos_mesh_cert::{GrantSet, GrantSetRootSignature, grant_set_root_signature};
+use tokio::sync::watch;
+
+use crate::kept_list::{RETRY, write_installs, write_kept};
+
+/// The kept file and the name it is written through, under the mesh folder.
+pub const KEPT_SET_FILE: &str = "grant-set.kept.bin";
+pub const KEPT_SET_TEMP: &str = "grant-set.kept.bin.tmp";
+
+/// An installed set that waits to be written, with its number.
+#[derive(Clone)]
+struct Waiting {
+    seq: u64,
+    bytes: Vec<u8>,
+}
+
+impl AsRef<[u8]> for Waiting {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// Where the install gate leaves a set it installed, to be saved.
+#[derive(Clone)]
+pub(crate) struct SetKeeper(watch::Sender<Option<Waiting>>);
+
+impl SetKeeper {
+    /// A keeper nobody writes for: what it is given is dropped.
+    #[cfg(test)]
+    pub(crate) fn unwritten() -> Self {
+        Self(watch::channel(None).0)
+    }
+
+    /// Have `bytes`, the set installed at `seq`, saved. Only a higher number
+    /// than the one last left here is taken, so of two installs close
+    /// together the older one cannot be what the file ends with.
+    pub(crate) fn keep(&self, seq: u64, bytes: &[u8]) {
+        self.0.send_if_modified(|waiting| {
+            if waiting.as_ref().is_some_and(|w| w.seq >= seq) {
+                return false;
+            }
+            *waiting = Some(Waiting {
+                seq,
+                bytes: bytes.to_vec(),
+            });
+            true
+        });
+    }
+}
+
+/// The keeper for the install gate, and the one writer of the kept set in
+/// `mesh_dir`; the caller spawns the writer. It ends when the last keeper is
+/// dropped, never on the shutdown signal, and then tries a set that still
+/// waits a few more times.
+pub(crate) fn keep_grant_set(
+    mesh_dir: &Path,
+) -> (SetKeeper, impl Future<Output = ()> + Send + use<>) {
+    let (installs, installed) = watch::channel(None);
+    let writer = write_installs(
+        mesh_dir.join(KEPT_SET_FILE),
+        installed,
+        RETRY,
+        |to, set| write_kept(to, KEPT_SET_TEMP, set),
+        set_not_saved,
+    );
+    (SetKeeper(installs), writer)
+}
+
+/// What the writer says of a grant set it could not save: while proxd runs,
+/// and with `stopping` after its last try.
+fn set_not_saved(path: &Path, error: &std::io::Error, stopping: bool) {
+    if stopping {
+        tracing::warn!(
+            target: "grants",
+            path = %path.display(),
+            error = %error,
+            "proxd stops and the installed grant set was not saved: the next start may use \
+             an older one"
+        );
+    } else {
+        tracing::warn!(
+            target: "grants",
+            path = %path.display(),
+            error = %error,
+            "the installed grant set was not saved; it is in use, and saving it is tried again"
+        );
+    }
+}
+
+/// The kept set as the start read it: its bytes, and what its signature says
+/// under the key it names. Whether that key is this seat's root, and whether
+/// the set is for this seat, is judged when both are known.
+#[derive(Debug)]
+pub(crate) struct KeptSet {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) signed: GrantSetRootSignature,
+}
+
+/// The kept set's boot read, beside the operator's file's and before any task
+/// starts. No kept set is the state of a seat that has installed none. One
+/// that cannot be read refuses the start, as the other trust files do. One
+/// that is read and whose signature does not verify under the key it names
+/// (cut short, changed anywhere, or of a format this build does not know)
+/// refuses the start too and names the remedy: skipped quietly, the start
+/// would be on the operator's file alone, and an older set there would put a
+/// grant back in force that a newer set had left out. The member list
+/// ignores such a file of its own; this differs on purpose.
+pub(crate) async fn read_kept_grant_set(
+    mesh_dir: &Path,
+    set_path: &Path,
+) -> anyhow::Result<Option<KeptSet>> {
+    let path = mesh_dir.join(KEPT_SET_FILE);
+    kept_set_verdict(
+        &path,
+        set_path,
+        proxenos_ipc::read_trusted_file_and_dir_at_boot(&path).await,
+    )
+}
+
+/// [`read_kept_grant_set`]'s judgment, platform-neutral so its table runs on
+/// every lane.
+fn kept_set_verdict(
+    path: &Path,
+    set_path: &Path,
+    read: std::io::Result<Vec<u8>>,
+) -> anyhow::Result<Option<KeptSet>> {
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(anyhow::Error::new(e).context(format!(
+                "read proxd's own copy of the grant set at {} (do not remove it: without it \
+                 this start cannot tell which grant set is the newest)",
+                path.display()
+            )));
+        }
+    };
+    let signed = GrantSet::decode(bytes.as_slice())
+        .map_err(|_| "decode")
+        .and_then(|set| grant_set_root_signature(&set).map_err(|e| e.reason()));
+    match signed {
+        Ok(signed) => Ok(Some(KeptSet { bytes, signed })),
+        Err(reason) => anyhow::bail!(
+            "proxd's own copy of the grant set at {} is damaged, or was written by a newer \
+             proxd ({reason}), so this start cannot tell which grant set is the newest. If this \
+             machine ran a newer proxd before, start that one again. Otherwise, in this order: \
+             put the newest grant set that the root signed for this seat at {}, remove {}, and \
+             start proxd again. Without its copy proxd installs the set it finds there, an \
+             older one too: if you are not sure which is the newest, sign a new one first",
+            path.display(),
+            set_path.display(),
+            path.display()
+        ),
+    }
+}
+
+#[cfg(test)]
+#[path = "kept_tests.rs"]
+mod tests;

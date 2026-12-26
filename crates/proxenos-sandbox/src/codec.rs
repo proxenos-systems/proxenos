@@ -508,10 +508,9 @@ pub fn mount_records(
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) const MAX_PLAN9_SHARES: usize = 4;
 
-/// One resolved native-Windows Plan9 share: what the backend hands to
-/// `proxenos_hcs::ComputeSystemDocument::plan9_share`. `aname` is the generated
-/// 9p `aname` (== the device `AccessName` == the token's aname); `host` is the
-/// shared directory. (byzantion/9.7)
+/// One resolved native-Windows Plan9 share: what the backend sends to the helper with
+/// the start. `aname` is the generated 9p `aname` (== the share's `AccessName` == the
+/// token's aname); `host` is the shared directory. (byzantion/9.7)
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct Plan9SharePlan {
     pub aname: String,
@@ -519,13 +518,20 @@ pub(crate) struct Plan9SharePlan {
     pub readonly: bool,
 }
 
+/// The word that makes the guest mount only after proxd's answer to its hello (owed
+/// release-readiness/t6/03): Windows adds the shares once the UVM runs, so a guest that
+/// mounts at boot can come before them. The entrypoint's `mounts_after_ready` reads it.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const MOUNTS_AFTER_READY_TOKEN: &str = "proxenos.mounts=after-ready";
+
 /// Translate a native-Windows sandbox's mounts into (a) the kernel cmdline tokens
-/// the guest entrypoint parses and (b) the Plan9 shares the backend adds to the
-/// compute-system document. `Tmpfs` -> a `proxenos.tmpfs.<n>` token; a writable/ro
+/// the guest entrypoint parses and (b) the Plan9 shares that the helper adds to the
+/// running compute system. `Tmpfs` -> a `proxenos.tmpfs.<n>` token; a writable/ro
 /// `Bind` -> a `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>` token (all
 /// shares mux on `plan9_port`, distinguished by the generated `proxenos_mount_<i>`
-/// aname) plus a [`Plan9SharePlan`]; the daemon-socket / inference channels are not
-/// filesystem mounts and emit nothing.
+/// aname) plus a [`Plan9SharePlan`], and with any share [`MOUNTS_AFTER_READY_TOKEN`]
+/// once, first; the daemon-socket / inference channels are not filesystem mounts and
+/// emit nothing.
 ///
 /// More than [`MAX_PLAN9_SHARES`] `Bind`s is a typed refusal, returned before the
 /// caller touches HCS (so no compute system is created). The guest mountpoint may
@@ -628,6 +634,9 @@ pub(crate) fn translate_windows_mounts(
             }
             Mount::DaemonSocket | Mount::InferenceSocket => {}
         }
+    }
+    if !shares.is_empty() {
+        tokens.insert(0, MOUNTS_AFTER_READY_TOKEN.to_owned());
     }
     Ok((tokens, shares))
 }
@@ -1025,6 +1034,7 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
+                "proxenos.mounts=after-ready".to_string(),
                 "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
                 "proxenos.mount9p.1=564:proxenos_mount_1:/ref:ro".to_string(),
                 "proxenos.tmpfs.0=/scratch:67108864".to_string(),
@@ -1061,6 +1071,7 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
+                "proxenos.mounts=after-ready".to_string(),
                 "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
                 "proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw".to_string(),
             ]
@@ -1086,7 +1097,10 @@ mod tests {
         let (tokens, _shares) = translate_windows_mounts(&mounts, 564, None).unwrap();
         assert_eq!(
             tokens,
-            vec!["proxenos.mount9p.0=564:proxenos_mount_0:/mnt/c:data:rw".to_string()]
+            vec![
+                "proxenos.mounts=after-ready".to_string(),
+                "proxenos.mount9p.0=564:proxenos_mount_0:/mnt/c:data:rw".to_string(),
+            ]
         );
     }
 
@@ -1164,6 +1178,7 @@ mod tests {
         assert_eq!(
             tokens,
             vec![
+                "proxenos.mounts=after-ready".to_string(),
                 "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw".to_string(),
                 "proxenos.disk.0=/dev/sdb:/harness:old".to_string(),
             ]

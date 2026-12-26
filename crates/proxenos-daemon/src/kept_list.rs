@@ -19,12 +19,14 @@ use std::time::Duration;
 use proxenos_mesh::{KeptList, MeshConfig};
 use tokio::sync::watch;
 
+use crate::grants::{KEPT_SET_FILE, KEPT_SET_TEMP};
+
 /// The kept file and the name it is written through, under the mesh folder.
 pub const KEPT_LIST_FILE: &str = "snapshot.kept.bin";
 pub const KEPT_LIST_TEMP: &str = "snapshot.kept.bin.tmp";
 
 /// How long a list that could not be written waits for its next try.
-const RETRY: Duration = Duration::from_secs(60);
+pub(crate) const RETRY: Duration = Duration::from_secs(60);
 
 /// The tries left to a list that is still not written when proxd stops, and
 /// the pause before each: about a second, well inside the daemon's drain. A
@@ -33,7 +35,8 @@ const LAST_TRIES: u32 = 10;
 const LAST_PAUSE: Duration = Duration::from_millis(100);
 
 /// Refuse a config `key` that names a file proxd writes here itself: a list
-/// that comes over the mesh would replace the operator's file.
+/// that comes over the mesh, or a grant set the seat installs, would replace
+/// the operator's file.
 ///
 /// The kept file need not be there yet, so the folder is compared resolved and
 /// the name without letter case (one file on macOS and Windows; elsewhere a
@@ -45,14 +48,19 @@ pub fn refuse_own_file(key: &str, named: &Path, mesh_dir: &Path) -> anyhow::Resu
     let same_folder = named
         .parent()
         .is_some_and(|dir| resolved(dir) == resolved(&mesh_dir));
-    for own in [KEPT_LIST_FILE, KEPT_LIST_TEMP] {
+    for (own, what) in [
+        (KEPT_LIST_FILE, "member list"),
+        (KEPT_LIST_TEMP, "member list"),
+        (KEPT_SET_FILE, "grant set"),
+        (KEPT_SET_TEMP, "grant set"),
+    ] {
         let same_name = named
             .file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case(own));
         let own = mesh_dir.join(own);
         if (same_folder && same_name) || resolved(&named) == resolved(&own) {
             anyhow::bail!(
-                "{key} names {}, which is proxd's own copy of the member list: give {key} a \
+                "{key} names {}, which is proxd's own copy of the {what}: give {key} a \
                  file of its own",
                 own.display()
             );
@@ -75,21 +83,54 @@ pub fn keep_member_list(
         path: path.clone(),
         installs,
     });
-    write_installs(path, installed, RETRY, write_list)
+    write_installs(
+        path,
+        installed,
+        RETRY,
+        |to, list| write_kept(to, KEPT_LIST_TEMP, list),
+        list_not_saved,
+    )
 }
 
-/// [`keep_member_list`]'s task, its write a seam: the tests make it fail.
-async fn write_installs(
+/// What [`write_installs`] says of a member list it could not save: while
+/// proxd runs, and with `stopping` after its last try.
+fn list_not_saved(path: &Path, error: &std::io::Error, stopping: bool) {
+    if stopping {
+        tracing::warn!(
+            target: "mesh",
+            path = %path.display(),
+            error = %error,
+            "proxd stops and the installed member list was not saved: the next start may use \
+             an older one"
+        );
+    } else {
+        tracing::warn!(
+            target: "mesh",
+            path = %path.display(),
+            error = %error,
+            "the installed member list was not saved; it is in use, and saving it is \
+             tried again"
+        );
+    }
+}
+
+/// The one writer of a kept file: [`keep_member_list`]'s task, and the kept
+/// grant set's (`grants::kept`). Its write is a seam: the tests make it fail.
+/// `not_saved` says a failed write, once per cause.
+pub(crate) async fn write_installs<T>(
     path: PathBuf,
-    mut installed: watch::Receiver<Option<Vec<u8>>>,
+    mut installed: watch::Receiver<Option<T>>,
     retry: Duration,
     write: impl Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync + 'static,
-) {
+    not_saved: fn(&Path, &std::io::Error, bool),
+) where
+    T: AsRef<[u8]> + Clone + Send + Sync + 'static,
+{
     let write = Arc::new(write);
-    let save = |list: Vec<u8>| {
+    let save = |list: T| {
         let (to, write) = (path.clone(), write.clone());
         async move {
-            tokio::task::spawn_blocking(move || write(&to, &list))
+            tokio::task::spawn_blocking(move || write(&to, list.as_ref()))
                 .await
                 .unwrap_or_else(|e| Err(std::io::Error::other(e)))
         }
@@ -118,19 +159,13 @@ async fn write_installs(
             Ok(()) => warned = None,
             // Once per cause; the install stands either way.
             Err(e) if warned.as_deref() != Some(&*e.to_string()) => {
-                tracing::warn!(
-                    target: "mesh",
-                    path = %path.display(),
-                    error = %e,
-                    "the installed member list was not saved; it is in use, and saving it is \
-                     tried again"
-                );
+                not_saved(&path, &e, false);
                 warned = Some(e.to_string());
             }
             Err(_) => {}
         }
     }
-    // The supervisor is gone, so proxd is stopping: these tries are the last.
+    // The last sender is gone, so proxd is stopping: these tries are the last.
     let Some(list) = installed.borrow().clone().filter(|_| unsaved) else {
         return;
     };
@@ -138,26 +173,21 @@ async fn write_installs(
         tokio::time::sleep(LAST_PAUSE).await;
         match save(list.clone()).await {
             Ok(()) => return,
-            Err(e) if left == 0 => tracing::warn!(
-                target: "mesh",
-                path = %path.display(),
-                error = %e,
-                "proxd stops and the installed member list was not saved: the next start may use \
-                 an older one"
-            ),
+            Err(e) if left == 0 => not_saved(&path, &e, true),
             Err(_) => {}
         }
     }
 }
 
 /// Replace `path` with `list`, whole or not at all: a temporary file beside
-/// it, closed to others from creation, synced, then renamed over it.
-fn write_list(path: &Path, list: &[u8]) -> std::io::Result<()> {
+/// it, named `temp`, closed to others from creation, synced, then renamed
+/// over it.
+pub(crate) fn write_kept(path: &Path, temp: &str, list: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
-        .ok_or_else(|| std::io::Error::other("the kept list's path has no parent"))?;
+        .ok_or_else(|| std::io::Error::other("the kept file's path has no parent"))?;
     proxenos_mesh::create_mesh_dir(dir)?;
-    let temp = dir.join(KEPT_LIST_TEMP);
+    let temp = dir.join(temp);
     // Left by a write that was cut off. Both creates below refuse a taken name.
     match std::fs::remove_file(&temp) {
         Ok(()) => {}

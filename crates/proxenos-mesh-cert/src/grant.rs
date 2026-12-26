@@ -2112,6 +2112,54 @@ pub fn verify_grant_set(
     )
 }
 
+/// What the root's signature alone says of a grant set
+/// ([`grant_set_root_signature`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantSetRootSignature {
+    /// The authority key the payload names. The signature verified under it.
+    pub authority_key_sec1: Vec<u8>,
+    /// The set's sequence.
+    pub seq: u64,
+    /// The seat the set is complete for, or `None` for a fleet-wide set.
+    pub scope_device_uuid: Option<String>,
+}
+
+/// The root's signature over a grant set, under the key the payload names,
+/// and nothing more: the payload's own fields decode, its version is one this
+/// build implements, the named key is a key, and the signature verifies over
+/// the received payload bytes. No pinned root, no seat and no record is
+/// judged, and no clock is read.
+///
+/// [`verify_grant_set`] compares the named key with the pinned root BEFORE it
+/// checks the signature, so through it a set of another root and a set whose
+/// key bytes are damaged read the same (`AuthorityMismatch`). Here only a
+/// signature that verifies names a root: the caller compares the returned key
+/// with its own afterwards. A set that passes here is not thereby installable;
+/// that stays [`verify_grant_set`]'s answer.
+pub fn grant_set_root_signature(set: &GrantSet) -> Result<GrantSetRootSignature, GrantError> {
+    let payload =
+        GrantSetPayloadWireV1::decode(set.payload.as_slice()).map_err(|_| GrantError::Malformed)?;
+    let profile =
+        resolve_grant_set_profile_in(SUPPORTED_GRANT_SET_PROFILES, payload.format_version)?;
+    let named = payload.authority_key_sec1.as_slice();
+    let root = VerifyingKey::from_sec1_bytes(named)
+        .ok()
+        .filter(|_| valid_pub_sec1(named))
+        .ok_or(GrantError::BadAuthorityKey)?;
+    verify_grant_signature(
+        profile.signature_suite,
+        profile.domain_label,
+        &set.payload,
+        &set.root_sig,
+        &root,
+    )?;
+    Ok(GrantSetRootSignature {
+        authority_key_sec1: payload.authority_key_sec1,
+        seq: payload.seq,
+        scope_device_uuid: payload.scope_device_uuid,
+    })
+}
+
 fn verify_grant_set_with_profiles(
     set: &GrantSet,
     root_pub_sec1: &[u8],
@@ -2957,6 +3005,72 @@ mod tests {
             verify_grant_set(&tampered, &root.root_public_sec1(), SEAT_A).unwrap_err(),
             GrantError::BadSignature
         );
+    }
+
+    /// Only a signature that verifies names a root. A set whose key bytes
+    /// were exchanged for another root's reads `AuthorityMismatch` through
+    /// [`verify_grant_set`], as a set that the other root signed would; here
+    /// it is a bad signature, and the other root's own set is that root's.
+    #[test]
+    fn the_root_signature_of_a_set_names_a_root_only_when_it_verifies() {
+        let root = MeshRoot::generate();
+        let other = MeshRoot::generate();
+        let sign = |by: &MeshRoot| {
+            by.sign_grant_set(GRANT_SET_PROFILE_V1, 7, NOW, Some(SEAT_A), None, vec![])
+                .expect("sign set")
+        };
+        let set = sign(&root);
+        let signed = grant_set_root_signature(&set).expect("the root's own set");
+        assert_eq!(signed.authority_key_sec1, root.root_public_sec1());
+        assert_eq!(signed.seq, 7);
+        assert_eq!(signed.scope_device_uuid.as_deref(), Some(SEAT_A));
+        assert_eq!(
+            grant_set_root_signature(&sign(&other))
+                .expect("the other root's own set")
+                .authority_key_sec1,
+            other.root_public_sec1()
+        );
+
+        let changed = |change: &dyn Fn(&mut GrantSetPayload)| {
+            let mut set = set.clone();
+            let mut payload = GrantSetPayload::decode(set.payload.as_slice()).expect("decode");
+            change(&mut payload);
+            set.payload = payload.encode_to_vec();
+            set
+        };
+        let renamed = changed(&|p| p.authority_key_sec1 = other.root_public_sec1());
+        assert_eq!(
+            verify_grant_set(&renamed, &root.root_public_sec1(), SEAT_A).unwrap_err(),
+            GrantError::AuthorityMismatch,
+            "the control: the pinned verifier cannot tell this from another root's set"
+        );
+        assert_eq!(
+            grant_set_root_signature(&renamed).unwrap_err(),
+            GrantError::BadSignature
+        );
+        assert_eq!(
+            grant_set_root_signature(&changed(&|p| p.seq = 8)).unwrap_err(),
+            GrantError::BadSignature
+        );
+        assert_eq!(
+            grant_set_root_signature(&changed(&|p| p.scope_device_uuid = None)).unwrap_err(),
+            GrantError::BadSignature
+        );
+        assert_eq!(
+            grant_set_root_signature(&changed(&|p| p.authority_key_sec1 = b"not-a-key".to_vec()))
+                .unwrap_err(),
+            GrantError::BadAuthorityKey
+        );
+        assert_eq!(
+            grant_set_root_signature(&changed(&|p| p.format_version += 1)).unwrap_err(),
+            GrantError::UnsupportedVersion
+        );
+        let mut resigned = set.clone();
+        resigned.root_sig[10] ^= 1;
+        assert!(grant_set_root_signature(&resigned).is_err());
+        let mut cut = set.clone();
+        cut.payload.truncate(cut.payload.len() - 1);
+        assert!(grant_set_root_signature(&cut).is_err());
     }
 
     #[test]
