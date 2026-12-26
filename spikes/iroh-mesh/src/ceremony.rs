@@ -436,6 +436,39 @@ pub fn rig_sign_genesis(
     Ok((snapshot, allocations))
 }
 
+/// What `mesh-root provision --from-request` prints for each member that
+/// [`rig_sign_genesis`] minted, in request order. A member minted with no
+/// capability key is named as such: a hand-written row whose key line is
+/// missing or misspelled reads as a row with no key, and no other line of the
+/// tool's output says so.
+pub fn genesis_report(
+    snapshot: &proxenos_mesh_cert::SignedSnapshot,
+    allocations: &[Allocation],
+) -> anyhow::Result<Vec<String>> {
+    let members = installed_members(&prost::Message::encode_to_vec(snapshot))?.members;
+    allocations
+        .iter()
+        .map(|(endpoint, uuid, petname)| {
+            // By the uuid minted for the row: the request may spell the
+            // endpoint in capitals, and the signed list holds it in lower case.
+            let (_, _, slot) = members
+                .iter()
+                .find(|(member, _, _)| member == uuid)
+                .ok_or_else(|| anyhow::anyhow!("member {uuid} is not in the signed list"))?;
+            let keys = if slot.is_empty() {
+                "NO capability key (the request gives none for this row)"
+            } else {
+                "keys unchanged"
+            };
+            Ok(format!(
+                "{uuid}: endpoint {}… (was {:?}) — {keys}, uuid fresh",
+                &endpoint[..8],
+                petname.as_deref().unwrap_or(""),
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1035,5 +1068,41 @@ mod tests {
                 .to_string();
             assert!(err.contains("is not 32 hex bytes"), "{bad:?}: {err}");
         }
+    }
+
+    /// A misspelled key line is an unknown field, which the request's reader
+    /// passes over, so that row has no key: the report is where the tool
+    /// says so.
+    #[test]
+    fn the_genesis_report_names_each_member_minted_with_no_capability_key() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let misspelled = format!(r#", "capability_pubky": "{}""#, keyed_capability());
+        for second_row in ["", misspelled.as_str()] {
+            let (snapshot, allocations) = rig_sign_genesis(
+                &root,
+                &genesis_with_a_second_row(second_row),
+                1_900_000_000,
+                86_400,
+            )
+            .unwrap();
+            let report = genesis_report(&snapshot, &allocations).unwrap();
+            assert_eq!(report.len(), 2, "{report:?}");
+            assert!(report[0].contains(&KEYED_ENDPOINT[..8]), "{}", report[0]);
+            assert!(report[0].contains("keys unchanged"), "{}", report[0]);
+            assert!(!report[0].contains("NO capability key"), "{}", report[0]);
+            assert!(report[1].contains(&KEYLESS_ENDPOINT[..8]), "{}", report[1]);
+            assert!(report[1].contains("NO capability key"), "{}", report[1]);
+            assert!(!report[1].contains("keys unchanged"), "{}", report[1]);
+        }
+        // A request may spell an endpoint in capitals; the signed list holds
+        // it in lower case, and the report finds the member all the same.
+        let request = String::from_utf8(genesis_with_a_second_row(""))
+            .unwrap()
+            .replace(KEYLESS_ENDPOINT, &"AB".repeat(32));
+        let (snapshot, allocations) =
+            rig_sign_genesis(&root, request.as_bytes(), 1_900_000_000, 86_400).unwrap();
+        let report = genesis_report(&snapshot, &allocations).unwrap();
+        assert!(report[1].contains("ABABABAB"), "{}", report[1]);
+        assert!(report[1].contains("NO capability key"), "{}", report[1]);
     }
 }
