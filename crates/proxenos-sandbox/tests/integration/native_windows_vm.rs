@@ -536,12 +536,17 @@ fn echo_hello() -> ExecCommand {
 // ---------------------------------------------------------------------------
 // byzantion/9.8 — the vp9fs Plan9 share semantics matrix (A1–A3).
 //
-// The 9.7 host wiring (Devices.Plan9.Shares + the scoped 564 service entry +
-// the proxenos.mount9p tokens) and the 9.4 guest mount branch meet for the
+// The 9.7 host wiring (the Plan9 device + the scoped 564 service entry + the
+// proxenos.mount9p tokens) and the 9.4 guest mount branch meet for the
 // first time here: these live tests are the deferred S2 serve proof (A1), the
 // host-side RO proof (A2), and the decisive S3 semantics matrix (A3). Driven
 // on Mjolnir by tools/m98/run-mjolnir.sh, which greps the HCS-9P-* markers
 // into results/M9.8.jsonl; runnable standalone under the same env gate.
+//
+// Since owed release-readiness/t6/03 the helper adds each share after the start with
+// the rights of the user who runs this process, without admin rights. So no folder
+// here is opened to the VMs' own accounts any more: the user's access has to do. The
+// last two tests are about what that user may not open.
 // ---------------------------------------------------------------------------
 
 /// Poll until the guest completes the hv_sock handshake — the same 30s window
@@ -608,35 +613,16 @@ fn spec_with_mounts(mounts: Vec<Mount>, wall_time: Duration, name_hint: &str) ->
     spec
 }
 
-/// Grant the Hyper-V virtual-machines group (`S-1-5-83-0` — the per-VM vmwp
-/// worker accounts vp9fs serves under) Modify on a host share directory: the
-/// share-dir analogue of `windows_guest_image.rs`'s kernel/rootdisk `(RX)` grant
-/// (a user-profile dir does not admit the worker account by default).
-/// `PROXENOS_M98_SKIP_ICACLS=1` skips it — the one-off probe of whether the
-/// grant is load-bearing; the marker records which way it ran.
-fn grant_vm_worker_access(dir: &std::path::Path) {
-    if std::env::var_os("PROXENOS_M98_SKIP_ICACLS").is_some() {
-        eprintln!(
-            "HCS-9P: icacls grant SKIPPED on {} (PROXENOS_M98_SKIP_ICACLS)",
-            dir.display()
-        );
-        return;
-    }
+/// Give `path` an access list with `grants` alone. This process is elevated, so what
+/// it makes belongs to Administrators, and it may change the list again.
+fn only_for(path: &std::path::Path, grants: &[String]) {
     let output = std::process::Command::new("icacls")
-        .arg(dir)
-        .args(["/grant", "*S-1-5-83-0:(OI)(CI)M"])
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
+        .args(grants)
         .output()
         .expect("spawn icacls");
-    assert!(
-        output.status.success(),
-        "icacls grant on {} failed: {}",
-        dir.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprintln!(
-        "HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on {}",
-        dir.display()
-    );
+    assert!(output.status.success(), "INSTRUMENT: icacls {output:?}");
 }
 
 /// byzantion/9.8 **A1** — a real folder pick round-trips through a vp9fs Plan9
@@ -668,7 +654,6 @@ async fn live_hcs_workspace_share_roundtrip() {
                 (Some(t), p)
             }
         };
-    grant_vm_worker_access(&host_dir);
     // The picked folder PERSISTS across runs (the runner never cleans it), so a
     // rerun must not be satisfiable by a previous run's artifacts: remove the
     // probe files up front AND salt every content with a per-run nonce.
@@ -702,7 +687,7 @@ async fn live_hcs_workspace_share_roundtrip() {
         .backend
         .create(
             pass.clone(),
-            spec,
+            spec.clone(),
             user,
             None,
             session,
@@ -715,6 +700,43 @@ async fn live_hcs_workspace_share_roundtrip() {
         "HCS-9P-A1: booted with {} bound rw at /workspace",
         host_dir.display()
     );
+
+    // A second sandbox on the same folder, while the first runs: the helper opens the
+    // kernel, the boot disk and the folder once more, all in use by the first UVM, and
+    // holds them while Windows opens them for the second.
+    let second = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a second UVM on the same folder while the first runs");
+    wait_for_hvsock_handshake(&harness, second.id).await;
+    let both = exec_sh(
+        &harness,
+        &pass,
+        second.id,
+        "cat /workspace/from-host.txt",
+        Duration::from_secs(30),
+    )
+    .await;
+    harness
+        .backend
+        .destroy(pass.clone(), second.id, "test cleanup".into())
+        .await
+        .expect("destroy the second");
+    assert!(
+        out(&both).contains(&format!("host-wrote-this-{nonce}")),
+        "the second guest reads the same folder; out={} stderr={}",
+        out(&both),
+        err(&both)
+    );
+    eprintln!("HCS-9P-A1: a second UVM on the same folder and boot files OK");
 
     // Boot-time host seed -> guest read.
     let r = exec_sh(
@@ -840,8 +862,6 @@ async fn live_hcs_ro_share_host_enforcement() {
     let ro_dir = TempDir::new().unwrap();
     std::fs::write(ro_dir.path().join("seed.txt"), b"ro-seed\n").unwrap();
     let rw_dir = TempDir::new().unwrap();
-    grant_vm_worker_access(ro_dir.path());
-    grant_vm_worker_access(rw_dir.path());
 
     let harness = build_harness().await;
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
@@ -976,7 +996,6 @@ async fn live_hcs_share_semantics_matrix() {
     }
 
     let share = TempDir::new().unwrap();
-    grant_vm_worker_access(share.path());
     // The npm probe package, installed BY PATH — network-free, the 9.5 idiom.
     let pkg = share.path().join("probe-pkg");
     std::fs::create_dir_all(&pkg).unwrap();
@@ -1119,10 +1138,14 @@ ln -s ../../../../etc/hostname esc_sym 2>/dev/null; echo ESC_RC=$?
     );
     // Host-side peek: how did the contained symlink materialize on NTFS?
     match std::fs::symlink_metadata(share.path().join("bits").join("sym")) {
+        // With the user's rights it is the kind that WSL makes, which Windows does not
+        // follow; before, a relative link was Windows' own.
         Ok(md) => eprintln!(
-            "HCS-9P-A3-SYMLINK-HOST: sym on NTFS: is_symlink={} file_type={:?}",
+            "HCS-9P-A3-SYMLINK-HOST: sym on NTFS: is_symlink={} file_type={:?} \
+             windows_reads_through_it={}",
             md.file_type().is_symlink(),
-            md.file_type()
+            md.file_type(),
+            std::fs::read(share.path().join("bits").join("sym")).is_ok()
         ),
         Err(e) => eprintln!("HCS-9P-A3-SYMLINK-HOST: sym not observable host-side: {e}"),
     }
@@ -1246,6 +1269,218 @@ echo "CASE files=$N content_a=$C verdict=$V"
         .destroy(pass, sandbox.id, "test cleanup".into())
         .await
         .expect("destroy");
+}
+
+/// Owed release-readiness/t6/03: inside a shared folder the guest has the rights of
+/// the user who runs proxd, without admin rights, and no others. Four shares on one
+/// port, the second read-only. In each, three places name one account that Windows
+/// itself could serve files as, and not the user: LocalSystem, Administrators (this
+/// process is one), the VMs' own accounts. The guest's root gets into none of them,
+/// and works as usual beside them.
+///
+/// It has to fail for a share added without the user's token, and for one without
+/// `PLAN9_FLAG_USE_SHARE_ROOT_IDENTITY`: the guest then reads the closed places.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_a_share_has_only_the_users_rights() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_a_share_has_only_the_users_rights: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    const CLOSED: [(&str, &str); 3] = [
+        ("in-system", "S-1-5-18"),
+        ("in-admins", "S-1-5-32-544"),
+        ("in-vms", "S-1-5-83-0"),
+    ];
+    // All are in the guest's image: its mounts never make a folder.
+    const GUEST: [&str; 4] = ["/workspace", "/harness", "/mnt", "/srv"];
+    const READ_ONLY: usize = 1;
+
+    let me = proxenos_hcs::current_user_sid().expect("resolve current user SID");
+    let everybody_here = CLOSED
+        .iter()
+        .map(|(_, sid)| *sid)
+        .chain([me.as_str()])
+        .map(|sid| format!("*{sid}:(OI)(CI)F"))
+        .collect::<Vec<_>>();
+    let shares = GUEST.map(|guest| {
+        let share = TempDir::new().unwrap();
+        only_for(share.path(), &everybody_here);
+        std::fs::write(share.path().join("own.txt"), format!("own {guest}\n")).unwrap();
+        for (place, sid) in CLOSED {
+            let place = share.path().join(place);
+            std::fs::create_dir(&place).unwrap();
+            std::fs::write(place.join("old.txt"), "closed to the user\n").unwrap();
+            // The file first: afterwards this process may not look into the folder.
+            only_for(&place.join("old.txt"), &[format!("*{sid}:F")]);
+            only_for(&place, &[format!("*{sid}:(OI)(CI)F")]);
+        }
+        share
+    });
+
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mounts = GUEST.iter().zip(&shares).enumerate();
+    let mounts = mounts.map(|(i, (guest, share))| Mount::Bind {
+        host: share.path().to_path_buf(),
+        guest: guest.into(),
+        readonly: i == READ_ONLY,
+    });
+    let spec = spec_with_mounts(
+        mounts.collect(),
+        Duration::from_secs(300),
+        "t603-users-rights",
+    );
+    let sandbox = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a UVM with four shares");
+    wait_for_hvsock_handshake(&harness, sandbox.id).await;
+
+    let script = r#"
+probe() { what=$1; shift; said=$(sh -c "$1" 2>&1); echo "PROBE $what rc=$? $(echo $said)"; }
+for d in /workspace /harness /mnt /srv; do
+  probe "$d own read" "cat $d/own.txt"
+  probe "$d own new" "echo guest > $d/new.txt"
+  for p in in-system in-admins in-vms; do
+    probe "$d $p list" "ls $d/$p"
+    probe "$d $p read" "cat $d/$p/old.txt"
+    probe "$d $p overwrite" "echo guest > $d/$p/old.txt"
+    probe "$d $p new" "echo guest > $d/$p/new.txt"
+  done
+done
+"#;
+    let r = exec_sh(&harness, &pass, sandbox.id, script, Duration::from_secs(60)).await;
+    let o = out(&r);
+    eprintln!(
+        "HCS-9P-T603 probe output:\n{o}\n--- stderr ---\n{}",
+        err(&r)
+    );
+    // Before the asserts, so that a failure leaves no VM behind.
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
+    // Back to the lists from their parent, to look in and to clean up. The folder first:
+    // icacls finds a file by listing the folder that holds it.
+    for (share, (place, _)) in shares.iter().flat_map(|share| CLOSED.map(|c| (share, c))) {
+        let place = share.path().join(place);
+        for path in [place.join("old.txt"), place].iter().rev() {
+            let output = std::process::Command::new("icacls")
+                .arg(path)
+                .arg("/reset")
+                .output()
+                .expect("spawn icacls");
+            assert!(output.status.success(), "INSTRUMENT: icacls {output:?}");
+        }
+    }
+
+    let said = |what: &str| -> &str {
+        o.lines()
+            .find_map(|l| {
+                l.strip_prefix("PROBE ")?
+                    .strip_prefix(what)?
+                    .strip_prefix(" rc=")
+            })
+            .unwrap_or_else(|| panic!("no probe of {what:?} in the output:\n{o}"))
+    };
+    for (i, (guest, share)) in GUEST.iter().zip(&shares).enumerate() {
+        assert_eq!(said(&format!("{guest} own read")), format!("0 own {guest}"));
+        let new = said(&format!("{guest} own new"));
+        assert_eq!(new.starts_with("0 "), i != READ_ONLY, "{guest}: {new}");
+        assert_eq!(share.path().join("new.txt").exists(), i != READ_ONLY);
+        for (place, _) in CLOSED {
+            for act in ["list", "read", "overwrite", "new"] {
+                let what = format!("{guest} {place} {act}");
+                let answer = said(&what);
+                // Not any failure will do: with the share gone, all would fail too.
+                assert!(
+                    !answer.starts_with("0 ") && answer.contains("Permission denied"),
+                    "{what}: {answer}"
+                );
+            }
+            let place = share.path().join(place);
+            let old = std::fs::read_to_string(place.join("old.txt")).unwrap();
+            assert_eq!(old, "closed to the user\n", "{}", place.display());
+            assert!(!place.join("new.txt").exists(), "{}", place.display());
+        }
+    }
+    eprintln!("HCS-9P-T603: four shares, only the user's rights inside each OK");
+}
+
+/// Owed release-readiness/t6/03: a folder that the user may not open without admin
+/// rights fails the create with a reason they can act on, although this process, being
+/// elevated, may open it. The UVM is made and never started.
+///
+/// It has to fail without the helper's own opening of the folder: the create succeeds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_a_folder_closed_to_the_user_fails_the_create() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_a_folder_closed_to_the_user_fails_the_create: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    let closed = TempDir::new().unwrap();
+    only_for(
+        closed.path(),
+        &["S-1-5-18", "S-1-5-32-544", "S-1-5-83-0"].map(|sid| format!("*{sid}:(OI)(CI)F")),
+    );
+    std::fs::read_dir(closed.path()).expect("INSTRUMENT: this process may open it");
+
+    let harness = build_harness().await;
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let spec = spec_with_mounts(
+        vec![Mount::Bind {
+            host: closed.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        Duration::from_secs(300),
+        "t603-closed-folder",
+    );
+    let created = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await;
+    let error = match created {
+        Err(e) => e.to_string(),
+        Ok(sandbox) => {
+            // Before the panic, so that a failure leaves no VM behind.
+            let ended = harness
+                .backend
+                .destroy(pass, sandbox.id, "test cleanup".into());
+            ended.await.expect("destroy");
+            panic!("a sandbox got a folder that its user may not open");
+        }
+    };
+    eprintln!("HCS-9P-T603: the create failed: {error}");
+    let wanted = format!(
+        "cannot share {} with the sandbox: your Windows account may not open it",
+        closed.path().display()
+    );
+    assert!(error.ends_with(&wanted), "{error}");
 }
 
 // ---------------------------------------------------------------------------
