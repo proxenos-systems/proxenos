@@ -90,7 +90,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::MeshCallError;
 use crate::carrier::Gated;
-use crate::coord::{read_frame, write_frame};
+use crate::coord::{FrameError, read_frame, write_frame};
 use crate::supervisor::{ConnKey, Event, hex};
 use crate::{CLOSE_SHUTDOWN, SSH_ALPN};
 
@@ -387,7 +387,7 @@ async fn serve_one_ssh_stream(
 ) {
     let peer = conn.peer_id();
     let dialer_gone = stream.stopped_by_peer();
-    let (mut rd, mut wr) = tokio::io::split(stream);
+    let (mut rd, wr) = tokio::io::split(stream);
     // Every stream of a connection reads its open frame at once, so the frame
     // has a limit far below `read_frame`'s 4 MiB. `take` holds no bytes back:
     // what follows the frame is still in `rd` for the splice. `read_frame`
@@ -449,7 +449,7 @@ async fn serve_one_ssh_stream(
             let frame = SshDecision {
                 body: Some(ssh_decision::Body::Refused(SshRefused { reason })),
             };
-            if let Err(e) = write_frame(&mut wr, &frame).await {
+            if let Err(e) = write_decision(rd, wr, &frame).await {
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh refusal write error");
             }
         }
@@ -460,10 +460,13 @@ async fn serve_one_ssh_stream(
             let frame = SshDecision {
                 body: Some(ssh_decision::Body::Accepted(SshAccepted { host_keys })),
             };
-            if let Err(e) = write_frame(&mut wr, &frame).await {
-                tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh acceptance write error");
-                return;
-            }
+            let (rd, wr) = match write_decision(rd, wr, &frame).await {
+                Ok(halves) => halves,
+                Err(e) => {
+                    tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "ssh acceptance write error");
+                    return;
+                }
+            };
             // Acceptance makes this stream reportable. Own the close guard
             // before the admission-registration wait so connection teardown
             // cannot abort a successfully accepted stream through the one
@@ -502,6 +505,29 @@ async fn serve_one_ssh_stream(
             splice(rd, wr, dialer_gone, destination, guard).await;
         }
     }
+}
+
+type StreamHalves = (
+    tokio::io::ReadHalf<Box<dyn MeshStream>>,
+    tokio::io::WriteHalf<Box<dyn MeshStream>>,
+);
+
+/// Write the decision, for at most [`FIRST_FRAME_TIMEOUT`], and hand the stream
+/// back. One whose decision did not leave whole is RESET, not finished: the dialer
+/// must not read half a frame as an end.
+async fn write_decision(
+    rd: tokio::io::ReadHalf<Box<dyn MeshStream>>,
+    mut wr: tokio::io::WriteHalf<Box<dyn MeshStream>>,
+    decision: &SshDecision,
+) -> Result<StreamHalves, FrameError> {
+    let written = tokio::time::timeout(FIRST_FRAME_TIMEOUT, write_frame(&mut wr, decision))
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()));
+    if let Err(e) = written {
+        rd.unsplit(wr).reset();
+        return Err(e);
+    }
+    Ok((rd, wr))
 }
 
 /// Milliseconds on the wall clock since `started_at`: what `duration_ms` of
@@ -739,8 +765,9 @@ where
 // The dial plane (gortyn/2.1 P2-2)
 // =============================================================================
 
-/// Bound on each first protocol exchange: the serving open-frame read, the
-/// fresh dial, and the dialer's decision-frame read (the inference leg's
+/// Bound on each first protocol exchange, each by itself: the serving open-frame
+/// read and the write of its decision, the fresh dial, the open of the dialer's
+/// stream, and its open frame together with the decision (the inference leg's
 /// parity). A wedged peer must not park either end. Module-local: inference's
 /// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1782,6 +1809,55 @@ mod wire_tests {
         assert!(rx.try_recv().is_err(), "no admission was recorded");
         assert!(!task.is_finished(), "the connection continues serving");
         task.abort();
+    }
+
+    /// A dialer that does not read its decision, a refusal or an acceptance, has its
+    /// stream reset after [`FIRST_FRAME_TIMEOUT`]. The connection stands and goes on
+    /// serving, and nothing is recorded: the sweep has no stream to know of and the
+    /// flow report none to tell.
+    #[tokio::test(start_paused = true)]
+    async fn a_decision_that_nobody_reads_ends_its_stream_after_thirty_seconds() {
+        for admit in [false, true] {
+            // The open frame fits, a decision does not.
+            let (mut theirs, ours) = tokio::io::duplex(16);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            let closes = Arc::new(Mutex::new(Vec::new()));
+            let closed = Arc::new(Mutex::new(Vec::new()));
+            let conn = Arc::new(DuplexConn {
+                streams: Mutex::new(vec![Box::new(ours) as Box<dyn MeshStream>]),
+                closes: closes.clone(),
+            });
+            let (tx, mut rx) = mpsc::channel(8);
+            let task = tokio::spawn(serve_ssh_conn(
+                conn,
+                Arc::new(Recording {
+                    admit,
+                    destination: ([127, 0, 0, 1], 22).into(),
+                    confirm: true,
+                    asked: Asked::default(),
+                    closed: closed.clone(),
+                }),
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                ConnKey { peer: PEER, id: 1 },
+                tx,
+            ));
+            let open = SshOpenFrame {
+                target_service: "ssh".into(),
+            };
+            write_frame(&mut theirs, &open).await.unwrap();
+
+            let moment = Duration::from_millis(1);
+            tokio::time::sleep(FIRST_FRAME_TIMEOUT - moment).await;
+            assert!(!reset.load(Ordering::SeqCst), "admit={admit}: too soon");
+            tokio::time::sleep(moment * 2).await;
+            assert!(reset.load(Ordering::SeqCst), "admit={admit}");
+            assert!(closes.lock().unwrap().is_empty(), "admit={admit}");
+            assert!(!task.is_finished(), "admit={admit}");
+            assert!(rx.try_recv().is_err(), "admit={admit}: recorded");
+            assert!(closed.lock().unwrap().is_empty(), "admit={admit}");
+            task.abort();
+        }
     }
 
     /// An open frame of `len` bytes, its length prefix in front.
