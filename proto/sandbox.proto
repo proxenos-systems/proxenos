@@ -90,7 +90,8 @@ message MountProto {
     // as the guest's second writable block device. Launch-established like
     // `SandboxSpecProto.recipe_id`: only recipe_launch produces it, and the
     // decoder refuses it, so the raw create door cannot name one. Encoded so
-    // the persisted spec (`sandboxes.spec_payload`) matches backend truth.
+    // the mounts in the persisted spec (`sandboxes.spec_payload`) match
+    // backend truth.
     HarnessImageMountProto harness_image = 6;
   }
 }

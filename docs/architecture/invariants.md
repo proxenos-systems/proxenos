@@ -2972,7 +2972,8 @@ See also `docs/architecture/sandboxing.md`,
   its value.
   (Pinned by the `launch.rs` four-corner precedence tests + the kernel
   `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
-  assertion rides the 5.5 flagship live run.)
+  assertion rides the 5.5 flagship live run. The sentence on a sandbox's row is pinned by
+  `sandbox_round_trip` in the sandbox crate's `store.rs` tests.)
 - **The interactive-broker variant is the ONE scoped exception to "a brokered recipe takes
   no credential"** (v1.0/0.10.5, `claude_code_interactive_broker_variant` /
   `recipe register --interactive`, `docs/future/0030`). `claude_code_variant` still refuses a
