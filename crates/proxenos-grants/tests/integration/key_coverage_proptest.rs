@@ -9,7 +9,8 @@
 //! the STANDING set iff a current, in-ceiling, NOT human-in-loop record naming
 //! this seat's own requests covers it; in the ALLOWANCE set iff a current,
 //! in-ceiling, human-in-loop one does (the records the approval entry can
-//! spend). Budgets are never read. Three properties:
+//! spend). A seat with no capability key has neither, and names nothing.
+//! Budgets are never read. Three properties:
 //!
 //! 1. `standing` is exactly the pre-phase-6 read, [`covered_signing_keys`];
 //! 2. both sets match the oracle, so a key covered both ways is in BOTH (the
@@ -142,11 +143,21 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: CASES, ..ProptestConfig::default() })]
 
     #[test]
-    fn the_two_reads_match_the_oracle_and_the_naming_read(specs in specs()) {
+    fn the_two_reads_match_the_oracle_and_the_naming_read(
+        specs in specs(),
+        seat_keyed in proptest::bool::weighted(0.8),
+        peer_keyed in any::<bool>(),
+    ) {
         let root = MeshRoot::generate();
-        let snap = snapshot_with(&root, &[SEAT, PEER]);
+        let snap = snapshot_of(
+            &root,
+            &[(SEAT, seat_keyed, NOW + 86_400), (PEER, peer_keyed, NOW + 86_400)],
+        );
         let set: VerifiedGrantSet =
             signed_set(&root, specs.iter().enumerate().map(|(i, s)| payload(i, s)).collect());
+        // On a seat with no capability key no record counts. A peer's key is no
+        // part of this seat's own requests.
+        let specs = if seat_keyed { specs } else { vec![] };
         let context = ctx(&snap, Some(&set), NOW);
         let coverage = signing_key_coverage(Requester::SelfSeat, &context);
         prop_assert_eq!(

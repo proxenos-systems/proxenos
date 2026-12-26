@@ -10,15 +10,12 @@
 //! prove that a WARN was logged, and "the fatal exit is visible at the
 //! daemon's default level" is a STOP condition of that batch.
 
-#[cfg(unix)]
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::sync::Mutex;
 
 /// Capture actual events emitted under one tracing target, with their level
 /// and `sandbox_id` field. Install with
 /// `tracing::instrument::WithSubscriber::with_subscriber` on the loop future.
-#[cfg(unix)] // its users are the Unix accept-loop tests
 pub(crate) struct SandboxEvents {
     target: &'static str,
     /// Each event's level, `sandbox_id`, and every field by name (`message`
@@ -28,13 +25,12 @@ pub(crate) struct SandboxEvents {
 }
 
 /// One recorded event: its level, its `sandbox_id`, and every field by name.
-#[cfg(unix)]
 type Recorded = (tracing::Level, String, BTreeMap<&'static str, String>);
 
-#[cfg(unix)]
 impl SandboxEvents {
     /// Record events whose target is the production module that owns the
     /// given `tests` module path (`module_path!()` from inside `mod tests`).
+    #[cfg(unix)] // its users are Unix-only tests
     pub(crate) fn for_tests_module(tests_module_path: &'static str) -> Self {
         let target = tests_module_path
             .strip_suffix("::tests")
@@ -52,6 +48,7 @@ impl SandboxEvents {
     }
 
     /// Every recorded `(level, sandbox_id)` pair, in emission order.
+    #[cfg(unix)] // its users are Unix-only tests
     pub(crate) fn snapshot(&self) -> Vec<(tracing::Level, String)> {
         self.events
             .lock()
@@ -77,9 +74,16 @@ impl SandboxEvents {
             .map(|(_, _, fields)| fields.clone())
             .collect()
     }
+
+    /// How many ERRORs say that `sandbox`'s terminal-row write failed.
+    pub(crate) fn row_write_errors(&self, sandbox: proxenos_types::SandboxId) -> usize {
+        self.fields_for(tracing::Level::ERROR, &sandbox.to_string())
+            .iter()
+            .filter(|f| f["message"].contains("terminal row write failed"))
+            .count()
+    }
 }
 
-#[cfg(unix)]
 impl tracing::Subscriber for SandboxEvents {
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
         metadata.target() == self.target
@@ -181,7 +185,6 @@ pub(crate) fn fatal_listener() -> (tokio::net::UnixListener, std::os::unix::net:
 /// Make every UPDATE of a `sandboxes` row fail: the store fault under a
 /// gated close's terminal-row write (future/0238). A trigger, so the code
 /// under test runs unchanged.
-#[cfg(unix)] // its users: the Linux close pins, the shared reconcile's test
 pub(crate) async fn refuse_sandbox_row_updates(pool: &sqlx::SqlitePool) {
     sqlx::query(
         "CREATE TRIGGER t7_refuse_terminate BEFORE UPDATE ON sandboxes \

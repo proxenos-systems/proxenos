@@ -118,7 +118,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use prost::Message;
-use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
+use proxenos_ipc::{Candidate, IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, is_canonical_device_uuid};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot};
@@ -2223,7 +2223,7 @@ pub(crate) async fn dial(
             return;
         }
     };
-    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let conn = Arc::new(conn);
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &open, false).await);
@@ -2242,7 +2242,7 @@ pub(crate) async fn dial(
 /// and `register()`'s insert-then-check tears down a revoked peer's fresh
 /// connection immediately.
 pub(crate) async fn open_registered_stream(
-    candidate: Arc<dyn MeshConn>,
+    candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
@@ -2280,7 +2280,8 @@ pub(crate) async fn open_registered_stream(
         let Some(selected) = selected else {
             // `register()` already removed and closed the candidate.
             return Err(MeshCallError::Unreachable(
-                "the installed authorized set stopped admitting the peer during agent dial".into(),
+                "the installed authorized set stopped admitting this connection during agent dial"
+                    .into(),
             ));
         };
 
@@ -2294,7 +2295,7 @@ pub(crate) async fn open_registered_stream(
                 })
             }
             _ = loop_tx.closed() => {
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
                 }
                 return Err(MeshCallError::SupervisorStopped);
@@ -2302,12 +2303,12 @@ pub(crate) async fn open_registered_stream(
         };
         match opened {
             Ok(stream) => {
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
                 }
                 return Ok((selected, stream));
             }
-            Err(e) if Arc::ptr_eq(&selected, &candidate) => {
+            Err(e) if candidate.is(&selected) => {
                 return Err(MeshCallError::Unreachable(e.to_string()));
             }
             Err(_) => {
@@ -6553,7 +6554,7 @@ mod tests {
         let (accepted, dialed) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
                 server.accept(),
-                client.dial(peer, &hints, crate::SSH_AGENT_ALPN)
+                client.dial_for_test(peer, &hints, crate::SSH_AGENT_ALPN)
             )
         })
         .await
@@ -6633,7 +6634,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -6729,7 +6730,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -7050,7 +7051,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial")
@@ -7398,7 +7399,9 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let open = {
             let candidate = candidate.clone();
-            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+            tokio::spawn(async move {
+                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+            })
         };
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
@@ -7680,10 +7683,9 @@ mod tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let queued = loop_rx.recv().await.unwrap();
         let Event::AgentOutbound { registered, .. } = queued else {
             panic!("expected AgentOutbound");
@@ -7738,10 +7740,9 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
@@ -7785,10 +7786,9 @@ mod tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
         };
@@ -7873,16 +7873,14 @@ mod tests {
         let id_dialer = *sk_dialer.public().as_bytes();
         let id_target = *sk_target.public().as_bytes();
         let set = two_member_set(id_dialer, id_target);
-        let dialer_transport = Arc::new(
-            IrohTransport::bind_local(
-                sk_dialer,
-                vec![SSH_AGENT_ALPN.to_vec()],
-                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
-            )
-            .await
-            .unwrap()
-            .0,
-        );
+        let (dialer_transport, registrar) = IrohTransport::bind_local(
+            sk_dialer,
+            vec![SSH_AGENT_ALPN.to_vec()],
+            proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
+        )
+        .await
+        .unwrap();
+        let dialer_transport = Arc::new(dialer_transport);
         let target_transport = Arc::new(
             IrohTransport::bind_local(
                 sk_target,
@@ -7954,7 +7952,7 @@ mod tests {
                         .is_some_and(|stale| Arc::ptr_eq(stale, &dead_for_assert)),
                     "the failed cached Arc is carried as exact replacement evidence"
                 );
-                assert!(registered.send(Some(conn)).is_ok());
+                assert!(registered.send(registrar.promote(&conn)).is_ok());
             }
             Some(_) => panic!("expected the queued AgentOutbound, got another event"),
             None => panic!("registration channel closed before AgentOutbound"),

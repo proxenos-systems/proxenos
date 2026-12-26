@@ -590,8 +590,8 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     // (5) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
     // without it; what it gates is writable host `Bind` shares, which the
     // daemon refuses at create on a host that cannot arm a ruleset (the 9p
-    // share server's per-thread landlock is that plane's SOLE filesystem
-    // confinement — ADR 0026). So a landlock-less host loses one feature,
+    // share server's per-thread landlock confines every open it makes,
+    // ADR 0026). So a landlock-less host loses one feature,
     // not the tier, and reporting it as a tier failure would be wrong.
     let armed = landlock_can_be_armed();
     println!(
@@ -667,11 +667,10 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
     Some(
         "ADVISORY: Landlock cannot be armed on this host, so WRITABLE host Bind \
          shares are refused at sandbox-create on the micro-VM tier.\n  \
-         Why: the 9p share server's per-thread Landlock restriction is that \
-         plane's SOLE filesystem confinement (ADR 0026) — the p9 crate confines \
-         no paths itself — so serving a share here would give a guest \
-         daemon-euid filesystem reach. It is refused rather than served \
-         unconfined.\n  \
+         Why: the 9p share server's per-thread Landlock restriction is what \
+         keeps the files it opens inside the shared folder (ADR 0026), so \
+         serving a share here would give a guest daemon-euid filesystem \
+         reach. It is refused rather than served unconfined.\n  \
          Scope: per writable Bind, NOT per sandbox. Everything else on the \
          micro-VM tier still works, and read-only recipes and the container tier \
          are unaffected.\n  \

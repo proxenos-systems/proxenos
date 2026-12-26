@@ -3,19 +3,23 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** **Gate BETA, outside distribution** (operator ruling rr-compose-path-3, 2026-11-12;
-> the line itself rr-compose-path-4): no outside tester's mesh is composed, hand-held first testers
-> included, unless the coordinator's capability key is made and destroyed on the tester's own machine
-> and never reaches a company machine. Internal testing is not gated; does not gate W3.
+> **Blocking:** **Gate BETA, outside distribution** (operator rulings rr-compose-path-3, 2026-11-12,
+> and rr-operator-coord-keyless-1, 2026-12-25; the line itself rr-compose-path-4): no outside
+> tester's mesh is composed, hand-held first testers included, unless the relay's coordinator is a
+> member with no capability key from the mesh's first member list on. Internal testing is not
+> gated; does not gate W3.
 > **Filed:** 2026-11-15 — proxenos-cf, from the operator's ruling rr-compose-path-3 of 2026-11-12
 > (its last clause confirmed the same day) on a finding of the phone-compose design session; number
 > assigned by proxenos-cf
 
 ## The rule
 
-No outside tester's mesh is composed, hand-held first testers included, unless the coordinator's
-capability key is made and destroyed on the tester's own machine and never reaches a company
-machine.
+No outside tester's mesh is composed, hand-held first testers included, unless the relay's
+coordinator is a member with no capability key from the mesh's first member list on.
+
+*Until 2026-12-25 the condition was that the coordinator's capability key is made and destroyed on
+the tester's own machine and never reaches a company machine (rr-compose-path-3). The operator
+replaced it (rr-operator-coord-keyless-1).*
 
 ## The gap
 
@@ -66,11 +70,32 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    coordinator with no capability key, the made-and-discarded key the fallback if the plan's
    survey finds a blocker. The rule above still holds until the chosen mechanism ships
    (rr-compose-path-3).*
+   *2026-12-25: the operator chose the target (rr-operator-coord-keyless-1). The rule above now
+   names it, and the made-and-discarded key is no longer a way to meet the rule.*
 2. Close when the mechanism in use leaves the coordinator's capability secret on no machine but the
    tester's own, with a test that proves it discriminates: either the coordinator holds no
    capability key at all (the target, rr-compose-q4-1), or, as the fallback, the composer makes the
    key on the tester's own machine and keeps no secret half. A coordinator that already holds a key
    cannot be converted in place, so a mesh with one stays under the rule above.
+   *2026-12-25: the fallback no longer closes this item, since the rule above no longer allows it
+   (rr-operator-coord-keyless-1).*
+3. The phone's line for a member with no capability key still says that the member can connect and
+   use granted access. The operator dropped that sentence (rr-operator-coord-keyless-1). The app
+   build that the first outside tester signs with has the shorter line.
+4. The session for a tester's first mesh (`docs/beta/operator-runbook.md`, Part E) was read against
+   the code and not run. A run must still settle, before or in the first outside tester's session:
+   - that the tester's proxd and desktop app come from a build that holds coordinator roles part 1
+     whole (DIST-18), and that every other line of the list "Before outside distribution" holds
+     for what the tester gets, except the points below;
+   - that a real phone signs the first request, and that the verifying tools accept its member list
+     under the production policy (the repository's test signs with a software root);
+   - that the beta relay's coordinator takes a new root's first member list in which it holds no
+     capability key;
+   - that the desktop app's Fleet pane shows the coordinator as connected only once the relay has
+     accepted that list;
+   - that the phone app's build matches this tree: the rows for a member with no capability key,
+     and the shorter line of point 3;
+   - how the request file reaches the phone from a Mac and from Linux.
 
 ## Related
 

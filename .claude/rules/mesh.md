@@ -65,14 +65,17 @@ only cross-cutting rules.
   file-only, `verifier_policy` absent = Production.
 - A member with no capability key (an empty slot in the installed snapshot) is
   refused at every door a seat serves, `proxenos/coord/1` included, and dialled
-  for `proxenos/coord/1` only; a keyless seat itself dials for that only. The
-  admission hook decides it on every endpoint whose bind names no exemption, and
-  every membership view states its answer. The sweep closes supervised
-  connections whose peer became keyless; outgoing coordinator clients survive.
-  agora names its exemption; its admission is unchanged. Incoming service
-  requires positive registration through a mandatory handoff. A mandatory
-  service boundary denies fresh admission to a keyless or absent carrier; prior
-  admissions are not undone.
+  for `proxenos/coord/1` only; a keyless seat itself dials for that only, and
+  its sweep closes what it dialled. The admission hook decides it on every
+  endpoint whose bind names no exemption, and every membership view states its
+  answer. The sweep closes supervised connections whose peer became keyless;
+  outgoing coordinator clients survive. A grant denies an operation when its
+  enforcing seat or operation-named peer is keyless. agora names its exemption;
+  its admission is unchanged. Incoming service requires positive registration
+  through a mandatory handoff. A mandatory service boundary denies fresh
+  admission to a keyless or absent carrier; prior admissions are not undone.
+  Ordinary outbound first use requires positive registration through a
+  mandatory handoff.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install
@@ -134,9 +137,9 @@ only cross-cutting rules.
   its own seat `bad_request`); the pin store (`<state_dir>/ssh/host-pins`)
   pins first connect AT THIS DOOR, refuses a mismatch pre-splice, re-pins on
   removal; unset ⇒ `unavailable`; relayed reasons only the registered
-  `DenyReason` strings a target can author (the 12 and
-  `target_service_unverified`; the 4 `LOCAL_ONLY_REASONS` approval outcomes are
-  refused).
+  `DenyReason` strings a target can author (the 12,
+  `target_service_unverified` and `no_capability_key`; the 4
+  `LOCAL_ONLY_REASONS` approval outcomes are refused).
 - Two doors, one ladder (gortyn/phase-5): tag 102 and the egress `.mesh` branch
   share the dialer, `SshDial` and the pin store, with ONE trust divergence —
   the branch refuses an unpinned seat and never pins; the cap is the branch's
@@ -196,7 +199,7 @@ only cross-cutting rules.
   local connection (a dialer-seen violation RESETS); a refusal is final for
   its request; nothing ever falls back to this seat's own agent.
 - The relay gate records a remote reason only if registered here AND not one
-  the door authors nor a local-only approval outcome (the 37 of 46; the 5
+  the door authors nor a local-only approval outcome (the 38 of 47; the 5
   `DOOR_AUTHORED_REASONS` and the 4 `LOCAL_ONLY_REASONS`, each scraped), else
   `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
   `stream_lost`, never `upstream_*`.

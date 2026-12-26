@@ -76,8 +76,9 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   9P2000.L (the vendored `p9` crate, `backend/fc_shares.rs`) over one
   per-share hybrid-vsock mux listener (`52003`–`52006`, `MAX_P9_SHARES = 4`);
   a read-only `Bind` is refused typed (rw-only on this tier). Each serving
-  connection runs on a dedicated landlocked `std::thread` — the sole fs
-  boundary; fail-closed on landlock-less kernels. The guest mounts via the
+  connection runs on a dedicated landlocked `std::thread`, which confines every
+  open, create, remove, rename and link; fail-closed on landlock-less kernels.
+  One connection per share for the VM's life. The guest mounts via the
   `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
   CREATION is admitted under the ADR 0027 target-containment policy.
   `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before

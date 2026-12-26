@@ -458,7 +458,8 @@ async fn sandbox_round_trip() {
     let cap = seed_capability(&pool, owner, session).await;
     let sstore = SandboxStore::new(pool.clone());
 
-    let spec = make_spec();
+    let mut spec = make_spec();
+    spec.wasi_features.env_vars = vec![("WASI_NAME".into(), "a wasi value".into())];
     let record = make_record(owner, session, cap, &spec);
 
     sstore.insert_sandbox(&record).await.unwrap();
@@ -475,7 +476,15 @@ async fn sandbox_round_trip() {
     assert_eq!(got.sandbox.authorizing_capability, cap);
     assert_eq!(got.sandbox.terminated_at, None);
     assert_eq!(got.sandbox.termination_reason, None);
-    assert_eq!(got.spec_payload, record.spec_payload);
+    // All of the spec but its literals, neither name nor value.
+    let mut expected = spec;
+    expected
+        .env
+        .retain(|e| matches!(e.value, EnvValue::Credential { .. }));
+    assert_eq!(expected.env.len(), 1, "the credential entry stays");
+    expected.wasi_features.env_vars.clear();
+    assert_ne!(record.spec_payload, encode_spec(&expected));
+    assert_eq!(got.spec_payload, encode_spec(&expected));
     assert_eq!(got.limits_payload, record.limits_payload);
     assert_eq!(got.backend_handle.as_deref(), Some("12345"));
     assert_eq!(got.effective_cpu_millicores, 500);

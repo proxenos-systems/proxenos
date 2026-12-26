@@ -149,7 +149,7 @@ fn only_a_refused_row_writes_and_its_key_must_parse() {
 }
 
 /// The deny reasons a local verdict can hand the driver, for the property.
-const DENIALS: [DenyReason; 11] = [
+const DENIALS: [DenyReason; 12] = [
     DenyReason::NoGrantSet,
     DenyReason::GrantSetStale,
     DenyReason::NoMatchingGrant,
@@ -161,6 +161,7 @@ const DENIALS: [DenyReason; 11] = [
     DenyReason::LedgerUnavailable,
     DenyReason::PromptUnavailable,
     DenyReason::GrantSetScopeMismatch,
+    DenyReason::NoCapabilityKey,
 ];
 
 /// The line's grammar, checked WITHOUT the builder: `Some((reason, key))`
