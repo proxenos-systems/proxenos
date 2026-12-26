@@ -39,8 +39,9 @@ no network call: no gh call (the base is --base, else main) and no fetch; it mer
 and the header names it as local and not fetched. With no local origin/<base> it is a FAIL and the stage takes
 its no-merge fallback, whose scan still refuses a real hit. A hand run, range and CI keep the fresh fetch.
 What a range changes (rows rX, r10, r14, rL and r20) is read from the merge base of the head and the base, not
-from the base's tip: what main did since the fork is not the branch's change. With no merge base the report is
-a FAIL (row rB) and ends there.
+from the base's tip: what main did since the fork is not the branch's change. With no merge base, or with
+several (read from one of them, a change the branch makes can show as none), the report is a FAIL (row rB) and
+ends there.
 
 Row verdicts: PASS; JUDGE (a reader rules on the listed lines); FAIL; SKIPPED (the row could not run:
 never a pass); N/A (the row does not apply, with the reason); WAIVERS (range: answered-stop lines the range
@@ -1463,6 +1464,14 @@ def stage_range(a):
         if mb is None:
             rep.row("rB", "the merge base of the head and the base", "FAIL",
                     ["no merge base of the head and the base: the range's changes cannot be read"])
+            return finish(rep, out_dir, head, raw)
+        # Several (the base holds a commit of the branch, the branch a later one of the base): git names one, and a
+        # branch that undoes what another of them did reads from that one as no change.
+        several = git_out(trial.dir, "merge-base", "--all", head, bt).split()
+        if len(several) > 1:
+            rep.row("rB", "the merge base of the head and the base", "FAIL",
+                    ["%d merge bases of the head and the base (%s): the range's changes cannot be read from one of "
+                     "them; merge the base into the branch first" % (len(several), ", ".join(b[:12] for b in several))])
             return finish(rep, out_dir, head, raw)
         commits = [c for c in git_out(trial.dir, "rev-list", "--reverse", head, "^" + bt).splitlines() if c]
         # The answered file is the branch's: named, CI's, or the repo's current branch when its tip is the head.
@@ -3100,6 +3109,27 @@ def plants(t):
     body = open(re.search(r"report (\S+)", out.getvalue()).group(1)).read()
     t.expect("range: no merge base fails", body, "rB", ("FAIL",))
     t.check("range: no merge base ends the report: exit 1, and no row read from an empty change",
+            rc == 1 and not re.search(r"^(rX|r10|r14|rL|r20)\s", body, re.M), str(rc))
+    # several merge bases: main merged the branch's first commit, the branch merged the main before that and then
+    # undid its first commit, so read from that main the branch changes nothing
+    after = t.g(t.remote, "rev-parse", "HEAD")
+    reset(fork)
+    t.write(W, listed[1], lines("one, changed by the branch", "two"))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: the branch's first\n\n" + co)
+    t.g(t.remote, "fetch", "-q", W, "HEAD")
+    t.g(t.remote, "merge", "-q", "--no-ff", "--no-edit", "FETCH_HEAD")
+    t.g(W, "fetch", "-q", "origin")
+    t.g(W, "merge", "-q", "--no-ff", "--no-edit", after)
+    t.write(W, listed[1], lines("one", "two, changed by main"))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: undoes the first\n\n" + co)
+    t.check("(placed) two merge bases, and read from one of them the branch changes nothing",
+            len(t.g(W, "merge-base", "--all", "HEAD", "origin/main").split()) == 2
+            and not t.g(W, "diff", after, "HEAD"))
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: several merge bases fail", body, "rB", ("FAIL",))
+    t.check("range: several merge bases end the report: exit 1, and no row read from one of them",
             rc == 1 and not re.search(r"^(rX|r10|r14|rL|r20)\s", body, re.M), str(rc))
     t.g(W, "config", "--unset", "proxenos.checks.census")
     t.g(t.remote, "reset", "-q", "--hard", t.main)
