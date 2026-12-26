@@ -6,12 +6,12 @@
   "new": [
     {
       "endpoint_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      "capability_pubkey": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "capability_pubkey": "2a8d8260c8f205f69970aac4eeb96cf05b10d71066571bfed20ea0a7a616d036",
       "proposed_petname": "desk"
     },
     {
       "endpoint_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
-      "capability_pubkey": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+      "capability_pubkey": "28a373bfecd8087a5d298155b64f61898eeaec61e6cf1fbf2b442cf352d288fe",
       "proposed_petname": "laptop"
     },
     {

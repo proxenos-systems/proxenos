@@ -1669,12 +1669,12 @@ mod hosted_multitenant {
         drop(conn);
         drop(filler);
 
-        // A fresh connection is admitted and served from the filled slot.
+        // A fresh connection is admitted and served the list from the slot.
         let (_t, conn) = dial(0xc1, set, &agora).await;
-        assert!(matches!(
-            request(&conn, fetch(&auth, 1)).await.body,
-            Some(coord_response::Body::NotNewer(_))
-        ));
+        match request(&conn, fetch(&auth, 0)).await.body {
+            Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap),
+            other => panic!("expected newer, got {other:?}"),
+        }
         agora.stop().await;
     }
 

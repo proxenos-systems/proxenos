@@ -1106,12 +1106,12 @@ mod tests {
     /// into the slot, and the request is served. The issuer is not tied to the
     /// connection (owed/release-readiness/t13/89): a keyed member presents both.
     #[tokio::test]
-    async fn a_request_in_a_keyless_coordinators_name_is_refused_whoever_signs_it() {
+    async fn an_audit_read_in_a_keyless_coordinators_name_is_refused_for_the_empty_slot() {
         const SEAT: &str = "00000000-0000-4000-8000-0000000000da";
         const CARRIER: &str = "00000000-0000-4000-8000-0000000000db";
         const COORDINATOR: &str = "00000000-0000-4000-8000-0000000000dc";
         let (id_seat, id_carrier, id_coordinator) = ([0x51u8; 32], [0x52u8; 32], [0x53u8; 32]);
-        // The key a holder of the coordinator's endpoint would sign with.
+        // Signs both requests; only the control's list makes it the coordinator's.
         let held = CapabilityKey::from_seed(&[0x85; 32]);
         let root = MeshRoot::generate();
         let root_pub = root.root_public_sec1();
