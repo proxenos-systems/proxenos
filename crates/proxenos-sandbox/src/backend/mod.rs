@@ -1051,9 +1051,9 @@ fn exec_failed_payload(
 /// claimed the row and released the host-side state (future/0238): one ERROR,
 /// and a text that says what the row was claimed on (`state`: "stopped", or
 /// the native Unaddressable "orphaned …") and that a retry will not close it —
-/// never "unconfirmed". ONE copy for native Linux and Firecracker, so the
-/// normative wording cannot drift between them.
-#[cfg(target_os = "linux")]
+/// never "unconfirmed". ONE copy for the four backends, so the normative
+/// wording cannot drift between them.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> SandboxError {
     tracing::error!(
         sandbox_id = %sandbox_id,

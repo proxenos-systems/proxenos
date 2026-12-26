@@ -1572,9 +1572,10 @@ impl NativeMacOsVmBackend {
     /// `Err` is Unconfirmed: `stop` failed or timed out, which is not an
     /// observation, so nothing is claimed and the entry and supervisor stay
     /// (a retry is the ordinary call), or the row write failed after the
-    /// stop. `stop` is injectable for the rollback's ordering pin; production
-    /// passes [`Self::stop_vm_async`], which leaves the destroy hint on the
-    /// gate it is handed.
+    /// stop, which says so: the row stays ACTIVE with no entry, and the next
+    /// start's reconcile closes it (future/0238). `stop` is injectable for the
+    /// rollback's ordering pin; production passes [`Self::stop_vm_async`],
+    /// which leaves the destroy hint on the gate it is handed.
     async fn close_vm_with<F, Fut>(
         &self,
         sandbox_id: SandboxId,
@@ -1670,7 +1671,8 @@ impl NativeMacOsVmBackend {
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+            .map_err(|e| super::row_write_failed(sandbox_id, "stopped", e))?;
         Ok(Closed::Claimed)
     }
 
@@ -6010,6 +6012,48 @@ mod tests {
                 .all(|r| r.sandbox.termination_reason
                     == Some(TerminationReason::Killed { signal: 9 }))
         );
+    }
+
+    /// future/0238, live: a destroy whose terminal-row write fails after the
+    /// observed stop says so, with one ERROR, and leaves the row ACTIVE with no
+    /// entry. Live because the close stops a real VM.
+    #[tokio::test]
+    async fn a_failed_row_write_after_an_observed_vm_stop_says_so() {
+        let test = "a_failed_row_write_after_an_observed_vm_stop_says_so";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        drop(rig.wait_handshake(test, id).await);
+        let loops = rig.watch_the_loops(id).await;
+        crate::test_support::refuse_sandbox_row_updates(rig.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let err = rig
+            .backend
+            .destroy(rig.pass.clone(), id, "test".into())
+            .await
+            .expect_err("the row write was refused")
+            .to_string();
+        assert!(
+            err.contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        assert_eq!(events.row_write_errors(id), 1);
+        assert!(
+            loops.try_recv().unwrap().channel,
+            "destroy waits for the loops"
+        );
+        assert!(
+            rig.row(id).await.sandbox.terminated_at.is_none(),
+            "row ACTIVE"
+        );
+        assert!(!rig.backend.active_vms.read().await.contains_key(&id));
+        assert!(rig.terminal_events().await.is_empty());
     }
 
     /// Exit-path construction, live: an install that fails AFTER the control

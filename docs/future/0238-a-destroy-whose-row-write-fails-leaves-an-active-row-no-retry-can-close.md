@@ -40,10 +40,16 @@ be written …; the next daemon start's reconcile closes it")`, which reaches th
 wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
 `sandbox_error_wire_code`).
 
-On macOS and Windows a `destroy()` whose row write fails still returns the
-store's bare error and logs nothing itself (`native_macos_vm.rs`,
-`native_windows_vm.rs`): `row_write_failed` is built for Linux only. Mapping it
-there is owed with the next change of those files.
+Since 2026-12-25 a `destroy()` on macOS and Windows says the same and logs the
+same ERROR (`row_write_failed`). A Windows VM that outlived the last proxd is
+the exception: after a degraded start its row stays known, so the next
+`destroy()` closes it, and the error says so.
+
+That exception reaches further than its own case. On Windows, a row that a
+failed write left ACTIVE is kept as such a survivor too when the next start is
+degraded. A `destroy()` then closes it as `Killed { 9 }` with its own
+`sandbox.destroyed`, although the sandbox ended earlier, by itself, at its wall
+clock or by another destroy.
 
 A supervisor has the same path: when a sandbox ends by itself, or at its wall
 clock, and that row write fails, the terminal event is appended but the row

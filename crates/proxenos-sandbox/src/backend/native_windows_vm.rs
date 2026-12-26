@@ -1362,7 +1362,9 @@ impl NativeWindowsVmBackend {
     /// closed; `Ok(false)` = no entry (the supervisor or a concurrent destroy
     /// got there first). An `Err` from the helper claims nothing and releases
     /// nothing — the entry, the supervisor and the harness image's lock and
-    /// ACE all stay, and the retry is the ordinary call.
+    /// ACE all stay, and the retry is the ordinary call. An `Err` from the row
+    /// write after a confirmed stop says so: the row stays ACTIVE with no entry,
+    /// and the next start's reconcile closes it (future/0238).
     async fn close_uvm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
         let Some((gate, harness_image)) = self
             .active_vms
@@ -1439,7 +1441,8 @@ impl NativeWindowsVmBackend {
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+            .map_err(|e| super::row_write_failed(sandbox_id, "stopped", e))?;
         Ok(true)
     }
 
@@ -1497,7 +1500,32 @@ impl NativeWindowsVmBackend {
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+            .map_err(|error| {
+                // Not `row_write_failed`: the survivor stays in the map, and the
+                // helper takes a stop of a UVM it no longer has as done, so the
+                // next destroy does close this row (future/0238).
+                let stopped = survivor.vm_id.is_some();
+                tracing::error!(
+                    sandbox_id = %sandbox_id,
+                    stopped,
+                    %error,
+                    "a survivor's terminal row write failed; the row stays ACTIVE until another \
+                     destroy or the next daemon start closes it"
+                );
+                SandboxError::Backend(if stopped {
+                    format!(
+                        "sandbox {sandbox_id} is stopped but its terminal row could not be \
+                         written ({error}); destroy it again to close the row"
+                    )
+                } else {
+                    format!(
+                        "the record of sandbox {sandbox_id} names no VM, so none was stopped; its \
+                         terminal row could not be written ({error}); destroy it again to close \
+                         the row"
+                    )
+                })
+            })?;
 
         // Remove after the terminal store write, before the fallible audit
         // append, matching the normal destroy arm's idempotence: a retry must
@@ -4640,6 +4668,111 @@ mod tests {
         helper.assert_no_request(Duration::from_millis(200)).await;
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
         assert_eq!(rig.events("sandbox.destroyed").await, 1);
+    }
+
+    /// future/0238: a destroy whose terminal-row write fails after the helper
+    /// confirmed the stop says so, with one ERROR, and leaves the row ACTIVE
+    /// with no entry.
+    #[tokio::test]
+    async fn a_failed_row_write_after_a_confirmed_shutdown_says_so() {
+        let pipe = scripted_helper_pipe("destroy-row-refused");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let backend = &rig.env.backend;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let pass = destroy_pass(&rig).await;
+        let (result, ()) = tokio::join!(
+            backend.destroy(pass, rig.sandbox_id, "test".into()),
+            helper.answer_next(rig.vm_id, FakeReply::Confirm, "destroy's stop"),
+        );
+        let err = result.expect_err("the row write was refused").to_string();
+        assert!(
+            err.contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        assert!(
+            rig.row().await.sandbox.terminated_at.is_none(),
+            "row ACTIVE"
+        );
+        assert!(
+            !backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&rig.sandbox_id)
+        );
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+    }
+
+    /// future/0238, a survivor of a degraded start: a destroy whose
+    /// terminal-row write fails keeps the survivor, so the next destroy closes
+    /// the row, as the error says. For a row that names no VM the error does not
+    /// speak of a stop.
+    #[tokio::test]
+    async fn a_survivors_failed_row_write_is_closed_by_the_next_destroy() {
+        for named in [true, false] {
+            let pipe = scripted_helper_pipe("survivor-row-refused");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let backend = &rig.env.backend;
+            drop(backend.active_vms.write().await.remove(&rig.sandbox_id));
+            backend.degraded_survivors.write().await.insert(
+                rig.sandbox_id,
+                Arc::new(DegradedSurvivor {
+                    vm_id: named.then_some(rig.vm_id),
+                    cleanup_in_progress: Mutex::new(()),
+                }),
+            );
+            let pool = backend.store.pool_for_test();
+            crate::test_support::refuse_sandbox_row_updates(pool).await;
+            let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+                "proxenos_sandbox::backend::native_windows_vm",
+            ));
+            let _subscriber = tracing::subscriber::set_default(events.clone());
+            let pass = destroy_pass(&rig).await;
+            let (result, ()) = tokio::join!(
+                backend.destroy(pass.clone(), rig.sandbox_id, "first".into()),
+                async {
+                    if named {
+                        let what = "the first destroy's stop";
+                        helper
+                            .answer_next(rig.vm_id, FakeReply::Confirm, what)
+                            .await;
+                    }
+                },
+            );
+            let err = result.expect_err("the row write was refused").to_string();
+            assert!(err.ends_with("destroy it again to close the row"), "{err}");
+            assert_eq!(err.contains("is stopped"), named, "{err}");
+            assert_eq!(err.contains("none was stopped"), !named, "{err}");
+            assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+            assert_eq!(rig.events("sandbox.destroyed").await, 0);
+
+            crate::test_support::allow_sandbox_row_updates(pool).await;
+            let (result, ()) = tokio::join!(
+                backend.destroy(pass, rig.sandbox_id, "second".into()),
+                async {
+                    if named {
+                        let what = "the second destroy's stop";
+                        helper
+                            .answer_next(rig.vm_id, FakeReply::Confirm, what)
+                            .await;
+                    }
+                },
+            );
+            result.expect("the second destroy closes the row");
+            assert_eq!(
+                rig.row().await.sandbox.termination_reason,
+                Some(TerminationReason::Killed { signal: 9 })
+            );
+            assert!(backend.degraded_survivors.read().await.is_empty());
+            assert_eq!(rig.events("sandbox.destroyed").await, 1);
+        }
     }
 
     /// future/0118, the other ordering: an unconfirmed `destroy()` claims

@@ -1545,15 +1545,19 @@ See also `docs/architecture/sandboxing.md`,
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
   terminal-row write that fails AFTER the close claimed the row (native Linux:
-  an observed stop or an Unaddressable orphaning; Firecracker: an observed VMM
-  death) is not Unconfirmed: the host-side state
+  an observed stop or an Unaddressable orphaning; the other three: an observed stop
+  of the VM) is not Unconfirmed: the host-side state
   is released, so the error says what the row was claimed on ("stopped", or
   "orphaned … no stop issued", "but its terminal row could not be written";
   one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
-  and a retry cannot close it (`future/0238`; native Linux and Firecracker;
+  and a retry cannot close it (`future/0238`; all four backends, except a Windows VM
+  that outlived the last proxd: it stays known, and the next destroy closes its row;
   pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
-  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
-  `a_failed_row_write_after_an_observed_vmm_death_says_so`).
+  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned`,
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`,
+  `a_failed_row_write_after_an_observed_vm_stop_says_so`,
+  `a_failed_row_write_after_a_confirmed_shutdown_says_so` and
+  `a_survivors_failed_row_write_is_closed_by_the_next_destroy`).
   A supervisor whose terminal row write fails tries again five times over about
   five minutes. A new try writes the row only once the terminal event is in the
   audit log. If all fail, the row stays ACTIVE until the next daemon start.
