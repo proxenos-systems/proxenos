@@ -98,12 +98,12 @@
 //!
 //! ## The sidecar-ready seam
 //!
-//! [`serve_p9_connection`] is a pure function of `(stream, share_root)`
-//! with zero daemon-state capture. A future out-of-process, landlocked
-//! sidecar per share root (ADR 0026's recorded hardening revisit — the
-//! remaining delta being address-space isolation) would move only *who*
-//! calls it; the listener, mux, and token grammar are unchanged. This is
-//! deliberate — keep it stateless.
+//! [`serve_p9_connection`] is a function of `(stream, share_root)` with zero
+//! daemon-state capture; what it has to report goes through a callback. A
+//! future out-of-process, landlocked sidecar per share root (ADR 0026's
+//! recorded hardening revisit — the remaining delta being address-space
+//! isolation) would move only *who* calls it; the listener, mux, and token
+//! grammar are unchanged. This is deliberate — keep it stateless.
 
 use crate::error::SandboxError;
 use landlock::RulesetStatus;
@@ -355,16 +355,29 @@ pub(super) async fn open_share_root_within(
 /// **first** (it opens `/proc` with `O_PATH`, which must happen before
 /// the landlock restriction), then the thread self-restricts to
 /// `share_root`, then the serve loop runs.
-pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &File) {
+///
+/// `left_out` is called at most once, when a listing has left out a name that
+/// is not UTF-8.
+pub(super) fn serve_p9_connection(
+    stream: StdUnixStream,
+    share_root: &File,
+    left_out: impl FnOnce(),
+) {
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
-    serve_p9_connection_with_ids(stream, share_root, uid, gid);
+    serve_p9_connection_with_ids(stream, share_root, uid, gid, left_out);
 }
 
 /// [`serve_p9_connection`] with explicit host uid/gid — split out so the
 /// escape tests can drive the real server as the unprivileged test user
 /// without depending on a specific euid.
-fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &File, uid: u32, gid: u32) {
+fn serve_p9_connection_with_ids(
+    stream: StdUnixStream,
+    share_root: &File,
+    uid: u32,
+    gid: u32,
+    left_out: impl FnOnce(),
+) {
     // Build the server FIRST — it opens /proc (O_PATH) at construction,
     // which the landlock restriction below would otherwise deny.
     let server = share_root
@@ -401,9 +414,16 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &File, uid: u
     // (clean EOF) or a transport error ends the connection.
     let mut reader = &stream;
     let mut writer = &stream;
+    let mut left_out = Some(left_out);
     loop {
         match server.handle_message(&mut reader, &mut writer) {
-            Ok(()) => continue,
+            Ok(()) => {
+                if server.left_out_a_name()
+                    && let Some(left_out) = left_out.take()
+                {
+                    left_out();
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => {
                 tracing::debug!(error = %e, "p9 share connection ended");
@@ -502,6 +522,17 @@ fn restrict_thread_to_share_root(share_root: &File) -> Result<RulesetStatus, Str
     }
 }
 
+/// 9P2000.L has no way to send a name that is not UTF-8, and nothing in the
+/// guest says that one is missing. Once per share; the name itself stays out.
+fn warn_of_a_name_left_out(sandbox_id: SandboxId, share_index: usize) {
+    tracing::warn!(
+        sandbox_id = %sandbox_id,
+        share_index,
+        "a file in this shared folder has a name that is not valid UTF-8; the sandbox does \
+         not see it"
+    );
+}
+
 /// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3). The
 /// accepted `UnixStream` is the guest's `trans=fd` mount connection; it is
 /// handed to a dedicated `std::thread` running [`serve_p9_connection`]
@@ -564,7 +595,9 @@ pub(super) async fn run_p9_share_accept_loop(
             std::thread::Builder::new()
                 .name(format!("p9-share-{share_index}"))
                 .spawn(move || {
-                    serve_p9_connection(s, &share_root);
+                    serve_p9_connection(s, &share_root, || {
+                        warn_of_a_name_left_out(sandbox_id, share_index);
+                    });
                     tracing::info!(
                         sandbox_id = %sandbox_id,
                         share_index,
@@ -597,6 +630,8 @@ mod tests {
     const RWALK: u8 = 111;
     const TLOPEN: u8 = 12;
     const RLOPEN: u8 = 13;
+    const TREADDIR: u8 = 40;
+    const RREADDIR: u8 = 41;
     const TREAD: u8 = 116;
     const RREAD: u8 = 117;
     const TSYMLINK: u8 = 16;
@@ -791,6 +826,38 @@ mod tests {
         String::from_utf8(body[2..2 + len].to_vec()).unwrap()
     }
 
+    /// The names in the open folder `fid`, sorted, without `.` and `..`: Treaddir
+    /// of at most `count` bytes a time until a reply is empty. `Err` is the
+    /// server's error code.
+    fn list(c: &mut Client, fid: u32, count: u32) -> Result<Vec<String>, u32> {
+        let mut names = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let mut b = Vec::new();
+            b.extend_from_slice(&fid.to_le_bytes());
+            b.extend_from_slice(&offset.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes());
+            let (ty, body) = c.rpc(TREADDIR, 0, &b);
+            if ty != RREADDIR {
+                return Err(le_u32(&body));
+            }
+            // count[4], then per entry: qid[13] offset[8] type[1] name[s].
+            let mut entries = &body[4..];
+            if entries.is_empty() {
+                names.sort();
+                return Ok(names);
+            }
+            while !entries.is_empty() {
+                offset = u64::from_le_bytes(entries[13..21].try_into().unwrap());
+                let name = get_str(&entries[22..]);
+                entries = &entries[24 + name.len()..];
+                if name != "." && name != ".." {
+                    names.push(name);
+                }
+            }
+        }
+    }
+
     /// Tlopen(fid, O_RDONLY). Returns `(reply_type, body)`.
     fn lopen_rdonly(c: &mut Client, fid: u32) -> (u8, Vec<u8>) {
         let mut b = Vec::new();
@@ -907,7 +974,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -1091,6 +1159,102 @@ mod tests {
             server.join().unwrap();
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A listing leaves out a name that is not UTF-8 and gives the others, in one
+    /// reply or in many. The caller hears of it once, however often it happens.
+    #[test]
+    fn p9_share_listing_leaves_out_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if defer_without_landlock("p9_share_listing_leaves_out_a_name_that_is_not_utf8") {
+            return;
+        }
+        let mut failures = Vec::new();
+        for (good, bad, want_told) in [
+            (&["a.txt", "m.txt", "z.txt"][..], 3u8, 1),
+            (&[][..], 3, 1),
+            (&["a.txt"][..], 0, 0),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            for name in good {
+                std::fs::write(root.path().join(name), b"x").unwrap();
+            }
+            for i in 0..bad {
+                let name = [b'n', 0xff, b'0' + i];
+                std::fs::write(root.path().join(std::ffi::OsStr::from_bytes(&name)), b"x").unwrap();
+            }
+            let told = Arc::new(AtomicUsize::new(0));
+            let (client_end, server_end) = StdUnixStream::pair().unwrap();
+            let share_root = open_share_root(root.path()).unwrap();
+            let server = std::thread::spawn({
+                let told = Arc::clone(&told);
+                move || {
+                    serve_p9_connection(server_end, &share_root, || {
+                        told.fetch_add(1, Ordering::SeqCst);
+                    })
+                }
+            });
+            let mut c = Client::new(client_end);
+            handshake(&mut c);
+            assert_eq!(walk(&mut c, 0, 1, &[]).0, RWALK);
+            assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+            let want: Vec<String> = good.iter().map(|name| name.to_string()).collect();
+            // 64 bytes hold one or two entries, so a reply can end between a
+            // name that is given and one that is not.
+            for count in [8192, 64] {
+                let got = list(&mut c, 1, count);
+                if got.as_ref() != Ok(&want) {
+                    failures.push(format!("{good:?} and {bad} others, {count} bytes: {got:?}"));
+                }
+            }
+            drop(c);
+            server.join().unwrap();
+            let told = told.load(Ordering::SeqCst);
+            if told != want_told {
+                failures.push(format!("{good:?} and {bad} others: told {told} times"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The warning names the sandbox and the share, and says what is missing.
+    #[test]
+    fn p9_share_warns_of_a_name_left_out() {
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let sandbox_id = SandboxId(uuid::Uuid::new_v4());
+        tracing::subscriber::with_default(Arc::clone(&events), || {
+            warn_of_a_name_left_out(sandbox_id, 2);
+        });
+        let warned = events.fields_for(tracing::Level::WARN, &sandbox_id.to_string());
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert_eq!(warned[0]["share_index"], "2");
+        assert_eq!(
+            warned[0]["message"],
+            "a file in this shared folder has a name that is not valid UTF-8; the sandbox does \
+             not see it"
+        );
+    }
+
+    /// A file that is gone by the time a listing looks at it is left out; a link
+    /// that leads nowhere is still there. Any other failure ends the listing.
+    #[test]
+    fn p9_share_listing_leaves_out_a_file_that_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("there"), b"x").unwrap();
+        std::os::unix::fs::symlink("nowhere", root.path().join("link")).unwrap();
+        let dir = File::open(root.path()).unwrap();
+        assert!(p9::stat_listed(&dir, c"there").unwrap().is_some());
+        assert!(p9::stat_listed(&dir, c"link").unwrap().is_some());
+        assert!(p9::stat_listed(&dir, c"gone").unwrap().is_none());
+
+        let no_folder = File::open(root.path().join("there")).unwrap();
+        let error = p9::stat_listed(&no_folder, c"gone")
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
     }
 
     /// A request larger than the agreed message size ends the connection: the
@@ -1336,7 +1500,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
         let mut c = Client::new(client_end);
         handshake(&mut c);
 
@@ -1404,7 +1569,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
         let mut c = Client::new(client_end);
         handshake(&mut c);
         for (fid, name) in [(1, "held.txt"), (2, "removed.txt")] {
@@ -1446,7 +1612,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
         let mut c = Client::new(client_end);
         handshake(&mut c);
         let fids: [(u32, &[&str]); 3] = [(1, &["dir"]), (2, &["in.txt"]), (3, &["dir", "out.txt"])];
@@ -1875,7 +2042,7 @@ mod tests {
         let no_root = File::from(std::os::fd::OwnedFd::from(pipe));
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &no_root));
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &no_root, || {}));
 
         client_end
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -2195,7 +2362,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -2321,7 +2489,8 @@ mod tests {
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
         let share_root = open_share_root(&root).unwrap();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);

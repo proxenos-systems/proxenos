@@ -201,6 +201,16 @@ fn statat(d: &File, name: &CStr, flags: libc::c_int) -> io::Result<libc::stat64>
     }
 }
 
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the attributes of a name that a listing
+// of `dir` has just given, or `None` if its file is gone by now. Public for its test, which lives
+// with the others in fc_shares.rs.
+pub fn stat_listed(dir: &File, name: &CStr) -> io::Result<Option<libc::stat64>> {
+    match statat(dir, name, 0) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        st => st.map(Some),
+    }
+}
+
 fn stat(f: &File) -> io::Result<libc::stat64> {
     // Safe because this is a constant value and a valid C string.
     let pathname = unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") };
@@ -520,6 +530,8 @@ pub struct Server {
     // with it (/proc/self/fd readlinks of BOTH fds compare
     // canonical-vs-canonical, however `cfg.root` is spelled).
     root_fd: Option<File>,
+    // PROXENOS PATCH: see `left_out_a_name`.
+    left_out_a_name: bool,
 }
 
 impl Server {
@@ -560,6 +572,7 @@ impl Server {
             proc,
             cfg,
             root_fd: None,
+            left_out_a_name: false,
         })
     }
 
@@ -569,6 +582,12 @@ impl Server {
         let mut server = Server::with_config(cfg)?;
         server.root_fd = Some(root);
         Ok(server)
+    }
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): whether a listing has left out a name
+    // because it is not UTF-8, so that the caller can say so.
+    pub fn left_out_a_name(&self) -> bool {
+        self.left_out_a_name
     }
 
     pub fn keep_fds(&self) -> Vec<RawFd> {
@@ -1192,8 +1211,19 @@ impl Server {
 
         let dir = fid.file.as_mut().ok_or_else(ebadf)?;
         let mut dirents = read_dir(dir, readdir.offset as libc::c_long)?;
-        while let Some(dirent) = dirents.next().transpose()? {
-            let st = statat(&fid.path, dirent.name.as_c_str(), 0)?;
+        while let Some(dirent) = dirents.next() {
+            // PROXENOS PATCH (third_party/p9-server-hardening.patch): one entry that cannot be
+            // given does not end the listing. A name that is not UTF-8 is the only error here.
+            let dirent = match dirent {
+                Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+                    self.left_out_a_name = true;
+                    continue;
+                }
+                dirent => dirent?,
+            };
+            let Some(st) = stat_listed(&fid.path, dirent.name.as_c_str())? else {
+                continue;
+            };
 
             let entry = Dirent {
                 qid: st.into(),
