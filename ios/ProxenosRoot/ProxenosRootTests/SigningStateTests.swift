@@ -808,7 +808,7 @@ struct TheRootKeyOnTheScreen {
     }
 }
 
-/// The words of the refusals, whole: a person acts on them.
+/// The words of the refusals and explanations, whole: a person acts on them.
 struct SigningStateCopy {
     @Test func aFloorRefusalSaysWhatToCompareAndNeverToRestore() {
         #expect(
@@ -835,5 +835,38 @@ struct SigningStateCopy {
                 confirmedInstalledEpoch: witness ? nil : 4,
                 confirmedInstalledGrantSeq: witness ? nil : 0)
         }
+    }
+
+    @MainActor
+    @Test func aKeyChangeSaysWhatItMeans() throws {
+        let model = CeremonyModel(store: InMemoryBaselineStore(), files: .temporary())
+        let endpoint = try #require(
+            ChangeDetail(
+                .endpoint(
+                    .init(uuid: seatA, oldEndpointIDHex: hex("11"), newEndpointIDHex: hex("55"))),
+                model: model))
+        #expect(
+            endpoint.explanations == [
+                "This member keeps its ID. After this ceremony, every standing grant for that ID works for the new keys and no longer for the old ones."
+            ])
+        let added = try #require(
+            ChangeDetail(
+                .capabilityKey(
+                    .init(
+                        uuid: seatA, oldCapabilityPubkeyHex: nil,
+                        newCapabilityPubkeyHex: hex("66"))),
+                model: model))
+        #expect(
+            added.explanations == [
+                "Without a capability key this member could only use the coordinator. After this ceremony, other machines also accept its connections."
+            ])
+        let replaced = try #require(
+            ChangeDetail(
+                .capabilityKey(
+                    .init(
+                        uuid: seatA, oldCapabilityPubkeyHex: hex("77"),
+                        newCapabilityPubkeyHex: hex("66"))),
+                model: model))
+        #expect(replaced.explanations.isEmpty)
     }
 }
