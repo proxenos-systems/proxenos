@@ -313,6 +313,8 @@ pub fn root_fingerprint(root_pub_sec1: &[u8]) -> String {
 /// One genesis member the rig signer allocated: `(endpoint_hex, new
 /// device_uuid, proposed_petname)` — the old→new join the re-root runbook
 /// builds from verified snapshots, keyed by endpoint id, never by petname.
+/// The endpoint is in lower case, as a verified snapshot prints it, however
+/// the request spelled it.
 pub type Allocation = (String, String, Option<String>);
 
 /// The re-root rehearsal's stand-in for a FRESH phone signing a genesis
@@ -383,16 +385,16 @@ pub fn rig_sign_genesis(
     })?;
     let mut certs = Vec::new();
     let mut allocations: Vec<Allocation> = Vec::new();
+    let mut capabilities: Vec<Vec<u8>> = Vec::new();
     for row in &request.new {
         let endpoint = crate::snapshot::hex_decode32(&row.endpoint_id).ok_or_else(|| {
             anyhow::anyhow!("endpoint_id {:?} is not 32 hex bytes", row.endpoint_id)
         })?;
-        // By the bytes, which the signed list holds: a request may spell one
-        // endpoint in two letter cases.
+        // From the bytes, which the signed list holds: a request may spell an
+        // endpoint in capitals, and one endpoint in two letter cases.
+        let endpoint_hex = crate::snapshot::hex_encode(&endpoint);
         anyhow::ensure!(
-            !allocations
-                .iter()
-                .any(|(seen, _, _)| crate::snapshot::hex_decode32(seen) == Some(endpoint)),
+            !allocations.iter().any(|(seen, _, _)| *seen == endpoint_hex),
             "endpoint {} appears twice in the request",
             row.endpoint_id
         );
@@ -404,6 +406,14 @@ pub fn rig_sign_genesis(
                 .ok_or_else(|| anyhow::anyhow!("capability_pubkey {hex:?} is not 32 hex bytes"))?
                 .to_vec(),
         };
+        // The verifier refuses a list whole when two members hold one
+        // capability key. Rows with no key are not compared.
+        anyhow::ensure!(
+            capability.is_empty() || !capabilities.contains(&capability),
+            "endpoint {}: an earlier row already has its capability key",
+            row.endpoint_id
+        );
+        capabilities.push(capability.clone());
         let mut uuid_bytes = [0u8; 16];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut uuid_bytes);
         let uuid = crate::m24::uuid_v4(uuid_bytes);
@@ -422,7 +432,7 @@ pub fn rig_sign_genesis(
             key_provenance: 0,
             issuer_key_sec1: vec![],
         })?);
-        allocations.push((row.endpoint_id.clone(), uuid, row.proposed_petname.clone()));
+        allocations.push((endpoint_hex, uuid, row.proposed_petname.clone()));
     }
     let relays = request
         .relays
@@ -451,8 +461,7 @@ pub fn genesis_report(
     allocations
         .iter()
         .map(|(endpoint, uuid, petname)| {
-            // By the uuid minted for the row: the request may spell the
-            // endpoint in capitals, and the signed list holds it in lower case.
+            // By the uuid minted for the row.
             let (_, _, slot) = members
                 .iter()
                 .find(|(member, _, _)| member == uuid)
@@ -1088,6 +1097,58 @@ mod tests {
         assert!(err.contains("appears twice"), "{err}");
     }
 
+    /// `uuid-map.tsv` is written from the allocations and is joined with the
+    /// signed list by endpoint id, so an allocation holds its endpoint as the
+    /// list does, in lower case, however the request spells it.
+    #[test]
+    fn rig_genesis_allocates_each_endpoint_as_the_signed_list_holds_it() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let request = String::from_utf8(genesis_with_a_second_row(""))
+            .unwrap()
+            .replace(KEYLESS_ENDPOINT, &"AB".repeat(32));
+        let (snapshot, allocations) =
+            rig_sign_genesis(&root, request.as_bytes(), 1_900_000_000, 86_400).unwrap();
+        let members = installed_members(&prost::Message::encode_to_vec(&snapshot))
+            .unwrap()
+            .members;
+        assert_eq!(allocations.len(), 2);
+        for (endpoint, uuid, _) in &allocations {
+            let (_, listed, _) = members
+                .iter()
+                .find(|(member, _, _)| member == uuid)
+                .expect("the row is a member");
+            assert_eq!(endpoint, listed, "the map would not join with the list");
+        }
+        assert_eq!(allocations[1].0, "ab".repeat(32));
+    }
+
+    /// One capability key in two rows is one key bound to two seats. The
+    /// verifier refuses such a list whole (`DuplicateCapabilityBinding`); the
+    /// rig refuses to sign it, in either letter case. Rows with no key are
+    /// not such a pair: as many as there are sign.
+    #[test]
+    fn rig_genesis_refuses_one_capability_key_in_two_rows() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        for spelling in [keyed_capability(), keyed_capability().to_uppercase()] {
+            let request =
+                genesis_with_a_second_row(&format!(r#", "capability_pubkey": "{spelling}""#));
+            let err = rig_sign_genesis(&root, &request, 1_900_000_000, 86_400)
+                .expect_err("one capability key in two rows was signed")
+                .to_string();
+            assert!(err.contains("capability key"), "{err}");
+            assert!(err.contains("already has"), "{err}");
+        }
+        let keyless = String::from_utf8(genesis_with_a_second_row(""))
+            .unwrap()
+            .replace(
+                &format!(r#", "capability_pubkey": "{}""#, keyed_capability()),
+                "",
+            );
+        let (_, allocations) =
+            rig_sign_genesis(&root, keyless.as_bytes(), 1_900_000_000, 86_400).unwrap();
+        assert_eq!(allocations.len(), 2, "two rows with no key sign");
+    }
+
     /// A misspelled key line is an unknown field, which the request's reader
     /// passes over, so that row has no key: the report is where the tool
     /// says so.
@@ -1113,14 +1174,14 @@ mod tests {
             assert!(!report[1].contains("keys unchanged"), "{}", report[1]);
         }
         // A request may spell an endpoint in capitals; the signed list holds
-        // it in lower case, and the report finds the member all the same.
+        // it in lower case, and the report names it as the list does.
         let request = String::from_utf8(genesis_with_a_second_row(""))
             .unwrap()
             .replace(KEYLESS_ENDPOINT, &"AB".repeat(32));
         let (snapshot, allocations) =
             rig_sign_genesis(&root, request.as_bytes(), 1_900_000_000, 86_400).unwrap();
         let report = genesis_report(&snapshot, &allocations).unwrap();
-        assert!(report[1].contains("ABABABAB"), "{}", report[1]);
+        assert!(report[1].contains("abababab"), "{}", report[1]);
         assert!(report[1].contains("NO capability key"), "{}", report[1]);
     }
 }
