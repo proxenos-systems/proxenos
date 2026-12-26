@@ -29,7 +29,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -2130,14 +2130,7 @@ impl SupervisorCore {
     /// re-evaluate, the lapse report, the sweep and the relay-health sample
     /// all read it.
     pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>, now: u64) {
-        if let Some(bytes) = bytes
-            && self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice())
-        {
-            self.try_install(&bytes, SnapshotSource::File, now);
-            // Remember the bytes regardless of verdict: an unchanged
-            // (still-bad) file must not re-log every tick.
-            self.last_snapshot_bytes = Some(bytes);
-        }
+        self.install_file(bytes, now);
         self.reevaluate(now);
         // R27: the rejection budget refills exactly once per tick, so a
         // wire-rate flood on either remote source is bounded by the poll
@@ -2156,6 +2149,32 @@ impl SupervisorCore {
         // inject relay states without an endpoint.
         let samples = self.transport.home_relay_status();
         self.sample_relay_health(samples, now);
+    }
+
+    /// The snapshot file's bytes from a read that outlived its tick: installed,
+    /// and swept at once, as the other sources' are. Not a tick: the ones since the
+    /// read began have run without it, and R27's budget, the redials and the
+    /// relay-health sample go by their number.
+    fn on_late_read(&mut self, bytes: Option<Vec<u8>>, now: u64) {
+        if self.install_file(bytes, now) {
+            self.sweep(now);
+        }
+    }
+
+    /// Offer the snapshot file's bytes to the gate if they are new. Whether they
+    /// were installed.
+    fn install_file(&mut self, bytes: Option<Vec<u8>>, now: u64) -> bool {
+        let Some(bytes) = bytes else {
+            return false;
+        };
+        if self.last_snapshot_bytes.as_deref() == Some(bytes.as_slice()) {
+            return false;
+        }
+        let disposition = self.try_install(&bytes, SnapshotSource::File, now);
+        // Remember the bytes regardless of verdict: an unchanged
+        // (still-bad) file must not re-log every tick.
+        self.last_snapshot_bytes = Some(bytes);
+        disposition.installed()
     }
 
     /// Fold a `home_relay_status` sample into the RAM-only per-relay display
@@ -5180,6 +5199,21 @@ const STOP_DRAIN_BOUND: Duration = Duration::from_secs(5);
 /// unmeasured.
 const STOP_CLOSE_BOUND: Duration = Duration::from_secs(1);
 
+/// What one read of the snapshot file gave and, where the custody check refused
+/// the file, its stamp.
+type SnapshotRead = (std::io::Result<Vec<u8>>, Option<proxenos_ipc::FileStamp>);
+
+/// One read of the snapshot file, in custody. Blocking, the stamp too.
+fn read_snapshot(path: &Path) -> SnapshotRead {
+    let read = proxenos_ipc::read_trusted_file_and_dir(path);
+    let stamp = read
+        .as_ref()
+        .err()
+        .filter(|e| proxenos_ipc::custody_refusal(e).is_some())
+        .and_then(|_| proxenos_ipc::file_stamp(path));
+    (read, stamp)
+}
+
 /// Awaits a stopping seat's endpoint `close` for at most [`STOP_CLOSE_BOUND`]
 /// and never past `drain_ends`, then returns whether or not it finished: the
 /// library's own wait for its peers has no bound. With no time left the close
@@ -5995,6 +6029,16 @@ impl MeshSupervisor {
     /// supervised connection `(0, b"shutdown")`, drains its leaf tasks and
     /// closes the endpoint (`close_by`).
     pub async fn run(self, shutdown: CancellationToken) {
+        self.run_reading(shutdown, read_snapshot).await;
+    }
+
+    /// [`Self::run`], with the read of the snapshot file as an argument so that a
+    /// test can hold it.
+    async fn run_reading(
+        self,
+        shutdown: CancellationToken,
+        read_file: impl Fn(&Path) -> SnapshotRead + Clone + Send + 'static,
+    ) {
         let MeshSupervisor {
             mut core,
             mut rx,
@@ -6137,6 +6181,11 @@ impl MeshSupervisor {
         // gives the tick no bytes, as an absent or unreadable one does, so the
         // installed set stays; the WARN fires once per refused file.
         let mut refusals = proxenos_ipc::RefusalLatch::default();
+        // The one read of the snapshot file that may run. A file system that hangs
+        // keeps that read's thread, and neither the loop nor a second read.
+        let mut reading: Option<tokio::task::JoinHandle<SnapshotRead>> = None;
+        // A tick has gone on without the read that runs.
+        let mut overdue = false;
         loop {
             // Reap finished leaf tasks (non-blocking; events and ticks drive
             // the loop often enough that completion never accumulates).
@@ -6150,21 +6199,12 @@ impl MeshSupervisor {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                _ = ticker.tick() => {
-                    let path = snapshot_path.clone();
-                    // The read and, when it failed, the file's stamp: both
-                    // blocking, both off the async thread.
-                    let (read, stamp) = tokio::task::spawn_blocking(move || {
-                        let read = proxenos_ipc::read_trusted_file_and_dir(&path);
-                        let stamp = read
-                            .as_ref()
-                            .err()
-                            .filter(|e| proxenos_ipc::custody_refusal(e).is_some())
-                            .and_then(|_| proxenos_ipc::file_stamp(&path));
-                        (read, stamp)
-                    })
-                    .await
-                    .unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
+                ended = async { reading.as_mut().expect("the guard").await },
+                    if reading.is_some() =>
+                {
+                    reading = None;
+                    let (read, stamp) =
+                        ended.unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
                     let (bytes, refused) = refusals.judge(read, stamp);
                     if let Some(refusal) = refused {
                         tracing::warn!(
@@ -6174,7 +6214,35 @@ impl MeshSupervisor {
                              any, stays; this file installs only once it is fixed"
                         );
                     }
-                    core.on_tick(bytes, now_unix());
+                    if std::mem::take(&mut overdue) {
+                        tracing::info!(
+                            target: "mesh",
+                            snapshot = %snapshot_path.display(),
+                            "the read of the snapshot file has ended"
+                        );
+                        core.on_late_read(bytes, now_unix());
+                    } else {
+                        core.on_tick(bytes, now_unix());
+                    }
+                }
+                // A tick's work follows its read, or the next tick if the read is
+                // not done by then.
+                _ = ticker.tick() => {
+                    if reading.is_none() {
+                        let (read_file, path) = (read_file.clone(), snapshot_path.clone());
+                        reading = Some(tokio::task::spawn_blocking(move || read_file(&path)));
+                    } else {
+                        if !std::mem::replace(&mut overdue, true) {
+                            tracing::warn!(
+                                target: "mesh",
+                                snapshot = %snapshot_path.display(),
+                                "the snapshot file is still being read after a whole poll \
+                                 interval. The installed snapshot, if any, stays, and no other \
+                                 read starts before this one ends"
+                            );
+                        }
+                        core.on_tick(None, now_unix());
+                    }
                 }
                 ev = rx.recv() => match ev {
                     Some(ev) => core.on_event(ev),
@@ -11821,8 +11889,9 @@ mod tests {
     }
 
     /// The production tick passes the REAL clock (release-readiness T8
-    /// D2(b)): the tick test above injects `now`, so this scrape pins the one
-    /// call site that supplies it. Comment lines are dropped first.
+    /// D2(b)): the tick test above injects `now`, so this scrape pins the
+    /// call sites that supply it, in the tick's arm and in the arm of the read
+    /// that it started. Comment lines are dropped first.
     #[test]
     fn the_run_loop_ticks_at_the_real_clock() {
         let code: String = include_str!("supervisor.rs")
@@ -11833,8 +11902,8 @@ mod tests {
         let arms: Vec<&str> = code
             .split(concat!("_ = ticker", ".tick() => {"))
             .skip(1)
-            // To the next arm, not the first `}`: the tick arm's custody read
-            // (gortyn/phase-8, A8-02) holds blocks of its own.
+            // To the next arm, not the first `}`: the tick arm holds blocks of
+            // its own.
             .map(|arm| {
                 &arm[..arm
                     .find(concat!("ev = rx", ".recv()"))
@@ -11845,9 +11914,20 @@ mod tests {
             panic!("one run-loop tick arm, got {}", arms.len());
         };
         assert!(
-            arm.contains(concat!("core.on_tick(bytes, ", "now_unix());")),
+            arm.contains(concat!("core.on_tick(None, ", "now_unix());")),
             "the run loop ticks without the real clock:{arm}"
         );
+        for call in [
+            concat!("core.on_tick(bytes, ", "now_unix());"),
+            concat!("core.on_late_read(bytes, ", "now_unix());"),
+        ] {
+            let read = code
+                .split_once("if reading.is_some() =>")
+                .and_then(|(_, rest)| rest.split_once(concat!("_ = ticker", ".tick() => {")))
+                .expect("the read's arm comes before the tick's")
+                .0;
+            assert!(read.contains(call), "no `{call}` in:{read}");
+        }
     }
 
     /// The tick wiring, on the tick's own clock: a cert an hour past the
@@ -18986,40 +19066,198 @@ mod tests {
         let code = production_code();
         let anchor = concat!("_ = ticker.tick() => ", "{\n");
         assert_eq!(code.matches(anchor).count(), 1, "one snapshot tick arm");
-        let body = code
-            .split_once(anchor)
-            .unwrap()
-            .1
-            .split_once("\n                }\n")
-            .expect("the tick arm is unclosed")
-            .0;
-        let at = |needle: &str| {
-            body.find(needle)
-                .unwrap_or_else(|| panic!("the tick lacks `{needle}`: {body}"))
+        let body = |from: &str, to: &str| {
+            let rest = code
+                .split_once(from)
+                .unwrap_or_else(|| panic!("no `{from}`"));
+            let body = rest
+                .1
+                .split_once(to)
+                .unwrap_or_else(|| panic!("no end of `{from}`"));
+            body.0.to_owned()
         };
-        let read = at(concat!(
-            "proxenos_ipc::read_trusted_file",
-            "_and_dir(&path)"
-        ));
-        let gated = at(".filter(|e| proxenos_ipc::custody_refusal(e).is_some())");
-        let stamped = at(concat!("proxenos_ipc::file", "_stamp(&path)"));
+        let at = |body: &str, needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("no `{needle}` in: {body}"))
+        };
+        let tick = body(anchor, "\n                }\n");
+        at(
+            &tick,
+            "tokio::task::spawn_blocking(move || read_file(&path))",
+        );
+        assert!(code.contains("self.run_reading(shutdown, read_snapshot)"));
+
+        let read_it = body("fn read_snapshot(path: &Path) -> SnapshotRead {", "\n}\n");
+        let read = at(
+            &read_it,
+            concat!("proxenos_ipc::read_trusted_file", "_and_dir(path)"),
+        );
+        let gated = at(
+            &read_it,
+            ".filter(|e| proxenos_ipc::custody_refusal(e).is_some())",
+        );
+        let stamped = at(&read_it, concat!("proxenos_ipc::file", "_stamp(path)"));
         assert!(
             read < gated && gated < stamped,
             "a stamp only for a refusal"
         );
-        let judged = at("let (bytes, refused) = refusals.judge(read, stamp);");
-        assert!(
-            read < stamped && stamped < judged,
-            "the stamp is taken off the async thread"
+
+        let ended = body("if reading.is_some() =>", "\n                }\n");
+        let judged = at(
+            &ended,
+            "let (bytes, refused) = refusals.judge(read, stamp);",
         );
-        let warned = at("if let Some(refusal) = refused {");
-        let warn = at("tracing::warn!(");
-        let tick = at("core.on_tick(bytes, now_unix());");
-        assert!(read < judged && judged < warned && warned < warn && warn < tick);
+        let warned = at(&ended, "if let Some(refusal) = refused {");
+        let warn = at(&ended, "tracing::warn!(");
+        let tick = at(&ended, "core.on_tick(bytes, now_unix());");
+        assert!(judged < warned && warned < warn && warn < tick);
         assert!(
             code.contains("let mut refusals = proxenos_ipc::RefusalLatch::default();"),
             "one latch for the loop's life, not one per tick"
         );
+    }
+
+    /// A read of the snapshot file that hangs holds nothing else up, be it the first
+    /// one. A member that dials in is registered, by the list that the start
+    /// installed; the loop dials its own peer, which only a tick's work does; no
+    /// second read starts, and one line says so. When the read ends, its list is
+    /// installed, and the peer that it leaves out is closed. A stop does not wait for
+    /// such a read either.
+    #[tokio::test]
+    async fn a_hanging_snapshot_read_holds_up_neither_the_loop_nor_another_read() {
+        let root = MeshRoot::generate();
+        let (dir_a, dir_b) = (custody_tempdir(), custody_tempdir());
+        let id = |dir: &Path| {
+            let key = load_or_create_transport_key(&dir.join("mesh/transport.key"));
+            key.unwrap().endpoint_id()
+        };
+        let (id_a, id_b) = (id(dir_a.path()), id(dir_b.path()));
+        let a = (id_a, "00000000-0000-4000-8000-0000000000a1");
+        let b = (id_b, "00000000-0000-4000-8000-0000000000b1");
+        let sk_c = random_secret();
+        let id_c = *sk_c.public().as_bytes();
+        let c = (id_c, "00000000-0000-4000-8000-0000000000c1");
+        let both = snapshot_bytes(&root, 1, &[a, b, c], &[]);
+        let set = Arc::new(RwLock::new(set_from(&both, &root.root_public_sec1())));
+        let hook = AdmissionHook::new(set);
+        let transport_c = IrohTransport::bind_local(sk_c, vec![PRESENCE_ALPN.to_vec()], hook);
+        let transport_c = transport_c.await.unwrap().0;
+        let paths_b = write_paths(dir_b.path(), &root, &both);
+        let (_tap_b, sup_b) = start_tapped(config(&paths_b, inert_keepalive(), vec![])).await;
+        let peer = StaticPeer {
+            id: id_b,
+            relay_url: None,
+            hints: sup_b.bound_sockets(),
+        };
+        let paths_a = write_paths(dir_a.path(), &root, &both);
+        let cfg_a = config(&paths_a, inert_keepalive(), vec![peer]);
+        let (mut tap, sup_a) = start_tapped(cfg_a).await;
+
+        let warns = crate::carrier::testing::Warns::default();
+        let _logged = tracing::subscriber::set_default(warns.clone());
+        let lines = |part: &str| warns.said().iter().filter(|l| l.contains(part)).count();
+        // Each read takes one answer, and waits for it.
+        let (answer, answers) = std::sync::mpsc::channel::<Vec<u8>>();
+        let answers = Arc::new(Mutex::new(answers));
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let read = {
+            let reads = reads.clone();
+            move |_: &Path| {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let bytes = answers.lock().unwrap().recv();
+                (bytes.map_err(std::io::Error::other), None)
+            }
+        };
+        let token = CancellationToken::new();
+        let run_b = tokio::spawn(sup_b.run(token.clone()));
+        let hints_a = sup_a.bound_sockets();
+        let run_a = tokio::spawn(sup_a.run_reading(token.clone(), read));
+
+        let _member = transport_c
+            .dial_for_test(id_a, &hints_a, PRESENCE_ALPN)
+            .await
+            .expect("a member is let in");
+        await_tap(
+            &mut tap,
+            "the member is registered",
+            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_c),
+        )
+        .await;
+
+        await_tap(
+            &mut tap,
+            "the peer is dialed",
+            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_b),
+        )
+        .await;
+        // Some more ticks (50 ms each).
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(lines("still being read"), 1);
+        assert_eq!(lines("has ended"), 0);
+
+        answer
+            .send(snapshot_bytes(&root, 2, &[a], &[]))
+            .expect("the read still waits");
+        await_tap(&mut tap, "the late list is installed", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
+        })
+        .await;
+        await_tap(
+            &mut tap,
+            "the peer it leaves out is closed",
+            |e| matches!(e, TapEvent::Closed { peer, .. } if *peer == id_b),
+        )
+        .await;
+        assert_eq!(lines("has ended"), 1);
+
+        // The next read hangs, and the seat stops all the same.
+        tokio::time::timeout(PATIENCE, async {
+            while reads.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the reads go on");
+        token.cancel();
+        tokio::time::timeout(PATIENCE, async { (run_a.await, run_b.await) })
+            .await
+            .expect("the seat stops while a read hangs")
+            .0
+            .unwrap();
+        // Ends that read's thread, which the runtime waits for.
+        drop(answer);
+    }
+
+    /// What a read that ends between two ticks brings is installed, and a peer that it
+    /// leaves out is closed at once. It is no tick: a source that has spent its
+    /// rejections (R27) gets no new ones.
+    #[tokio::test]
+    async fn a_late_snapshot_read_installs_and_sweeps_and_counts_as_no_tick() {
+        let (mut core, root, id_self, id_peer) = registration_order::serving_core().await;
+        let conn = StubConn::with_alpn(id_peer, PRESENCE_ALPN);
+        assert!(core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed));
+        let (events, mut rejected) = mpsc::unbounded_channel();
+        core.events = Some(events);
+        let garbage = |core: &mut SupervisorCore, n: u32| {
+            let bytes = format!("garbage-{n}");
+            core.try_install(bytes.as_bytes(), SnapshotSource::Coordinator, now_unix());
+        };
+        for n in 0..=REJECTION_ROWS_PER_SOURCE_PER_TICK {
+            garbage(&mut core, n);
+        }
+        while rejected.try_recv().is_ok() {}
+
+        let me = [(id_self, registration_order::SELF_UUID)];
+        core.on_late_read(Some(snapshot_bytes(&root, 2, &me, &[])), now_unix());
+        assert_eq!(conn.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
+        garbage(&mut core, 1000);
+        while let Ok(event) = rejected.try_recv() {
+            assert!(
+                !matches!(event, MeshEvent::SnapshotRejected { .. }),
+                "{event:?}"
+            );
+        }
     }
 
     /// Astra review A8-02 and the operational review: a snapshot file the
