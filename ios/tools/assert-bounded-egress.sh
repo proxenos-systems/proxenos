@@ -173,6 +173,10 @@ APPROVED_CHANGES=(
   "$APP_DIR/Baseline.swift 058c508557639ace5070b7cf0c839e54b27da850 472cdff447b1de75e231fb77f062058af2e5dcd0 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
   # The moving code is out again, approved by name (rr-operator-root-keychain-3).
   "$APP_DIR/SecureEnclaveSigner.swift b65e8dcceacb8c641ad663fb6a9fa772b7901726 2176960b17cf459c107fc65e9c6fc9b8618ba720 e2c8122a2a130078ac91729db78c5555c8849721"
+  # A signing works from what its review showed (approved by name).
+  "$APP_DIR/CeremonyEngine.swift 694ccf8b0f7b5f4c7efbd4c977b9960b923e1622 78f97506339b224697e7716698cebad39eed76d7 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  "$APP_DIR/SecureEnclaveSigner.swift 2176960b17cf459c107fc65e9c6fc9b8618ba720 959a72d47a4fe709baf572dd367bfe94888a0f65 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  "$APP_DIR/Baseline.swift 472cdff447b1de75e231fb77f062058af2e5dcd0 06e92c305fe7a108607c9719bd9a6759670930a2 ba99ae6fb673fd2b06961a2cc3604893707597db"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
