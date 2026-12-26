@@ -1556,7 +1556,7 @@
 
     <h4 aria-labelledby="{uid}-h-mounts">
       <span id="{uid}-h-mounts">Mounts</span><Info
-        text="The only host folders the sandbox sees; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+        text="The host folders shared with the sandbox; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
       />
     </h4>
     {#each editing.mount_spec as m, i (i)}

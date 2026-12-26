@@ -44,7 +44,8 @@ pub(crate) struct RequestConn {
 }
 
 impl RequestConn {
-    /// Open the request's stream on the registered connection.
+    /// Open the request's stream on the registered connection. A peer that grants
+    /// none can hold this for as long as it likes: the caller sets the limit.
     pub(crate) async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshCallError> {
         self.conn
             .open_stream()
@@ -111,4 +112,103 @@ pub(crate) async fn register(
 pub(crate) fn dialed(conn: Arc<dyn MeshConn>) -> Arc<Candidate> {
     let registrar = proxenos_ipc::Registrar::detached();
     Arc::new(registrar.candidate_over(conn, proxenos_ipc::ConnSide::Outgoing))
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::Mutex;
+
+    use proxenos_ipc::{CloseCause, MeshError, MeshId, PathMetrics};
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    /// A test's own connection as a request holds it once it is registered.
+    pub(crate) fn registered(conn: Arc<dyn MeshConn>, done: &'static [u8]) -> RequestConn {
+        RequestConn {
+            _close: CloseOnDrop {
+                candidate: dialed(conn.clone()),
+                done,
+            },
+            conn,
+        }
+    }
+
+    /// A connection that stays up and hands out the streams it was given. After
+    /// the last one an open or an accept never completes: a peer that grants no
+    /// stream, or opens none. It records its closes.
+    pub(crate) struct Stalling {
+        streams: Mutex<Vec<Box<dyn MeshStream>>>,
+        closes: Mutex<Vec<(u32, Vec<u8>)>>,
+        granted: Notify,
+        /// Cancelled when the connection is over, which a test decides.
+        pub(crate) over: CancellationToken,
+    }
+
+    impl Stalling {
+        pub(crate) fn after(streams: Vec<Box<dyn MeshStream>>) -> Arc<Self> {
+            Arc::new(Self {
+                streams: Mutex::new(streams),
+                closes: Mutex::default(),
+                granted: Notify::new(),
+                over: CancellationToken::new(),
+            })
+        }
+
+        /// One more stream, for whoever waits for one.
+        pub(crate) fn grant(&self, stream: Box<dyn MeshStream>) {
+            self.streams.lock().unwrap().push(stream);
+            self.granted.notify_one();
+        }
+
+        /// How many streams it has not handed out.
+        pub(crate) fn left(&self) -> usize {
+            self.streams.lock().unwrap().len()
+        }
+
+        pub(crate) fn closes(&self) -> Vec<(u32, Vec<u8>)> {
+            self.closes.lock().unwrap().clone()
+        }
+
+        async fn next(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            loop {
+                // The guard is gone before the await, or the future is not `Send`.
+                let next = self.streams.lock().unwrap().pop();
+                match next {
+                    Some(stream) => return Ok(stream),
+                    None => self.granted.notified().await,
+                }
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MeshConn for Stalling {
+        fn peer_id(&self) -> MeshId {
+            [9; 32]
+        }
+        fn alpn(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn path(&self) -> PathMetrics {
+            PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
+        async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            self.next().await
+        }
+        async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            self.next().await
+        }
+        fn close(&self, code: u32, reason: &[u8]) {
+            self.closes.lock().unwrap().push((code, reason.to_vec()));
+        }
+        async fn closed(&self) -> CloseCause {
+            self.over.cancelled().await;
+            CloseCause::Transport("over".into())
+        }
+    }
 }

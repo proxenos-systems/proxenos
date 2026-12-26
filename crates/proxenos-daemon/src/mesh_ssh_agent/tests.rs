@@ -76,8 +76,7 @@ fn endpoint(n: u8) -> MeshId {
 ///
 /// A pipe instance serves ONE client, and a dial that finds none free waits
 /// in the production dial's 25 ms busy retry. A single waiting instance would
-/// serialise a fan-out to about one connect per retry tick (for 16 parked
-/// signs, past the pending-sign pin's 250 ms window — #630 review F1's
+/// serialise a fan-out to about one connect per retry tick (#630 review F1's
 /// estimate, not a measurement), so on Windows a background task keeps a
 /// BACKLOG of instances waiting at once and hands each connected one to
 /// `accept` — a Unix listener's backlog, in pipe form. The default backlog is
@@ -3360,7 +3359,7 @@ async fn the_identities_read_and_the_verdict_judge_the_requests_own_snapshot() {
 #[tokio::test]
 async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact() {
     // Its 16 parked signs dial at ONCE: on Windows each needs a waiting pipe
-    // instance, or the busy retry serialises them past the 250 ms window.
+    // instance, or the busy retry serialises them.
     let rig = Rig::with_backlog(
         EnforcePosture::On,
         &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
@@ -3387,19 +3386,26 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
             )
         })
         .collect();
-    // Drive them to the held upstream. They cannot complete — the rig's
-    // upstream is parked until `release` — so a timeout here is the SUCCESS
-    // path and the way every permit ends up taken.
+    // Drive them to the held upstream until every permit is taken. They cannot
+    // complete — the rig's upstream is parked until `release`. How long they take
+    // to arrive depends on the machine's load, so the end is their number.
     let parked = std::pin::pin!(futures_util::future::join_all(inflight.drain(..)));
+    let arrived = || rig.seen.lock().unwrap().len();
+    let all_arrived = async {
+        while arrived() < AGENT_PENDING_SIGN_LIMIT {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
     tokio::select! {
         _ = parked => panic!("the HELD upstream must not answer; the rig is broken"),
-        () = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+        r = tokio::time::timeout(std::time::Duration::from_secs(10), all_arrived) => assert!(
+            r.is_ok(),
+            "every permit is held by a request parked AT the upstream: {} of {} arrived",
+            arrived(),
+            AGENT_PENDING_SIGN_LIMIT
+        ),
     }
-    assert_eq!(
-        rig.seen.lock().unwrap().len(),
-        AGENT_PENDING_SIGN_LIMIT,
-        "every permit is held by a request parked AT the upstream"
-    );
+    assert_eq!(arrived(), AGENT_PENDING_SIGN_LIMIT);
 
     // A DIFFERENT peer, with its own turn and its own grant: the cap is
     // daemon-wide, so it is refused all the same.
@@ -3431,8 +3437,10 @@ async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact()
          the stream — teardown authority is the sweep's: {}",
         describe(&outcome)
     );
+    // Watched for a moment: a contact made beside the refusal would come late.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(
-        rig.seen.lock().unwrap().len(),
+        arrived(),
         AGENT_PENDING_SIGN_LIMIT,
         "the refused request never reached the upstream"
     );

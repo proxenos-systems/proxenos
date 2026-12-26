@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/codec.rs b/crates/proxenos-sandbox/src/codec.rs
+index b8c9c20d0..6e7d9f045 100644
+--- a/crates/proxenos-sandbox/src/codec.rs
++++ b/crates/proxenos-sandbox/src/codec.rs
+@@ -635,9 +635,6 @@ pub(crate) fn translate_windows_mounts(
+             Mount::DaemonSocket | Mount::InferenceSocket => {}
+         }
+     }
+-    if !shares.is_empty() {
+-        tokens.insert(0, MOUNTS_AFTER_READY_TOKEN.to_owned());
+-    }
+     Ok((tokens, shares))
+ }
+ 

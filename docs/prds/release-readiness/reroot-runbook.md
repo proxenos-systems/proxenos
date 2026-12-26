@@ -833,6 +833,10 @@ forward on the new root (operator, 2026-10-29).
   one while the seat is stopped (Windows: copy, do not move). The live one is the
   new root's; without this the seat starts on the kit's `snapshot.bin`, which
   can be older.
+  The same goes for the seat's kept grant set: if the kit holds
+  `mesh/grant-set.kept.bin`, copy it over the live one in the same way; without
+  this the live one, the new root's, is ignored with a WARN, and the seat starts
+  on the kit's grant set at its recorded `set_path`, which can be older.
 - **Then the `state.db` references:** re-arm and re-register under the OLD
   uuids, revoke the new-uuid ones.
 - **The new phone root never rolls back.** Its epochs stand; a later W3

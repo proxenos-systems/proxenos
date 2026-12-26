@@ -100,6 +100,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
+  The helper refuses a VM document that lists a share or names a RAM disk.
 - The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
   `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
   system folder only, never from beside themselves. The helper installs no helper
@@ -117,4 +118,5 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   Reached by `NativeVm` only (`Native` is refused): harness role = the
   recipe's harness image on SCSI LUN 1 (per-VM write ACE set by proxd, never
   the helper; READ handle + `LockFileEx`); workspace = vp9fs share when
-  supplied (the one 564 port), guest tmpfs otherwise.
+  supplied (the one 564 port; the helper adds it after the start with the
+  user's own token, never without), guest tmpfs otherwise.

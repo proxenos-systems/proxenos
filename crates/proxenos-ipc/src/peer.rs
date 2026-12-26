@@ -253,6 +253,79 @@ pub(crate) fn read_named_pipe_client(
     })
 }
 
+/// The process at the other end of a named pipe, held open (owed
+/// release-readiness/t6/03). The HCS helper reads that process's token, to give a
+/// shared folder the rights of the user who asked for it.
+///
+/// The handle can only be asked about the process. While it is open, Windows gives
+/// the process id to nobody else.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct PipeClientProcess {
+    process: std::os::windows::io::OwnedHandle,
+}
+
+#[cfg(windows)]
+impl PipeClientProcess {
+    /// Open the process of `peer`, the client that `server` is connected to.
+    ///
+    /// The process is found by its id, which Windows can give to another process
+    /// once the client has ended. So the pipe is asked AFTER the open, and a client
+    /// whose end is closed by then yields no process. That is no proof about the
+    /// process: another one can hold that end through a copy of the handle, and a
+    /// client that ended with bytes unread may still look connected (Microsoft's
+    /// description of `PeekNamedPipe`, not tested). What decides is the caller's
+    /// comparison of the process's user with [`PeerInfo::sid`], which no process id
+    /// has a part in.
+    pub(crate) fn open(
+        server: &tokio::net::windows::named_pipe::NamedPipeServer,
+        peer: &PeerInfo,
+    ) -> io::Result<Self> {
+        use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let pid = peer
+            .pid
+            .and_then(|pid| u32::try_from(pid).ok())
+            .ok_or_else(|| io::Error::other("the named-pipe client has no process id"))?;
+        // SAFETY: no pointer is passed. The result is null on failure, else a
+        // handle that this call opened and nothing else owns.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `process` is the live, unowned handle from the call above.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        // SAFETY: the pipe handle is borrowed from `server` for the call. Every out
+        // pointer is null, which the call allows: it then reads no byte and only
+        // answers whether the pipe is connected.
+        let connected = unsafe {
+            PeekNamedPipe(
+                server.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if connected == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { process })
+    }
+}
+
+#[cfg(windows)]
+impl std::os::windows::io::AsHandle for PipeClientProcess {
+    fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+        self.process.as_handle()
+    }
+}
+
 /// A named-pipe client's pid in `PeerInfo`'s width (gortyn/phase-8 review
 /// W20): `i32::try_from`, never a wrapping `as`. The ONE conversion: the
 /// daemon's door converts its OWN pid by calling it too
@@ -525,6 +598,71 @@ mod shape_tests {
         // Cloning keeps it: `PeerInfo` gave up `Copy` for this field, so the
         // clone must be the thing callers get.
         assert_eq!(pipe.clone().sid, pipe.sid);
+    }
+}
+
+/// Owed release-readiness/t6/03: the client's process, held open. No opt-in, no
+/// admin rights: the client is this test.
+#[cfg(all(test, windows))]
+mod client_process_tests {
+    use super::{PeerInfo, PipeClientProcess};
+    use std::fs::{File, OpenOptions};
+    use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use windows_sys::Win32::System::Threading::GetProcessId;
+
+    /// A connected pipe. The client's end is a plain file, so dropping it closes the
+    /// handle there and then; tokio's client closes its own only once the runtime
+    /// has seen its cancelled read.
+    async fn connected(tag: &str) -> (NamedPipeServer, File) {
+        let name = format!(
+            r"\\.\pipe\proxenos-client-process-{tag}-{}",
+            std::process::id()
+        );
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .expect("create");
+        let client = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .expect("open");
+        server.connect().await.expect("connect");
+        (server, client)
+    }
+
+    /// The client as far as `open` asks: this test's process id. Windows names no user
+    /// for a plain file's end before it has sent something.
+    fn this_process() -> PeerInfo {
+        PeerInfo {
+            uid: 0,
+            pid: i32::try_from(std::process::id()).ok(),
+            cid: None,
+            vm_id: None,
+            mesh_id: None,
+            sid: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_handle_names_the_connected_clients_process() {
+        let (server, _client) = connected("held").await;
+        let process = PipeClientProcess::open(&server, &this_process()).expect("the process");
+        // SAFETY: the handle is borrowed from `process` for the call.
+        let pid = unsafe { GetProcessId(process.as_handle().as_raw_handle()) };
+        assert_eq!(pid, std::process::id());
+    }
+
+    /// The process of a client that closed its end could already be another one
+    /// under the same id. Here the id is still this test's, so opening it works and
+    /// only the question to the pipe can refuse. Which error Windows gives then is not
+    /// in its documentation, so the test does not name one.
+    #[tokio::test]
+    async fn a_client_that_has_gone_has_no_process() {
+        let (server, client) = connected("gone").await;
+        drop(client);
+        PipeClientProcess::open(&server, &this_process()).expect_err("the client has gone");
     }
 }
 

@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-hcs/src/document.rs b/crates/proxenos-hcs/src/document.rs
+index ffef45543..56f3159ad 100644
+--- a/crates/proxenos-hcs/src/document.rs
++++ b/crates/proxenos-hcs/src/document.rs
+@@ -192,7 +192,6 @@ pub(crate) fn add_plan9_share_request(aname: &str, host_path: &str, readonly: bo
+             port: PLAN9_PORT,
+             flags: PLAN9_FLAG_LINUX_METADATA
+                 | PLAN9_FLAG_CASE_SENSITIVE
+-                | PLAN9_FLAG_USE_SHARE_ROOT_IDENTITY
+                 | if readonly { PLAN9_FLAG_READ_ONLY } else { 0 },
+         },
+     };
