@@ -4322,6 +4322,81 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
     eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
 }
 
+/// A file name or link target that is not UTF-8 is an error for the guest program
+/// that uses it, and the share goes on working. Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let host_share = TempDir::new().unwrap();
+    let spec = SandboxSpec {
+        mounts: vec![Mount::Bind {
+            host: host_share.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        ..live_vm_spec()
+    };
+    let exec_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a Firecracker sandbox with a 9p share");
+    let script = r#"
+cd /workspace
+bad="$(printf '\377\376')"
+ln -s "$bad" link; echo "LINK rc=$?"
+echo x > "$bad"; echo "FILE rc=$?"
+echo after > after.txt; echo "WRITE rc=$?"
+echo "READ $(cat after.txt)"
+"#;
+    // Nothing between create and destroy may panic: the VM goes first.
+    let report = match try_wait_for_handshake(&fx, sandbox.id).await {
+        Ok(_) => {
+            try_exec_with_wall(
+                &fx,
+                exec_pass,
+                sandbox.id,
+                &["sh", "-c", script],
+                vec![],
+                Duration::from_secs(30),
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
+    let report = report.expect("the script runs in the guest");
+    let (stdout, stderr) = (out(&report), err(&report));
+    eprintln!("FC-LIVE-9P-NAMES:\n{stdout}{stderr}");
+    for (line, there) in [
+        ("LINK rc=0", false),
+        ("FILE rc=0", false),
+        ("WRITE rc=0", true),
+        ("READ after", true),
+    ] {
+        assert_eq!(stdout.contains(line), there, "{line}:\n{stdout}{stderr}");
+    }
+    assert_eq!(
+        std::fs::read(host_share.path().join("after.txt")).unwrap(),
+        b"after\n"
+    );
+}
+
 /// Characterization: WHICH link operations the 9p share plane admits, and
 /// whether `npm`/`bun` installs SUCCEED on a share.
 ///

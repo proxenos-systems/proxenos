@@ -1,4 +1,5 @@
-p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off)
+p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off,
+and one rule that always holds)
 ========================================================================
 
 Vendored interim patch, carried via [patch.crates-io] in the proxenos
@@ -103,13 +104,43 @@ MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION. That half lives in the
 daemon, not here.
 
 
-Behavioral tests for both knobs live in
+THE RULE (no knob): what the server holds to for every caller.
+------------------------------------------------------------------------
+
+Tframe::decode reads a message to its stated end, whatever its
+body held, so the next message starts where it should. A body that cannot
+be decoded gets its error reply, as upstream intends. If the stream (or
+the agreed message size) ends before the stated end, decode fails and the
+connection ends.
+
+
+Behavioral tests for the knobs and the rule live in
 crates/proxenos-sandbox/src/backend/fc_shares.rs -- this vendored crate's
 own test suite is workspace-excluded (root Cargo.toml `exclude`) and does
 not run in the gate.
 
 Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 
+--- a/src/protocol/messages.rs
++++ b/src/protocol/messages.rs
+@@ -267,6 +267,17 @@
+         let tag: u16 = WireFormat::decode(reader)?;
+         let msg = Self::decode_message(reader, ty[0]);
+ 
++        // PROXENOS PATCH (third_party/p9-server-hardening.patch): read the message to its stated
++        // end, whatever the body held, so that the next one starts where it should. If the stream
++        // stops before that end, there is no next one.
++        io::copy(reader, &mut io::sink())?;
++        if reader.limit() != 0 {
++            return Err(io::Error::new(
++                ErrorKind::UnexpectedEof,
++                "stream ended before the stated end of the message",
++            ));
++        }
++
+         Ok(Tframe { tag, msg })
+     }
+ }
 --- a/src/server/mod.rs
 +++ b/src/server/mod.rs
 @@ -298,6 +298,32 @@

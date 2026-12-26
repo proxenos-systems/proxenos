@@ -539,6 +539,8 @@ mod tests {
     const TRENAMEAT: u8 = 74;
     const RRENAMEAT: u8 = 75;
     const TSETATTR: u8 = 26;
+    const TGETATTR: u8 = 24;
+    const RGETATTR: u8 = 25;
     const RLERROR: u8 = 7;
 
     const NOTAG: u16 = u16::MAX;
@@ -564,21 +566,26 @@ mod tests {
 
         /// Send a T-message, read the reply. Returns `(reply_type, body)`.
         fn rpc(&mut self, ty: u8, tag: u16, body: &[u8]) -> (u8, Vec<u8>) {
+            self.try_rpc(ty, tag, body).unwrap()
+        }
+
+        /// [`Client::rpc`] for a test that expects the connection to end.
+        fn try_rpc(&mut self, ty: u8, tag: u16, body: &[u8]) -> std::io::Result<(u8, Vec<u8>)> {
             let size = (7 + body.len()) as u32;
             let mut frame = Vec::with_capacity(size as usize);
             frame.extend_from_slice(&size.to_le_bytes());
             frame.push(ty);
             frame.extend_from_slice(&tag.to_le_bytes());
             frame.extend_from_slice(body);
-            self.stream.write_all(&frame).unwrap();
+            self.stream.write_all(&frame)?;
 
             let mut hdr = [0u8; 7];
-            self.stream.read_exact(&mut hdr).unwrap();
+            self.stream.read_exact(&mut hdr)?;
             let rsize = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
             let rty = hdr[4];
             let mut rest = vec![0u8; rsize as usize - 7];
-            self.stream.read_exact(&mut rest).unwrap();
-            (rty, rest)
+            self.stream.read_exact(&mut rest)?;
+            Ok((rty, rest))
         }
     }
 
@@ -619,8 +626,13 @@ mod tests {
     }
 
     fn put_str(b: &mut Vec<u8>, s: &str) {
+        put_bytes(b, s.as_bytes());
+    }
+
+    /// A string field whose bytes need not be UTF-8.
+    fn put_bytes(b: &mut Vec<u8>, s: &[u8]) {
         b.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        b.extend_from_slice(s.as_bytes());
+        b.extend_from_slice(s);
     }
 
     fn le_u32(b: &[u8]) -> u32 {
@@ -708,6 +720,14 @@ mod tests {
         b.extend_from_slice(&fid.to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes()); // O_RDONLY
         c.rpc(TLOPEN, 0, &b)
+    }
+
+    /// The body of a Tgetattr(fid) for the basic attributes.
+    fn getattr_body(fid: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&0x7ffu64.to_le_bytes()); // request_mask
+        b
     }
 
     /// Drive a full 9P2000.L session against the REAL `p9::Server` over a
@@ -852,6 +872,90 @@ mod tests {
         let mut reader = &stream;
         let mut writer = &stream;
         while server.handle_message(&mut reader, &mut writer).is_ok() {}
+    }
+
+    /// Every request is read to its stated end, so the one after it is answered
+    /// whatever the first one held.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_answers_the_request_after_one_it_cannot_read() {
+        // A symlink whose target is not UTF-8; the gid comes after it.
+        let mut bad_target = Vec::new();
+        bad_target.extend_from_slice(&0u32.to_le_bytes());
+        put_str(&mut bad_target, "ln");
+        put_bytes(&mut bad_target, &[0xff, 0xfe]);
+        bad_target.extend_from_slice(&0u32.to_le_bytes());
+
+        // A walk whose first of two names is not UTF-8.
+        let mut bad_name = Vec::new();
+        bad_name.extend_from_slice(&0u32.to_le_bytes());
+        bad_name.extend_from_slice(&7u32.to_le_bytes());
+        bad_name.extend_from_slice(&2u16.to_le_bytes());
+        put_bytes(&mut bad_name, &[0xff, 0xfe]);
+        put_str(&mut bad_name, "next");
+
+        let mut too_long = getattr_body(0);
+        too_long.extend_from_slice(&[0u8; 5]);
+        let too_short = 0u32.to_le_bytes().to_vec();
+
+        let cases = [
+            (
+                "a link target that is not UTF-8",
+                TSYMLINK,
+                bad_target,
+                RLERROR,
+            ),
+            ("a file name that is not UTF-8", TWALK, bad_name, RLERROR),
+            ("an unknown request type", 200, vec![0u8; 8], RLERROR),
+            ("bytes after the last field", TGETATTR, too_long, RGETATTR),
+            ("a missing last field", TGETATTR, too_short, RLERROR),
+        ];
+        let mut failures = Vec::new();
+        for (what, ty, body, want) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (client_end, server_end) = StdUnixStream::pair().unwrap();
+            let root_path = root.path().to_path_buf();
+            let server =
+                std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+            let mut c = Client::new(client_end);
+            handshake(&mut c);
+
+            let first = c.try_rpc(ty, 1, &body).map(|(ty, _)| ty);
+            if !matches!(first, Ok(got) if got == want) {
+                failures.push(format!("{what}: want reply type {want}, got {first:?}"));
+            }
+            let next = c.try_rpc(TGETATTR, 2, &getattr_body(0)).map(|(ty, _)| ty);
+            if !matches!(next, Ok(RGETATTR)) {
+                failures.push(format!("{what}: the next request got {next:?}"));
+            }
+            drop(c);
+            server.join().unwrap();
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A request larger than the agreed message size ends the connection: the
+    /// server does not read past that size, so it cannot find the next request.
+    #[test]
+    fn p9_share_request_above_the_agreed_size_ends_the_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.path().to_path_buf();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c); // agrees on 65536
+
+        let mut body = getattr_body(0);
+        body.resize(65536 - 7, 0);
+        let (ty, _) = c.rpc(TGETATTR, 1, &body);
+        assert_eq!(ty, RGETATTR, "a request of exactly the agreed size");
+
+        body.push(0);
+        let got = c.try_rpc(TGETATTR, 2, &body);
+        assert!(got.is_err(), "one byte more must not be answered: {got:?}");
+        drop(c);
+        server.join().unwrap();
     }
 
     /// The production share config opts out of exactly two crate defaults,
