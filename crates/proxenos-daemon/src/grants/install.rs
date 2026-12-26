@@ -132,6 +132,13 @@ const REJECT_REASON_CUSTODY: &str = "custody_refused";
 /// set without a word (operator ruling 2026-10-16).
 const REJECT_REASON_READ_FAILED: &str = "read_failed";
 
+/// What an unread file's WARN adds while this run's first offer still waits
+/// on that file and the seat holds a kept set. Until proxd has read the file
+/// or found it gone the start makes no choice ([`GrantSetPoller::tick_for`]),
+/// so no set is in force, whichever the kept set turns out to be.
+const NO_SET_YET: &str = ". In this run no grant set is in force yet, not even proxd's own copy, \
+                          and none will be until proxd has read this file or found it gone";
+
 /// What one delivered grant-set artifact did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GrantSetOutcome {
@@ -566,6 +573,11 @@ impl GrantSetPoller {
             Ok(_) => true,
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
+        let no_set_yet = if !self.started && self.kept.is_some() {
+            NO_SET_YET
+        } else {
+            ""
+        };
         let held_by = read.as_ref().err().and_then(held_by_another);
         let held_again = held_by.is_some() && self.held_at_last_poll;
         self.held_at_last_poll = held_by.is_some();
@@ -611,7 +623,7 @@ impl GrantSetPoller {
                     reason = REJECT_REASON_READ_FAILED,
                     "grant set file not installed: {cause} ({}). The installed grant set, \
                      if any, stays, so a newer one, a revocation included, takes no effect \
-                     until {remedy}",
+                     until {remedy}{no_set_yet}",
                     failure.0
                 );
                 let landed = audit_rejection(
@@ -636,7 +648,7 @@ impl GrantSetPoller {
                 reason = REJECT_REASON_CUSTODY,
                 "grant set file not installed: {refusal} The installed grant set, if \
                  any, stays, so a newer one, a revocation included, takes no effect \
-                 until this file is fixed"
+                 until this file is fixed{no_set_yet}"
             );
             // The latch keyed this refusal when it judged the read; a row
             // that did not land must not leave it keyed.
@@ -3679,6 +3691,142 @@ mod tests {
         );
         assert_eq!(from_kept(&rig), 1, "the control");
         assert!(rig.admits().await, "the control");
+    }
+
+    /// While this run's first offer waits on a file that is there but was
+    /// not read, and the seat holds a kept set, the WARN for that file also
+    /// says that no set is in force and what ends the wait: proxd reads the
+    /// file, or finds it gone. Without a kept set, and after the first offer,
+    /// it does not: "if any, stays" is then all there is to say.
+    #[tokio::test]
+    async fn the_warn_for_an_unread_file_says_that_no_set_is_in_force_yet_table() {
+        use std::io::{Error, ErrorKind};
+        const SAID: &str = "In this run no grant set is in force yet, not even proxd's own \
+                            copy, and none will be until proxd has read this file or found \
+                            it gone";
+        let path = Path::new("mesh/grant-set.bin");
+        let failed = || Error::other("the disk went away");
+        let refused = || {
+            Error::from(proxenos_ipc::CustodyRefusal {
+                path: path.to_path_buf(),
+                found: "its DACL grants Everyone (S-1-1-0)".to_string(),
+                account: "S-1-5-21-1-2-3-1000".to_string(),
+            })
+        };
+        // A rig after a restart, with the set it installed before as its
+        // kept set; `named` is whether a member list names the seat.
+        async fn restarted(named: bool) -> Rig {
+            let mut rig = Rig::new();
+            rig.enroll_subject();
+            let mut poller = rig.seat_poller();
+            poller.on_tick(Some(rig.set_bytes_with(1, &["g-1"]))).await;
+            drop(poller);
+            rig.restart().await;
+            if named {
+                rig.enroll_subject();
+            }
+            rig
+        }
+        // One unread file at the rig's first tick: how often the log holds
+        // the sentence, and how often the WARN it belongs to.
+        async fn said(poller: &mut GrantSetPoller, path: &Path, unread: Error) -> (usize, usize) {
+            let (log, _sink) = log_sink();
+            assert_eq!(poller.on_read(path, Err(unread), None).await, None);
+            let log = std::fs::read_to_string(log.path()).unwrap();
+            (
+                log.matches(SAID).count(),
+                log.matches("grant set file not installed").count(),
+            )
+        }
+
+        // A kept set that counts: the failed read and the custody refusal.
+        let rig = restarted(true).await;
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (1, 1),
+            "a failed read"
+        );
+        // The file is then removed: the kept set installs.
+        assert_eq!(
+            poller
+                .on_read(path, Err(Error::from(ErrorKind::NotFound)), None)
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 }),
+            "gone: the kept set installs"
+        );
+        let rig = restarted(true).await;
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, refused()).await,
+            (1, 1),
+            "a custody refusal"
+        );
+
+        // A kept set that the first offer will ignore is not in force either.
+        let mut rig = Rig::new();
+        let stranger = MeshRoot::generate();
+        rig.put_kept(&rig.set_bytes_from(&stranger, 9, None, vec![]));
+        rig.start().await.expect("another root's set starts");
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (1, 1),
+            "another root's"
+        );
+        let mut rig = Rig::new();
+        rig.put_kept(&rig.set_bytes(9, Some(OTHER)));
+        rig.start().await.expect("another seat's set starts");
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (1, 1),
+            "another seat's"
+        );
+
+        // No member list names the seat yet.
+        let rig = restarted(false).await;
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (1, 1),
+            "no name yet"
+        );
+
+        // No kept set: the WARN as it was.
+        let rig = Rig::new();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (0, 1),
+            "no kept set"
+        );
+        let rig = Rig::new();
+        rig.enroll_subject();
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            said(&mut poller, path, refused()).await,
+            (0, 1),
+            "no kept set, a custody refusal"
+        );
+
+        // After the first offer a set is in force: the WARN as it was.
+        let rig = restarted(true).await;
+        let mut poller = rig.seat_poller();
+        assert_eq!(
+            poller
+                .on_read(path, Err(Error::from(ErrorKind::NotFound)), None)
+                .await,
+            Some(GrantSetOutcome::Installed { seq: 1 })
+        );
+        assert_eq!(
+            said(&mut poller, path, failed()).await,
+            (0, 1),
+            "after the first offer"
+        );
     }
 
     /// The kept set put at the operator's path while it is the set in force
