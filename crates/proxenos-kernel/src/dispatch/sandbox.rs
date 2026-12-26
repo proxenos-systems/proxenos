@@ -137,11 +137,12 @@ pub(crate) async fn handle_sandbox_create(
     // call live connection-free in `sandbox_create` since v1.0/4.3
     // (recipe_launch is the second caller); the mapping below sends the
     // exact frames the pre-extraction handler sent.
+    let looked_at = look_at_shares(kernel, spec).await;
     match create_sandbox_in_process(
         kernel,
         user_id,
         session_id,
-        spec,
+        looked_at,
         owning_task,
         &req.lifecycle_capability_id,
         &req.network_policy_capability_id,
@@ -194,6 +195,7 @@ pub(crate) fn create_refusal_wire_code(refusal: &CreateRefusal) -> (&'static str
             error_codes::UNAVAILABLE,
             "sandbox backend not available on this host".to_string(),
         ),
+        CreateRefusal::SharedPath(e) => (error_codes::BAD_REQUEST, e.to_string()),
         CreateRefusal::Sandbox(e) => sandbox_error_wire_code(e),
     }
 }
@@ -1093,6 +1095,16 @@ mod tests {
                 R::Unavailable,
                 error_codes::UNAVAILABLE,
                 "sandbox backend not available on this host",
+            ),
+            (
+                R::SharedPath(proxenos_ipc::SharedPathError::Unreadable {
+                    path: "/h/u".into(),
+                    part: "/h".into(),
+                    source: std::io::ErrorKind::PermissionDenied.into(),
+                }),
+                error_codes::BAD_REQUEST,
+                "cannot share \"/h/u\" with the sandbox: \"/h\" cannot be checked: permission \
+                 denied",
             ),
             (
                 R::Sandbox(SandboxError::NotFound),
