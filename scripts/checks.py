@@ -114,6 +114,7 @@ ROW_MARKERS = ("Spent.", "Superseded by ", "Partly superseded by ", "Source not 
 LEDGER_PATH = re.compile(r"^docs/decisions/(rulings\.md|pending/[^/]+\.md)$")
 ROW_LINE = re.compile(r"^\|\s*(rr-[a-z0-9]+(?:-[a-z0-9]+)+)\s*\|")
 INNER = {"PROXENOS_CHECKS_INNER": "1"}
+CONTROL = re.compile("[\x00-\x08\n-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")  # a tab stays
 SCISSORS = b"# ------------------------ >8 ------------------------"
 CUT_COMMENT = b"# Do not modify or remove the line above."
 
@@ -198,7 +199,9 @@ class Report:
 
     def row(self, rid, title, verdict, lines=()):
         assert verdict in RANK, verdict
-        self.rows.append((rid, title, verdict, list(lines)))
+        # one line each, also with a line break in a file's name
+        lines = [CONTROL.sub(lambda m: m.group().encode("unicode_escape").decode(), l) for l in lines]
+        self.rows.append((rid, title, verdict, lines))
         return verdict
 
     def verdict(self):
@@ -473,8 +476,10 @@ class Trial:
         rc, out, err = run(isolate=True, cmd=["git", "-C", self.dir, "-c", "commit.gpgsign=false", "-c", "user.name=checks",
                             "-c", "user.email=checks@checks.invalid", "merge", "-q", "--no-edit", self.base_tip])
         if rc != 0:
-            rep.row("rM", title, "FAIL", ["the merge of %s with the base %s %s conflicts (CI could not run either): "
-                                          "merge the base first" % (head[:12], self.base, self.base_tip[:12])]
+            why = "the merge of %s with the base %s %s conflicts (CI could not run either): merge the base first"
+            if self.git("merge-base", head, self.base_tip)[0] == 1:
+                why = "%s and the base %s %s have no merge base: git refuses to merge them (CI could not run either)"
+            rep.row("rM", title, "FAIL", [why % (head[:12], self.base, self.base_tip[:12])]
                     + self.masked(rep, out + err, 6))
             return False
         self.merged = True
@@ -594,6 +599,12 @@ def added_ledger_rows(diff_text):
         elif l.startswith(" "):
             n += 1
     return out
+
+
+def ledger_diff(repo, *revs, env_extra=None):
+    """The diff added_ledger_rows reads: explicit prefixes, and a non-ASCII file name as it is, not quoted."""
+    return git(repo, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+               "--dst-prefix=b/", *revs, env_extra=env_extra)[1].decode(errors="replace")
 
 
 def row_ledger_form(rep, tree, diff_text, label):
@@ -1049,10 +1060,10 @@ def row_trailer_check(rep, repo, sha, base_tip, grammar, a, store_repo=None):
                 head = (((meta or {}).get("context") or {}).get("git") or {}).get("head")
                 if head != at:
                     stops.append("stop: %s: run %s head %s, not %s" % (name, i, head or "(no meta.json)", at[:12]))
-        rc, o, _ = git(repo, "diff", "--name-only", at, sha)
+        rc, o, _ = git(repo, "diff", "--name-only", "--no-renames", "-z", at, sha)
         # assembled, as the fixture literals are, so this file holds no line its own scan stops on
         kept = ("docs/", "." + "claude/")
-        outside = [p for p in o.decode().splitlines() if not p.startswith(kept)]
+        outside = [p for p in o.decode(errors="replace").split("\0") if p and not p.startswith(kept)]
         if outside:
             judges.append("%s: paths outside %s differ between %s and %s: %s" % (name, " and ".join(kept), at[:12],
                                                                                  sha[:12], ", ".join(outside)))
@@ -1167,7 +1178,7 @@ def stage_staged(a):
                 v = "FAIL"
                 hl.append("staged diff sha256 %s, approved %s" % (sha256_bytes(patch), a.approved_diff_sha256))
             rep.row("r1", "message and staged diff equal their approved sha256", v, hl)
-        changed = [p for p in git(repo, "diff", "--cached", "--name-only", "-z", env_extra=ie)[1]
+        changed = [p for p in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z", env_extra=ie)[1]
                    .decode("utf-8", "surrogateescape").split("\0") if p]
         if ok:
             row_hook(rep, trial.dir, os.path.abspath(a.msg), "the message file")
@@ -1214,7 +1225,7 @@ def stage_staged(a):
                               if m["verdict"] != "ok"]))
         if ok:
             row_trailer_rows(rep, msg_text, trial.dir, "the message")
-            row_ledger_form(rep, trial.dir, patch.decode(errors="replace"), "staged diff")
+            row_ledger_form(rep, trial.dir, ledger_diff(repo, "--cached", env_extra=ie), "staged diff")
         else:
             rep.row("r6", "Ruling: trailer rows", "SKIPPED", ["no merge to read the ledger from"])
             rep.row("rL", "ledger rows the staged diff adds", "SKIPPED", ["no merge to read the ledger from"])
@@ -1392,16 +1403,14 @@ def stage_commit(a):
                                                                             ", ".join(paths) or "(conflicts)")])
         if trial.build(rep, sha):
             row_hook(rep, trial.dir, msg_path, "the stored message")
-            row_ledger_form(rep, trial.dir, git(repo, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-                                                "--dst-prefix=b/", parents[0] if parents else EMPTY_TREE, sha)[1]
-                            .decode(errors="replace"), "commit")
+            row_ledger_form(rep, trial.dir, ledger_diff(repo, parents[0] if parents else EMPTY_TREE, sha), "commit")
             grammar, gwhy = evidence_grammar(trial.dir)
         else:
             rep.row("r2", "commit-msg hook", "SKIPPED", ["no merge to run it from (row rM)"])
             rep.row("rL", "ledger rows the commit adds", "SKIPPED", ["no merge to read the ledger from"])
             grammar, gwhy = None, "no merge"
-        changed = sorted(set(p for p in git_out(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m",
-                                                sha).splitlines() if p))
+        changed = sorted(set(p for p in git_out(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", "-z",
+                                                sha).split("\0") if p))
         row_census(rep, repo, changed, a)
         row_trailer_check(rep, repo, sha, trial.base_tip, grammar, a)
         row_run_heads(rep, repo, msg.decode(errors="replace"), a, sha)
@@ -1588,9 +1597,7 @@ def stage_range(a):
         node_row(rep, "r9", "evidence touched base..merge", trial.dir, ["tools/evidence/evidence.mjs", "touched", bt,
                                                                         "HEAD"])
         node_row(rep, "r9v", "evidence validate on the merge", trial.dir, ["tools/evidence/evidence.mjs", "validate"])
-        row_ledger_form(rep, trial.dir, git(trial.dir, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-                                            "--dst-prefix=b/", mb, head)[1]
-                        .decode(errors="replace"), "range")
+        row_ledger_form(rep, trial.dir, ledger_diff(trial.dir, mb, head), "range")
         row_census(rep, repo, changed, a)
         grammar, gwhy = evidence_grammar(trial.dir)
         tl = []
@@ -3150,6 +3157,68 @@ def plants(t):
     t.g(W, "config", "--unset", "proxenos.checks.census")
     t.g(t.remote, "reset", "-q", "--hard", t.main)
     t.g(W, "fetch", "-q", "origin")
+    reset()
+
+    # --- names: a file moved away, a non-ASCII name and a line break in a name, in each stage that reads names
+    moved, accented = "docs/moved-away.md", "docs/n\xe9.md"
+    census = os.path.join(t.tmp, "census-names.md")
+    open(census, "w", encoding="utf-8").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | %s |\n| 2 | %s |\n" % (
+        moved, accented))
+    t.g(W, "config", "proxenos.checks.census", census)
+
+    def commit_all(subject, trailer=""):
+        t.g(W, "add", "-A")
+        t.g(W, "commit", "-q", "-m", subject + "\n\n" + co + trailer)
+
+    t.write(W, moved, "one\ntwo\nthree\n")
+    t.write(W, "crates/x/src/moved.rs", "fn one() {}\nfn two() {}\nfn three() {}\n")
+    commit_all("docs: two files")
+    first = t.g(W, "rev-parse", "HEAD")
+    trailer = "Re-verified: T0 a_named_case — splice 20000101-000000Z-1-000001 at %s\n" % first[:12]
+    t.g(W, "mv", "crates/x/src/moved.rs", "docs/moved.rs")
+    commit_all("docs: moves code into docs", trailer)
+    rc, body, _ = t.stage(["range", "--branch", "feature", "--public"] + R)
+    t.expect("range: code moved into docs/ after a splice is for the reader", body, "r12", ("JUDGE",))
+    t.check("range: r12 names the moved file's old path",
+            any(l.endswith(": crates/x/src/moved.rs") for l in t.row_lines(body, "r12")))
+    reset(first)
+    t.write(W, accented, "a\n")
+    commit_all("docs: a non-ASCII name", trailer)
+    rc, body, _ = t.stage(["range", "--branch", "feature", "--public"] + R)
+    t.expect("range: a non-ASCII name in docs/ is not outside docs/", body, "r12", ("PASS",))
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit: a census file with a non-ASCII name is a FLAG", body, "r10", ("FAIL",))
+    reset(first)
+    t.g(W, "mv", moved, "crates/x/moved-away.md")
+    rc, body, _ = t.stage(["staged", "--msg", msg] + R)
+    t.expect("staged: a census file the commit moves away is a FLAG", body, "r10", ("FAIL",))
+    t.expect("staged: a file moved out of docs/ runs the tracker lint (auto)", body, "r8", ("PASS", "FAIL"))
+    reset(first)
+    t.write(W, "docs/decisions/pending/n\xe9.md", "| Id | Date | Decision |\n|---|---|---|\n| %saccented-row-1 | "
+            "2026-01-01 | A row with no section. |\n" % F_RR)
+    t.g(W, "add", "-A")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.expect("staged: a ledger row in a file with a non-ASCII name is read", body, "rL", ("FAIL",))
+    commit_all("docs: a ledger row")
+    for args in (["commit"], ["range", "--branch", "feature"]):
+        rc, body, _ = t.stage(args + R)
+        t.expect("%s: a ledger row in a file with a non-ASCII name is read" % args[0], body, "rL", ("FAIL",))
+    reset(first)
+    t.write(W, "tools/tracker/x\nr10  PASS     census FLAG", "a\n")
+    commit_all("chore: a line break in a name")
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    t.expect("range: a file of the checks with a line break in its name is a self-change", body, "rX", ("JUDGE",))
+    t.check("range: a line break in a name is printed escaped and writes no row of its own",
+            "       tools/tracker/x\\nr10  PASS     census FLAG\n" in body
+            and len(re.findall(r"^r10\s", body, re.M)) == 1)
+    t.g(W, "config", "--unset", "proxenos.checks.census")
+    t.g(W, "checkout", "-q", "--orphan", "own-history")
+    commit_all("docs: a history of its own")
+    rc, body, _ = t.stage(["range", "--branch", "own-history"] + R)
+    t.expect("range: a head with no merge base fails", body, "rM", ("FAIL",))
+    t.check("range: rM says there is no merge base, not that the merge conflicts",
+            "have no merge base" in body and "conflicts" not in body and "merge the base first" not in body)
+    t.g(W, "checkout", "-q", "-f", "feature")
     reset()
 
     # --- commit stage: approval inputs, the path list, a merge commit's tree
