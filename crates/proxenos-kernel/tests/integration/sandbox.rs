@@ -16,8 +16,9 @@ use crate::handshake::{
     seed_user_b,
 };
 use crate::recipe_launch::FakeSandboxRegistry;
+use crate::ssh::{await_checked_summaries, denied_reasons};
 use prost::Message as _;
-use proxenos_capabilities::{CapabilityGrant, IsolationTier};
+use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, IsolationTier};
 use proxenos_kernel::error_codes;
 use proxenos_proto::ipc as proto;
 use proxenos_sandbox::{
@@ -1228,8 +1229,103 @@ async fn a_capability_revoked_during_the_look_creates_nothing() {
         .revoke(id, "test".into(), held.issued_by_session)
         .await
         .unwrap();
+    // It was let through to the look on a plain read.
+    let checked = await_checked_summaries(&h, &lifecycle, 0).await;
+    assert!(checked.is_empty(), "{checked:?}");
     drop(places);
     expect_error(&mut conn, 10, error_codes::REVOKED).await;
+    assert_eq!(denied_reasons(&h, &lifecycle).await, ["revoked"]);
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+}
+
+/// A create without a capability for it is refused before its host path is looked
+/// at: a look may take its time and one of the daemon's places for it. Every place
+/// is taken here, so a create that looks first gets no answer.
+#[tokio::test]
+async fn a_create_without_its_capability_is_refused_before_the_look() {
+    use proxenos_sandbox::Mount;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut other = h.connect().await;
+    open_session(&mut other).await;
+    let another_sessions = wire_issue(&mut other, 2, &lifecycle_grant(), "lc").await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let read_only = CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![IsolationTier::Container, IsolationTier::SeparateKernel],
+        allow_writable_binds: false,
+    };
+    let read_only = wire_issue(&mut conn, 2, &read_only, "ro").await;
+    let revoked = wire_issue(&mut conn, 3, &lifecycle_grant(), "gone").await;
+    let id = CapabilityId(Uuid::parse_str(&revoked).unwrap());
+    let held = h.kernel.capabilities.get(id).await.unwrap().unwrap();
+    let (me, my_session) = (held.owner_user, held.issued_by_session);
+    h.kernel
+        .capabilities
+        .revoke(id, "test".into(), my_session)
+        .await
+        .unwrap();
+    // The wire issues none of these three.
+    let issue = async |binding, owner, session, expires_at| {
+        let grant = lifecycle_grant();
+        let label = "direct".to_string();
+        let caps = &h.kernel.capabilities;
+        let cap = caps.issue(grant, binding, owner, session, expires_at, label);
+        cap.await.unwrap().id.0.to_string()
+    };
+    let past = time::OffsetDateTime::now_utc() - Duration::from_secs(60);
+    let mine = CapabilityBinding::Session(my_session);
+    let expired = issue(mine, me, my_session, Some(past)).await;
+    let task = CapabilityBinding::Task(TaskId(Uuid::new_v4()));
+    let a_tasks = issue(task, me, my_session, None).await;
+    let (b_user, b_session) = seed_user_b(h.store.as_ref().unwrap().pool()).await;
+    let bs = CapabilityBinding::User(b_user);
+    let another_users = issue(bs, b_user, b_session, None).await;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut spec = spec("no-look");
+    spec.mounts = vec![Mount::Bind {
+        host: std::fs::canonicalize(tmp.path()).unwrap(),
+        guest: "/workspace".into(),
+        readonly: false,
+    }];
+    let looks = &h.kernel.shared_path_looks;
+    let every_place = u32::try_from(looks.available_permits()).unwrap();
+    let _places = looks.acquire_many(every_place).await.unwrap();
+    let unknown = Uuid::new_v4().to_string();
+    let denied = error_codes::PERMISSION_DENIED;
+    let rows: [(&str, &str, &[&str]); 8] = [
+        ("none", error_codes::BAD_REQUEST, &[]),
+        (&unknown, error_codes::NOT_FOUND, &[]),
+        (&another_users, error_codes::NOT_FOUND, &[]),
+        (&revoked, error_codes::REVOKED, &["revoked"]),
+        (&expired, error_codes::REVOKED, &["expired"]),
+        (&another_sessions, denied, &["binding_mismatch"]),
+        (&a_tasks, denied, &["binding_mismatch"]),
+        (&read_only, denied, &["grant_exceeded"]),
+    ];
+    for (request_id, (capability, code, reasons)) in (10..).zip(rows) {
+        conn.send(&proto::ClientFrame {
+            request_id,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: capability.to_string(),
+                    network_policy_capability_id: String::new(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            expect_error(&mut conn, request_id, code),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{code} {reasons:?}: the create waits for a look"));
+        assert_eq!(denied_reasons(&h, capability).await, reasons, "{code}");
+    }
     assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
 }
 

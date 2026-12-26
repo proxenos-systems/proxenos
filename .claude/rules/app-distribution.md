@@ -27,7 +27,7 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   `[mesh].relay_selection` config edit. Grants decodes with the enforcement
   codecs.
 - Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
-  core; the daemon helper updates with the app (one bundle, one version); no
+  core; the daemon helper ships with the app (one bundle, one version); no
   Mac App Store.
 - macOS signing is inside-out (`proxd` signed first with its entitlements);
   the release embeds the REAL guest image; the codesign self-probe is
@@ -55,6 +55,5 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - The shipped AppImage is REPACKED to exclude bundled
   `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed
   AFTER the repack.
-- The Linux "daemon-updates-with-the-app" realization is a
-  version-check-and-refresh OFFER on the systemd user service (no-op for an
-  externally-managed `proxd`).
+- An app update never restarts the running daemon: the app OFFERS a refresh, on
+  Linux as on macOS (no-op for a daemon that is not the app's to refresh).

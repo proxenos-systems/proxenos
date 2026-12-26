@@ -72,7 +72,7 @@ mod walked {
     type Want = Result<&'static str, (&'static str, &'static str)>;
 
     #[test]
-    fn a_link_is_followed_only_when_root_owns_it_and_its_folder() {
+    fn a_link_is_followed_only_where_root_alone_can_move_it() {
         let tree = [
             ("/real", Roots),
             ("/real/tmp", Users),
@@ -88,12 +88,18 @@ mod walked {
             ("/h/u/gone", UsersLink("nowhere")),
             // Root's link, moved into a folder in which somebody else writes.
             ("/h/u/moved", RootsLink("/real/tmp")),
+            // The same with its folder: root's, but somebody else writes above it.
+            ("/h/u/old", Roots),
+            ("/h/u/old/current", RootsLink("/real/tmp")),
+            ("/h/u/old/deep", Roots),
+            ("/h/u/old/deep/current", RootsLink("/real/tmp")),
             // The user's link in a folder of root's.
             ("/h/theirs", UsersLink("/real")),
             // Root's link to a user's link.
             ("/h/both", RootsLink("u/to-app")),
             ("/abs", RootsLink("/h/u")),
             ("/twice", RootsLink("tmp")),
+            ("/h/in", RootsLink("/real/tmp")),
         ];
         let rows: &[(&str, Want)] = &[
             ("/", Ok("/")),
@@ -107,6 +113,7 @@ mod walked {
             ("/tmp", Ok("/real/tmp")),
             ("/tmp/p", Ok("/real/tmp/p")),
             ("/twice/p", Ok("/real/tmp/p")),
+            ("/h/in/p", Ok("/real/tmp/p")),
             ("/abs/app", Ok("/h/u/app")),
             // `..` steps up from where the link leads, not from its name.
             ("/tmp/../tmp/p", Ok("/real/tmp/p")),
@@ -121,6 +128,12 @@ mod walked {
             ("/h/u/far/p", Err(("/h/u/far", "/real/tmp"))),
             ("/h/u/gone", Err(("/h/u/gone", "/h/u/nowhere"))),
             ("/h/u/moved", Err(("/h/u/moved", "/real/tmp"))),
+            ("/h/u/old/current", Err(("/h/u/old/current", "/real/tmp"))),
+            (
+                "/h/u/old/deep/current/p",
+                Err(("/h/u/old/deep/current", "/real/tmp")),
+            ),
+            ("/abs/old/current", Err(("/h/u/old/current", "/real/tmp"))),
             ("/h/theirs", Err(("/h/theirs", "/real"))),
             // A missing end is kept as given.
             ("/h/u/new/one", Ok("/h/u/new/one")),

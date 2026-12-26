@@ -479,7 +479,6 @@ pub(crate) fn firecracker_mount_tokens(
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct VirtioShare {
     pub(crate) tag: String,
-    pub(crate) host: PathBuf,
     pub(crate) readonly: bool,
 }
 
@@ -511,9 +510,7 @@ pub(crate) fn macos_vm_mount_tokens(
     for m in mounts {
         match m {
             Mount::Bind {
-                host,
-                guest,
-                readonly,
+                guest, readonly, ..
             } => {
                 let tag = format!("proxenos_mount_{}", shares.len());
                 mount_tokens.push(format!(
@@ -524,7 +521,6 @@ pub(crate) fn macos_vm_mount_tokens(
                 ));
                 shares.push(VirtioShare {
                     tag,
-                    host: host.clone(),
                     readonly: *readonly,
                 });
             }
