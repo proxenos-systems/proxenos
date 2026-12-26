@@ -916,11 +916,12 @@ What stays, besides what proxd has logged. On the machine: its own keys, its
 identity file and, if proxd had fetched one, the relay pass
 (`mesh/voucher.b64`); the pass opens nothing on the machine, and proxd
 removes it when it next starts under another root. On the relay, if a machine
-reached it: the member list it was handed stays in memory until the relay
-restarts, or until seven days after the mesh's last pass has run out (a pass
-runs at most seven days); a hash of the root's public key and the number of
-its newest list stay at most until the relay restarts. On the phone: the list
-it signed, and the way on from that is not written yet.
+reached it: the root's public key and a hash of it, and the member list the
+relay was handed, stay in memory until the relay restarts, or until seven
+days after the mesh's last pass has run out (a pass runs at most seven
+days); the hash and the number of the mesh's newest list stay at most until
+the relay restarts. On the phone: the list it signed, and the way on from
+that is not written yet.
 
 7. **Clean up.** The tester deletes the request file, on the computer and on
    the phone, and the copies of the two files given to `proxd join` (proxd

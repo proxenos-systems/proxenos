@@ -127,8 +127,9 @@ fn usage() -> ! {
          (a row with no capability key is minted with none, and the output\n\
          names it), writing\n\
          root-pub.sec1, snapshot-1.bin and uuid-map.tsv (endpoint, new uuid,\n\
-         proposed petname). It refuses existing members, grants, and an\n\
-         installed_epoch of 1 or more (the phone's floor). Rig use only.\n\
+         proposed petname). It refuses existing members, grants, an\n\
+         installed_epoch of 1 or more (the phone's floor), and two rows that\n\
+         hold one endpoint or one capability key. Rig use only.\n\
          \n\
          compose-request writes a VERSION-5 ceremony request (fresh ceremony_id;\n\
          installed_epoch read from --installed, the anti-rollback floor) against\n\

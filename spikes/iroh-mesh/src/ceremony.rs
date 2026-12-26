@@ -324,7 +324,9 @@ pub type Allocation = (String, String, Option<String>);
 /// shape — `existing` must be empty (a fresh phone has no baseline) and
 /// `installed_epoch` must be below 1 (the `epochBehindFleet` floor, which is
 /// why `--transition` cannot start a new root) — plus `grants: none` (a
-/// grant names an existing seat). It is NOT the phone: no diff, no
+/// grant names an existing seat). It also refuses a request in which two
+/// rows hold one endpoint or one capability key: the verifier refuses such
+/// a list whole. It is NOT the phone: no diff, no
 /// petname map, no replay ledger; the simulator suite proves the phone half.
 /// A `new` row with no capability key is minted with an empty slot, as the
 /// phone mints it; a key that is present must be 32 hex bytes.
