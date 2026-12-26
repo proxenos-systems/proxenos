@@ -29,6 +29,7 @@ use std::str::FromStr;
 use libc::__fsid_t as fsid_t;
 #[cfg(not(target_os = "android"))]
 use libc::fsid_t;
+pub use read_dir::dirent_name;
 use read_dir::read_dir;
 use serde::Deserialize;
 use serde::Serialize;
@@ -1213,15 +1214,19 @@ impl Server {
         let mut dirents = read_dir(dir, readdir.offset as libc::c_long)?;
         while let Some(dirent) = dirents.next() {
             // PROXENOS PATCH (third_party/p9-server-hardening.patch): one entry that cannot be
-            // given does not end the listing. A name that is not UTF-8 is the only error here.
-            let dirent = match dirent {
-                Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+            // given does not end the listing: its name is not UTF-8, or its file is gone. EINVAL
+            // from the folder itself has the same kind as such a name, but it has an errno.
+            let given = match dirent {
+                Err(e) if e.kind() == io::ErrorKind::InvalidInput && e.raw_os_error().is_none() => {
                     self.left_out_a_name = true;
-                    continue;
+                    None
                 }
-                dirent => dirent?,
+                dirent => {
+                    let dirent = dirent?;
+                    stat_listed(&fid.path, dirent.name.as_c_str())?.map(|st| (dirent, st))
+                }
             };
-            let Some(st) = stat_listed(&fid.path, dirent.name.as_c_str())? else {
+            let Some((dirent, st)) = given else {
                 continue;
             };
 

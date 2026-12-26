@@ -139,8 +139,11 @@ RULE 6 -- readdir() leaves out an entry that it cannot give, and goes on. A
 name that is not UTF-8 is one: 9P2000.L cannot carry it. The server notes
 that it has left out such a name (left_out_a_name), so that its caller can
 say so. The other is a file that is gone by the time readdir() asks for its
-attributes (stat_listed), as in a local listing. Every other error ends the
-listing, as upstream.
+attributes (stat_listed). Any other error is the reply, also one in reading
+the folder itself, which upstream takes for the end of the listing: ReadDir
+asks errno. Only a folder that has been removed still reads as ended, since
+the C library gives it so. A name is read up to its NUL (dirent_name), also
+past the 256 bytes that the C library's type declares, where upstream panics.
 
 
 THE ROOT HANDLE -- Server::with_root(cfg, root) serves the directory that
@@ -179,7 +182,15 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  }
 --- a/src/server/mod.rs
 +++ b/src/server/mod.rs
-@@ -201,6 +201,16 @@
+@@ -29,6 +29,7 @@
+ use libc::__fsid_t as fsid_t;
+ #[cfg(not(target_os = "android"))]
+ use libc::fsid_t;
++pub use read_dir::dirent_name;
+ use read_dir::read_dir;
+ use serde::Deserialize;
+ use serde::Serialize;
+@@ -201,6 +202,16 @@
      }
  }
  
@@ -196,7 +207,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  fn stat(f: &File) -> io::Result<libc::stat64> {
      // Safe because this is a constant value and a valid C string.
      let pathname = unsafe { CStr::from_bytes_with_nul_unchecked(b"\0") };
-@@ -298,6 +308,42 @@
+@@ -298,6 +309,42 @@
      Err(io::Error::from_raw_os_error(libc::ENOENT))
  }
  
@@ -239,7 +250,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  fn lookup(parent: &File, name: &CStr) -> io::Result<File> {
      // Safe because this doesn't modify any memory and we check the return value.
      let fd = syscall!(unsafe {
-@@ -322,6 +368,7 @@
+@@ -322,6 +369,7 @@
      let mut current = MaybeOwned::Borrowed(start);
  
      for wname in wnames {
@@ -247,7 +258,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          current = MaybeOwned::Owned(lookup(current.as_ref(), wname.as_c_str()).or_else(|e| {
              if ascii_casefold {
                  if let Some(libc::ENOENT) = e.raw_os_error() {
-@@ -341,6 +388,11 @@
+@@ -341,6 +389,11 @@
  }
  
  fn open_fid(proc: &File, path: &File, p9_flags: u32) -> io::Result<File> {
@@ -259,7 +270,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      let pathname = string_to_cstring(format!("self/fd/{}", path.as_raw_fd()))?;
  
      // We always open files with O_CLOEXEC.
-@@ -355,6 +407,13 @@
+@@ -355,6 +408,13 @@
          flags |= libc::O_RDONLY;
      }
  
@@ -273,7 +284,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      // Safe because this doesn't modify any memory and we check the return value. We need to
      // clear the O_NOFOLLOW flag because we want to follow the proc symlink.
      let fd = syscall!(unsafe {
-@@ -378,8 +437,37 @@
+@@ -378,8 +438,37 @@
      pub gid_map: ServerGidMap,
  
      pub ascii_casefold: bool,
@@ -311,7 +322,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  impl FromStr for Config {
      type Err = &'static str;
  
-@@ -401,6 +489,17 @@
+@@ -401,6 +490,17 @@
                          .map_err(|_| "`ascii_casefold` must be a boolean")?;
                      cfg.ascii_casefold = ascii_casefold;
                  }
@@ -329,7 +340,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  _ => return Err("unrecognized option for p9 config"),
              }
          }
-@@ -416,6 +515,9 @@
+@@ -416,6 +516,9 @@
              uid_map: Default::default(),
              gid_map: Default::default(),
              ascii_casefold: false,
@@ -339,7 +350,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          }
      }
  }
-@@ -423,6 +525,13 @@
+@@ -423,6 +526,13 @@
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
@@ -353,7 +364,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  }
  
  impl Server {
-@@ -437,6 +546,9 @@
+@@ -437,6 +547,9 @@
              uid_map,
              gid_map,
              ascii_casefold: false,
@@ -363,7 +374,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -459,9 +571,25 @@
+@@ -459,9 +572,25 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -389,7 +400,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      pub fn keep_fds(&self) -> Vec<RawFd> {
          vec![self.proc.as_raw_fd()]
      }
-@@ -538,21 +666,34 @@
+@@ -538,21 +667,34 @@
  
      fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
          // TODO: Check attach parameters
@@ -435,7 +446,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  let st = stat(&root_path)?;
  
                  let fid = Fid {
-@@ -616,6 +757,14 @@
+@@ -616,6 +758,14 @@
              Ok(end) => {
                  // Store the new fid if the full walk succeeded.
                  if mds.len() == expected_len {
@@ -450,7 +461,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                      let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                      self.fids.insert(
                          walk.newfid,
-@@ -734,6 +883,11 @@
+@@ -734,6 +884,11 @@
      }
  
      fn lcreate(&mut self, lcreate: Tlcreate) -> io::Result<Rlcreate> {
@@ -462,7 +473,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get_mut(&lcreate.fid).ok_or_else(ebadf)?;
  
          if fid.filetype != FileType::Directory {
-@@ -777,11 +931,94 @@
+@@ -777,11 +932,94 @@
          })
      }
  
@@ -560,7 +571,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
          // No nodes either.
          Err(io::Error::from_raw_os_error(libc::EACCES))
-@@ -845,6 +1082,9 @@
+@@ -845,6 +1083,9 @@
  
      fn set_attr(&mut self, set_attr: &Tsetattr) -> io::Result<()> {
          let fid = self.fids.get(&set_attr.fid).ok_or_else(ebadf)?;
@@ -570,7 +581,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let path = string_to_cstring(format!("self/fd/{}", fid.path.as_raw_fd()))?;
  
          if set_attr.valid & P9_SETATTR_MODE != 0 {
-@@ -971,8 +1211,19 @@
+@@ -971,8 +1212,23 @@
  
          let dir = fid.file.as_mut().ok_or_else(ebadf)?;
          let mut dirents = read_dir(dir, readdir.offset as libc::c_long)?;
@@ -578,21 +589,25 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 -            let st = statat(&fid.path, dirent.name.as_c_str(), 0)?;
 +        while let Some(dirent) = dirents.next() {
 +            // PROXENOS PATCH (third_party/p9-server-hardening.patch): one entry that cannot be
-+            // given does not end the listing. A name that is not UTF-8 is the only error here.
-+            let dirent = match dirent {
-+                Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
++            // given does not end the listing: its name is not UTF-8, or its file is gone. EINVAL
++            // from the folder itself has the same kind as such a name, but it has an errno.
++            let given = match dirent {
++                Err(e) if e.kind() == io::ErrorKind::InvalidInput && e.raw_os_error().is_none() => {
 +                    self.left_out_a_name = true;
-+                    continue;
++                    None
 +                }
-+                dirent => dirent?,
++                dirent => {
++                    let dirent = dirent?;
++                    stat_listed(&fid.path, dirent.name.as_c_str())?.map(|st| (dirent, st))
++                }
 +            };
-+            let Some(st) = stat_listed(&fid.path, dirent.name.as_c_str())? else {
++            let Some((dirent, st)) = given else {
 +                continue;
 +            };
  
              let entry = Dirent {
                  qid: st.into(),
-@@ -1073,6 +1324,7 @@
+@@ -1073,6 +1329,7 @@
      }
  
      fn link(&mut self, link: Tlink) -> io::Result<()> {
@@ -600,7 +615,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let target = self.fids.get(&link.fid).ok_or_else(ebadf)?;
          let path = string_to_cstring(format!("self/fd/{}", target.path.as_raw_fd()))?;
  
-@@ -1092,6 +1344,7 @@
+@@ -1092,6 +1349,7 @@
      }
  
      fn mkdir(&mut self, mkdir: Tmkdir) -> io::Result<Rmkdir> {
@@ -608,7 +623,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get(&mkdir.dfid).ok_or_else(ebadf)?;
  
          // Safe because this doesn't modify any memory and we check the return value.
-@@ -1102,6 +1355,8 @@
+@@ -1102,6 +1360,8 @@
      }
  
      fn rename_at(&mut self, rename_at: Trenameat) -> io::Result<()> {
@@ -617,7 +632,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let olddir = self.fids.get(&rename_at.olddirfid).ok_or_else(ebadf)?;
          let newdir = self.fids.get(&rename_at.newdirfid).ok_or_else(ebadf)?;
  
-@@ -1119,6 +1374,7 @@
+@@ -1119,6 +1379,7 @@
      }
  
      fn unlink_at(&mut self, unlink_at: Tunlinkat) -> io::Result<()> {
@@ -625,3 +640,94 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let dir = self.fids.get(&unlink_at.dirfd).ok_or_else(ebadf)?;
  
          syscall!(unsafe {
+--- a/src/server/read_dir.rs
++++ b/src/server/read_dir.rs
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use std::ffi::CStr;
++use std::io::Error;
+ use std::io::Result;
+ use std::os::unix::io::AsRawFd;
+ 
+@@ -27,14 +29,31 @@
+     }
+ }
+ 
++// PROXENOS PATCH (third_party/p9-server-hardening.patch): the name of an entry that the C library
++// gives, read up to its NUL: it can be longer than the 256 bytes that the type declares. Public
++// for its test, which lives with the others in fc_shares.rs.
++/// # Safety
++///
++/// `entry` must point to an entry whose name ends with a NUL in the same piece of memory.
++pub unsafe fn dirent_name(entry: *const libc::dirent64) -> Result<P9String> {
++    // SAFETY: the caller's promise. The name is reached by its address, not as the declared array.
++    let name = unsafe { CStr::from_ptr(std::ptr::addr_of!((*entry).d_name).cast()) };
++    P9String::new(name.to_bytes())
++}
++
+ impl ReadDir {
+     /// Return the next directory entry. This is implemented as a separate method rather than via
+     /// the `Iterator` trait because rust doesn't currently support generic associated types.
+     #[allow(clippy::should_implement_trait)]
+     pub fn next(&mut self) -> Option<Result<DirEntry>> {
++        // PROXENOS PATCH (third_party/p9-server-hardening.patch): readdir64 gives NULL at the end
++        // and at an error, and only errno tells the two apart.
++        // SAFETY: errno is this thread's own.
++        unsafe { *libc::__errno_location() = 0 };
+         let dirent64 = unsafe { libc::readdir64(self.dir) };
+         if dirent64.is_null() {
+-            return None;
++            let error = Error::last_os_error();
++            return (error.raw_os_error() != Some(0)).then_some(Err(error));
+         }
+ 
+         // SAFETY: `dirent64` is a non-NULL pointer, as checked above.
+@@ -42,8 +61,8 @@
+         let (d_ino, d_off, d_type) =
+             unsafe { ((*dirent64).d_ino, (*dirent64).d_off, (*dirent64).d_type) };
+ 
+-        let d_name: &[u8] = unsafe { std::mem::transmute((*dirent64).d_name.as_ref()) };
+-        let name = match P9String::new(strip_padding(d_name)) {
++        // SAFETY: as above; the C library ends every name with a NUL.
++        let name = match unsafe { dirent_name(dirent64) } {
+             Ok(name) => name,
+             Err(e) => return Some(Err(e)),
+         };
+@@ -73,35 +92,4 @@
+     unsafe { libc::seekdir(read_dir.dir, offset) };
+ 
+     Ok(read_dir)
+-}
+-
+-// Trims any trailing '\0' bytes. Panics if `b` doesn't contain any '\0' bytes.
+-fn strip_padding(b: &[u8]) -> &[u8] {
+-    // It would be nice if we could use memchr here but that's locked behind an unstable gate.
+-    let pos = b
+-        .iter()
+-        .position(|&c| c == 0)
+-        .expect("`b` doesn't contain any nul bytes");
+-
+-    &b[..pos]
+-}
+-
+-#[cfg(test)]
+-mod test {
+-    use super::*;
+-
+-    #[test]
+-    fn padded_cstrings() {
+-        assert_eq!(strip_padding(b".\0\0\0\0\0\0\0"), b".");
+-        assert_eq!(strip_padding(b"..\0\0\0\0\0\0"), b"..");
+-        assert_eq!(strip_padding(b"normal cstring\0"), b"normal cstring");
+-        assert_eq!(strip_padding(b"\0\0\0\0"), b"");
+-        assert_eq!(strip_padding(b"interior\0nul bytes\0\0\0"), b"interior");
+-    }
+-
+-    #[test]
+-    #[should_panic(expected = "`b` doesn't contain any nul bytes")]
+-    fn no_nul_byte() {
+-        strip_padding(b"no nul bytes in string");
+-    }
+ }

@@ -99,11 +99,11 @@
 //! ## The sidecar-ready seam
 //!
 //! [`serve_p9_connection`] is a function of `(stream, share_root)` with zero
-//! daemon-state capture; what it has to report goes through a callback. A
-//! future out-of-process, landlocked sidecar per share root (ADR 0026's
-//! recorded hardening revisit — the remaining delta being address-space
-//! isolation) would move only *who* calls it; the listener, mux, and token
-//! grammar are unchanged. This is deliberate — keep it stateless.
+//! daemon-state capture; that a listing has left out a name goes to its caller
+//! through a callback. A future out-of-process, landlocked sidecar per share
+//! root (ADR 0026's recorded hardening revisit — the remaining delta being
+//! address-space isolation) would move only *who* calls it; the listener, mux,
+//! and token grammar are unchanged. This is deliberate — keep it stateless.
 
 use crate::error::SandboxError;
 use landlock::RulesetStatus;
@@ -1172,16 +1172,18 @@ mod tests {
         }
         let mut failures = Vec::new();
         for (good, bad, want_told) in [
-            (&["a.txt", "m.txt", "z.txt"][..], 3u8, 1),
+            (&["a", "b", "c", "m", "w", "x", "y", "z"][..], 8u8, 1),
             (&[][..], 3, 1),
             (&["a.txt"][..], 0, 0),
         ] {
             let root = tempfile::tempdir().unwrap();
-            for name in good {
-                std::fs::write(root.path().join(name), b"x").unwrap();
-            }
-            for i in 0..bad {
-                let name = [b'n', 0xff, b'0' + i];
+            // The first of the others is made before the good ones and the rest after
+            // them: a folder can list by age, in either direction. For one that lists by
+            // hash they are many: hardly all of the others come last.
+            let mut names: Vec<Vec<u8>> = (0..bad).map(|i| vec![b'n', 0xff, b'0' + i]).collect();
+            let at = names.len().min(1);
+            names.splice(at..at, good.iter().map(|name| name.as_bytes().to_vec()));
+            for name in names {
                 std::fs::write(root.path().join(std::ffi::OsStr::from_bytes(&name)), b"x").unwrap();
             }
             let told = Arc::new(AtomicUsize::new(0));
@@ -1255,6 +1257,57 @@ mod tests {
             .map(|_| ())
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+
+    /// An error in reading the folder, here EINVAL, is the reply and is not taken for
+    /// the end of the listing: the `net` folder of a process gives it once the process
+    /// is gone. An error of an earlier request is not taken for one of the folder.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_listing_gives_the_error_of_the_folder() {
+        // `cat` ends with its input, also when this test fails.
+        let mut process = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let folder = PathBuf::from(format!("/proc/{}/net", process.id()));
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&folder).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        assert_eq!(walk(&mut c, 0, 1, &[]).0, RWALK);
+        assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+
+        assert_eq!(walk(&mut c, 0, 2, &["absent"]).0, RLERROR);
+        let names = list(&mut c, 1, 8192).unwrap();
+        assert!(names.iter().any(|name| name == "dev"), "{names:?}");
+        process.kill().unwrap();
+        process.wait().unwrap();
+        assert_eq!(list(&mut c, 1, 8192), Err(libc::EINVAL as u32));
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// A name is read up to its end, also one that is longer than the C library's
+    /// type declares.
+    #[test]
+    fn p9_share_listing_reads_a_long_name_to_its_end() {
+        let name = "n".repeat(300);
+        let start = std::mem::offset_of!(libc::dirent64, d_name);
+        let mut bytes = vec![0u8; 328];
+        bytes[start..start + name.len()].copy_from_slice(name.as_bytes());
+        let entry: Vec<u64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|word| u64::from_ne_bytes(*word))
+            .collect();
+        // SAFETY: `entry` is aligned for the type and larger than it, and the name in
+        // it ends with a NUL.
+        let read = unsafe { p9::dirent_name(entry.as_ptr().cast()) }.unwrap();
+        assert_eq!(read.as_bytes(), name.as_bytes());
     }
 
     /// A request larger than the agreed message size ends the connection: the
