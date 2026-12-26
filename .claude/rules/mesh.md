@@ -46,6 +46,9 @@ only cross-cutting rules.
   IPv4 address, an IPv6 /48); relayed dials uncounted by address.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
   and not yet read, 100 streams both ways, no one-way stream, no datagram.
+- One member's connections that a seat keeps at a time: 16 stoa, 288 inference
+  (256 served), 4 each for SSH, SSH agent, presence and coordinator; one more is
+  closed before it is registered, `<protocol>-connection-limit`.
 - iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
