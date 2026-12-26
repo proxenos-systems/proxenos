@@ -769,9 +769,8 @@ fn the_new_member_lines_read_as_ruled() {
     );
     assert_eq!(
         capability_line(None),
-        "No capability key. Other machines will refuse requests issued in this member's name \
-         for their audit logs, model lists or inference. It can still connect as a member and \
-         use granted access."
+        "No capability key. This member can only coordinate. Other machines refuse its other \
+         connections and any request issued in its name."
     );
     assert_eq!(capability_line(Some("")), NO_CAPABILITY_KEY);
     let upper = format!("ABCDEF0123456789{}", "C1".repeat(24));
