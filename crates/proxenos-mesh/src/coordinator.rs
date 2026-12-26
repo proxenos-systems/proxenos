@@ -22,9 +22,10 @@
 //! stale-coordinator recovery).
 //!
 //! These connections are deliberately NOT supervised presence connections:
-//! no keepalive, no presence machine, no registry entry — coordinator
-//! liveness is fetch success, and a lost connection redials with the
-//! standard backoff. Steady-state fleet operation does not depend on the
+//! no keepalive, no presence machine, no registry entry (they come from
+//! `dial_coordination`, the one dial that needs no registration) —
+//! coordinator liveness is fetch success, and a lost connection redials with
+//! the standard backoff. Steady-state fleet operation does not depend on the
 //! coordinator at all (members keep installed sets and keep meshing).
 //!
 //! Membership gates this client too (t13/92), static entries included: once
@@ -43,12 +44,11 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
+use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::COORD_ALPN;
 use crate::coord::{
     CoordRequest, CoordResponse, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr, Notify,
     PublishRequest, coord_request, coord_response, read_frame, write_frame,
@@ -268,14 +268,9 @@ pub(crate) async fn client(
     let dial: Dial = Box::new(move |id, relay_hint, hints| {
         let transport = transport.clone();
         Box::pin(async move {
-            match relay_hint {
-                Some(url) => {
-                    transport
-                        .dial_with_relay(id, &url, &hints, COORD_ALPN)
-                        .await
-                }
-                None => transport.dial(id, &hints, COORD_ALPN).await,
-            }
+            transport
+                .dial_coordination(id, relay_hint.as_deref(), &hints)
+                .await
         })
     });
     run(
@@ -724,7 +719,8 @@ async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_ipc::{MeshStream, PathKind, PathMetrics};
+    use crate::COORD_ALPN;
+    use proxenos_ipc::{MeshStream, MeshTransport as _, PathKind, PathMetrics};
     use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
     const PATIENCE: Duration = Duration::from_secs(15);
@@ -2127,7 +2123,7 @@ mod tests {
         ] {
             let hints = far.bound_sockets();
             let (dialed, accepted) = tokio::time::timeout(PATIENCE, async {
-                tokio::try_join!(near.dial(far_id, &hints, COORD_ALPN), far.accept())
+                tokio::try_join!(near.dial_for_test(far_id, &hints, COORD_ALPN), far.accept())
             })
             .await
             .unwrap_or_else(|_| panic!("{row}: the pair connects"))

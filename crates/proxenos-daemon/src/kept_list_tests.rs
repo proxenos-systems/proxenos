@@ -201,8 +201,6 @@ async fn a_list_from_a_coordinator_survives_a_restart() {
 /// member's publish.
 #[tokio::test]
 async fn a_published_list_survives_a_restart() {
-    use proxenos_ipc::MeshTransport as _;
-
     let root = MeshRoot::generate();
     let (dir, id) = state(&root);
     let (_, removed) = endpoint(0x52);
@@ -233,7 +231,7 @@ async fn a_published_list_survives_a_restart() {
     .unwrap();
     let answer: CoordResponse = tokio::time::timeout(PATIENCE, async {
         let conn = transport
-            .dial(id, &seat.peer.hints, COORD_ALPN)
+            .dial_for_test(id, &seat.peer.hints, COORD_ALPN)
             .await
             .unwrap();
         let mut stream = conn.open_stream().await.unwrap();

@@ -84,7 +84,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use prost::Message;
-use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
+use proxenos_ipc::{Candidate, IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::{mpsc, oneshot};
 
@@ -861,11 +861,11 @@ pub(crate) async fn dial(
             return;
         }
     };
-    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let conn = Arc::new(conn);
     // Register BEFORE first use (the inference leg's discipline): the sweep
-    // must cover the stream's whole life — `register()`'s insert-then-check
-    // tears down a revoked peer's fresh conn immediately, killing the
-    // stream below.
+    // must cover the stream's whole life. `register()`'s insert-then-check
+    // tears down a revoked peer's fresh conn immediately, and then there is no
+    // connection to open a stream on.
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &target_service).await);
@@ -887,7 +887,7 @@ pub(crate) async fn dial(
 /// can open; failure retries with exact stale-Arc evidence, while success
 /// retires the candidate and returns the canonical stream.
 pub(crate) async fn open_registered_stream(
-    candidate: Arc<dyn MeshConn>,
+    candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
@@ -940,7 +940,7 @@ pub(crate) async fn open_registered_stream(
             _ = loop_tx.closed() => {
                 // `selected` is registry-owned and shutdown closes it there;
                 // this unused candidate is not, so this leg must close it.
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
                 }
                 return Err(MeshCallError::SupervisorStopped);
@@ -948,7 +948,7 @@ pub(crate) async fn open_registered_stream(
         };
         match opened {
             Ok(stream) => {
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     // A competing cold dial won. Retire this never-registered
                     // physical candidate only after the canonical proved it
                     // can open the stream; until then it is the safe fallback.
@@ -956,7 +956,7 @@ pub(crate) async fn open_registered_stream(
                 }
                 return Ok((selected, stream));
             }
-            Err(e) if Arc::ptr_eq(&selected, &candidate) => {
+            Err(e) if candidate.is(&selected) => {
                 // The connection was registered before this attempt, so its
                 // watcher owns removal. There is no second unused candidate
                 // to fall back to.
@@ -2227,7 +2227,7 @@ mod wire_tests {
     /// A dialer's connection to a target that serves it through `serve_ssh_conn`,
     /// over two real endpoints: an in-memory stream has no stop to send.
     struct OverQuic {
-        dialer: Box<dyn MeshConn>,
+        dialer: Arc<dyn MeshConn>,
         closed: ClosedRecords,
         _served: tokio::task::JoinHandle<()>,
         _events: mpsc::Receiver<Event>,
@@ -2251,7 +2251,10 @@ mod wire_tests {
             let (theirs, registrar) = bind(theirs).await.unwrap();
             let hints = theirs.bound_sockets();
             let (dialer, candidate) = bounded(async {
-                tokio::join!(ours.dial(id_theirs, &hints, SSH_ALPN), theirs.accept())
+                tokio::join!(
+                    ours.dial_for_test(id_theirs, &hints, SSH_ALPN),
+                    theirs.accept()
+                )
             })
             .await;
             let served = registrar.promote(&candidate.unwrap()).unwrap();
@@ -2653,10 +2656,9 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
@@ -2699,10 +2701,9 @@ mod dial_tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let event = loop_rx.recv().await.unwrap();
         let Event::SshOutbound { registered, .. } = event else {
             panic!("expected SshOutbound");
@@ -2736,23 +2737,17 @@ mod dial_tests {
         let (conn, closes) = DialerConn::new(vec![]);
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
             .expect("the registration event is queued within the bound")
             .expect("the registration channel stays open");
-        let Event::SshOutbound {
-            conn: registered_conn,
-            registered,
-            ..
-        } = event
-        else {
+        let Event::SshOutbound { registered, .. } = event else {
             panic!("expected SshOutbound");
         };
-        assert!(registered.send(Some(registered_conn)).is_ok());
+        assert!(registered.send(Some(conn)).is_ok());
 
         let outcome = tokio::time::timeout(PATIENCE, open)
             .await
@@ -2814,7 +2809,9 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let open = {
             let candidate = candidate.clone();
-            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+            tokio::spawn(async move {
+                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+            })
         };
         let Some(Event::SshOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected SshOutbound");
@@ -3016,10 +3013,9 @@ mod dial_tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let queued = loop_rx.recv().await.unwrap();
         let Event::SshOutbound { registered, .. } = queued else {
             panic!("expected SshOutbound");
@@ -3499,16 +3495,14 @@ mod dial_tests {
         let id_dialer = *sk_dialer.public().as_bytes();
         let id_target = *sk_target.public().as_bytes();
         let set = two_member_set(&root, id_dialer, id_target);
-        let dialer_transport = Arc::new(
-            IrohTransport::bind_local(
-                sk_dialer,
-                vec![SSH_ALPN.to_vec()],
-                AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
-            )
-            .await
-            .unwrap()
-            .0,
-        );
+        let (dialer_transport, registrar) = IrohTransport::bind_local(
+            sk_dialer,
+            vec![SSH_ALPN.to_vec()],
+            AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
+        )
+        .await
+        .unwrap();
+        let dialer_transport = Arc::new(dialer_transport);
         let target_transport = Arc::new(
             IrohTransport::bind_local(
                 sk_target,
@@ -3586,7 +3580,7 @@ mod dial_tests {
                         .is_some_and(|stale| Arc::ptr_eq(stale, &cached_for_assert)),
                     "the failed cached Arc is carried as exact replacement evidence"
                 );
-                assert!(registered.send(Some(conn)).is_ok());
+                assert!(registered.send(registrar.promote(&conn)).is_ok());
             }
             Some(_) => panic!("expected the queued SshOutbound, got another event"),
             None => panic!("registration channel closed before SshOutbound"),

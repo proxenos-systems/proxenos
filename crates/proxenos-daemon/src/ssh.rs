@@ -3025,7 +3025,6 @@ mod tests {
     /// (`a_24th_full_stream_holds_up_the_others_until_one_is_read`).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_tunnel_cut_short_resets_its_mesh_stream() {
-        use proxenos_ipc::MeshTransport as _;
         use tokio::io::AsyncWriteExt as _;
         const FULL: usize = 1_250_000;
         let limit = std::time::Duration::from_secs(60);
@@ -3082,7 +3081,7 @@ mod tests {
         let hints = target.bound_sockets();
         let (dialed, at_target) = tokio::time::timeout(limit, async {
             tokio::join!(
-                dialer.dial(id(&theirs), &hints, proxenos_mesh::SSH_ALPN),
+                dialer.dial_for_test(id(&theirs), &hints, proxenos_mesh::SSH_ALPN),
                 async { target.accept().await.unwrap().await.unwrap() }
             )
         })

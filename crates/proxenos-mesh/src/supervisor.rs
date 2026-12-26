@@ -36,8 +36,8 @@ use std::time::Duration;
 use iroh::RelayUrl;
 use prost::Message;
 use proxenos_ipc::{
-    Candidate, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind,
-    PathMetrics, Registrar,
+    Candidate, CloseCause, ConnSide, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport,
+    PathKind, PathMetrics, Registrar,
 };
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
@@ -499,10 +499,7 @@ pub(crate) enum Event {
     /// The accept loop admitted an inbound connection.
     Accepted(Candidate),
     /// A dial attempt succeeded.
-    Dialed {
-        peer: MeshId,
-        conn: Box<dyn MeshConn>,
-    },
+    Dialed { peer: MeshId, conn: Candidate },
     /// A dial attempt failed (`attempted: false` = skipped pre-dial because
     /// the peer left the set — no backoff growth).
     DialFailed { peer: MeshId, attempted: bool },
@@ -583,14 +580,14 @@ pub(crate) enum Event {
     /// A request-scoped leg's connection (a stoa call's or an inference
     /// request's), funneled back for registration: `register()` routes it by
     /// ALPN, so the sweep covers the outbound direction exactly like the
-    /// inbound one. The leg opens no stream until `registered` answers `true`
-    /// (the `outbound` module).
+    /// inbound one. The leg has nothing to open a stream on until
+    /// `registered` answers with the usable connection (the `outbound` module).
     RequestOutbound {
-        conn: Arc<dyn MeshConn>,
-        /// Whether the connection is registered and its peer is a member of the
-        /// current set with a capability key. `false` means it has already been
-        /// closed and removed.
-        registered: oneshot::Sender<bool>,
+        conn: Arc<Candidate>,
+        /// `Some` once the connection is registered and its peer is a member of
+        /// the current set with a capability key. `None` means it has already
+        /// been closed and removed.
+        registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
     /// The count of registered `ConnKind::Inference` connections, both
     /// directions — the leak instrument behind
@@ -620,7 +617,7 @@ pub(crate) enum Event {
     /// ceiling sweeps cover the survivor; the grant sweep remains target-side
     /// by direction and never judges it.
     SshOutbound {
-        conn: Arc<dyn MeshConn>,
+        conn: Arc<Candidate>,
         /// The exact cached connection whose `open_stream` failed before
         /// this fresh candidate was dialed. Only pointer identity can prove
         /// that the CURRENT canonical entry is the stale one: a different
@@ -629,7 +626,7 @@ pub(crate) enum Event {
         /// Completion acknowledgment. `Some` is the ONE registered outbound
         /// ssh connection this leg must use (possibly an earlier cold-dial
         /// winner); `None` means registration failed its current-set check.
-        /// No leg may open a stream before this fires.
+        /// Before this fires the leg holds a candidate, which has no stream.
         registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
     /// An inbound coord `Publish` (byzantion/5.4 — the embedded
@@ -728,7 +725,7 @@ pub(crate) enum Event {
     /// canonical selection (the `SshOutbound` twin). The grant sweep remains
     /// target-side by direction and never judges it.
     AgentOutbound {
-        conn: Arc<dyn MeshConn>,
+        conn: Arc<Candidate>,
         /// The exact connection that failed this request before this event: a
         /// cached one that missed, or a canonical whose `open_stream` failed —
         /// pointer identity is the only proof that the CURRENT canonical
@@ -736,8 +733,8 @@ pub(crate) enum Event {
         stale: Option<Arc<dyn MeshConn>>,
         /// Completion acknowledgment. `Some` is the ONE registered outbound
         /// agent connection this leg must use; `None` means registration
-        /// failed its current-set check. No leg may open a stream before
-        /// this fires.
+        /// failed its current-set check. Before this fires the leg holds a
+        /// candidate, which has no stream.
         registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
     /// A COLD agent dial leg (one the loop tracked as its peer's single
@@ -959,10 +956,10 @@ pub(crate) enum ConnKind {
 
 /// What a registry entry holds of its connection.
 enum Held {
-    /// Accepted, and not yet approved by registration's check: it can be read
-    /// and closed, and nothing can serve it.
-    Candidate(Candidate),
-    /// Dialed by this seat, or accepted and approved.
+    /// Not yet approved by registration's check: it can be read and closed,
+    /// and nothing can serve it or send on it.
+    Candidate(Arc<Candidate>),
+    /// Approved.
     Usable(Arc<dyn MeshConn>),
 }
 
@@ -971,20 +968,6 @@ impl Held {
         match self {
             Self::Candidate(_) => None,
             Self::Usable(conn) => Some(conn),
-        }
-    }
-
-    fn peer_id(&self) -> MeshId {
-        match self {
-            Self::Candidate(c) => c.peer_id(),
-            Self::Usable(conn) => conn.peer_id(),
-        }
-    }
-
-    fn alpn(&self) -> Vec<u8> {
-        match self {
-            Self::Candidate(c) => c.alpn(),
-            Self::Usable(conn) => conn.alpn(),
         }
     }
 
@@ -1338,8 +1321,9 @@ fn truncate(s: &str) -> String {
 
 pub(crate) struct SupervisorCore {
     transport: Arc<IrohTransport>,
-    /// What turns this transport's accepted candidates into connections a
-    /// task can serve. [`register`](Self::register) is its one user.
+    /// What turns this transport's candidates, accepted or dialed, into
+    /// connections a task can serve and a leg can send on.
+    /// [`register`](Self::register) is its one user.
     registrar: Registrar,
     authorized: Arc<RwLock<AuthorizedSet>>,
     root_pub: Vec<u8>,
@@ -3262,16 +3246,14 @@ impl SupervisorCore {
     /// The order is insert, check, start (coordinator-roles part 1): the entry
     /// is in the registry before the current set is read, and no task of the
     /// connection starts before that read says its peer is a member with a
-    /// capability key. Returns true only then; every outbound leg's
-    /// acknowledgment is this answer. For an accepted connection the compiler
-    /// holds the last step: until [`approve`](Self::approve) there is only a
-    /// [`Candidate`], which no serving task can take.
-    fn register(&mut self, conn: Held) -> bool {
-        // Read here and kept on the entry: once approved, an accepted
-        // connection is `Usable` too.
-        let direction = match &conn {
-            Held::Candidate(_) => Direction::TheyDialed,
-            Held::Usable(_) => Direction::WeDialed,
+    /// capability key. Returns the usable connection only then; every outbound
+    /// leg's acknowledgment is this answer. The compiler holds the last step,
+    /// in both directions: until [`approve`](Self::approve) there is only a
+    /// [`Candidate`], which no serving task can take and no leg can send on.
+    fn register(&mut self, conn: Arc<Candidate>) -> Option<Arc<dyn MeshConn>> {
+        let direction = match conn.side() {
+            ConnSide::Incoming => Direction::TheyDialed,
+            ConnSide::Outgoing => Direction::WeDialed,
         };
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
@@ -3294,7 +3276,7 @@ impl SupervisorCore {
                 "unexpected ALPN; closing unread"
             );
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
-            return false;
+            return None;
         };
         // Fail closed: a served stoa/inference/coord connection can only
         // exist when the ALPN was offered, which start() gates on a configured
@@ -3323,7 +3305,7 @@ impl SupervisorCore {
                             "stoa connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"stoa-not-served");
-                        return false;
+                        return None;
                     }
                 },
             },
@@ -3338,7 +3320,7 @@ impl SupervisorCore {
                             "inference connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"inference-not-served");
-                        return false;
+                        return None;
                     }
                 },
             },
@@ -3351,7 +3333,7 @@ impl SupervisorCore {
                         "coord connection without serve_coordinator; closing"
                     );
                     conn.close(CLOSE_PROTOCOL_ERROR, b"coord-not-served");
-                    return false;
+                    return None;
                 }
             },
             // gortyn/1.1 (serving) + gortyn/2.1 P2-1 (dialing). The serving
@@ -3379,7 +3361,7 @@ impl SupervisorCore {
                             "ssh connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"ssh-not-served");
-                        return false;
+                        return None;
                     }
                 },
             },
@@ -3406,7 +3388,7 @@ impl SupervisorCore {
                             "agent connection without a configured handler; closing"
                         );
                         conn.close(CLOSE_PROTOCOL_ERROR, b"agent-not-served");
-                        return false;
+                        return None;
                     }
                 },
             },
@@ -3454,7 +3436,7 @@ impl SupervisorCore {
                     "connection over the per-peer bound; closing without registering"
                 );
                 conn.close(CLOSE_PROTOCOL_ERROR, reason);
-                return false;
+                return None;
             }
         }
         let peer = conn.peer_id();
@@ -3465,7 +3447,7 @@ impl SupervisorCore {
         let seat_closing = CancellationToken::new();
         self.registry.entry(peer).or_default().push(SupervisedConn {
             id,
-            conn,
+            conn: Held::Candidate(conn),
             direction,
             kind,
             machine,
@@ -3493,7 +3475,7 @@ impl SupervisorCore {
         });
         if let Some(why) = refused {
             self.terminate(key, why, None);
-            return false;
+            return None;
         }
         let Some(conn) = self.approve(key) else {
             tracing::error!(target: "mesh", peer = %hex(&peer), "candidate of another bind; closing");
@@ -3502,8 +3484,9 @@ impl SupervisorCore {
                 Input::TransportError("candidate of another bind".into()),
                 Some((CLOSE_PROTOCOL_ERROR, b"foreign-candidate")),
             );
-            return false;
+            return None;
         };
+        let usable = conn.clone();
         // Every serving task below asks the installed set again, per request
         // and per send, through this one gate (`crate::carrier`).
         let gate = CarrierGate::new(peer, self.authorized.clone());
@@ -3608,11 +3591,11 @@ impl SupervisorCore {
                 ));
             }
         }
-        true
+        Some(usable)
     }
 
-    /// The usable connection of an entry whose check just passed. An accepted
-    /// one is promoted here, and its entry holds the result from now on.
+    /// The usable connection of an entry whose check just passed. The candidate
+    /// is promoted here, and its entry holds the result from now on.
     /// `None` is unreachable: one bind feeds this loop and gave it its
     /// registrar.
     fn approve(&mut self, key: ConnKey) -> Option<Arc<dyn MeshConn>> {
@@ -3644,14 +3627,14 @@ impl SupervisorCore {
     pub(crate) fn on_event(&mut self, ev: Event) {
         match ev {
             Event::Accepted(candidate) => {
-                self.register(Held::Candidate(candidate));
+                self.register(Arc::new(candidate));
             }
             Event::Dialed { peer, conn } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
                     state.attempt = 0;
                     state.inflight = false;
                 }
-                self.register(Held::Usable(Arc::from(conn)));
+                self.register(Arc::new(conn));
             }
             Event::DialFailed { peer, attempted } => {
                 if let Some(state) = self.redial.get_mut(&peer) {
@@ -3875,7 +3858,7 @@ impl SupervisorCore {
             Event::RequestOutbound { conn, registered } => {
                 // A failed send means the leg is gone. Its guard has closed
                 // the connection, so the watcher removes the entry.
-                let _ = registered.send(self.register(Held::Usable(conn)));
+                let _ = registered.send(self.register(conn));
             }
             #[cfg(any(test, feature = "test-registry-count"))]
             Event::InferenceConnCount { reply } => {
@@ -3949,7 +3932,7 @@ impl SupervisorCore {
                 // registry, and a rejected one was already closed; only a
                 // never-registered losing candidate needs cleanup here.
                 if let Err(Some(selected)) = registered.send(selected)
-                    && !Arc::ptr_eq(&selected, &candidate)
+                    && !candidate.is(&selected)
                 {
                     candidate.close(CLOSE_SHUTDOWN, b"ssh-cache-coalesced");
                 }
@@ -4153,7 +4136,7 @@ impl SupervisorCore {
                 // registry, and a rejected one was already closed; only a
                 // never-registered losing candidate needs cleanup here.
                 if let Err(Some(selected)) = registered.send(selected)
-                    && !Arc::ptr_eq(&selected, &candidate)
+                    && !candidate.is(&selected)
                 {
                     candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
                 }
@@ -4338,7 +4321,7 @@ impl SupervisorCore {
     /// cannot tear down a newer winner.
     fn select_dialed_agent(
         &mut self,
-        candidate: Arc<dyn MeshConn>,
+        candidate: Arc<Candidate>,
         stale: Option<Arc<dyn MeshConn>>,
     ) -> Option<Arc<dyn MeshConn>> {
         let peer = candidate.peer_id();
@@ -4356,8 +4339,7 @@ impl SupervisorCore {
                 return Some(canonical);
             }
         }
-        self.register(Held::Usable(candidate.clone()))
-            .then_some(candidate)
+        self.register(candidate)
     }
 
     /// The point-in-time status snapshot (byzantion/4.2): one row per peer
@@ -4856,7 +4838,7 @@ impl SupervisorCore {
     /// to leave parallel cached connections behind.
     fn select_dialed_ssh(
         &mut self,
-        candidate: Arc<dyn MeshConn>,
+        candidate: Arc<Candidate>,
         stale: Option<Arc<dyn MeshConn>>,
     ) -> Option<Arc<dyn MeshConn>> {
         let peer = candidate.peer_id();
@@ -4882,8 +4864,7 @@ impl SupervisorCore {
             }
         }
 
-        self.register(Held::Usable(candidate.clone()))
-            .then_some(candidate)
+        self.register(candidate)
     }
 
     /// Feed a terminal input to the entry's machine, then execute the
@@ -6281,13 +6262,21 @@ mod tests {
     const TEST_COORD: MeshId = [0xc0; 32];
 
     impl SupervisorCore {
+        /// A test's own connection as a dial leg holds it before registration:
+        /// a candidate this core's registrar can promote.
+        fn dialed(&self, conn: Arc<dyn MeshConn>) -> Arc<Candidate> {
+            Arc::new(self.registrar.candidate_over(conn, ConnSide::Outgoing))
+        }
+
         /// Registration of a test's own connection, as the production callers
-        /// hand one over: an accepted one as a candidate.
+        /// hand one over: as a candidate of the side that opened it.
         fn register_stub(&mut self, conn: Arc<dyn MeshConn>, direction: Direction) -> bool {
-            self.register(match direction {
-                Direction::TheyDialed => Held::Candidate(self.registrar.candidate_over(conn)),
-                Direction::WeDialed => Held::Usable(conn),
-            })
+            let side = match direction {
+                Direction::TheyDialed => ConnSide::Incoming,
+                Direction::WeDialed => ConnSide::Outgoing,
+            };
+            self.register(Arc::new(self.registrar.candidate_over(conn, side)))
+                .is_some()
         }
     }
 
@@ -6607,7 +6596,8 @@ mod tests {
         let s_hints = sup.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
-        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, STOA_ALPN)).await;
+        let refused =
+            tokio::time::timeout(PATIENCE, p.dial_for_test(id_s, &s_hints, STOA_ALPN)).await;
         assert!(
             matches!(refused, Ok(Err(_))),
             "stoa dial without a configured handler must be refused"
@@ -6648,7 +6638,7 @@ mod tests {
             matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
         })
         .await;
-        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s2, &s_hints, STOA_ALPN))
+        let conn = tokio::time::timeout(PATIENCE, p.dial_for_test(id_s2, &s_hints, STOA_ALPN))
             .await
             .expect("stoa dial timed out")
             .expect("stoa dial with a configured handler must be admitted");
@@ -6812,7 +6802,8 @@ mod tests {
 
         // Liveness FIRST, so a later refusal cannot be an accept loop that
         // was not yet polled: presence is always bound...
-        let presence = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, PRESENCE_ALPN)).await;
+        let presence =
+            tokio::time::timeout(PATIENCE, p.dial_for_test(id_s, &s_hints, PRESENCE_ALPN)).await;
         assert!(
             matches!(presence, Ok(Ok(_))),
             "presence stays bound alongside the reserved name"
@@ -6825,7 +6816,7 @@ mod tests {
             (INFERENCE_ALPN, "inference"),
             (COORD_ALPN, "coord"),
         ] {
-            let ok = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, alpn)).await;
+            let ok = tokio::time::timeout(PATIENCE, p.dial_for_test(id_s, &s_hints, alpn)).await;
             assert!(
                 matches!(ok, Ok(Ok(_))),
                 "a configured {what} handler binds its ALPN — the offer list is non-trivial"
@@ -6835,7 +6826,8 @@ mod tests {
         // dev-p is a MEMBER and the endpoint is demonstrably serving all four
         // bound ALPNs, so this refusal is the unoffered ssh ALPN — not
         // admission, not liveness, not a blanket refusal.
-        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, SSH_ALPN)).await;
+        let refused =
+            tokio::time::timeout(PATIENCE, p.dial_for_test(id_s, &s_hints, SSH_ALPN)).await;
         assert!(
             matches!(refused, Ok(Err(_))),
             "no configured handler must mean no ssh ALPN"
@@ -6882,7 +6874,8 @@ mod tests {
         let s_hints2 = sup2.bound_sockets();
         let token2 = CancellationToken::new();
         let run2 = tokio::spawn(sup2.run(token2.clone()));
-        let offered = tokio::time::timeout(PATIENCE, p2.dial(id_s2, &s_hints2, SSH_ALPN)).await;
+        let offered =
+            tokio::time::timeout(PATIENCE, p2.dial_for_test(id_s2, &s_hints2, SSH_ALPN)).await;
         assert!(
             matches!(offered, Ok(Ok(_))),
             "a configured ssh handler binds proxenos/ssh/1"
@@ -6934,7 +6927,7 @@ mod tests {
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
 
-        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, STOA_ALPN))
+        let conn = tokio::time::timeout(PATIENCE, p.dial_for_test(id_s, &s_hints, STOA_ALPN))
             .await
             .expect("stoa dial timed out")
             .expect("member stoa dial must be admitted");
@@ -7225,12 +7218,18 @@ mod tests {
             |e| matches!(e, TapEvent::Registered { peer, direction: "we_dialed" } if *peer == id_d),
         )
         .await;
-        let d_conn = d.dial(id_a, &s_hints, PRESENCE_ALPN).await.unwrap();
+        let d_conn = d
+            .dial_for_test(id_a, &s_hints, PRESENCE_ALPN)
+            .await
+            .unwrap();
         await_tap(&mut tap, "they_dialed d", |e| {
             matches!(e, TapEvent::Registered { peer, direction: "they_dialed" } if *peer == id_d)
         })
         .await;
-        let b_conn = b.dial(id_a, &s_hints, PRESENCE_ALPN).await.unwrap();
+        let b_conn = b
+            .dial_for_test(id_a, &s_hints, PRESENCE_ALPN)
+            .await
+            .unwrap();
         await_tap(
             &mut tap,
             "they_dialed b",
@@ -7286,7 +7285,7 @@ mod tests {
         // a dial error OR as an immediate (1, unauthorized) close on a
         // transiently-established connection — the H1 property is that it
         // never reaches S's application layer (the tap-silence check below).
-        match d.dial(id_a, &s_hints, PRESENCE_ALPN).await {
+        match d.dial_for_test(id_a, &s_hints, PRESENCE_ALPN).await {
             Err(_) => {}
             Ok(conn) => {
                 let cause = tokio::time::timeout(PATIENCE, conn.closed())
@@ -12087,7 +12086,7 @@ mod tests {
         .0;
         let refused = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(off_id, &off_hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(off_id, &off_hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("the dial must not hang");
@@ -12130,7 +12129,7 @@ mod tests {
         .0;
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client2.dial(on_id, &on_hints, crate::SSH_AGENT_ALPN),
+            client2.dial_for_test(on_id, &on_hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("the dial must not hang")
@@ -12206,17 +12205,19 @@ mod tests {
         // below is not an accept loop that was not yet polled.
         let served = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id, &hints, crate::STOA_ALPN),
+            client.dial_for_test(id, &hints, crate::STOA_ALPN),
         )
         .await
         .expect("the dial must not hang");
         assert!(served.is_ok(), "the seat serves stoa to a member");
         drop(served);
 
-        let refused =
-            tokio::time::timeout(Duration::from_secs(10), client.dial(id, &hints, literal))
-                .await
-                .expect("the dial must not hang");
+        let refused = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial_for_test(id, &hints, literal),
+        )
+        .await
+        .expect("the dial must not hang");
         assert!(
             refused.is_err(),
             "{name} must be refused at negotiation: {:?}",
@@ -12597,7 +12598,7 @@ mod tests {
         assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 2);
         let (registered, selected) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
-            conn: Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
+            conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN))),
             stale: None,
             registered,
         });
@@ -12900,7 +12901,7 @@ mod tests {
         let (second, _far) = SilentAgentRig::silent_conn(rig.id_d);
         let (registered, selected) = oneshot::channel();
         rig.core.on_event(Event::AgentOutbound {
-            conn: Arc::new(second.clone()),
+            conn: rig.core.dialed(Arc::new(second.clone())),
             stale: Some(stale),
             registered,
         });
@@ -16246,7 +16247,7 @@ mod tests {
         let conn = StubConn::with_alpn(id_d, SSH_ALPN);
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::SshOutbound {
-            conn: Arc::new(conn.clone()),
+            conn: core.dialed(Arc::new(conn.clone())),
             stale: None,
             registered,
         });
@@ -16327,7 +16328,7 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
 
         let open_a = {
-            let conn = conn_a.clone();
+            let conn = core.dialed(conn_a.clone());
             let tx = loop_tx.clone();
             tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
         };
@@ -16336,7 +16337,7 @@ mod tests {
             .expect("candidate A reaches the registration boundary")
             .expect("the synthetic supervisor channel stays open");
         let open_b = {
-            let conn = conn_b.clone();
+            let conn = core.dialed(conn_b.clone());
             let tx = loop_tx.clone();
             tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
         };
@@ -16430,7 +16431,7 @@ mod tests {
         let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
-            conn: Arc::new(conn.clone()),
+            conn: core.dialed(Arc::new(conn.clone())),
             stale: None,
             registered,
         });
@@ -16515,7 +16516,7 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
 
         let open_a = {
-            let conn = conn_a.clone();
+            let conn = core.dialed(conn_a.clone());
             let tx = loop_tx.clone();
             tokio::spawn(
                 async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
@@ -16526,7 +16527,7 @@ mod tests {
             .expect("candidate A reaches the registration boundary")
             .expect("the synthetic supervisor channel stays open");
         let open_b = {
-            let conn = conn_b.clone();
+            let conn = core.dialed(conn_b.clone());
             let tx = loop_tx.clone();
             tokio::spawn(
                 async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
@@ -16756,7 +16757,7 @@ mod tests {
         let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
         let open = {
-            let conn = candidate_conn.clone();
+            let conn = core.dialed(candidate_conn.clone());
             let tx = loop_tx.clone();
             tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
         };
@@ -16777,7 +16778,7 @@ mod tests {
             .expect("the synthetic supervisor channel stays open");
         match &retry {
             Event::SshOutbound { conn, stale, .. } => {
-                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(conn.is(&candidate_conn));
                 assert!(
                     stale
                         .as_ref()
@@ -16818,7 +16819,7 @@ mod tests {
         );
         let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
         let late_open = {
-            let conn = late_conn.clone();
+            let conn = core.dialed(late_conn.clone());
             let stale = stale_conn.clone();
             let tx = loop_tx.clone();
             tokio::spawn(
@@ -16928,7 +16929,7 @@ mod tests {
         let candidate_conn: Arc<dyn MeshConn> = Arc::new(candidate.clone());
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
         let open = {
-            let conn = candidate_conn.clone();
+            let conn = core.dialed(candidate_conn.clone());
             let tx = loop_tx.clone();
             tokio::spawn(
                 async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
@@ -16951,7 +16952,7 @@ mod tests {
             .expect("the synthetic supervisor channel stays open");
         match &retry {
             Event::AgentOutbound { conn, stale, .. } => {
-                assert!(Arc::ptr_eq(conn, &candidate_conn));
+                assert!(conn.is(&candidate_conn));
                 assert!(
                     stale
                         .as_ref()
@@ -16993,7 +16994,7 @@ mod tests {
         );
         let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
         let late_open = {
-            let conn = late_conn.clone();
+            let conn = core.dialed(late_conn.clone());
             let stale = stale_conn.clone();
             let tx = loop_tx.clone();
             tokio::spawn(async move {
@@ -19822,7 +19823,7 @@ mod tests {
             // handle (the registry's): only an explicit close ends it then.
             let serve = || async {
                 let (dialed, accepted) =
-                    tokio::join!(a.dial(id_b, &b_hints, INFERENCE_ALPN), b.accept());
+                    tokio::join!(a.dial_for_test(id_b, &b_hints, INFERENCE_ALPN), b.accept());
                 let accepted = accepted.unwrap().into_conn_for_test();
                 tokio::spawn(serve_inference_conn(
                     accepted.clone(),
@@ -20149,6 +20150,8 @@ mod tests {
             loop_rx: mpsc::Receiver<Event>,
             /// The target's end of the leg's connection.
             at_target: Arc<dyn MeshConn>,
+            /// What the leg's own bind promotes with.
+            registrar: Registrar,
             _ends: (Arc<IrohTransport>, Arc<IrohTransport>),
         }
 
@@ -20159,18 +20162,16 @@ mod tests {
             let snap = snapshot_bytes(&root, 1, &[(id, SELF_UUID), (id_target, TARGET_UUID)], &[]);
             let set = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
             let bind = async |sk| {
-                Arc::new(
-                    IrohTransport::bind_local(
-                        sk,
-                        vec![leg.alpn().to_vec()],
-                        AdmissionHook::new(set.clone()),
-                    )
-                    .await
-                    .unwrap()
-                    .0,
+                let (transport, registrar) = IrohTransport::bind_local(
+                    sk,
+                    vec![leg.alpn().to_vec()],
+                    AdmissionHook::new(set.clone()),
                 )
+                .await
+                .unwrap();
+                (Arc::new(transport), registrar)
             };
-            let (dialer, target) = (bind(sk).await, bind(sk_target).await);
+            let ((dialer, registrar), (target, _)) = (bind(sk).await, bind(sk_target).await);
             let hints = target.bound_sockets();
             let accepting = tokio::spawn({
                 let target = target.clone();
@@ -20223,6 +20224,7 @@ mod tests {
                 leg,
                 loop_rx,
                 at_target,
+                registrar,
                 _ends: (dialer, target),
             }
         }
@@ -20230,7 +20232,12 @@ mod tests {
         impl Rig {
             /// The leg's registration event, held: the connection to register
             /// and the answer the leg is waiting for.
-            async fn held(&mut self) -> (Arc<dyn MeshConn>, oneshot::Sender<bool>) {
+            async fn held(
+                &mut self,
+            ) -> (
+                Arc<dyn MeshConn>,
+                oneshot::Sender<Option<Arc<dyn MeshConn>>>,
+            ) {
                 let event = tokio::time::timeout(PATIENCE, self.loop_rx.recv())
                     .await
                     .expect("the registration event is queued within the bound")
@@ -20238,6 +20245,7 @@ mod tests {
                 let Event::RequestOutbound { conn, registered } = event else {
                     panic!("expected RequestOutbound");
                 };
+                let conn = self.registrar.promote(&conn).expect("the leg's own bind");
                 (conn, registered)
             }
 
@@ -20279,7 +20287,7 @@ mod tests {
                     "{leg:?}: the leg waits for the answer"
                 );
 
-                registered.send(true).unwrap();
+                assert!(registered.send(Some(conn)).is_ok());
                 match leg {
                     Leg::Stoa => {
                         let mut request = rig.next_stream().await;
@@ -20354,7 +20362,7 @@ mod tests {
                     match ending {
                         NoYes::Refused => {
                             let (_, registered) = rig.held().await;
-                            registered.send(false).unwrap();
+                            assert!(registered.send(None).is_ok());
                         }
                         NoYes::AnswerLost => drop(rig.held().await),
                         NoYes::StoppedWhilePending => {
@@ -20479,27 +20487,43 @@ mod tests {
             }
         }
 
-        /// A candidate some other bind accepted is never served: the registrar
-        /// gives nothing for it, and the connection closes. The core's own
+        /// A candidate of some other bind, accepted or dialed, is never used: the
+        /// registrar gives nothing for it, and the connection closes. The core's own
         /// candidate is the control.
         #[tokio::test]
         async fn a_candidate_of_another_bind_is_closed_and_never_served() {
             let (mut core, _root, _, id_peer) = serving_core().await;
-            let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
-            let foreign = Registrar::detached().candidate_over(Arc::new(stub.clone()));
-            assert!(!core.register(Held::Candidate(foreign)));
-            assert!(core.tasks.is_empty(), "a task started");
-            assert!(core.registry.is_empty(), "an entry is left");
-            assert_eq!(
-                stub.closes(),
-                vec![(CLOSE_PROTOCOL_ERROR, b"foreign-candidate".to_vec())]
-            );
+            // An accepted one has its watcher and its serving task, a dialed one
+            // its watcher.
+            for (side, tasks) in [(ConnSide::Incoming, 2), (ConnSide::Outgoing, 1)] {
+                let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
+                let foreign = Registrar::detached().candidate_over(Arc::new(stub.clone()), side);
+                let before = core.tasks.len();
+                let entries = core.registry.get(&id_peer).map_or(0, Vec::len);
+                assert!(core.register(Arc::new(foreign)).is_none(), "{side:?}");
+                assert_eq!(core.tasks.len(), before, "{side:?}: a task started");
+                assert_eq!(
+                    core.registry.get(&id_peer).map_or(0, Vec::len),
+                    entries,
+                    "{side:?}: an entry is left"
+                );
+                assert_eq!(
+                    stub.closes(),
+                    vec![(CLOSE_PROTOCOL_ERROR, b"foreign-candidate".to_vec())],
+                    "{side:?}"
+                );
 
-            let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
-            let own = core.registrar.candidate_over(Arc::new(stub.clone()));
-            assert!(core.register(Held::Candidate(own)), "the control");
-            assert_eq!(core.tasks.len(), 2, "the control");
-            assert!(stub.closes().is_empty(), "the control");
+                let stub = StubConn::with_alpn(id_peer, STOA_ALPN);
+                let own = core.registrar.candidate_over(Arc::new(stub.clone()), side);
+                assert!(core.register(Arc::new(own)).is_some(), "{side:?}: control");
+                assert_eq!(core.tasks.len(), before + tasks, "{side:?}: control");
+                assert!(stub.closes().is_empty(), "{side:?}: control");
+                assert_eq!(
+                    core.registry[&id_peer].len(),
+                    entries + 1,
+                    "{side:?}: control"
+                );
+            }
         }
 
         /// What registering an outbound request connection buys and shows, for
@@ -20517,10 +20541,10 @@ mod tests {
                 let outbound = async |core: &mut SupervisorCore, conn: &StubConn| {
                     let (registered, registration) = oneshot::channel();
                     core.on_event(Event::RequestOutbound {
-                        conn: Arc::new(conn.clone()),
+                        conn: core.dialed(Arc::new(conn.clone())),
                         registered,
                     });
-                    registration.await.unwrap()
+                    registration.await.unwrap().is_some()
                 };
 
                 let live = StubConn::with_alpn(id_peer, leg.alpn());
@@ -20543,6 +20567,302 @@ mod tests {
                 );
                 assert_eq!(late.closes(), revoked, "{leg:?}: the registration");
                 assert!(core.registry.is_empty(), "{leg:?}");
+            }
+        }
+    }
+
+    /// Coordinator-roles part 1, pin 15: a connection this seat dialed carries
+    /// nothing before its registration says yes. The production leg dials a
+    /// real target, the test holds its registration event across an install,
+    /// and the target keeps the earlier member list, so no close or refusal
+    /// seen there is its own.
+    mod dialed_candidates {
+        use super::registration_order::{SELF_UUID, TARGET_UUID, serving_core};
+        use super::*;
+        use crate::coord::write_frame;
+        use crate::stoa::{StoaRequest, StoaResponse};
+        use std::sync::atomic::Ordering::SeqCst;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        const OTHER_UUID: &str = "00000000-0000-4000-8000-0000000000a4";
+        const MARK: &[u8; 21] = b"the test's own stream";
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Leg {
+            Presence,
+            Stoa,
+            Inference,
+            Ssh,
+            Agent,
+        }
+
+        impl Leg {
+            const ALL: [Self; 5] = [
+                Self::Presence,
+                Self::Stoa,
+                Self::Inference,
+                Self::Ssh,
+                Self::Agent,
+            ];
+
+            fn alpn(self) -> &'static [u8] {
+                match self {
+                    Self::Presence => PRESENCE_ALPN,
+                    Self::Stoa => STOA_ALPN,
+                    Self::Inference => INFERENCE_ALPN,
+                    Self::Ssh => SSH_ALPN,
+                    Self::Agent => crate::SSH_AGENT_ALPN,
+                }
+            }
+        }
+
+        /// What happens while the registration is held.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Meanwhile {
+            /// The installed list drops the target's key.
+            KeyDropped,
+            /// The installed list has no such member.
+            Removed,
+            /// The event is lost, and with it the answer.
+            Lost,
+            /// The installed list drops another member's key: the control.
+            AnotherDropped,
+        }
+
+        /// Start `leg` as production does. The handle gives whether the caller
+        /// got what it asked for; presence has no caller.
+        fn start(
+            core: &mut SupervisorCore,
+            leg: Leg,
+            target: MeshId,
+            hints: Vec<SocketAddr>,
+        ) -> Option<tokio::task::JoinHandle<Result<(), MeshCallError>>> {
+            let (transport, tx) = (core.transport.clone(), core.tx.clone());
+            Some(match leg {
+                Leg::Presence => {
+                    core.static_peers = vec![StaticPeer {
+                        id: target,
+                        relay_url: None,
+                        hints,
+                    }];
+                    core.reconcile_redials();
+                    return None;
+                }
+                Leg::Stoa => tokio::spawn(async move {
+                    let (reply, answer) = oneshot::channel();
+                    let request = StoaRequest::default();
+                    stoa::call(transport, target, None, hints, request, tx, reply).await;
+                    answer.await.expect("the leg answers").map(|_| ())
+                }),
+                Leg::Inference => tokio::spawn(async move {
+                    let (reply, answer) = oneshot::channel();
+                    let envelope = CapabilityEnvelope::default();
+                    inference::dial(transport, target, None, hints, envelope, tx, reply).await;
+                    let (_, mut stream, _conn) = answer.await.expect("the leg answers")?;
+                    // A stream reaches its peer with its first byte, which is
+                    // the caller's to send.
+                    stream.write_all(b"r").await.unwrap();
+                    let _ = stream.read_u8().await;
+                    Ok(())
+                }),
+                Leg::Ssh => tokio::spawn(async move {
+                    let (reply, answer) = oneshot::channel();
+                    let service = "ssh".to_string();
+                    crate::ssh::dial(
+                        transport,
+                        target,
+                        None,
+                        hints,
+                        None,
+                        vec![],
+                        service,
+                        tx,
+                        reply,
+                    )
+                    .await;
+                    answer.await.expect("the leg answers").map(|_| ())
+                }),
+                Leg::Agent => tokio::spawn(async move {
+                    let (reply, answer) = oneshot::channel();
+                    let open = crate::ssh_agent::AgentOpen {
+                        correlation_id: "a-test".into(),
+                        principal: None,
+                    };
+                    crate::ssh_agent::dial(transport, target, None, hints, None, open, tx, reply)
+                        .await;
+                    answer.await.expect("the leg answers").map(|_| ())
+                }),
+            })
+        }
+
+        /// While the registration is held the leg has opened no stream: the test
+        /// opens one on the held connection, and the target, which yields a
+        /// peer's streams in the order they were opened, yields that one first.
+        /// After it the leg never gets a connection, whichever way the yes stays
+        /// out. The caller's error is registration's own no and not a failed
+        /// stream's, the target sees the close, and no task of the connection
+        /// has run. The control takes the same path across an install that
+        /// changes another member, and its stream or its tasks appear.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_dialed_connection_carries_nothing_before_registrations_yes() {
+            for leg in Leg::ALL {
+                for held in [
+                    Meanwhile::KeyDropped,
+                    Meanwhile::Removed,
+                    Meanwhile::Lost,
+                    Meanwhile::AnotherDropped,
+                ] {
+                    let at = format!("{leg:?} {held:?}");
+                    let (mut core, root, _, id_other) = serving_core().await;
+                    let (sk_self, sk_target) = (random_secret(), random_secret());
+                    let (id_self, id_target) =
+                        (*sk_self.public().as_bytes(), *sk_target.public().as_bytes());
+                    let members = [
+                        (id_self, SELF_UUID),
+                        (id_target, TARGET_UUID),
+                        (id_other, OTHER_UUID),
+                    ];
+                    let admitting = snapshot_bytes(&root, 2, &members, &[]);
+                    assert!(
+                        core.try_install(&admitting, SnapshotSource::File, now_unix())
+                            .installed()
+                    );
+                    let (seat, registrar) = IrohTransport::bind_local(
+                        sk_self,
+                        vec![leg.alpn().to_vec()],
+                        AdmissionHook::new(core.authorized.clone()),
+                    )
+                    .await
+                    .unwrap();
+                    (core.transport, core.registrar) = (Arc::new(seat), registrar);
+                    core.local_id = id_self;
+                    let (tx, mut events) = mpsc::channel(8);
+                    core.tx = tx;
+                    let target_set = set_from(&admitting, &root.root_public_sec1());
+                    let (target, _) = IrohTransport::bind_local(
+                        sk_target,
+                        vec![leg.alpn().to_vec()],
+                        AdmissionHook::new(Arc::new(RwLock::new(target_set))),
+                    )
+                    .await
+                    .unwrap();
+
+                    let caller = start(&mut core, leg, id_target, target.bound_sockets());
+                    let at_target = tokio::time::timeout(PATIENCE, target.accept())
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the dial reaches the target"))
+                        .unwrap()
+                        .into_conn_for_test();
+                    let event = tokio::time::timeout(PATIENCE, events.recv())
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the registration is asked for"))
+                        .unwrap();
+                    let started = core.serving_started.clone();
+                    {
+                        let candidate = match &event {
+                            Event::Dialed { conn, .. } => conn,
+                            Event::RequestOutbound { conn, .. }
+                            | Event::SshOutbound { conn, .. }
+                            | Event::AgentOutbound { conn, .. } => &**conn,
+                            _ => panic!("{at}: not a registration"),
+                        };
+                        let conn = core.registrar.promote(candidate).unwrap();
+                        let mut mark = conn.open_stream().await.unwrap();
+                        mark.write_all(MARK).await.unwrap();
+                        let first = tokio::time::timeout(PATIENCE, async {
+                            let mut first = at_target.accept_stream().await.unwrap();
+                            let mut got = [0u8; MARK.len()];
+                            first.read_exact(&mut got).await.map(|_| got)
+                        })
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: a stream was opened before the mark"));
+                        assert_eq!(&first.unwrap(), MARK, "{at}: used before the yes");
+                    }
+
+                    let next = match held {
+                        Meanwhile::KeyDropped => {
+                            Some(snapshot_bytes_keyless(&root, 3, &members, &[id_target]))
+                        }
+                        Meanwhile::Removed => {
+                            Some(snapshot_bytes(&root, 3, &members, &[TARGET_UUID]))
+                        }
+                        Meanwhile::AnotherDropped => {
+                            Some(snapshot_bytes_keyless(&root, 3, &members, &[id_other]))
+                        }
+                        Meanwhile::Lost => None,
+                    };
+                    if let Some(next) = next {
+                        assert!(
+                            core.try_install(&next, SnapshotSource::File, now_unix())
+                                .installed(),
+                            "{at}"
+                        );
+                        core.on_event(event);
+                    } else {
+                        drop(event);
+                    }
+
+                    if held == Meanwhile::AnotherDropped {
+                        if leg == Leg::Presence {
+                            // Its watcher, its pinger and its attendant.
+                            tokio::time::timeout(PATIENCE, async {
+                                while started.load(SeqCst) < 3 {
+                                    tokio::time::sleep(Duration::from_millis(1)).await;
+                                }
+                            })
+                            .await
+                            .unwrap_or_else(|_| panic!("{at}: the control starts its tasks"));
+                        } else {
+                            let mut stream =
+                                tokio::time::timeout(PATIENCE, at_target.accept_stream())
+                                    .await
+                                    .unwrap_or_else(|_| panic!("{at}: the control's stream"))
+                                    .unwrap();
+                            let _ = write_frame(&mut stream, &StoaResponse::default()).await;
+                        }
+                        continue;
+                    }
+
+                    let stream = tokio::time::timeout(PATIENCE, at_target.accept_stream())
+                        .await
+                        .unwrap_or_else(|_| panic!("{at}: the connection stays open"));
+                    assert!(stream.is_err(), "{at}: a stream reached the target");
+                    let (code, reason): (u32, &[u8]) = match (held, leg) {
+                        // Nobody is left to give a reason: the last handle went.
+                        (Meanwhile::Lost, Leg::Presence) => (0, b""),
+                        (Meanwhile::Lost, _) => (CLOSE_SHUTDOWN, b"shutdown"),
+                        _ => (CLOSE_REVOKED, b"revoked"),
+                    };
+                    assert_eq!(
+                        at_target.closed().await,
+                        CloseCause::Peer {
+                            code: u64::from(code),
+                            reason: reason.to_vec(),
+                        },
+                        "{at}"
+                    );
+                    if let Some(caller) = caller {
+                        let outcome = tokio::time::timeout(PATIENCE, caller)
+                            .await
+                            .unwrap_or_else(|_| panic!("{at}: the caller still waits"))
+                            .unwrap();
+                        match (held, outcome) {
+                            (Meanwhile::Lost, Err(MeshCallError::SupervisorStopped)) => {}
+                            (
+                                Meanwhile::KeyDropped | Meanwhile::Removed,
+                                Err(MeshCallError::Unreachable(why)),
+                            ) if why.contains("stopped admitting the peer") => {}
+                            (_, other) => panic!("{at}: {other:?}"),
+                        }
+                    }
+                    tokio::time::timeout(PATIENCE, async {
+                        while core.tasks.join_next().await.is_some() {}
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("{at}: a task outlived its connection"));
+                    assert_eq!(started.load(SeqCst), 0, "{at}: a task ran");
+                    assert!(!core.registry.contains_key(&id_target), "{at}");
+                }
             }
         }
     }
@@ -20804,7 +21124,7 @@ mod tests {
 
                     let hints = seat.bound_sockets();
                     let (dialed, candidate) = tokio::time::timeout(PATIENCE, async {
-                        tokio::join!(peer.dial(id_self, &hints, alpn), seat.accept())
+                        tokio::join!(peer.dial_for_test(id_self, &hints, alpn), seat.accept())
                     })
                     .await
                     .unwrap_or_else(|_| panic!("{at}: the pair connects"));
@@ -21070,7 +21390,7 @@ mod tests {
 
             let keyless = bind(sk_keyless).await;
             let reason = proxenos_ipc::KEYLESS_PEER_REASON;
-            match tokio::time::timeout(PATIENCE, keyless.dial(id_seat, &hints, STOA_ALPN))
+            match tokio::time::timeout(PATIENCE, keyless.dial_for_test(id_seat, &hints, STOA_ALPN))
                 .await
                 .expect("the keyless carrier's dial hung")
             {
@@ -21102,10 +21422,11 @@ mod tests {
             }
 
             let keyed = bind(sk_keyed).await;
-            let conn = tokio::time::timeout(PATIENCE, keyed.dial(id_seat, &hints, STOA_ALPN))
-                .await
-                .expect("the keyed carrier's dial hung")
-                .expect("a keyed member is admitted");
+            let conn =
+                tokio::time::timeout(PATIENCE, keyed.dial_for_test(id_seat, &hints, STOA_ALPN))
+                    .await
+                    .expect("the keyed carrier's dial hung")
+                    .expect("a keyed member is admitted");
             let mut stream = conn.open_stream().await.unwrap();
             write_frame(&mut stream, &request).await.unwrap();
             let _: StoaResponse = tokio::time::timeout(PATIENCE, read_frame(&mut stream))

@@ -403,12 +403,13 @@ impl LiveLeg {
     async fn splice_admitted_stream(
         &self,
     ) -> (
-        Box<dyn proxenos_ipc::MeshConn>,
+        Arc<dyn proxenos_ipc::MeshConn>,
         Box<dyn proxenos_ipc::MeshStream>,
     ) {
         let conn = tokio::time::timeout(
             PATIENCE,
-            self.dialer.dial(self.seat_ep, &self.hints, SSH_ALPN),
+            self.dialer
+                .dial_for_test(self.seat_ep, &self.hints, SSH_ALPN),
         )
         .await
         .expect("dial timed out")
