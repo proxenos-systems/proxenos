@@ -107,7 +107,7 @@
 
 use crate::error::SandboxError;
 use landlock::RulesetStatus;
-use proxenos_ipc::{SHARED_PATH_PLACES, SharedPathError};
+use proxenos_ipc::{SHARED_PATH_PLACES, SharedPathError, resolve_shared_path};
 use proxenos_types::SandboxId;
 use std::fs::File;
 use std::os::unix::net::UnixStream as StdUnixStream;
@@ -287,27 +287,24 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
 /// handle, not the path, is what the landlock rule and the 9p server are built
 /// from, so the share stays the directory the caller named then.
 ///
-/// Refuses a path that does not exist, is no directory, or is itself a link. The
-/// daemon has resolved the path before ([`proxenos_ipc::resolve_shared_path`]), but
-/// the folder can change between that look and this open, so a link at its end is
-/// refused here too.
+/// Refuses a path that does not exist, is no directory, or has a link in any part.
+/// The daemon has resolved the path before ([`resolve_shared_path`]), but a folder on
+/// it can change between that look and this open, so no link is followed here, not
+/// even one of the system's: a resolved path has none.
 pub(super) fn open_share_root(host: &Path) -> Result<File, SandboxError> {
-    use rustix::fs::{Mode, OFlags, open};
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 
-    // Without the trailing slash or dot that would make the kernel follow a
-    // link in the last component.
+    // As messages name it: without a trailing slash or dot.
     let host: PathBuf = host.components().collect();
-    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    open(&host, flags, Mode::empty())
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    openat2(CWD, &host, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS)
         .map(File::from)
         .map_err(|error| {
-            if let Ok(target) = std::fs::read_link(&host) {
-                let refusal = SharedPathError::Link {
-                    path: host.clone(),
-                    link: host.clone(),
-                    target,
-                };
-                return SandboxError::InvalidSpec(refusal.to_string());
+            // A second look names the link, if it is still there.
+            if error == rustix::io::Errno::LOOP
+                && let Err(link @ SharedPathError::Link { .. }) = resolve_shared_path(&host)
+            {
+                return SandboxError::InvalidSpec(link.to_string());
             }
             let why = if error == rustix::io::Errno::NOTDIR {
                 "it is not a folder".to_string()
@@ -2094,8 +2091,8 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// Only a folder is shared, and by its own name: what is refused says why,
-    /// and a link says where it leads.
+    /// Only a folder is shared, and by a path without a link: what is refused says
+    /// why, and a link, at the end or above it, says where it leads.
     #[test]
     fn open_share_root_takes_a_folder_by_its_own_name() {
         let base = tempfile::tempdir().unwrap();
@@ -2107,10 +2104,15 @@ mod tests {
 
         let leads_to =
             format!("it is a link to {folder:?}. Proxenos does not follow this link. If you made");
+        let above = format!(
+            "{:?} in it is a link to {:?}. ",
+            base.path().join("above"),
+            base.path()
+        );
         let cases = [
             ("folder", None),
             ("folder/", None),
-            ("above/folder", None),
+            ("above/folder", Some(above.as_str())),
             ("missing", Some("cannot be opened")),
             ("file", Some("is not a folder")),
             ("link", Some(leads_to.as_str())),
