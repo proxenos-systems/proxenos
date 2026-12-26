@@ -17,8 +17,8 @@ url = "https://entitlement.beta.proxenos.systems"
 managed_suffixes = ["relay.beta.proxenos.systems"]
 
 # agora-beta's coordinator. FILL IN endpoint_id from the B3 ceremony's
-# `agora-beta.endpoint-id`: the all-zero value below is a placeholder, and no
-# seat can reach a coordinator by it.
+# `agora-beta.endpoint-id` (a tester: from the tester notice): the all-zero
+# value below is a placeholder, and no seat can reach a coordinator by it.
 [[mesh.coordinators]]
 endpoint_id = "0000000000000000000000000000000000000000000000000000000000000000"
 relay_url = "https://usw1-1.relay.beta.proxenos.systems"

@@ -326,13 +326,15 @@ pub trait MeshTransport: Send + Sync {
 
     /// Dial `peer` (with optional direct-address `hints` for offline/LAN
     /// determinism — discovery, hole-punch, and relay fallback are otherwise
-    /// the transport's concern). ALPN selects the protocol.
+    /// the transport's concern). ALPN selects the protocol. The connection
+    /// comes back as a [`Candidate`], like an accepted one: it carries no
+    /// stream until the [`Registrar`] of this endpoint's bind promotes it.
     async fn dial(
         &self,
         peer: MeshId,
         hints: &[SocketAddr],
         alpn: &[u8],
-    ) -> Result<Box<dyn MeshConn>, MeshError>;
+    ) -> Result<Candidate, MeshError>;
 
     /// Accept the next **admitted** inbound connection, as a [`Candidate`]:
     /// it carries no stream until the [`Registrar`] of this endpoint's bind
@@ -348,13 +350,13 @@ pub trait MeshTransport: Send + Sync {
 /// inner endpoint, so a rebind keeps it.
 type BindMark = Arc<()>;
 
-/// An accepted connection that nothing may serve yet (coordinator-roles
-/// part 1, H1). The handshake admitted its peer by the set of that moment; an
-/// install can change the set before the connection is registered. So it can be
-/// identified, observed and closed, and it has no stream: only
-/// [`Registrar::promote`] gives the usable connection, and registration calls
-/// that after its check of the current set. A caller that forgets the step
-/// holds something it cannot serve.
+/// A connection, accepted or dialed, that nothing may use yet
+/// (coordinator-roles part 1, H1 and J1). The handshake admitted its peer by
+/// the set of that moment; an install can change the set before the connection
+/// is registered. So it can be identified, observed and closed, and it has no
+/// stream: only [`Registrar::promote`] gives the usable connection, and
+/// registration calls that after its check of the current set. A caller that
+/// forgets the step holds something it can neither serve nor send on.
 ///
 /// Dropped before a promotion, it closes its connection.
 ///
@@ -378,8 +380,28 @@ type BindMark = Arc<()>;
 /// fn usable<T: proxenos_ipc::MeshConn>() {}
 /// usable::<proxenos_ipc::Candidate>();
 /// ```
+///
+/// Both dials return one, so a dialer has no stream before registration
+/// either:
+///
+/// ```compile_fail,E0599
+/// use proxenos_ipc::{IrohTransport, MeshError, MeshTransport};
+/// # async fn send(seat: IrohTransport) -> Result<(), MeshError> {
+/// let _ = seat.dial([0; 32], &[], b"alpn").await?.open_stream().await;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use proxenos_ipc::{IrohTransport, MeshError};
+/// # async fn send(seat: IrohTransport) -> Result<(), MeshError> {
+/// let _ = seat.dial_with_relay([0; 32], "url", &[], b"alpn").await?.open_stream().await;
+/// # Ok(())
+/// # }
+/// ```
 pub struct Candidate {
     conn: Arc<dyn MeshConn>,
+    side: ConnSide,
     bind: BindMark,
 }
 
@@ -394,9 +416,16 @@ impl Candidate {
         self.conn.alpn()
     }
 
-    /// Which end opened it: the remote one, always.
+    /// Which end opened it: the remote one for an accepted connection, this
+    /// one for a dialed one.
     pub fn side(&self) -> ConnSide {
-        ConnSide::Incoming
+        self.side
+    }
+
+    /// Whether `conn` is the connection under this candidate, as opposed to
+    /// another one to the same peer.
+    pub fn is(&self, conn: &Arc<dyn MeshConn>) -> bool {
+        Arc::ptr_eq(&self.conn, conn)
     }
 
     /// Current path observability for this connection.
@@ -410,17 +439,19 @@ impl Candidate {
     }
 
     /// The connection, with no registration: for a test that plays the peer
-    /// and serves by hand.
-    #[cfg(any(test, feature = "test-seams"))]
+    /// and serves or sends by hand, and for the `spikes/` binaries, which run
+    /// no supervisor.
+    #[cfg(any(test, feature = "test-seams", feature = "raw-endpoint"))]
     pub fn into_conn_for_test(self) -> Arc<dyn MeshConn> {
         self.conn
     }
 }
 
 /// The right to turn a bind's [`Candidate`]s into usable connections
-/// (coordinator-roles part 1, H1). Binding returns the transport together with
-/// its one `Registrar`, so whoever binds decides who holds it: on a seat, the
-/// supervisor's registration, which promotes only after its check passes.
+/// (coordinator-roles part 1, H1 and J1). Binding returns the transport
+/// together with its one `Registrar`, so whoever binds decides who holds it: on
+/// a seat, the supervisor's registration, which promotes only after its check
+/// passes.
 ///
 /// It is neither `Clone` nor constructible outside this crate, and it promotes
 /// no other bind's candidates. It outlives a
@@ -441,8 +472,8 @@ pub struct Registrar {
 }
 
 impl Registrar {
-    /// The usable connection under `candidate`, or `None` when another bind
-    /// accepted it. The caller has made its check; this asks nothing about the
+    /// The usable connection under `candidate`, or `None` when it came from
+    /// another bind. The caller has made its check; this asks nothing about the
     /// peer.
     pub fn promote(&self, candidate: &Candidate) -> Option<Arc<dyn MeshConn>> {
         Arc::ptr_eq(&self.bind, &candidate.bind).then(|| candidate.conn.clone())
@@ -459,9 +490,10 @@ impl Registrar {
 
     /// A candidate of this registrar's bind over a test's own connection.
     #[cfg(any(test, feature = "test-seams"))]
-    pub fn candidate_over(&self, conn: Arc<dyn MeshConn>) -> Candidate {
+    pub fn candidate_over(&self, conn: Arc<dyn MeshConn>, side: ConnSide) -> Candidate {
         Candidate {
             conn,
+            side,
             bind: self.bind.clone(),
         }
     }
@@ -508,7 +540,9 @@ pub struct ExemptTransport {
 
 impl ExemptTransport {
     /// The transport, for everything but accepting: its own
-    /// [`accept`](MeshTransport::accept) yields candidates nobody can promote.
+    /// [`accept`](MeshTransport::accept) yields candidates nobody can promote,
+    /// and so do its dials, but for
+    /// [`dial_coordination`](IrohTransport::dial_coordination).
     pub fn transport(&self) -> &Arc<IrohTransport> {
         &self.transport
     }
@@ -1438,7 +1472,8 @@ pub struct IrohTransport {
     // a bound endpoint, and the admission hook must be the SAME hook (the
     // shared membership view) or a rebind would silently fork enforcement.
     recipe: BindRecipe,
-    // Shared with this bind's one `Registrar` and every candidate it accepts.
+    // Shared with this bind's one `Registrar` and every candidate it accepts
+    // or dials.
     bind: BindMark,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
@@ -1501,7 +1536,8 @@ impl IrohTransport {
     /// must not broadcast).
     ///
     /// The [`Registrar`] it returns is the only one this bind will have: a
-    /// caller that drops it has an endpoint that dials and serves nothing.
+    /// caller that drops it has an endpoint that serves nothing and dials for
+    /// coordination only ([`dial_coordination`](Self::dial_coordination)).
     ///
     /// The signature is the real guard; this doctest documents it and
     /// catches an `Option`/default creeping back:
@@ -1893,22 +1929,68 @@ impl IrohTransport {
         relay_url: &str,
         hints: &[SocketAddr],
         alpn: &[u8],
+    ) -> Result<Candidate, MeshError> {
+        let conn = self.connect(peer, Some(relay_url), hints, alpn).await?;
+        Ok(self.dialed(conn))
+    }
+
+    /// Dial `peer` for coordination: the one dial whose connection is usable
+    /// at once (coordinator-roles part 1, J1). An outgoing coordinator client
+    /// is never registered (it runs its own membership check before every
+    /// request), and a keyless member may be dialed for this protocol, so the
+    /// route has [`COORD_ALPN`] built in and takes no protocol:
+    ///
+    /// ```compile_fail,E0061
+    /// # async fn send(seat: proxenos_ipc::IrohTransport) {
+    /// let _ = seat.dial_coordination([0; 32], None, &[], b"alpn").await;
+    /// # }
+    /// ```
+    pub async fn dial_coordination(
+        &self,
+        peer: MeshId,
+        relay_url: Option<&str>,
+        hints: &[SocketAddr],
     ) -> Result<Box<dyn MeshConn>, MeshError> {
+        let conn = self.connect(peer, relay_url, hints, COORD_ALPN).await?;
+        Ok(Box::new(IrohConn { conn }))
+    }
+
+    /// Dial `peer` with no registration: for a test that plays the peer and
+    /// sends by hand.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn dial_for_test(
+        &self,
+        peer: MeshId,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Arc<dyn MeshConn>, MeshError> {
+        Ok(self.dial(peer, hints, alpn).await?.into_conn_for_test())
+    }
+
+    /// The one connect behind every dial.
+    async fn connect(
+        &self,
+        peer: MeshId,
+        relay_url: Option<&str>,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Connection, MeshError> {
         let id = iroh::PublicKey::from_bytes(&peer)
             .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
-        let url: RelayUrl = relay_url
-            .parse()
-            .map_err(|e| MeshError::Dial(format!("bad relay url {relay_url:?}: {e}")))?;
-        let mut addr = EndpointAddr::new(id).with_relay_url(url);
+        let mut addr = EndpointAddr::new(id);
+        if let Some(relay_url) = relay_url {
+            let url: RelayUrl = relay_url
+                .parse()
+                .map_err(|e| MeshError::Dial(format!("bad relay url {relay_url:?}: {e}")))?;
+            addr = addr.with_relay_url(url);
+        }
         for hint in hints {
             addr = addr.with_ip_addr(*hint);
         }
-        let conn = self
-            .current()
+        self.current()
             .connect(addr, alpn)
             .await
-            .map_err(|e| MeshError::Dial(e.to_string()))?;
-        Ok(Box::new(IrohConn { conn }))
+            .map_err(|e| MeshError::Dial(e.to_string()))
     }
 
     /// Insert `url` into the endpoint's live relay map (byzantion/5.3),
@@ -2004,19 +2086,9 @@ impl MeshTransport for IrohTransport {
         peer: MeshId,
         hints: &[SocketAddr],
         alpn: &[u8],
-    ) -> Result<Box<dyn MeshConn>, MeshError> {
-        let id = iroh::PublicKey::from_bytes(&peer)
-            .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
-        let mut addr = EndpointAddr::new(id);
-        for hint in hints {
-            addr = addr.with_ip_addr(*hint);
-        }
-        let conn = self
-            .current()
-            .connect(addr, alpn)
-            .await
-            .map_err(|e| MeshError::Dial(e.to_string()))?;
-        Ok(Box::new(IrohConn { conn }))
+    ) -> Result<Candidate, MeshError> {
+        let conn = self.connect(peer, None, hints, alpn).await?;
+        Ok(self.dialed(conn))
     }
 
     async fn accept(&self) -> Result<Candidate, MeshError> {
@@ -2184,6 +2256,15 @@ impl IrohTransport {
     fn candidate(&self, conn: Connection, slot: Option<SourceSlot>) -> Candidate {
         Candidate {
             conn: Arc::new(IrohConn::admitted(conn, slot)),
+            side: ConnSide::Incoming,
+            bind: self.bind.clone(),
+        }
+    }
+
+    fn dialed(&self, conn: Connection) -> Candidate {
+        Candidate {
+            conn: Arc::new(IrohConn { conn }),
+            side: ConnSide::Outgoing,
             bind: self.bind.clone(),
         }
     }
@@ -2515,7 +2596,7 @@ mod tests {
         hints: &[SocketAddr],
     ) -> Result<(), String> {
         let d = Duration::from_secs(10);
-        let conn = tokio::time::timeout(d, t.dial(peer, hints, ALPN))
+        let conn = tokio::time::timeout(d, t.dial_for_test(peer, hints, ALPN))
             .await
             .map_err(|_| "dial timed out".to_string())?
             .map_err(|e| e.to_string())?;
@@ -2778,7 +2859,7 @@ mod tests {
             cause
         });
 
-        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+        let conn = tokio::time::timeout(d, b.dial_for_test(a_id, &a_hints, ALPN))
             .await
             .unwrap()
             .unwrap();
@@ -2887,7 +2968,7 @@ mod tests {
             conn
         });
 
-        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+        let conn = tokio::time::timeout(d, b.dial_for_test(a_id, &a_hints, ALPN))
             .await
             .unwrap()
             .unwrap();
@@ -3095,7 +3176,7 @@ mod tests {
             }
             let hints = a.bound_sockets();
             let (dialed, candidate) = tokio::time::timeout(d, async {
-                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+                tokio::join!(b.dial_for_test(id_a, &hints, ALPN), a.accept())
             })
             .await
             .expect("the pair connects");
@@ -3146,7 +3227,7 @@ mod tests {
         let d = Duration::from_secs(10);
         for refused in [true, false] {
             let (dialed, candidate) = tokio::time::timeout(d, async {
-                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+                tokio::join!(b.dial_for_test(id_a, &hints, ALPN), a.accept())
             })
             .await
             .expect("the pair connects");
@@ -3499,7 +3580,8 @@ mod tests {
         )
         .await;
 
-        let dialed = tokio::time::timeout(Duration::from_secs(10), a.dial(id_b, &[], ALPN)).await;
+        let dialed =
+            tokio::time::timeout(Duration::from_secs(10), a.dial_for_test(id_b, &[], ALPN)).await;
         let contacts = contacts.load(Ordering::SeqCst);
         assert_eq!(contacts, 0, "the relay was contacted");
         let error = dialed
@@ -3647,7 +3729,7 @@ mod tests {
         });
 
         // Member: NO hints, NO relay — the address came from mDNS alone.
-        let conn = tokio::time::timeout(Duration::from_secs(30), b.dial(id_a, &[], ALPN))
+        let conn = tokio::time::timeout(Duration::from_secs(30), b.dial_for_test(id_a, &[], ALPN))
             .await
             .expect("mDNS resolve+dial timed out")
             .expect("member dial via mDNS");
@@ -3656,7 +3738,8 @@ mod tests {
 
         // Stranger (valid endpoint, same service name, NOT in the set):
         // discovery finds the address; admission refuses the connection.
-        match tokio::time::timeout(Duration::from_secs(30), c.dial(id_a, &[], ALPN)).await {
+        match tokio::time::timeout(Duration::from_secs(30), c.dial_for_test(id_a, &[], ALPN)).await
+        {
             Err(_) => panic!("stranger dial should resolve via mDNS and be REFUSED, not hang"),
             Ok(Err(_)) => {} // surfaced as a dial error
             Ok(Ok(conn)) => {
@@ -3916,7 +3999,11 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(10), conn.closed()).await
         });
 
-        let _ = tokio::time::timeout(d, seat.dial(id_t, &t_hints, b"proxenos/presence/1")).await;
+        let _ = tokio::time::timeout(
+            d,
+            seat.dial_for_test(id_t, &t_hints, b"proxenos/presence/1"),
+        )
+        .await;
         let observed = tokio::time::timeout(2 * d, observed)
             .await
             .expect("the dial never reached the target");
@@ -4118,7 +4205,7 @@ mod tests {
                 .0;
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            member.dial(id_s, &hints, COORD_ALPN),
+            member.dial_for_test(id_s, &hints, COORD_ALPN),
         )
         .await
         .unwrap()
@@ -4158,14 +4245,14 @@ mod tests {
 
         for alpn in SEAT_ALPNS.iter().filter(|a| **a != COORD_ALPN) {
             let label = String::from_utf8_lossy(alpn).into_owned();
-            let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, alpn)).await;
+            let dial = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, alpn)).await;
             assert!(matches!(dial, Ok(Err(_))), "{label}: dial");
             let dial =
                 tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, alpn)).await;
             assert!(matches!(dial, Ok(Err(_))), "{label}: dial_with_relay");
         }
 
-        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("coordination dial");
@@ -4173,12 +4260,22 @@ mod tests {
         let conn = tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, COORD_ALPN))
             .await
             .unwrap()
-            .expect("coordination dial_with_relay");
+            .expect("coordination dial_with_relay")
+            .into_conn_for_test();
         one_byte_roundtrip(&*conn).await.unwrap();
+        // The coordinator client's own route, by address and by relay.
+        for relay in [None, Some(relay)] {
+            let conn = tokio::time::timeout(d, seat.dial_coordination(id_t, relay, &t_hints))
+                .await
+                .unwrap()
+                .expect("dial_coordination");
+            assert_eq!(conn.alpn(), COORD_ALPN);
+            one_byte_roundtrip(&*conn).await.unwrap();
+        }
         assert_eq!(
             attempts.load(Ordering::SeqCst),
-            2,
-            "only the two coordination dials reached the target"
+            4,
+            "only the four coordination dials reached the target"
         );
     }
 
@@ -4239,7 +4336,7 @@ mod tests {
                 .await
                 .unwrap()
                 .0;
-        let conn = tokio::time::timeout(d, member.dial(id_s, &hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, member.dial_for_test(id_s, &hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("a keyed member's coordination dial");
@@ -4260,7 +4357,7 @@ mod tests {
         // dial calls.
         let relay = "https://127.0.0.1:1";
         let (t_hints, t_attempts) = counting_target(sk_t).await;
-        let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, presence)).await;
+        let dial = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, presence)).await;
         assert!(matches!(dial, Ok(Err(_))), "dial to a keyless target");
         let dial =
             tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, presence)).await;
@@ -4268,7 +4365,7 @@ mod tests {
             matches!(dial, Ok(Err(_))),
             "dial_with_relay to a keyless target"
         );
-        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("coordination dial to a keyless target");
@@ -4281,7 +4378,8 @@ mod tests {
 
         // The keyless seat's own dials, from its successor endpoint.
         let (u_hints, u_attempts) = counting_target(sk_u).await;
-        let dial = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, presence)).await;
+        let dial =
+            tokio::time::timeout(d, keyless_seat.dial_for_test(id_u, &u_hints, presence)).await;
         assert!(matches!(dial, Ok(Err(_))), "a keyless seat's presence dial");
         let dial = tokio::time::timeout(
             d,
@@ -4292,7 +4390,7 @@ mod tests {
             matches!(dial, Ok(Err(_))),
             "a keyless seat's presence dial_with_relay"
         );
-        let conn = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, keyless_seat.dial_for_test(id_u, &u_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("a keyless seat's coordination dial");
@@ -5081,7 +5179,7 @@ mod tests {
                 .expect("rig: a forwarder ended early");
         }
 
-        let conn = tokio::time::timeout(PATIENCE, b.dial(id_a, &a_hints, ALPN))
+        let conn = tokio::time::timeout(PATIENCE, b.dial_for_test(id_a, &a_hints, ALPN))
             .await
             .expect("an honest dial is accepted after a stalled handshake started for each slot")
             .expect("the honest dial is admitted");

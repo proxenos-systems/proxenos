@@ -324,6 +324,8 @@ pub type Allocation = (String, String, Option<String>);
 /// why `--transition` cannot start a new root) — plus `grants: none` (a
 /// grant names an existing seat). It is NOT the phone: no diff, no
 /// petname map, no replay ledger; the simulator suite proves the phone half.
+/// A `new` row with no capability key is minted with an empty slot, as the
+/// phone mints it; a key that is present must be 32 hex bytes.
 /// Dev-software custody only — the root key dies with the caller's process.
 pub fn rig_sign_genesis(
     root: &proxenos_mesh_cert::MeshRoot,
@@ -331,12 +333,22 @@ pub fn rig_sign_genesis(
     now_unix: u64,
     validity_secs: u64,
 ) -> anyhow::Result<(proxenos_mesh_cert::SignedSnapshot, Vec<Allocation>)> {
+    // `m55::V4New` requires the key, which the v4 contract did; a v5 row
+    // may leave it out.
+    #[derive(serde::Deserialize)]
+    struct NewRow {
+        endpoint_id: String,
+        #[serde(default)]
+        capability_pubkey: Option<String>,
+        #[serde(default)]
+        proposed_petname: Option<String>,
+    }
     #[derive(serde::Deserialize)]
     struct Request {
         version: u64,
         installed_epoch: u64,
         existing: Vec<crate::m55::V4Existing>,
-        new: Vec<crate::m55::V4New>,
+        new: Vec<NewRow>,
         relays: Vec<crate::m55::V3Relay>,
         grants: serde_json::Value,
     }
@@ -382,13 +394,14 @@ pub fn rig_sign_genesis(
         let endpoint = crate::snapshot::hex_decode32(&row.endpoint_id).ok_or_else(|| {
             anyhow::anyhow!("endpoint_id {:?} is not 32 hex bytes", row.endpoint_id)
         })?;
-        let capability =
-            crate::snapshot::hex_decode32(&row.capability_pubkey).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "capability_pubkey {:?} is not 32 hex bytes",
-                    row.capability_pubkey
-                )
-            })?;
+        // The phone reads an absent key, `null` and "" as one spelling of
+        // "no key" (`CeremonyRequest`'s decode); anything else must be a key.
+        let capability = match row.capability_pubkey.as_deref() {
+            None | Some("") => Vec::new(),
+            Some(hex) => crate::snapshot::hex_decode32(hex)
+                .ok_or_else(|| anyhow::anyhow!("capability_pubkey {hex:?} is not 32 hex bytes"))?
+                .to_vec(),
+        };
         let mut uuid_bytes = [0u8; 16];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut uuid_bytes);
         let uuid = crate::m24::uuid_v4(uuid_bytes);
@@ -401,7 +414,7 @@ pub fn rig_sign_genesis(
             allowed_routes: vec![],
             not_after_unix,
             format_version: 0,
-            capability_pubkey: capability.to_vec(),
+            capability_pubkey: capability,
             transport_key_kind: 0,
             not_before_unix: 0,
             key_provenance: 0,
@@ -421,6 +434,39 @@ pub fn rig_sign_genesis(
         .collect::<Vec<_>>();
     let snapshot = root.sign_snapshot_with_relays(1, &certs, &[], &relays)?;
     Ok((snapshot, allocations))
+}
+
+/// What `mesh-root provision --from-request` prints for each member that
+/// [`rig_sign_genesis`] minted, in request order. A member minted with no
+/// capability key is named as such: a hand-written row whose key line is
+/// missing or misspelled reads as a row with no key, and no other line of the
+/// tool's output says so.
+pub fn genesis_report(
+    snapshot: &proxenos_mesh_cert::SignedSnapshot,
+    allocations: &[Allocation],
+) -> anyhow::Result<Vec<String>> {
+    let members = installed_members(&prost::Message::encode_to_vec(snapshot))?.members;
+    allocations
+        .iter()
+        .map(|(endpoint, uuid, petname)| {
+            // By the uuid minted for the row: the request may spell the
+            // endpoint in capitals, and the signed list holds it in lower case.
+            let (_, _, slot) = members
+                .iter()
+                .find(|(member, _, _)| member == uuid)
+                .ok_or_else(|| anyhow::anyhow!("member {uuid} is not in the signed list"))?;
+            let keys = if slot.is_empty() {
+                "NO capability key (the request gives none for this row)"
+            } else {
+                "keys unchanged"
+            };
+            Ok(format!(
+                "{uuid}: endpoint {}… (was {:?}) — {keys}, uuid fresh",
+                &endpoint[..8],
+                petname.as_deref().unwrap_or(""),
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -942,5 +988,121 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("appears twice"), "{err}");
+    }
+
+    const KEYED_ENDPOINT: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+    const KEYLESS_ENDPOINT: &str =
+        "0202020202020202020202020202020202020202020202020202020202020202";
+
+    fn keyed_capability() -> String {
+        crate::snapshot::hex_encode(
+            &proxenos_mesh_cert::CapabilityKey::from_seed(&[7; 32]).public_bytes(),
+        )
+    }
+
+    /// A genesis request of one keyed row and one row whose capability key
+    /// is spelled by `capability`: JSON text placed after its endpoint id.
+    fn genesis_with_a_second_row(capability: &str) -> Vec<u8> {
+        format!(
+            r#"{{"version": 5, "ceremony_id": "id-k", "installed_epoch": 0, "existing": [],
+                "new": [{{"endpoint_id": "{KEYED_ENDPOINT}", "capability_pubkey": "{}"}},
+                        {{"endpoint_id": "{KEYLESS_ENDPOINT}"{capability}}}],
+                "relays": [], "grants": {{"op": "none"}}}}"#,
+            keyed_capability()
+        )
+        .into_bytes()
+    }
+
+    /// The second row is signed with an empty slot, and the keyed row
+    /// beside it keeps its key: the control that the slot is read per row.
+    fn assert_the_second_row_is_keyless(capability: &str) {
+        use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let now = 1_900_000_000;
+        let (snapshot, _) =
+            rig_sign_genesis(&root, &genesis_with_a_second_row(capability), now, 86_400).unwrap();
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert_eq!(set.len(), 2);
+        let members = installed_members(&prost::Message::encode_to_vec(&snapshot))
+            .unwrap()
+            .members;
+        let slot_of = |endpoint: &str| {
+            let (_, _, slot) = members
+                .iter()
+                .find(|(_, e, _)| e == endpoint)
+                .expect("the endpoint is a member");
+            slot.clone()
+        };
+        assert_eq!(slot_of(KEYLESS_ENDPOINT), "", "the slot is not empty");
+        assert_eq!(slot_of(KEYED_ENDPOINT), keyed_capability());
+    }
+
+    #[test]
+    fn rig_genesis_mints_an_empty_slot_for_an_absent_capability_key() {
+        assert_the_second_row_is_keyless("");
+    }
+
+    #[test]
+    fn rig_genesis_reads_a_null_capability_key_as_absent() {
+        assert_the_second_row_is_keyless(r#", "capability_pubkey": null"#);
+    }
+
+    #[test]
+    fn rig_genesis_reads_an_empty_capability_key_as_absent() {
+        assert_the_second_row_is_keyless(r#", "capability_pubkey": """#);
+    }
+
+    #[test]
+    fn rig_genesis_refuses_a_present_capability_key_that_is_not_32_hex_bytes() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        for bad in ["zz".to_string(), "c1".repeat(31), " ".to_string()] {
+            let request = genesis_with_a_second_row(&format!(r#", "capability_pubkey": "{bad}""#));
+            let err = rig_sign_genesis(&root, &request, 0, 60)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("is not 32 hex bytes"), "{bad:?}: {err}");
+        }
+    }
+
+    /// A misspelled key line is an unknown field, which the request's reader
+    /// passes over, so that row has no key: the report is where the tool
+    /// says so.
+    #[test]
+    fn the_genesis_report_names_each_member_minted_with_no_capability_key() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let misspelled = format!(r#", "capability_pubky": "{}""#, keyed_capability());
+        for second_row in ["", misspelled.as_str()] {
+            let (snapshot, allocations) = rig_sign_genesis(
+                &root,
+                &genesis_with_a_second_row(second_row),
+                1_900_000_000,
+                86_400,
+            )
+            .unwrap();
+            let report = genesis_report(&snapshot, &allocations).unwrap();
+            assert_eq!(report.len(), 2, "{report:?}");
+            assert!(report[0].contains(&KEYED_ENDPOINT[..8]), "{}", report[0]);
+            assert!(report[0].contains("keys unchanged"), "{}", report[0]);
+            assert!(!report[0].contains("NO capability key"), "{}", report[0]);
+            assert!(report[1].contains(&KEYLESS_ENDPOINT[..8]), "{}", report[1]);
+            assert!(report[1].contains("NO capability key"), "{}", report[1]);
+            assert!(!report[1].contains("keys unchanged"), "{}", report[1]);
+        }
+        // A request may spell an endpoint in capitals; the signed list holds
+        // it in lower case, and the report finds the member all the same.
+        let request = String::from_utf8(genesis_with_a_second_row(""))
+            .unwrap()
+            .replace(KEYLESS_ENDPOINT, &"AB".repeat(32));
+        let (snapshot, allocations) =
+            rig_sign_genesis(&root, request.as_bytes(), 1_900_000_000, 86_400).unwrap();
+        let report = genesis_report(&snapshot, &allocations).unwrap();
+        assert!(report[1].contains("ABABABAB"), "{}", report[1]);
+        assert!(report[1].contains("NO capability key"), "{}", report[1]);
     }
 }

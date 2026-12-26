@@ -39,4 +39,5 @@ can't tell that a newer release exists. That withholds updates, security fixes i
 
 - No release exists yet, and the repository is private. The endpoint is a GitHub release URL
   on it, so today only GitHub and holders of repository write access can serve it.
+  *(2026-12-25: the repository is public. No release exists yet.)*
 - The gate is before 1.0 / general availability, not the beta.
