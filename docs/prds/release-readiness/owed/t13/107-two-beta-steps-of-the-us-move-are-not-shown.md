@@ -24,3 +24,12 @@ steps as not shown:
 
 Before the first distribution outside the PBC, each of the two steps is shown,
 built, or dropped by the operator.
+
+*2026-12-26: the first step is dropped (rr-operator-177-180). The app has no built-in set of managed
+relays, and none is planned for the beta: a seat's relays come from the member list that the phone
+signs, and relay names are never compiled in (`crates/proxenos-daemon/src/config.rs:211-217`). A
+tester's seat gets the beta's entitlement address, relay suffix and coordinator from
+`docs/beta/seat-config.toml`, which the setup session adds by hand (`docs/beta/operator-runbook.md`,
+Part E, step 6) and a test keeps loadable (`beta_ring_seat_template_parses`). Whether a build should
+bring these values itself is a question for when testers join without a guide. The second step, the
+relays' issuer pin, stays open.*
