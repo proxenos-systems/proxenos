@@ -508,10 +508,10 @@ pub struct Server {
     fids: BTreeMap<u32, Fid>,
     proc: File,
     cfg: Config,
-    // PROXENOS PATCH: a clone of the attach-time root O_PATH fd, kept for
-    // `path_below_root` (the configured `cfg.root` path may be
-    // non-canonical; /proc/self/fd readlinks of BOTH fds compare
-    // canonical-vs-canonical). Populated at attach.
+    // PROXENOS PATCH: the root's O_PATH fd, given to `with_root` or opened at
+    // the first attach. Every attach clones it, and `path_below_root` compares
+    // with it (/proc/self/fd readlinks of BOTH fds compare
+    // canonical-vs-canonical, however `cfg.root` is spelled).
     root_fd: Option<File>,
 }
 
@@ -554,6 +554,14 @@ impl Server {
             cfg,
             root_fd: None,
         })
+    }
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): serve the directory that `root` is
+    // open on. `cfg.root` is not read.
+    pub fn with_root(cfg: Config, root: File) -> io::Result<Server> {
+        let mut server = Server::with_config(cfg)?;
+        server.root_fd = Some(root);
+        Ok(server)
     }
 
     pub fn keep_fds(&self) -> Vec<RawFd> {
@@ -634,31 +642,33 @@ impl Server {
         // TODO: Check attach parameters
         // PROXENOS PATCH (third_party/p9-server-hardening.patch): bound the
         // fid table. `attach` is as unbounded as `walk` — a client can Tattach
-        // distinct fids forever, each opening a fresh root O_PATH fd. Checked
-        // BEFORE the openat so a refused attach costs no descriptor.
+        // distinct fids forever, each with its own descriptor for the root.
+        // Checked before that one is made, so a refused attach costs none.
         if !self.fids.contains_key(&attach.fid) && self.fids.len() >= self.cfg.max_fids {
             return Err(io::Error::from_raw_os_error(libc::EMFILE));
         }
         match self.fids.entry(attach.fid) {
             btree_map::Entry::Vacant(entry) => {
-                let root = CString::new(self.cfg.root.as_os_str().as_bytes())
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                // PROXENOS PATCH: the root is opened once, here or by the
+                // caller of `with_root`.
+                if self.root_fd.is_none() {
+                    let root = CString::new(self.cfg.root.as_os_str().as_bytes())
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-                // Safe because this doesn't modify any memory and we check the return value.
-                let fd = syscall!(unsafe {
-                    libc::openat64(
-                        libc::AT_FDCWD,
-                        root.as_ptr(),
-                        libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                    )
-                })?;
+                    // Safe because this doesn't modify any memory and we check the return value.
+                    let fd = syscall!(unsafe {
+                        libc::openat64(
+                            libc::AT_FDCWD,
+                            root.as_ptr(),
+                            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                        )
+                    })?;
 
-                let root_path = unsafe { File::from_raw_fd(fd) };
+                    // Safe because we just opened this fd.
+                    self.root_fd = Some(unsafe { File::from_raw_fd(fd) });
+                }
+                let root_path = self.root_fd.as_ref().ok_or_else(ebadf)?.try_clone()?;
                 let st = stat(&root_path)?;
-
-                // PROXENOS PATCH: keep a root fd for `path_below_root`. A
-                // re-attach overwrites it with an equivalent fd.
-                self.root_fd = Some(root_path.try_clone()?);
 
                 let fid = Fid {
                     // Safe because we just opened this fd.

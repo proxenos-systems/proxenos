@@ -2661,6 +2661,73 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         .unwrap();
 }
 
+/// A writable `Bind` shares a folder that exists, named by its own path. Any
+/// other is refused before a sandbox exists: no row, no per-sandbox directory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_a_writable_bind_that_is_no_folder() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
+    let folder = fx.state_dir.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let link = fx.state_dir.join("link");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let file = fx.state_dir.join("file");
+    std::fs::write(&file, b"x").unwrap();
+
+    let leads_to = format!("is a link to {folder:?}");
+    for (host, why) in [
+        (fx.state_dir.join("missing"), "cannot be opened"),
+        (file, "is not a folder"),
+        (link, leads_to.as_str()),
+    ] {
+        let mut spec = native_vm_spec();
+        spec.mounts = vec![Mount::Bind {
+            host: host.clone(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }];
+        let created = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        let err = match created {
+            Err(err) => err,
+            Ok(sandbox) => {
+                // A red run must not leave the fake VMM behind.
+                fx.backend
+                    .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+                    .await
+                    .unwrap();
+                panic!("{host:?} was shared");
+            }
+        };
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m)
+                if m.contains(why) && m.contains(&format!("{host:?}"))),
+            "{host:?}: {err:?}"
+        );
+    }
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused create must leave no row"
+    );
+    let fc_dir = fx.state_dir.join("fc");
+    assert!(
+        !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+        "a refused create must leave no per-sandbox directory"
+    );
+}
+
 /// M1 / R1 acceptance (`docs/prds/repo-correctness-hardening.md`): with
 /// Landlock unavailable, a writable host `Bind` is REFUSED at create — no
 /// unconfined 9P2000.L server is ever spawned.

@@ -74,8 +74,8 @@ BOTH of its insert paths, and every Fid owns a host O_PATH descriptor.
   - walk(): a 17-byte Twalk(fid=0, newfid=k, nwname=0) inserts a Fid
     whose `path` is a dup(2) of the root O_PATH fd (do_walk's zero-name
     arm ends in `try_clone`), for any unused newfid;
-  - attach(): a client can Tattach distinct fids forever, each opening a
-    fresh root O_PATH fd.
+  - attach(): a client can Tattach distinct fids forever, each with its
+    own descriptor for the root.
 
 The only removers are clunk() and version()'s fids.clear(), and a hostile
 client simply never clunks. Upstream is written for crosvm, where the
@@ -91,8 +91,8 @@ the table past the ceiling. Two deliberate non-refusals:
   - a same-fid walk (fid == newfid) REPLACES an entry in place and is
     never refused -- that is how the kernel v9fs client re-uses a fid, so
     refusing it would break a real mount rather than an attacker;
-  - attach() checks BEFORE its openat, so a refused attach costs no
-    descriptor.
+  - attach() checks before it makes that descriptor, so a refused attach
+    costs none.
 
 EMFILE is the errno the client would have seen from the exhausted host
 anyway, so it needs no new client handling.
@@ -130,7 +130,14 @@ RULE 4 -- an open or a create asks for read, write or both. The fourth
 value of the access mode, which asks for neither, refuses EINVAL.
 
 
-Behavioral tests for the knobs and the rules live in
+THE ROOT HANDLE -- Server::with_root(cfg, root) serves the directory that
+`root` is open on, and does not read `cfg.root`. Without it the root is
+opened by path at the first attach, as upstream, and later attaches clone
+that descriptor.
+------------------------------------------------------------------------
+
+
+Behavioral tests for the knobs, the rules and the root handle live in
 crates/proxenos-sandbox/src/backend/fc_shares.rs -- this vendored crate's
 own test suite is workspace-excluded (root Cargo.toml `exclude`) and does
 not run in the gate.
@@ -294,10 +301,10 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
-+    // PROXENOS PATCH: a clone of the attach-time root O_PATH fd, kept for
-+    // `path_below_root` (the configured `cfg.root` path may be
-+    // non-canonical; /proc/self/fd readlinks of BOTH fds compare
-+    // canonical-vs-canonical). Populated at attach.
++    // PROXENOS PATCH: the root's O_PATH fd, given to `with_root` or opened at
++    // the first attach. Every attach clones it, and `path_below_root` compares
++    // with it (/proc/self/fd readlinks of BOTH fds compare
++    // canonical-vs-canonical, however `cfg.root` is spelled).
 +    root_fd: Option<File>,
  }
  
@@ -312,7 +319,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -459,6 +552,7 @@
+@@ -459,9 +552,18 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -320,32 +327,64 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -538,6 +632,13 @@
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): serve the directory that `root` is
++    // open on. `cfg.root` is not read.
++    pub fn with_root(cfg: Config, root: File) -> io::Result<Server> {
++        let mut server = Server::with_config(cfg)?;
++        server.root_fd = Some(root);
++        Ok(server)
++    }
++
+     pub fn keep_fds(&self) -> Vec<RawFd> {
+         vec![self.proc.as_raw_fd()]
+     }
+@@ -538,21 +640,34 @@
  
      fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
          // TODO: Check attach parameters
 +        // PROXENOS PATCH (third_party/p9-server-hardening.patch): bound the
 +        // fid table. `attach` is as unbounded as `walk` — a client can Tattach
-+        // distinct fids forever, each opening a fresh root O_PATH fd. Checked
-+        // BEFORE the openat so a refused attach costs no descriptor.
++        // distinct fids forever, each with its own descriptor for the root.
++        // Checked before that one is made, so a refused attach costs none.
 +        if !self.fids.contains_key(&attach.fid) && self.fids.len() >= self.cfg.max_fids {
 +            return Err(io::Error::from_raw_os_error(libc::EMFILE));
 +        }
          match self.fids.entry(attach.fid) {
              btree_map::Entry::Vacant(entry) => {
-                 let root = CString::new(self.cfg.root.as_os_str().as_bytes())
-@@ -555,6 +656,10 @@
-                 let root_path = unsafe { File::from_raw_fd(fd) };
+-                let root = CString::new(self.cfg.root.as_os_str().as_bytes())
+-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
++                // PROXENOS PATCH: the root is opened once, here or by the
++                // caller of `with_root`.
++                if self.root_fd.is_none() {
++                    let root = CString::new(self.cfg.root.as_os_str().as_bytes())
++                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+ 
+-                // Safe because this doesn't modify any memory and we check the return value.
+-                let fd = syscall!(unsafe {
+-                    libc::openat64(
+-                        libc::AT_FDCWD,
+-                        root.as_ptr(),
+-                        libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+-                    )
+-                })?;
++                    // Safe because this doesn't modify any memory and we check the return value.
++                    let fd = syscall!(unsafe {
++                        libc::openat64(
++                            libc::AT_FDCWD,
++                            root.as_ptr(),
++                            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
++                        )
++                    })?;
+ 
+-                let root_path = unsafe { File::from_raw_fd(fd) };
++                    // Safe because we just opened this fd.
++                    self.root_fd = Some(unsafe { File::from_raw_fd(fd) });
++                }
++                let root_path = self.root_fd.as_ref().ok_or_else(ebadf)?.try_clone()?;
                  let st = stat(&root_path)?;
  
-+                // PROXENOS PATCH: keep a root fd for `path_below_root`. A
-+                // re-attach overwrites it with an equivalent fd.
-+                self.root_fd = Some(root_path.try_clone()?);
-+
                  let fid = Fid {
-                     // Safe because we just opened this fd.
-                     path: root_path,
-@@ -616,6 +721,14 @@
+@@ -616,6 +731,14 @@
              Ok(end) => {
                  // Store the new fid if the full walk succeeded.
                  if mds.len() == expected_len {
@@ -360,7 +399,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                      let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                      self.fids.insert(
                          walk.newfid,
-@@ -734,6 +847,11 @@
+@@ -734,6 +857,11 @@
      }
  
      fn lcreate(&mut self, lcreate: Tlcreate) -> io::Result<Rlcreate> {
@@ -372,7 +411,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get_mut(&lcreate.fid).ok_or_else(ebadf)?;
  
          if fid.filetype != FileType::Directory {
-@@ -777,11 +895,94 @@
+@@ -777,11 +905,94 @@
          })
      }
  
@@ -470,7 +509,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
          // No nodes either.
          Err(io::Error::from_raw_os_error(libc::EACCES))
-@@ -845,6 +1046,9 @@
+@@ -845,6 +1056,9 @@
  
      fn set_attr(&mut self, set_attr: &Tsetattr) -> io::Result<()> {
          let fid = self.fids.get(&set_attr.fid).ok_or_else(ebadf)?;
@@ -480,7 +519,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let path = string_to_cstring(format!("self/fd/{}", fid.path.as_raw_fd()))?;
  
          if set_attr.valid & P9_SETATTR_MODE != 0 {
-@@ -1073,6 +1277,7 @@
+@@ -1073,6 +1287,7 @@
      }
  
      fn link(&mut self, link: Tlink) -> io::Result<()> {
@@ -488,7 +527,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let target = self.fids.get(&link.fid).ok_or_else(ebadf)?;
          let path = string_to_cstring(format!("self/fd/{}", target.path.as_raw_fd()))?;
  
-@@ -1092,6 +1297,7 @@
+@@ -1092,6 +1307,7 @@
      }
  
      fn mkdir(&mut self, mkdir: Tmkdir) -> io::Result<Rmkdir> {
@@ -496,7 +535,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get(&mkdir.dfid).ok_or_else(ebadf)?;
  
          // Safe because this doesn't modify any memory and we check the return value.
-@@ -1102,6 +1308,8 @@
+@@ -1102,6 +1318,8 @@
      }
  
      fn rename_at(&mut self, rename_at: Trenameat) -> io::Result<()> {
@@ -505,7 +544,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let olddir = self.fids.get(&rename_at.olddirfid).ok_or_else(ebadf)?;
          let newdir = self.fids.get(&rename_at.newdirfid).ok_or_else(ebadf)?;
  
-@@ -1119,6 +1327,7 @@
+@@ -1119,6 +1337,7 @@
      }
  
      fn unlink_at(&mut self, unlink_at: Tunlinkat) -> io::Result<()> {

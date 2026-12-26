@@ -956,11 +956,19 @@ impl FirecrackerBackend {
             landlock_for_shares,
             opened_image.as_ref().map(|o| o.format.as_ref()),
         )?;
+        // Each shared folder is opened once, here; from now on the share is that
+        // handle.
+        let mut p9_roots = Vec::with_capacity(p9_shares.len());
+        for (index, host) in p9_shares {
+            let limit = super::fc_shares::SHARE_ROOT_LIMIT;
+            let root = super::fc_shares::open_share_root_within(host, limit).await?;
+            p9_roots.push((index, root));
+        }
 
-        let p9_fd_reservation = if p9_shares.is_empty() {
+        let p9_fd_reservation = if p9_roots.is_empty() {
             None
         } else {
-            let requested = p9_shares.len();
+            let requested = p9_roots.len();
             Some(
                 Arc::clone(&self.p9_share_admission)
                     .try_acquire_many_owned(requested as u32)
@@ -1092,14 +1100,14 @@ impl FirecrackerBackend {
 
         // byzantion/9.3: one more mux listener per writable Bind (the 9p
         // share plane, `v.sock_5200{3+i}`), bound BEFORE InstanceStart like
-        // the trio. Carries `(listener, host root, share index)` for the
+        // the trio. Carries `(listener, share root, share index)` for the
         // accept loops spawned after the VMM configures.
-        let mut p9_listeners: Vec<(UnixListener, PathBuf, usize)> =
-            Vec::with_capacity(p9_shares.len());
-        for (index, host_root) in &p9_shares {
-            let port = super::fc_shares::P9_SHARE_PORT_BASE + *index as u32;
+        let mut p9_listeners: Vec<(UnixListener, std::fs::File, usize)> =
+            Vec::with_capacity(p9_roots.len());
+        for (index, share_root) in p9_roots {
+            let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
             match bind_mux(port) {
-                Ok(listener) => p9_listeners.push((listener, host_root.clone(), *index)),
+                Ok(listener) => p9_listeners.push((listener, share_root, index)),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
                     self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
@@ -1575,9 +1583,9 @@ impl FirecrackerBackend {
         // takes one connection, the guest's mount.
         let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
             .into_iter()
-            .map(|(listener, host_root, index)| {
+            .map(|(listener, share_root, index)| {
                 tokio::spawn(super::fc_shares::run_p9_share_accept_loop(
-                    listener, host_root, sandbox_id, index,
+                    listener, share_root, sandbox_id, index,
                 ))
             })
             .collect();

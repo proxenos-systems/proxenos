@@ -23,7 +23,7 @@
 //! before reading the first frame**, and landlock applies per-thread —
 //! so a self-restricted thread from tokio's `spawn_blocking` pool would
 //! poison the pool for every later, unrelated user. `spawn_blocking` is
-//! therefore forbidden here. Threads are bounded at ≤ [`MAX_P9_SHARES`]
+//! therefore forbidden for serving. Threads are bounded at ≤ [`MAX_P9_SHARES`]
 //! per sandbox (a share takes one connection for the life of its VM); the
 //! VMM's death closes the UDS peers and the threads exit.
 //!
@@ -90,6 +90,12 @@
 //! executable) — and the server itself opens nothing out of root through
 //! such a link: that is landlock's part.
 //!
+//! ## The share root is a handle
+//!
+//! Create opens the shared directory once ([`open_share_root`]). The landlock
+//! rule and the 9p server are both built from that handle, and no path is
+//! resolved again, so whatever later stands at the path is not served.
+//!
 //! ## The sidecar-ready seam
 //!
 //! [`serve_p9_connection`] is a pure function of `(stream, share_root)`
@@ -99,12 +105,16 @@
 //! calls it; the listener, mux, and token grammar are unchanged. This is
 //! deliberate — keep it stateless.
 
+use crate::error::SandboxError;
 use landlock::RulesetStatus;
 use proxenos_types::SandboxId;
+use std::fs::File;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::Interest;
 use tokio::net::UnixListener;
+use tokio::sync::Semaphore;
 
 // The share ports and the share ceiling live beside the cmdline token that
 // names them (`super::cmdline`), which builds on every host.
@@ -136,6 +146,9 @@ pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
 pub(super) const P9_FDS_PER_FID: u64 = 2;
 
 /// Listener/stream/server bookkeeping outside the fid table for one share.
+/// Before the mount: the listener, the accept loop's spare, the root handle and
+/// a stream not yet taken. After it: the stream, the root handle, and the
+/// server's `/proc` and its own clone of the root handle.
 pub(super) const P9_FIXED_FDS_PER_SHARE: u64 = 4;
 
 /// Descriptor reservation charged for one active share listener.
@@ -269,8 +282,74 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
     after
 }
 
-/// Serve one accepted 9p connection to completion, rooted at
-/// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
+/// Open the directory a writable `Bind` shares. Called once, at create: the
+/// handle, not the path, is what the landlock rule and the 9p server are built
+/// from, so the share stays the directory the caller named then.
+///
+/// Refuses a path that does not exist, is no directory, or is itself a link
+/// (a link above the last component is followed, as everywhere).
+pub(super) fn open_share_root(host: &Path) -> Result<File, SandboxError> {
+    use rustix::fs::{Mode, OFlags, open};
+
+    // Without the trailing slash or dot that would make the kernel follow a
+    // link in the last component.
+    let host: PathBuf = host.components().collect();
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    open(&host, flags, Mode::empty())
+        .map(File::from)
+        .map_err(|error| {
+            let why = match std::fs::read_link(&host) {
+                Ok(target) => format!(
+                    "it is a link to {target:?}. Proxenos shares nothing through a link. If you \
+                     made the link, share the folder or file it points to. If you did not, check \
+                     what put it there."
+                ),
+                Err(_) if error == rustix::io::Errno::NOTDIR => "it is not a folder".to_string(),
+                Err(_) => format!("it cannot be opened: {error}"),
+            };
+            SandboxError::InvalidSpec(format!("cannot share {host:?} with the sandbox: {why}"))
+        })
+}
+
+/// How long create waits for one shared folder to open. A sleeping disk or an
+/// automount takes some seconds; a network mount whose server is gone may never
+/// answer.
+pub(super) const SHARE_ROOT_LIMIT: Duration = Duration::from_secs(30);
+
+/// How many shared folders can be opening at once, daemon-wide. An open that
+/// never gets an answer keeps its thread, and the pool those threads come from
+/// (512 by tokio's default) also serves the rest of the daemon.
+const SHARE_ROOTS_OPENING: usize = 64;
+
+static OPENING: Semaphore = Semaphore::const_new(SHARE_ROOTS_OPENING);
+
+/// [`open_share_root`] off the async workers, for at most `limit`, the wait
+/// for a place in [`SHARE_ROOTS_OPENING`] included. An open that is still
+/// waiting then keeps its thread and its place until the system answers.
+pub(super) async fn open_share_root_within(
+    host: PathBuf,
+    limit: Duration,
+) -> Result<File, SandboxError> {
+    let named = host.clone();
+    let opening = async move {
+        let place = OPENING.acquire().await;
+        tokio::task::spawn_blocking(move || {
+            let _until_answered = place;
+            open_share_root(&host)
+        })
+        .await
+    };
+    match tokio::time::timeout(limit, opening).await {
+        Ok(opened) => opened.map_err(|e| SandboxError::Backend(format!("share root task: {e}")))?,
+        Err(_) => Err(SandboxError::InvalidSpec(format!(
+            "cannot share {named:?} with the sandbox: it cannot be opened: no answer within \
+             {limit:?}"
+        ))),
+    }
+}
+
+/// Serve one accepted 9p connection to completion, rooted at the directory
+/// `share_root` is open on, with a uid/gid map of `{daemon-euid → 0}` /
 /// `{daemon-egid → 0}` so the root-running guest sees the operator's
 /// files as root-owned (git's "dubious ownership" would otherwise break
 /// the primary `/workspace` use case; the map affects only `getattr`
@@ -281,7 +360,7 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
 /// **first** (it opens `/proc` with `O_PATH`, which must happen before
 /// the landlock restriction), then the thread self-restricts to
 /// `share_root`, then the serve loop runs.
-pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
+pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &File) {
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
     serve_p9_connection_with_ids(stream, share_root, uid, gid);
@@ -290,16 +369,19 @@ pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
 /// [`serve_p9_connection`] with explicit host uid/gid — split out so the
 /// escape tests can drive the real server as the unprivileged test user
 /// without depending on a specific euid.
-fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u32, gid: u32) {
+fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &File, uid: u32, gid: u32) {
     // Build the server FIRST — it opens /proc (O_PATH) at construction,
     // which the landlock restriction below would otherwise deny.
-    let mut server = match p9::Server::with_config(share_server_config(share_root, uid, gid)) {
+    let server = share_root
+        .try_clone()
+        .and_then(|root| p9::Server::with_root(share_server_config(uid, gid), root));
+    let mut server = match server {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(
-                share_root = %share_root.display(),
+                share_root = ?share_root,
                 error = %e,
-                "p9 Server::new failed; closing share connection"
+                "p9 Server::with_root failed; closing share connection"
             );
             return;
         }
@@ -311,7 +393,7 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
     // rather than being answered by an unconfined daemon-euid server.
     if let Err(e) = restrict_thread_to_share_root(share_root) {
         tracing::error!(
-            share_root = %share_root.display(),
+            share_root = ?share_root,
             error = %e,
             "9p share confinement could not be armed; CLOSING the connection \
              unserved (the create-time gate should have refused this sandbox)"
@@ -346,9 +428,10 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
 /// `max_fids` opts into a real per-connection fid ceiling (the crate's
 /// default is unbounded). Every other field keeps `Server::new`'s exact
 /// default.
-fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
+fn share_server_config(uid: u32, gid: u32) -> p9::Config {
     p9::Config {
-        root: share_root.into(),
+        // Not read by `Server::with_root`, and no directory by itself.
+        root: Path::new("").into(),
         uid_map: std::collections::BTreeMap::from([(uid, 0u32)]),
         gid_map: std::collections::BTreeMap::from([(gid, 0u32)]),
         allow_symlinks: true,
@@ -369,9 +452,9 @@ fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
 /// means the create-time gate was bypassed — in production
 /// `probe_landlock_support` refuses the writable `Bind` before a listener
 /// is ever bound.
-fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, String> {
+fn restrict_thread_to_share_root(share_root: &File) -> Result<RulesetStatus, String> {
     use landlock::{
-        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, Ruleset, RulesetAttr,
         RulesetCreatedAttr,
     };
 
@@ -389,15 +472,13 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     // whose *resolved targets* landlock checks (in-root → allowed,
     // out-of-root → EACCES).
     let restrict = || -> Result<RulesetStatus, String> {
-        let root_fd =
-            PathFd::new(share_root).map_err(|e| format!("PathFd {}: {e}", share_root.display()))?;
         let status = Ruleset::default()
             .set_compatibility(CompatLevel::BestEffort)
             .handle_access(AccessFs::from_all(abi))
             .map_err(|e| format!("handle_access: {e}"))?
             .create()
             .map_err(|e| format!("create: {e}"))?
-            .add_rule(PathBeneath::new(root_fd, AccessFs::from_all(abi)))
+            .add_rule(PathBeneath::new(share_root, AccessFs::from_all(abi)))
             .map_err(|e| format!("add_rule: {e}"))?
             .restrict_self()
             .map_err(|e| format!("restrict_self: {e}"))?;
@@ -440,10 +521,10 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
 ///
 /// Like egress/inference there is no per-connection attribution and no
 /// handshake — the per-(VM, share) listener is the identity, stronger than
-/// egress: one listener, one `(sandbox_id, host_root)` pair fixed at create.
+/// egress: one listener, one `(sandbox_id, share_root)` pair fixed at create.
 pub(super) async fn run_p9_share_accept_loop(
     listener: UnixListener,
-    share_root: PathBuf,
+    share_root: File,
     sandbox_id: SandboxId,
     share_index: usize,
 ) {
@@ -511,7 +592,6 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::sync::Arc;
-    use std::time::Duration;
 
     // 9P2000.L message type codes (see the Linux `net/9p` protocol).
     const TVERSION: u8 = 100;
@@ -831,8 +911,8 @@ mod tests {
         std::os::unix::fs::symlink("../victim.txt", root.join("escape")).unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -946,11 +1026,12 @@ mod tests {
     /// every Linux lane rather than deferring on the host's LSM. Anything
     /// asserting CONFINEMENT must go through [`serve_p9_connection`], which
     /// is the landlocked path; that is the whole point of this file.
-    fn serve_server_layer_only(stream: StdUnixStream, share_root: &Path) {
+    fn serve_server_layer_only(stream: StdUnixStream, share_root: &File) {
         let uid = rustix::process::geteuid().as_raw();
         let gid = rustix::process::getegid().as_raw();
-        let mut server = p9::Server::with_config(share_server_config(share_root, uid, gid))
-            .expect("p9 Server::with_config");
+        let root = share_root.try_clone().unwrap();
+        let mut server = p9::Server::with_root(share_server_config(uid, gid), root)
+            .expect("p9 Server::with_root");
         let mut reader = &stream;
         let mut writer = &stream;
         while server.handle_message(&mut reader, &mut writer).is_ok() {}
@@ -997,9 +1078,9 @@ mod tests {
         for (what, ty, body, want) in cases {
             let root = tempfile::tempdir().unwrap();
             let (client_end, server_end) = StdUnixStream::pair().unwrap();
-            let root_path = root.path().to_path_buf();
+            let share_root = open_share_root(root.path()).unwrap();
             let server =
-                std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+                std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
             let mut c = Client::new(client_end);
             handshake(&mut c);
 
@@ -1023,8 +1104,8 @@ mod tests {
     fn p9_share_request_above_the_agreed_size_ends_the_connection() {
         let root = tempfile::tempdir().unwrap();
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.path().to_path_buf();
-        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c); // agrees on 65536
 
@@ -1065,8 +1146,8 @@ mod tests {
         let before = tree();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c);
         let (ty, _) = walk(&mut c, 0, 1, &["file.txt"]);
@@ -1126,8 +1207,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("file.txt"), b"kept").unwrap();
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.path().to_path_buf();
-        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c);
 
@@ -1190,8 +1271,8 @@ mod tests {
         std::os::unix::fs::symlink("outside.txt", &outside_link).unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c);
 
@@ -1258,8 +1339,8 @@ mod tests {
         }
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c);
         for (fid, name) in [(1, "held.txt"), (2, "removed.txt")] {
@@ -1300,8 +1381,8 @@ mod tests {
         std::fs::write(root.join("dir").join("out.txt"), b"out").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
         let mut c = Client::new(client_end);
         handshake(&mut c);
         let fids: [(u32, &[&str]); 3] = [(1, &["dir"]), (2, &["in.txt"]), (3, &["dir", "out.txt"])];
@@ -1350,7 +1431,7 @@ mod tests {
     /// silent loss of the ceiling.
     #[test]
     fn share_server_config_opts_into_the_ceiling_and_the_symlink_policy() {
-        let cfg = share_server_config(Path::new("/tmp/share"), 1000, 1000);
+        let cfg = share_server_config(1000, 1000);
         assert_eq!(
             cfg.max_fids, P9_MAX_FIDS_PER_CONNECTION,
             "the served config must carry the fid ceiling, not the crate's unbounded default"
@@ -1472,7 +1553,7 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             SandboxId(uuid::Uuid::new_v4()),
             0,
         ));
@@ -1516,7 +1597,7 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             SandboxId(uuid::Uuid::new_v4()),
             0,
         ));
@@ -1543,7 +1624,7 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             SandboxId(uuid::Uuid::new_v4()),
             0,
         ));
@@ -1633,8 +1714,8 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.path().to_path_buf();
-        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
 
         let mut c = Client::new(client_end);
         handshake(&mut c); // Tattach fid 0 = root — the table now holds 1.
@@ -1713,8 +1794,8 @@ mod tests {
     /// the serving thread cannot arm its confinement, the connection is
     /// CLOSED — never served.
     ///
-    /// The failure is forced through the `PathFd::new` arm (a share root
-    /// that does not exist), which needs no special kernel state, so this
+    /// The failure is forced through the `add_rule` arm (a share root handle
+    /// that is a pipe, which names no place in a filesystem), so this
     /// runs and asserts on EVERY Linux lane including hosts where landlock
     /// works fine. That matters: every other confinement assertion here
     /// self-skips exactly where the fail-open was live, which is why the
@@ -1726,13 +1807,11 @@ mod tests {
     /// from a completely unconfined daemon-euid server.
     #[test]
     fn p9_share_closed_when_confinement_cannot_be_armed() {
-        let base = tempfile::tempdir().unwrap();
-        let missing_root = base.path().join("no-such-share-root");
-        assert!(!missing_root.exists(), "the share root must not exist");
+        let (pipe, _writer) = std::io::pipe().unwrap();
+        let no_root = File::from(std::os::fd::OwnedFd::from(pipe));
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = missing_root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &no_root));
 
         client_end
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1783,8 +1862,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("inside.txt"), b"ok").unwrap();
         let root_path = root.path().to_path_buf();
+        let share_root = open_share_root(root.path()).unwrap();
         std::thread::spawn(move || {
-            restrict_thread_to_share_root(&root_path)
+            restrict_thread_to_share_root(&share_root)
                 .expect("landlock is available here — the ruleset must arm");
             assert!(
                 std::fs::File::open(root_path.join("inside.txt")).is_ok(),
@@ -1827,7 +1907,7 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
         let task = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             SandboxId(uuid::Uuid::new_v4()),
             0,
         ));
@@ -1872,7 +1952,7 @@ mod tests {
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             sandbox_id,
             0,
         ));
@@ -1889,6 +1969,137 @@ mod tests {
         });
         client.join().unwrap();
         accept.abort();
+    }
+
+    /// A share is the directory that create opened, whatever stands at its path
+    /// by the time the guest connects.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_serves_the_directory_that_create_opened() {
+        if defer_without_landlock("p9_share_serves_the_directory_that_create_opened") {
+            return;
+        }
+        let mut failures = Vec::new();
+        for by_link in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path().join("share");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("mine.txt"), b"mine").unwrap();
+            let sock = base.path().join("v.sock_52003");
+            let listener = UnixListener::bind(&sock).unwrap();
+            let accept = tokio::spawn(run_p9_share_accept_loop(
+                listener,
+                open_share_root(&root).unwrap(),
+                SandboxId(uuid::Uuid::new_v4()),
+                0,
+            ));
+
+            std::fs::rename(&root, base.path().join("renamed")).unwrap();
+            let other = if by_link {
+                let other = base.path().join("other");
+                std::fs::create_dir(&other).unwrap();
+                std::os::unix::fs::symlink(&other, &root).unwrap();
+                other
+            } else {
+                std::fs::create_dir(&root).unwrap();
+                root.clone()
+            };
+            std::fs::write(other.join("theirs.txt"), b"theirs").unwrap();
+            let theirs = other.join("theirs.txt").to_str().unwrap().to_string();
+
+            let opened = tokio::task::spawn_blocking(move || {
+                let mut c = Client::new(StdUnixStream::connect(&sock).unwrap());
+                handshake(&mut c);
+                let names = ["mine.txt", "theirs.txt", theirs.as_str()];
+                let mut opened = Vec::new();
+                for (fid, name) in (1..).zip(names) {
+                    let _ = walk(&mut c, 0, fid, &[name]);
+                    opened.push(lopen_rdonly(&mut c, fid).0 == RLOPEN);
+                }
+                opened
+            })
+            .await
+            .unwrap();
+            accept.abort();
+            if opened != [true, false, false] {
+                failures.push(format!("by_link {by_link}: opened {opened:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Only a folder is shared, and by its own name: what is refused says why,
+    /// and a link says where it leads.
+    #[test]
+    fn open_share_root_takes_a_folder_by_its_own_name() {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(base.path().join("file"), b"x").unwrap();
+        std::os::unix::fs::symlink(&folder, base.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(base.path(), base.path().join("above")).unwrap();
+
+        let leads_to = format!("is a link to {folder:?}");
+        let cases = [
+            ("folder", None),
+            ("folder/", None),
+            ("above/folder", None),
+            ("missing", Some("cannot be opened")),
+            ("file", Some("is not a folder")),
+            ("link", Some(leads_to.as_str())),
+            ("link/", Some(leads_to.as_str())),
+            ("link/.", Some(leads_to.as_str())),
+        ];
+        for (name, refusal) in cases {
+            let got = open_share_root(&base.path().join(name));
+            match (refusal, got) {
+                (None, Ok(_)) => {}
+                (Some(why), Err(SandboxError::InvalidSpec(said))) => {
+                    assert!(said.contains(why), "{name}: {said}");
+                }
+                (_, got) => panic!("{name}: {got:?}"),
+            }
+        }
+    }
+
+    /// A shared folder that gives no answer is refused at the limit, and its
+    /// open keeps its place until it has ended. The pool here has ONE thread and
+    /// it is taken, so the open cannot begin.
+    #[test]
+    fn open_share_root_within_refuses_at_its_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let refused = runtime.block_on(async {
+            // Dropping `release` frees the thread, on a panic too: dropping the
+            // runtime waits for it.
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let occupied = tokio::task::spawn_blocking(move || {
+                let _ = held.recv();
+            });
+            let refused = tokio::time::timeout(
+                Duration::from_secs(5),
+                open_share_root_within(folder.path().to_path_buf(), Duration::from_millis(50)),
+            )
+            .await
+            .expect("an answer at the limit");
+            let while_it_waits = OPENING.available_permits();
+            drop(release);
+            occupied.await.unwrap();
+            // The pool's thread takes its jobs in order: this one is after the open.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(while_it_waits, SHARE_ROOTS_OPENING - 1);
+            assert_eq!(OPENING.available_permits(), SHARE_ROOTS_OPENING);
+            refused
+        });
+        match refused {
+            Err(SandboxError::InvalidSpec(said)) => {
+                assert!(said.contains("no answer within 50ms"), "{said}");
+            }
+            got => panic!("{got:?}"),
+        }
     }
 
     /// The vendored TSYMLINK containment policy (ADR 0027), driven against
@@ -1913,8 +2124,8 @@ mod tests {
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -2039,8 +2250,8 @@ mod tests {
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &share_root));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
