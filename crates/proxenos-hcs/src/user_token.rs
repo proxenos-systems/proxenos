@@ -407,7 +407,9 @@ mod tests {
     }
 
     /// Whatever this test runs as (an administrator, a service account, a user), what
-    /// comes out is an ordinary user's token of the same user.
+    /// comes out is an ordinary user's token of the same user. It shows the cut only
+    /// where this process's own token calls itself elevated; elsewhere it passes without
+    /// the cut too.
     #[test]
     fn the_cut_token_is_the_users_without_admin_rights() {
         let token = own_token();

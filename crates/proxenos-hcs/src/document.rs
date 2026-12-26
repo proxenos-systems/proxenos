@@ -41,8 +41,9 @@ pub fn scoped_dacl(principals: &[&str]) -> String {
 /// The fixed HvSocket service port Windows' `vp9fs` serves Plan9 (9P2000.L) shares
 /// on. All of a UVM's host `Bind` shares mux on this ONE port, distinguished by the
 /// per-share `AccessName` (the guest's 9p `aname`) — unlike the Firecracker tier's
-/// port-per-share. The daemon runs no listener here: `vp9fs` (the vmwp worker
-/// account `SID_VIRTUAL_MACHINES`) serves. (byzantion/9.7)
+/// port-per-share. The daemon runs no listener here: `vp9fs` binds the port as the
+/// vmwp worker account (`SID_VIRTUAL_MACHINES`) and serves each share with the rights
+/// of the token it was added with. (byzantion/9.7, owed release-readiness/t6/03)
 pub const PLAN9_PORT: u32 = 564;
 
 /// hcsshim `Plan9FlagLinuxMetadata` — `vp9fs` serves Linux uid/gid/mode metadata

@@ -32,6 +32,15 @@
 - **What stays open:** `create_uvm` and `start_uvm` have no deadline. A create that
   timed out could leave a VM nobody tracks (below, "What to do").
 
+**Update, 2026-12-25 (owed release-readiness/t6/03): a second place without a deadline.**
+The helper now opens each shared folder as the connecting user before it starts a VM, and
+that open has no deadline either: a folder on a network share that does not answer holds
+the start until Windows gives up. The helper's other requests go on meanwhile
+(`an_open_that_does_not_answer_holds_no_other_request`). If proxd ends during that wait,
+the helper does not notice: it starts the VM when the folder answers, or keeps it
+unstarted when the open fails, and holds it until the helper itself stops. No proxd
+answers that guest, so it mounts none of its folders.
+
 The rest of this note is as it was filed.
 
 ## What is unbounded

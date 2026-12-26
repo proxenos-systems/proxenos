@@ -122,7 +122,7 @@ fn open_in_place(token: &UserToken, path: &str) -> anyhow::Result<File> {
     let own = proxenos_ipc::without_verbatim_drive_prefix(&own);
     let given = proxenos_ipc::without_verbatim_drive_prefix(Path::new(path));
     // Windows gives the name as it is on the disk. proxd sends that name; one from before
-    // owed release-readiness/t6/03 may send it in another case.
+    // owed release-readiness/t6/03 sent the path as it stood, perhaps in another case.
     anyhow::ensure!(
         own.as_os_str().eq_ignore_ascii_case(given.as_os_str()),
         "refusing a VM that boots from {path}: that leads to {}",

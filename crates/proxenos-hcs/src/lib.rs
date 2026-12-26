@@ -13,7 +13,8 @@
 //! # What lives here
 //!
 //! - `ComputeSystem` (Windows only) — the HCS lifecycle: `create` / `start` /
-//!   `shutdown` / `close`, porting the spike harness's async-operation handling
+//!   `shutdown` / `close`, and `add_plan9_share` on a running VM, porting the spike
+//!   harness's async-operation handling
 //!   (`HcsCreateOperation` / `HcsWaitForOperationResult`). The `id` GUID passed to
 //!   `create` **is** the HvSocket `VmId` (empirically confirmed by the spike).
 //! - `HvSocketListener` / `OwnedHvSocket` (Windows only) — host accept over
