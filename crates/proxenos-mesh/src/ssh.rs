@@ -976,7 +976,7 @@ pub(crate) async fn open_registered_stream(
 }
 
 /// The dialer's half of the one-frame handshake on a FRESH connection:
-/// write [`SshOpenFrame`], read [`SshDecision`] under
+/// write [`SshOpenFrame`] and read [`SshDecision`] under ONE
 /// `FIRST_FRAME_TIMEOUT`, then [`decide`]. The cached path runs the same
 /// exchange under its own bound ([`cached_exchange`]).
 async fn handshake(
@@ -987,25 +987,22 @@ async fn handshake(
     let open = SshOpenFrame {
         target_service: target_service.to_owned(),
     };
+    // A target that stops reading parks the write as one that never answers
+    // parks the read, so the write is under the deadline too.
+    let exchanged = tokio::time::timeout(FIRST_FRAME_TIMEOUT, async {
+        write_frame(&mut *stream, &open).await?;
+        read_frame::<_, SshDecision>(&mut *stream).await
+    })
+    .await;
+    let failure = match exchanged {
+        Ok(Ok(decision)) => return decide(conn, stream, decision, false),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => "ssh decision timed out".into(),
+    };
     // Every abandoned stream is RESET, as on the cached path, so the target
     // ends its half instead of holding an admission for a dialer that left.
-    if let Err(e) = write_frame(&mut *stream, &open).await {
-        stream.reset();
-        return Err(MeshCallError::Unreachable(e.to_string()));
-    }
-    let decision: SshDecision =
-        match tokio::time::timeout(FIRST_FRAME_TIMEOUT, read_frame(&mut *stream)).await {
-            Ok(Ok(d)) => d,
-            Ok(Err(e)) => {
-                stream.reset();
-                return Err(MeshCallError::Unreachable(e.to_string()));
-            }
-            Err(_) => {
-                stream.reset();
-                return Err(MeshCallError::Unreachable("ssh decision timed out".into()));
-            }
-        };
-    decide(conn, stream, decision, false)
+    stream.reset();
+    Err(MeshCallError::Unreachable(failure))
 }
 
 /// The cached path's exchange: open, write [`SshOpenFrame`], read
@@ -3002,6 +2999,45 @@ mod dial_tests {
             "the abandoned stream is reset"
         );
         drop(theirs);
+    }
+
+    /// One deadline holds for the open frame and the decision together: a target
+    /// that never reads the frame, and one that takes 10 s to read it and then
+    /// says nothing, are both given up after 30 s, their stream reset and the
+    /// connection left standing.
+    #[tokio::test(start_paused = true)]
+    async fn the_fresh_handshake_has_one_deadline_for_its_write_and_its_read() {
+        for reads_after in [None, Some(Duration::from_secs(10))] {
+            // Only the length prefix fits, so the write waits for the target.
+            let (mut theirs, ours) = tokio::io::duplex(4);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            let target = tokio::spawn(async move {
+                if let Some(wait) = reads_after {
+                    tokio::time::sleep(wait).await;
+                    read_frame::<_, SshOpenFrame>(&mut theirs).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+                drop(theirs);
+            });
+            let (conn, closes) = DialerConn::new(vec![]);
+            let started = tokio::time::Instant::now();
+            let answer = tokio::time::timeout(
+                FIRST_FRAME_TIMEOUT * 2,
+                handshake(&*conn, Box::new(ours), "ssh"),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("reads_after={reads_after:?}: no deadline"));
+            assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT, "{reads_after:?}");
+            assert!(
+                matches!(&answer, Err(MeshCallError::Unreachable(m)) if m == "ssh decision timed out"),
+                "reads_after={reads_after:?}: {:?}",
+                answer.map(|_| ())
+            );
+            assert!(reset.load(Ordering::SeqCst), "{reads_after:?}");
+            assert!(closes.lock().unwrap().is_empty(), "{reads_after:?}");
+            target.abort();
+        }
     }
 
     /// Supervisor shutdown can win with `SshOutbound` still queued. Closing
