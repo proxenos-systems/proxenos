@@ -766,7 +766,10 @@ relay-connection WARN lines at the restart itself). Expected once per seat.
   scheduled renewal fires. A seat whose figure did not move is read for a
   refusal or an unreachable service first.
 - **Phone backup NOW**, on the new app's baseline at `$E2` (B4 §11: restore
-  only from a backup at the current epoch).
+  only from a backup at the current epoch). A backup does not save the root
+  itself: in the drill of 2026-09-30
+  (`docs/prds/gortyn/results/restore-drill-0069.md`) a restored root could
+  not sign.
 
 ## 12. W3's mint cutoff, then W4's measured retirement
 

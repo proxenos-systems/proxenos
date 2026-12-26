@@ -464,9 +464,9 @@ enum BaselineStoreError: Error, LocalizedError, Equatable {
         case .regressed(let reason):
             return "The stored ceremony baseline went BACKWARDS: \(reason). This is an "
                 + "identity event — a partial restore or a tampered record, never "
-                + "normal operation. Signing is refused until the record is resolved; "
-                + "restoring the matching backup pair or an explicit identity reset "
-                + "are the only ways forward."
+                + "normal operation. Signing is refused, and the app cannot put this "
+                + "right. Keep the phone as it is and get help first. Do not restore it "
+                + "from a backup: the root key may not survive that."
         case .keychain(let status):
             return "Keychain operation failed (OSStatus \(status))"
         }

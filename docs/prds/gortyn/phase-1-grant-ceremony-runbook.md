@@ -372,7 +372,9 @@ failure.
       the engine will refuse loudly* (both floors now demand the
       operator's typed reconciliation values — epoch from the Fleet
       pane, grant seq from the Grants pane — when the restore witness is
-      missing).
+      missing). A backup does not save the root itself: in the drill of
+      2026-09-30 (`results/restore-drill-0069.md`) a restored root could
+      not sign.
 
 ## 8. Rollback is a NEW set
 
