@@ -62,6 +62,7 @@
   } from "../ipc";
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
+  import { argvField, recipeToSave } from "../recipeDraft";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -84,10 +85,9 @@
   let editorEl: HTMLDialogElement | undefined;
   let editing: RecipeView | null = $state(null);
   let editingIsNew = $state(false);
-  /** argv fields edited as space-joined strings (split on spaces —
-   * fine for every shipped recipe; quoted arguments need the CLI). */
-  let entrypointText = $state("");
-  let setupText = $state("");
+  /** The two commands, each in a one-line field (recipeDraft.ts). */
+  let entrypoint = $state(argvField([]));
+  let setup = $state(argvField([]));
   let dialogError: string | null = $state(null);
   /** The session the editor's snapshot was taken under (PRD ux.md 0142
    * option C): a reconnect or daemon switch makes the draft stale — it
@@ -391,8 +391,8 @@
     notesKey = "";
     openNote = null;
     presenceFailed = false;
-    entrypointText = editing.entrypoint.join(" ");
-    setupText = editing.setup_command?.join(" ") ?? "";
+    entrypoint = argvField(editing.entrypoint);
+    setup = argvField(editing.setup_command ?? []);
     dialogError = null;
     adoptSession();
     // Reload re-opens over the open dialog; showModal on an open modal throws
@@ -448,17 +448,11 @@
     if (!editing) return;
     busy = true;
     dialogError = null;
-    const r = $state.snapshot(editing) as RecipeView;
-    r.entrypoint = entrypointText.trim().split(/\s+/).filter(Boolean);
-    const setup = setupText.trim().split(/\s+/).filter(Boolean);
-    r.setup_command = setup.length > 0 ? setup : null;
-    // Keep operation in lockstep with env_name for the common
-    // env-inject rows; a hand-set non-inject operation rides verbatim.
-    for (const c of r.credential_handles) {
-      if (c.operation === "" || c.operation.startsWith("env_inject:")) {
-        c.operation = `env_inject:${c.env_name}`;
-      }
-    }
+    const r = recipeToSave(
+      $state.snapshot(editing) as RecipeView,
+      $state.snapshot(entrypoint),
+      $state.snapshot(setup),
+    );
     try {
       await recipeSave(r, editorSession ?? "");
       editorEl?.close();
@@ -1400,6 +1394,16 @@
   </span>
 {/snippet}
 
+<!-- Decided when the editor opens: only the person's own Clear takes it away.
+     Clear is how such a command is removed, or another typed in its place. -->
+{#snippet notEditable(clear: () => void)}
+  <span class="hint tight">
+    This command has an argument with spaces in it, so it can't be edited here.
+    Saving keeps it as it is.
+    <button class="btn small" onclick={clear}>Clear</button>
+  </span>
+{/snippet}
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -1421,15 +1425,23 @@
     <div class="grid2">
       <label>
         Entrypoint <span class="optional">(arguments split on spaces)</span>
-        <input class="mono" bind:value={entrypointText} placeholder="claude" />
-      </label>
-      <label>
-        Setup command <span class="optional">(optional, runs once)</span>
         <input
           class="mono"
-          bind:value={setupText}
+          bind:value={entrypoint.text}
+          disabled={!entrypoint.editable}
+          placeholder="claude"
+        />
+        {#if !entrypoint.editable}{@render notEditable(() => (entrypoint = argvField([])))}{/if}
+      </label>
+      <label>
+        Setup command <span class="optional">(optional, runs at every launch; arguments split on spaces)</span>
+        <input
+          class="mono"
+          bind:value={setup.text}
+          disabled={!setup.editable}
           placeholder="npm install -g @anthropic-ai/claude-code"
         />
+        {#if !setup.editable}{@render notEditable(() => (setup = argvField([])))}{/if}
       </label>
     </div>
 
@@ -1846,7 +1858,7 @@
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !canWrite || !editing.name.trim() || !entrypointText.trim()}
+        disabled={busy || !canWrite || !editing.name.trim() || !entrypoint.text.trim()}
         onclick={() => saveEditing()}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
