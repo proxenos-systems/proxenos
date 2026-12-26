@@ -20,4 +20,6 @@ sessions; `CLAUDE.md`'s Workflow conventions point here.
 - When compacting, preserve: the active kickoff path, the commit table state,
   modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
   then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
-  carries this list, plus every open question.
+  carries this list, plus every open question. A log of the user's words that
+  the block or the kickoff names takes the place of the list of their messages,
+  so name one only if it is kept up to date.
