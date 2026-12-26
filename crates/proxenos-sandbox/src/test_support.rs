@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// Capture actual events emitted under one tracing target, with their level
 /// and `sandbox_id` field. Install with
@@ -193,4 +194,121 @@ pub(crate) async fn refuse_sandbox_row_updates(pool: &sqlx::SqlitePool) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// A control channel with nobody at its other end: a flush over it ends at once.
+fn a_channel() -> crate::backend::control_channel::LiveControlChannel {
+    crate::backend::control_channel::LiveControlChannel {
+        outgoing: tokio::sync::mpsc::channel(1).0,
+        active_execs: Default::default(),
+        active_attaches: Default::default(),
+        pending_flushes: Default::default(),
+    }
+}
+
+/// What a [`LoopEnd`] finds when it ends.
+#[derive(Debug, PartialEq)]
+pub(crate) struct AtLoopEnd {
+    /// The sandbox's control channel is still in its map.
+    pub(crate) channel: bool,
+    /// The sandbox's egress policy is still registered.
+    pub(crate) policy: bool,
+}
+
+/// Stands in for an accept loop and tells what it finds when it ends. It takes
+/// a moment to end, so a close that goes on without it has cleared the channel
+/// by then.
+pub(crate) struct LoopEnd {
+    channels: std::sync::Arc<
+        tokio::sync::RwLock<
+            std::collections::HashMap<
+                proxenos_types::SandboxId,
+                crate::backend::control_channel::LiveControlChannel,
+            >,
+        >,
+    >,
+    egress: Option<std::sync::Arc<crate::egress::EgressProxy>>,
+    id: proxenos_types::SandboxId,
+    seen: std::sync::mpsc::Sender<AtLoopEnd>,
+}
+
+impl LoopEnd {
+    /// The loop, and what it will tell. A sandbox without a channel gets one.
+    pub(crate) async fn watch(
+        control: &crate::backend::control_host::ControlHost,
+        egress: Option<std::sync::Arc<crate::egress::EgressProxy>>,
+        id: proxenos_types::SandboxId,
+    ) -> (Self, std::sync::mpsc::Receiver<AtLoopEnd>) {
+        let channels = std::sync::Arc::clone(&control.live_control_channels);
+        channels.write().await.entry(id).or_insert_with(a_channel);
+        let (seen, told) = std::sync::mpsc::channel();
+        let end = Self {
+            channels,
+            egress,
+            id,
+            seen,
+        };
+        (end, told)
+    }
+
+    pub(crate) async fn run(self) {
+        std::future::pending().await
+    }
+}
+
+impl Drop for LoopEnd {
+    fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(100));
+        let channel = self
+            .channels
+            .try_read()
+            .is_ok_and(|channels| channels.contains_key(&self.id));
+        let policy = self.egress.as_ref().is_some_and(|egress| {
+            // One poll is enough: nobody writes the registry now.
+            let mut registered = std::pin::pin!(egress.is_registered(self.id));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            registered.as_mut().poll(&mut cx) != std::task::Poll::Ready(false)
+        });
+        let _ = self.seen.send(AtLoopEnd { channel, policy });
+    }
+}
+
+/// A supervisor's close removes a sandbox's egress policy, then its entry, then
+/// its control channel. `end` brings the VM's end about. While this holds the
+/// table of active sandboxes, the close waits for the table with the policy gone
+/// and the channel still in its map; afterwards the channel goes.
+#[cfg(target_os = "macos")] // the other tiers' rigs have an entry, for `LoopEnd`
+pub(crate) async fn the_entry_goes_before_the_channel<T>(
+    active: &tokio::sync::RwLock<T>,
+    control: &crate::backend::control_host::ControlHost,
+    egress: &crate::egress::EgressProxy,
+    id: proxenos_types::SandboxId,
+    end: impl Future<Output = ()>,
+) {
+    let channels = &control.live_control_channels;
+    channels.write().await.insert(id, a_channel());
+    assert!(egress.is_registered(id).await);
+    let held = active.read().await;
+    end.await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // A waiting writer keeps new readers out.
+        while active.try_read().is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the close asks for the entry");
+    assert!(
+        channels.read().await.contains_key(&id),
+        "the channel is still there while the close waits for the entry"
+    );
+    assert!(!egress.is_registered(id).await, "the policy goes first");
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while channels.read().await.contains_key(&id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the close removes the channel");
 }

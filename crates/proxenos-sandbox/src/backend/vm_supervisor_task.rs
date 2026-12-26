@@ -541,15 +541,26 @@ async fn close(ctx: &Context, reason: TerminationReason) {
     // Walk-back of all per-sandbox state. Match destroy()'s
     // cleanup order so post-condition is identical regardless of
     // which path won.
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // The entry's accept loops end first. They drop their listeners, which
+    // release the VM (`ActiveVm`'s construction), and the control loop runs the
+    // handshake, which puts the channel in `live_control_channels`: that map is
+    // cleared after it. Bound first, so the wait is not under the map's lock.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        active.accept.end(ctx.sandbox_id).await;
+    }
     ctx.attribution.unregister_vsock(ctx.cid).await;
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
     ctx.live_control_channels
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    // Dropping the entry aborts its accept loops, which drop their
-    // listeners, which release the VM (`ActiveVm`'s construction).
-    drop(ctx.active_vms.write().await.remove(&ctx.sandbox_id));
     ctx.pending_credentials
         .write()
         .await
@@ -563,9 +574,6 @@ async fn close(ctx: &Context, reason: TerminationReason) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
     let when = OffsetDateTime::now_utc();
     if let Err(error) = ctx

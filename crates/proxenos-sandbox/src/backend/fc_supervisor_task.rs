@@ -16,12 +16,12 @@
 //!    the sequence. The Child is spawned `kill_on_drop(false)`, so an
 //!    aborted or dropped task never takes the VM down implicitly. A VMM
 //!    that outlives proxd is the next start's to end (reconcile).
-//! 2. **The walk-back aborts the accept tasks.** The per-VM mux
+//! 2. **The walk-back ends the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
-//!    (unlike AVF's in-VM socket device, whose accept loop errors out
-//!    when the VM dies) and never end on a transient accept fault
-//!    (future/0089), so the supervisor must take the `ActiveVm` entry
-//!    and abort its accept-loop tasks explicitly or they leak.
+//!    and never end on a transient accept fault (future/0089). The
+//!    supervisor takes the `ActiveVm` entry, whose `AcceptTasks` own
+//!    the loops, and waits for their end before it clears the
+//!    sandbox's control channel.
 //!
 //! VM-level OOM classification (byzantion/8.4, PRD ledger 14;
 //! future/0085): on exit, the task reads `memory.events` from the
@@ -326,13 +326,22 @@ async fn run(mut ctx: Context) {
         classify_outcome(ctx.sandbox_id, outcome, evidence, destroy_signalled);
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
-    // Taking the ActiveVm entry aborts the accept-loop tasks — the
-    // host-side mux listeners outlive the VMM and never error out on
-    // their own (module doc, difference 2). The entry's own
-    // `supervisor` handle is this task; dropping it here merely
-    // detaches a finishing task.
-    if let Some(active) = ctx.active_vms.write().await.remove(&ctx.sandbox_id) {
-        active.abort_accept_tasks();
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // The accept loops (`AcceptTasks`) end first: the host-side mux listeners
+    // outlive the VMM and never error out on their own (module doc,
+    // difference 2), and the control loop runs the handshake, which puts the
+    // channel in `live_control_channels`, so that map is cleared after it.
+    // Bound first, so the wait is not under the map's lock. The entry's own
+    // `supervisor` handle is this task; dropping it here merely detaches a
+    // finishing task.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        active.accept.end(ctx.sandbox_id).await;
     }
     ctx.attribution.unregister_vsock(ctx.cid).await;
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
@@ -358,9 +367,6 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
     let when = OffsetDateTime::now_utc();
     if let Err(error) = ctx

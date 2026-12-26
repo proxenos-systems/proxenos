@@ -56,6 +56,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 /// The ONE hook the shared control-channel host is parameterized
 /// over: resolving a connecting peer's transport identity to the
@@ -439,6 +440,13 @@ impl ControlHost {
     /// 3. returns the error, naming how many of how many were delivered, so
     ///    the caller's log says what the audit trail means.
     ///
+    /// The caller can be aborted at any await here (a close ends the control
+    /// loop). Each use of a handle therefore runs in a task of its own: once
+    /// begun it goes on to its audit entry, its secret is dropped zeroized and
+    /// unread, and the next handle is not spent. What is resolved so far is
+    /// zeroized too: it becomes plain strings only for the frame, after the
+    /// last await.
+    ///
     /// A true fix for the burn needs a broker-side reservation
     /// (resolve-all-then-charge), which is a broker design change, not a
     /// sandbox-layer one, and is out of scope here.
@@ -449,36 +457,35 @@ impl ControlHost {
         outgoing: &mpsc::Sender<SandboxControlFrame>,
     ) -> Result<(), SandboxError> {
         let total = pending.entries.len();
-        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(total);
+        let mut resolved: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(total);
         let mut failure: Option<(String, SandboxError)> = None;
 
         for entry in pending.entries {
-            let resolved = self
-                .broker
-                .use_handle_from_sandbox(
-                    entry.handle_id,
-                    entry.operation.clone(),
-                    pending.owning_task,
-                    sandbox_id,
-                )
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))
-                .and_then(|secret| {
-                    std::str::from_utf8(secret.as_bytes())
-                        .map(|v| v.to_string())
-                        .map_err(|_| {
-                            SandboxError::Backend(
-                                "credential bytes are not valid UTF-8 (cannot deliver as env)"
-                                    .into(),
-                            )
-                        })
-                });
-            match resolved {
-                Ok(value) => entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                    name: entry.name,
-                    value,
-                }),
+            let broker = Arc::clone(&self.broker);
+            let (handle_id, operation) = (entry.handle_id, entry.operation);
+            let owning_task = pending.owning_task;
+            let using = tokio::spawn(async move {
+                broker
+                    .use_handle_from_sandbox(handle_id, operation, owning_task, sandbox_id)
+                    .await
+            });
+            let value = match using.await {
+                Ok(used) => used.map_err(|e| e.to_string()),
+                // The task panicked, or proxd ends.
+                Err(_) => Err("the broker gave no answer".to_string()),
+            }
+            .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))
+            .and_then(|secret| {
+                std::str::from_utf8(secret.as_bytes())
+                    .map(|v| Zeroizing::new(v.to_string()))
+                    .map_err(|_| {
+                        SandboxError::Backend(
+                            "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
+                        )
+                    })
+            });
+            match value {
+                Ok(value) => resolved.push((entry.name, value)),
                 Err(e) => {
                     // Stop here: never spend entry N+1 after N failed.
                     failure = Some((entry.name, e));
@@ -487,19 +494,28 @@ impl ControlHost {
             }
         }
 
-        let delivered = entries.len();
+        let delivered = resolved.len();
         // Deliver what was resolved even on the failure path — those uses are
         // already charged and audited.
-        if !entries.is_empty() {
-            let frame = SandboxControlFrame {
+        if !resolved.is_empty() {
+            let room = outgoing
+                .reserve()
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+            let entries = resolved
+                .into_iter()
+                .map(
+                    |(name, mut value)| proxenos_proto::sandbox_control::CredentialEntry {
+                        name,
+                        value: std::mem::take(&mut *value),
+                    },
+                )
+                .collect();
+            room.send(SandboxControlFrame {
                 body: Some(ScfBody::CredentialEnv(
                     proxenos_proto::sandbox_control::CredentialEnv { entries },
                 )),
-            };
-            outgoing
-                .send(frame)
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+            });
         }
 
         if let Some((name, error)) = failure {
@@ -1271,19 +1287,82 @@ pub(crate) async fn send_handshake_error(
 ///
 /// The per-sandbox control listener is guest-reachable: on Linux the guest
 /// dials the bind-mounted UDS, on the VM tiers it dials the per-VM vsock /
-/// HvSocket port. A peer that connects and then says nothing held the
-/// accepting task, its descriptor and (on the VM tiers) the accept loop for
-/// the daemon's lifetime — the same shape as the egress proxy's head read,
-/// one connection per sandbox rather than unbounded, and still guest-driven.
-/// One budget for the whole read, not per byte. Generous: the entrypoint
-/// sends its hello as its first act after connecting, so only a peer that is
-/// broken or hostile can reach this.
+/// HvSocket port. Every tier serves one connection at a time, so this is also
+/// how long a peer that connects and says nothing can hold the listener. One
+/// budget for the whole read, not per byte. Generous: the entrypoint sends its
+/// hello as its first act after connecting, so only a peer that is broken or
+/// hostile can reach this.
 const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The largest first frame a control listener reads. A hello is a 16-byte id
+/// and a 32-byte nonce, under 100 bytes encoded; the frames after the handshake
+/// keep the 16 MiB limit of the wire.
+const CONTROL_HELLO_MAX_BYTES: usize = 4 * 1024;
+
+/// One VM tier's control listener, for [`serve_control_listener`].
+pub(crate) trait ControlListener: Send + 'static {
+    /// How the binding-mismatch wire string names this listener
+    /// ([`read_bound_control_hello`]'s `listener_label`).
+    const LABEL: &'static str;
+
+    /// The next connection, adopted and not read from. `None` ends the loop: a
+    /// fault that no retry repairs, which the implementation has logged. An
+    /// `Err` item is a connection that could not be adopted.
+    fn accept(&mut self) -> impl Future<Output = Option<Result<Connection, SandboxError>>> + Send;
+}
+
+/// The control-port loop of the three VM tiers. Until the sandbox's nonce is
+/// spent it serves one connection at a time, each within
+/// `CONTROL_HELLO_DEADLINE` for its hello; after that no hello can succeed, so
+/// it drops every later connection at once and unread. The listener stays open
+/// for the sandbox's life: a macOS guest that resets reboots in place and dials
+/// again, and a refused dial tells it so, where one left waiting would not.
+///
+/// The handshake runs inside this task, so aborting the loop also closes the
+/// connection it serves. From the ready frame on, the channel's own task holds
+/// that connection: it sends what is queued and ends once its senders are gone.
+pub(crate) async fn serve_control_listener<L: ControlListener>(
+    mut listener: L,
+    backend: Arc<impl crate::supervisor::SandboxSupervisor + 'static>,
+    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    sandbox_id: SandboxId,
+) {
+    let mut warned = false;
+    while let Some(accepted) = listener.accept().await {
+        // Taking the lock costs the task some of its tokio budget, so a guest
+        // that dials without end cannot keep this loop from yielding.
+        let spent = !pending_nonces.read().await.contains_key(&sandbox_id);
+        if spent {
+            drop(accepted);
+            // The guest decides how often this happens: one WARN per sandbox.
+            if warned {
+                tracing::debug!(sandbox_id = %sandbox_id, "control connection dropped unread");
+            } else {
+                warned = true;
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    "the guest dialed its control port with no nonce pending; the \
+                     connection was dropped unread, and later ones log at debug"
+                );
+            }
+            continue;
+        }
+        let served = async {
+            let mut conn = accepted?;
+            let hello = read_bound_control_hello(&mut conn, sandbox_id, L::LABEL).await?;
+            backend.accept_control_handshake(conn, hello).await
+        };
+        if let Err(error) = served.await {
+            tracing::warn!(sandbox_id = %sandbox_id, %error, "guest handshake failed");
+        }
+    }
+}
 
 /// Read the first frame off an accepted control-channel connection,
 /// require a `SandboxControlHello` bound to THIS listener's
-/// `sandbox_id`, and decode it. The caller (a per-backend
-/// `handshake_one_*`) hands the connection plus the decoded hello to
+/// `sandbox_id`, and decode it. The caller (the container tier's
+/// `handshake_one_uds`, or [`serve_control_listener`] on the VM tiers) hands
+/// the connection plus the decoded hello to
 /// `accept_control_handshake`, which re-checks the nonce + peer
 /// attribution and installs the `LiveControlChannel`.
 ///
@@ -1297,16 +1376,20 @@ const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_se
 /// (Linux UDS) / `"this listener's VM"` (AVF) / `"this listener's
 /// UVM"` (HCS).
 ///
-/// The first read carries `CONTROL_HELLO_DEADLINE`; elapsing drops the
-/// connection without a wire response, the same as a peer that closes before
-/// speaking. Every other rejection below still sends its exact per-copy wire
-/// string first.
+/// The first read carries `CONTROL_HELLO_DEADLINE` and
+/// `CONTROL_HELLO_MAX_BYTES`; passing either drops the connection without a wire
+/// response, the same as a peer that closes before speaking. Every other
+/// rejection below still sends its exact per-copy wire string first.
 pub(crate) async fn read_bound_control_hello(
     conn: &mut Connection,
     sandbox_id: SandboxId,
     listener_label: &'static str,
 ) -> Result<SandboxControlHello, SandboxError> {
-    let first = tokio::time::timeout(CONTROL_HELLO_DEADLINE, conn.recv::<ipc::ClientFrame>()).await;
+    let first = tokio::time::timeout(
+        CONTROL_HELLO_DEADLINE,
+        conn.recv_at_most::<ipc::ClientFrame>(CONTROL_HELLO_MAX_BYTES),
+    )
+    .await;
     let frame: ipc::ClientFrame = match first {
         Ok(Ok(Some(f))) => f,
         Ok(Ok(None)) => {
@@ -1440,8 +1523,8 @@ mod tests {
     use proxenos_capabilities::{
         CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
     };
-    use proxenos_credentials::backend::MemoryBackend;
-    use proxenos_credentials::{BrokerImpl, CredentialKind, Secret};
+    use proxenos_credentials::backend::{MemoryBackend, StorageBackend};
+    use proxenos_credentials::{BackendError, BrokerImpl, CredentialKind, Secret};
     use proxenos_store::Store;
     use proxenos_types::{SessionId, UserId};
     use tempfile::TempDir;
@@ -1474,6 +1557,10 @@ mod tests {
     }
 
     async fn test_host(tmp: &TempDir) -> TestHost {
+        test_host_over(tmp, Box::new(MemoryBackend::new())).await
+    }
+
+    async fn test_host_over(tmp: &TempDir, secrets: Box<dyn StorageBackend>) -> TestHost {
         let store = Store::open(tmp.path()).await.unwrap();
         let pool = store.pool().clone();
         let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
@@ -1481,7 +1568,7 @@ mod tests {
             Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
         let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
             pool.clone(),
-            Box::new(MemoryBackend::new()),
+            secrets,
             capabilities.clone(),
             audit.clone(),
         ));
@@ -1692,6 +1779,227 @@ mod tests {
         assert_eq!(hello.sandbox_id, sandbox_id);
         assert_eq!(hello.request_id, 77);
         assert_eq!(hello.nonce, [3u8; 32]);
+    }
+
+    /// A first frame over `CONTROL_HELLO_MAX_BYTES` is refused on its length
+    /// prefix: no body is waited for.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_frame_over_the_hello_limit_is_refused_unread() {
+        use tokio::io::AsyncWriteExt as _;
+        let (daemon, mut guest) = tokio::net::UnixStream::pair().unwrap();
+        let mut daemon = Connection::from_uds_server(daemon).unwrap();
+        let prefix = u32::try_from(CONTROL_HELLO_MAX_BYTES + 1).unwrap();
+        guest.write_all(&prefix.to_be_bytes()).await.unwrap();
+        let err = read_bound_control_hello(&mut daemon, SandboxId(Uuid::new_v4()), "this listener")
+            .await
+            .expect_err("over the limit");
+        assert!(err.to_string().contains("frame too large"), "{err}");
+    }
+
+    /// [`TestHost`] as a VM tier's backend.
+    struct TestBackend {
+        host: ControlHost,
+        sandbox_id: SandboxId,
+    }
+
+    impl std::fmt::Debug for TestBackend {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("TestBackend")
+        }
+    }
+
+    #[async_trait]
+    impl crate::supervisor::SandboxSupervisor for TestBackend {
+        async fn accept_control_handshake(
+            &self,
+            conn: Connection,
+            hello: SandboxControlHello,
+        ) -> Result<(), SandboxError> {
+            let attribution = StubAttribution {
+                attributed: Some(self.sandbox_id),
+            };
+            self.host
+                .accept_control_handshake(&attribution, conn, hello)
+                .await
+        }
+    }
+
+    /// A listener whose dials the test makes.
+    struct Dials(mpsc::UnboundedReceiver<Connection>);
+
+    impl ControlListener for Dials {
+        const LABEL: &'static str = "this listener";
+        async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+            self.0.recv().await.map(Ok)
+        }
+    }
+
+    /// The loop over [`Dials`], for a sandbox with a pending nonce.
+    struct ControlLoop {
+        _tmp: TempDir,
+        backend: Arc<TestBackend>,
+        sandbox_id: SandboxId,
+        dials: mpsc::UnboundedSender<Connection>,
+        events: Arc<crate::test_support::SandboxEvents>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl ControlLoop {
+        const NONCE: [u8; 32] = [7; 32];
+
+        async fn start() -> Self {
+            let tmp = TempDir::new().unwrap();
+            let host = test_host(&tmp).await.host;
+            Self::start_over(tmp, host, SandboxId(Uuid::new_v4())).await
+        }
+
+        async fn start_over(tmp: TempDir, host: ControlHost, sandbox_id: SandboxId) -> Self {
+            use tracing::instrument::WithSubscriber as _;
+            let nonces = host.pending_nonces.clone();
+            nonces.write().await.insert(sandbox_id, Self::NONCE);
+            let backend = Arc::new(TestBackend { host, sandbox_id });
+            let (dials, dialed) = mpsc::unbounded_channel();
+            let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+                module_path!(),
+            ));
+            let task = tokio::spawn(
+                serve_control_listener(Dials(dialed), backend.clone(), nonces, sandbox_id)
+                    .with_subscriber(events.clone()),
+            );
+            Self {
+                _tmp: tmp,
+                backend,
+                sandbox_id,
+                dials,
+                events,
+                task,
+            }
+        }
+
+        fn dial(&self) -> Connection {
+            let (daemon, guest) = conn_pair();
+            self.dials.send(daemon).unwrap();
+            guest
+        }
+
+        /// The hello is in the socket before the loop gets the dial.
+        async fn dial_with_hello(&self) -> Connection {
+            let (daemon, mut guest) = conn_pair();
+            let hello = ipc::SandboxControlHello {
+                sandbox_id_bytes: self.sandbox_id.0.as_bytes().to_vec(),
+                nonce: Self::NONCE.to_vec(),
+            };
+            guest
+                .send(&ipc::ClientFrame {
+                    request_id: 1,
+                    body: Some(ipc::client_frame::Body::SandboxControlHello(hello)),
+                })
+                .await
+                .unwrap();
+            self.dials.send(daemon).unwrap();
+            guest
+        }
+
+        fn lines(&self, level: tracing::Level) -> Vec<String> {
+            let id = self.sandbox_id.to_string();
+            let fields = self.events.fields_for(level, &id);
+            fields.iter().map(|f| f["message"].clone()).collect()
+        }
+    }
+
+    /// The guest's end of a dropped connection: EOF, or a reset when its hello
+    /// was never read; no frame.
+    async fn assert_dropped(mut guest: Connection) {
+        let end = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            guest.recv::<ServerFrame>(),
+        );
+        let end = end.await.expect("the connection is dropped at once");
+        assert!(!matches!(end, Ok(Some(_))), "no answer: {end:?}");
+    }
+
+    /// The VM tiers' control loop serves one connection at a time, and once the
+    /// nonce is spent it drops every later one unread, with one WARN.
+    #[tokio::test]
+    async fn the_control_loop_serves_one_connection_and_drops_the_later_ones() {
+        let control = ControlLoop::start().await;
+        // From here on, waiting costs no wall-clock time.
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let mut silent = control.dial();
+        let mut guest = control.dial_with_hello().await;
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        assert!(
+            started.elapsed() >= CONTROL_HELLO_DEADLINE,
+            "the second dial waited for the first"
+        );
+        assert!(silent.recv::<ServerFrame>().await.unwrap().is_none());
+        tokio::time::resume();
+        let host = &control.backend.host;
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !host.has_live_control_channel(control.sandbox_id).await {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the handshake stores its channel");
+        assert_eq!(control.lines(tracing::Level::WARN).len(), 1, "the silent");
+
+        assert_dropped(control.dial()).await;
+        assert_dropped(control.dial_with_hello().await).await;
+        let warned = control.lines(tracing::Level::WARN);
+        assert_eq!(warned.len(), 2, "one WARN for the later dials: {warned:?}");
+        assert!(warned[1].contains("no nonce pending"), "{warned:?}");
+        assert_eq!(control.lines(tracing::Level::DEBUG).len(), 1);
+        assert!(!control.task.is_finished(), "the listener stays open");
+        control.task.abort();
+    }
+
+    /// Aborting the control loop closes the connection it serves: the
+    /// descriptor goes with the task.
+    #[tokio::test]
+    async fn aborting_the_control_loop_closes_the_connection_it_serves() {
+        let control = ControlLoop::start().await;
+        let guest = control.dial();
+        // One thread: the loop runs, and parks in the read of this dial's hello.
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        control.task.abort();
+        assert_dropped(guest).await;
+    }
+
+    /// A guest that dials without end does not keep the control loop from
+    /// yielding, so an abort reaches it.
+    #[tokio::test]
+    async fn an_endless_dialer_does_not_hold_the_control_loop() {
+        /// The dials end after far more than the loop takes at once, so that a
+        /// loop that does not yield is seen to have ended.
+        struct Endless(u32);
+        impl ControlListener for Endless {
+            const LABEL: &'static str = "this listener";
+            async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+                self.0 = self.0.checked_sub(1)?;
+                Some(Err(SandboxError::Backend("never read".into())))
+            }
+        }
+        let tmp = TempDir::new().unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let host = test_host(&tmp).await.host;
+        let nonces = host.pending_nonces.clone();
+        let backend = Arc::new(TestBackend { host, sandbox_id });
+        let dials = Endless(100_000);
+        let task = tokio::spawn(serve_control_listener(dials, backend, nonces, sandbox_id));
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!task.is_finished());
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     /// Happy path through the shared host with a stub attributor:
@@ -2650,6 +2958,200 @@ mod tests {
             rendered.contains("1 of 3"),
             "the error must say how many of how many were delivered: {rendered}"
         );
+    }
+
+    /// A key store whose every read asks the test, which lets it go on
+    /// (`true`) or panic (`false`).
+    #[derive(Debug)]
+    struct AskingStore {
+        inner: MemoryBackend,
+        reads: mpsc::UnboundedSender<oneshot::Sender<bool>>,
+    }
+
+    impl AskingStore {
+        fn new() -> (Box<Self>, mpsc::UnboundedReceiver<oneshot::Sender<bool>>) {
+            let (reads, asked) = mpsc::unbounded_channel();
+            let inner = MemoryBackend::new();
+            (Box::new(Self { inner, reads }), asked)
+        }
+    }
+
+    #[async_trait]
+    impl StorageBackend for AskingStore {
+        async fn put(&self, ref_hint: &str, secret: &Secret) -> Result<String, BackendError> {
+            self.inner.put(ref_hint, secret).await
+        }
+        async fn get(&self, reference: &str) -> Result<Secret, BackendError> {
+            let (answer, go_on) = oneshot::channel();
+            self.reads.send(answer).unwrap();
+            assert!(go_on.await.unwrap(), "the test's answer");
+            self.inner.get(reference).await
+        }
+        async fn delete(&self, reference: &str) -> Result<(), BackendError> {
+            self.inner.delete(reference).await
+        }
+        fn kind(&self) -> &'static str {
+            self.inner.kind()
+        }
+    }
+
+    /// A sandbox with a row and one credential handle for each name, and what
+    /// its handshake would find pending.
+    async fn pending_handles(th: &TestHost, names: &[&str]) -> (SandboxId, PendingCredentials) {
+        let (user, session) = seed_user_session(&th.pool).await;
+        let pass = async |grant: CapabilityGrant| {
+            let binding = CapabilityBinding::Session(session);
+            let cap = th
+                .capabilities
+                .issue(grant.clone(), binding, user, session, None, "test".into())
+                .await
+                .unwrap();
+            let ctx = CheckContext {
+                calling_task: None,
+                calling_session: Some(session),
+                calling_sandbox: None,
+                operation_summary: "test".into(),
+            };
+            th.capabilities.check(cap.id, &grant, ctx).await.unwrap()
+        };
+        let broker = &th.host.broker;
+        let credential = broker
+            .enroll(
+                pass(CapabilityGrant::CredentialManage).await,
+                user,
+                "test-provider".into(),
+                CredentialKind::Generic,
+                "test-label".into(),
+                vec![],
+                Secret::new(b"shared-secret-bytes".to_vec()),
+                None,
+                session,
+            )
+            .await
+            .unwrap();
+        let operations: Vec<_> = names
+            .iter()
+            .map(|name| CredentialOperation::EnvInject((*name).to_string()))
+            .collect();
+        let grant = CapabilityGrant::CredentialUse {
+            credential_ids: vec![credential.id],
+            operations: operations.clone(),
+        };
+        let mut entries = Vec::new();
+        for (name, operation) in names.iter().zip(operations) {
+            let handle = broker
+                .issue_handle(
+                    pass(grant.clone()).await,
+                    credential.id,
+                    None,
+                    Some(session),
+                    vec![operation.clone()],
+                    std::time::Duration::from_secs(60),
+                    Some(1),
+                    session,
+                )
+                .await
+                .unwrap();
+            entries.push(PendingCredentialEntry {
+                name: (*name).to_string(),
+                handle_id: handle.id,
+                operation,
+            });
+        }
+        let id = SandboxId(Uuid::new_v4());
+        let authorizing = pass(grant).await.capability_id().to_string();
+        seed_sandbox_row(&th.pool, id, user, session, &authorizing).await;
+        let pending = PendingCredentials {
+            owning_task: None,
+            entries,
+        };
+        (id, pending)
+    }
+
+    async fn use_count(broker: &Arc<dyn Broker>, id: HandleId) -> u32 {
+        broker.get_handle(id).await.unwrap().unwrap().use_count
+    }
+
+    /// A close that ends the control loop while a handle is being used: the use
+    /// goes on to its audit entry, the next handle is not spent, and the guest
+    /// gets no secret. Until the credentials are resolved the channel is not
+    /// shown.
+    #[tokio::test]
+    async fn a_handle_in_use_is_audited_when_the_control_loop_ends() {
+        let tmp = TempDir::new().unwrap();
+        let (secrets, mut asked) = AskingStore::new();
+        let th = test_host_over(&tmp, secrets).await;
+        let (id, pending) = pending_handles(&th, &["FIRST", "SECOND"]).await;
+        let handles: Vec<_> = pending.entries.iter().map(|e| e.handle_id).collect();
+        th.host
+            .pending_credentials
+            .write()
+            .await
+            .insert(id, pending);
+        let (broker, audit) = (th.host.broker.clone(), th.host.audit.clone());
+        let used = async || {
+            let kind = Some("handle.used".into());
+            let query = proxenos_audit::AuditQuery {
+                event_kind: kind,
+                ..Default::default()
+            };
+            audit.query(query).await.unwrap().len()
+        };
+
+        let mut control = ControlLoop::start_over(tmp, th.host, id).await;
+        let mut guest = control.dial_with_hello().await;
+        let go_on = asked.recv().await.unwrap();
+        assert!(!control.backend.host.has_live_control_channel(id).await);
+        control.task.abort();
+        assert!((&mut control.task).await.unwrap_err().is_cancelled());
+        assert_eq!((use_count(&broker, handles[0]).await, used().await), (1, 0));
+
+        go_on.send(true).expect("the use of the handle goes on");
+        // Whatever still works for this handshake holds the host or the broker.
+        drop(control.backend);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while Arc::strong_count(&broker) > 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the use of the handle ends");
+        assert_eq!(used().await, 1, "the use is audited");
+        assert_eq!(use_count(&broker, handles[1]).await, 0);
+        assert!(asked.try_recv().is_err(), "no second read");
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        assert!(!matches!(
+            guest.recv::<SandboxControlFrame>().await,
+            Ok(Some(_))
+        ));
+    }
+
+    /// A use of a handle that panics is a failed delivery like any other: what
+    /// was resolved before it is delivered, and nothing after it is spent.
+    #[tokio::test]
+    async fn a_handles_use_that_panics_is_a_failed_delivery() {
+        let tmp = TempDir::new().unwrap();
+        let (secrets, mut asked) = AskingStore::new();
+        let th = test_host_over(&tmp, secrets).await;
+        let (id, pending) = pending_handles(&th, &["FIRST", "SECOND", "THIRD"]).await;
+        let third = pending.entries[2].handle_id;
+        let (tx, mut rx) = mpsc::channel::<SandboxControlFrame>(4);
+        let (sent, ()) = tokio::join!(th.host.send_credential_env(id, pending, &tx), async {
+            asked.recv().await.unwrap().send(true).unwrap();
+            asked.recv().await.unwrap().send(false).unwrap();
+        });
+        let err = sent.expect_err("the second use panicked").to_string();
+        assert!(err.contains("after delivering 1 of 3"), "{err}");
+        let Some(ScfBody::CredentialEnv(env)) = rx.try_recv().unwrap().body else {
+            panic!("expected a CredentialEnv frame");
+        };
+        assert_eq!(env.entries.len(), 1);
+        assert_eq!(env.entries[0].value, "shared-secret-bytes");
+        assert_eq!(use_count(&th.host.broker, third).await, 0);
     }
 
     /// A `LiveControlChannel` whose `outgoing` is already FULL, so the

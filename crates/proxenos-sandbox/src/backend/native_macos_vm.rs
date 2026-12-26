@@ -38,8 +38,8 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::cmdline::VirtioShare;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
-    ReconcileReport, orphan_active_rows, read_bound_control_hello,
+    ControlHost, ControlListener, PeerAttribution, PendingClientFiles, PendingCredentialEntry,
+    PendingCredentials, ReconcileReport, orphan_active_rows, serve_control_listener,
 };
 use crate::backend::gate::{DestroyRecord, ExitGate};
 use crate::egress::EgressProxy;
@@ -64,7 +64,7 @@ use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
-use std::os::fd::{IntoRawFd, OwnedFd};
+use std::os::fd::IntoRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -158,38 +158,11 @@ pub(super) struct ActiveVm {
     /// gortyn/3.3) iff wired for this sandbox. Each loop owns its
     /// `Listener` and its daemon-side handle; dropping this entry aborts
     /// them all.
-    #[allow(dead_code)] // held for its Drop
-    accept: AcceptTasks,
+    pub(super) accept: super::AcceptTasks,
     /// The spec carries the recipe's harness image (the AVF build, off
     /// behind [`crate::spec::AVF_HARNESS_IMAGE`]): every stop flushes it
     /// first — destroy, the wall clock, and the daemon's own exit (D9).
     harness_image: bool,
-}
-
-/// The per-VM accept loops, owned so that no exit path can forget them
-/// (ruling rr-avf-port-s1-6): `Listener::accept` never errors while its
-/// `Listener` lives, and a `Listener` holds a strong reference to its VM,
-/// so a loop left running on any exit path would keep the VM, its console
-/// and the drainer thread alive for the daemon's life — `future/0323` by
-/// another route. Dropping this aborts every loop, which drops its
-/// `Listener`, which removes the framework listener, closes what it queued
-/// and releases its VM reference; the VM's last reference then closes the
-/// console. Built BEFORE the first loop is spawned and moved into the
-/// `ActiveVm`, so a `create` that fails or is cancelled between its spawns
-/// and the insert aborts them too. A `JoinSet` aborts its tasks on drop;
-/// this type names that decision, and the pin
-/// `dropping_the_accept_tasks_aborts_every_loop` drives it.
-pub(super) struct AcceptTasks(tokio::task::JoinSet<()>);
-
-impl AcceptTasks {
-    fn new() -> Self {
-        Self(tokio::task::JoinSet::new())
-    }
-
-    /// Spawn one accept loop under this owner.
-    fn spawn(&mut self, accept_loop: impl Future<Output = ()> + Send + 'static) {
-        self.0.spawn(accept_loop);
-    }
 }
 
 /// What `create()` decides purely from the spec and the wired deps before
@@ -505,13 +478,13 @@ impl NativeMacOsVmBackend {
 
     /// The control port's accept backlog: ONE pending connection. The
     /// production guest (PID 1) dials [`Self::CONTROL_VSOCK_PORT`] once per
-    /// VM, exits on a control failure or EOF, and carries PTY traffic on
-    /// that same connection — it never retries here. The backlog bounds
+    /// boot, exits on a control failure or EOF, and carries PTY traffic on
+    /// that same connection — it never retries here. A guest that resets
+    /// reboots in place and dials again on this same VM. The backlog bounds
     /// PENDING callbacks only: a second connect while the first is still
-    /// queued is refused, but once the accept loop has drained the slot
-    /// another connect can be admitted and undergoes the normal handshake
-    /// checks. Accept order does not determine which Hello consumes the
-    /// pending nonce.
+    /// queued is refused. The accept loop serves one connection at a time and,
+    /// with the nonce spent, drops each later one unread
+    /// (`control_host::serve_control_listener`).
     pub const CONTROL_LISTENER_BACKLOG: usize = 1;
 
     /// The AVF transport's accept backlog per port: how many guest
@@ -1269,7 +1242,7 @@ impl NativeMacOsVmBackend {
         // The accept loops, under their owner from the first spawn: a `create`
         // that fails or is cancelled from here on drops `accept`, which aborts
         // them (`AcceptTasks`).
-        let mut accept = AcceptTasks::new();
+        let mut accept = super::AcceptTasks::new();
         accept.spawn(run_vsock_listener_loop(
             control_listener,
             Arc::clone(self),
@@ -1620,14 +1593,10 @@ impl NativeMacOsVmBackend {
         {
             Some(gate) => gate,
             None => {
-                // Already gone: unregister the egress policy (idempotent)
-                // so the proxy's registry doesn't leak a dead sandbox's
-                // policy. It lives here, not ahead of the lookup — an
-                // unconfirmed destroy must not strip a live sandbox's
-                // policy. (The unobserved-exit path itself does not
-                // unregister — harmless: the per-VM egress listener's
-                // accept loop ends when the VM's socket device drops,
-                // and a dead sandbox's registry entry is benign.)
+                // Already gone: the supervisor's close unregisters the
+                // policy too, so this is the idempotent belt. It lives
+                // here, not ahead of the lookup — an unconfirmed destroy
+                // must not strip a live sandbox's policy.
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
@@ -1670,7 +1639,7 @@ impl NativeMacOsVmBackend {
             return Ok(Closed::ObservedStopped);
         }
 
-        let active = {
+        let mut active = {
             let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
@@ -1678,15 +1647,17 @@ impl NativeMacOsVmBackend {
                 .expect("active entry was rechecked while holding its cleanup gate")
         };
 
-        // Abort the supervisor; dropping the entry aborts the accept loops,
-        // whose listeners then release the VM and close what they queued
-        // (`AcceptTasks`).
+        // Abort the supervisor and end the accept loops, whose listeners then
+        // release the VM and close what they queued (`AcceptTasks`).
         let cid = active.cid;
         active.supervisor.abort();
-        drop(active);
+        // The policy goes first: a connection that a loop accepted lives on in
+        // a task of its own, and the wait for the loops can take its bound.
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
+        active.accept.end(sandbox_id).await;
+        drop(active);
 
         self.attribution.unregister_vsock(cid).await;
         self.forfeit_pending_handshake(sandbox_id).await;
@@ -2111,36 +2082,39 @@ fn log_console(file: std::fs::File, sandbox_id: SandboxId) {
     });
 }
 
-/// Per-VM `VZVirtioSocketListener` accept loop. The macOS
-/// equivalent of `proxenos-daemon`'s centralized accept loop —
-/// see main.rs's WARN message for why it lives here per-VM
-/// instead. For every guest dial-in it spawns one
-/// [`control_handshake`] with the accepted connection ITSELF: no
-/// await stands between the accept and the spawn, the accepted
-/// `OwnedFd` closes on Drop, and the handshake
-/// future owns it from construction, so this loop aborted at any
-/// point closes a descriptor exactly once (the re-review found the
-/// old loop parked on the `active_vms` read lock holding a bare
-/// `into_raw_fd()` integer — the supervisor aborts the loop while
-/// holding that lock's write side, and the cancellation dropped an
-/// `i32`). The VM's CID is the loop's argument: the row lookup the
-/// old loop awaited for it is redundant, since the supervisor and
-/// `destroy` both abort this loop in the critical section that
-/// removes the row, and a connection that still arrives fails the
-/// handshake at the nonce like any unknown hello.
-///
-/// The loop ends when its owner aborts it (`AcceptTasks`): `accept` never
-/// errors while the `Listener` lives, so the `Err` arm below is the type's
-/// totality, kept at WARN as future/0089 asks of any accept loop's exit.
+/// Per-VM control-port accept loop (`CONTROL_VSOCK_PORT`): the shared
+/// [`serve_control_listener`] over this VM's listener. It ends when its owner
+/// aborts it (`AcceptTasks`), which the supervisor and `destroy` do in the
+/// critical section that removes the row; the connection it serves closes with
+/// it.
 async fn run_vsock_listener_loop(
-    mut listener: Listener,
+    listener: Listener,
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
     cid: u32,
 ) {
-    loop {
-        let conn = match listener.accept().await {
-            Ok(c) => c,
+    let nonces = backend.control.pending_nonces.clone();
+    let port = ControlPort {
+        listener,
+        sandbox_id,
+        cid,
+    };
+    serve_control_listener(port, backend, nonces, sandbox_id).await;
+}
+
+/// The control port's listener, with the CID of its VM.
+struct ControlPort {
+    listener: Listener,
+    sandbox_id: SandboxId,
+    cid: u32,
+}
+
+impl ControlListener for ControlPort {
+    const LABEL: &'static str = "this listener's VM";
+
+    async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+        let fd = match self.listener.accept().await {
+            Ok(conn) => conn.into_raw_fd(),
             Err(e) => {
                 // future/0089: `Listener::accept` errs only if its channel
                 // closed under it, which the crate does not do while the
@@ -2150,19 +2124,19 @@ async fn run_vsock_listener_loop(
                 // level is `info` and a silent loss of a live VM's vsock
                 // plane is exactly what 0089 forbids.
                 tracing::warn!(
-                    sandbox_id = %sandbox_id,
+                    sandbox_id = %self.sandbox_id,
                     error = %e,
                     "macOS per-VM vsock listener accept loop closed"
                 );
-                break;
+                return None;
             }
         };
-        tokio::spawn(control_handshake(
-            Arc::clone(&backend),
-            sandbox_id,
-            cid,
-            conn,
-        ));
+        // SAFETY: `fd` is the accepted `OwnedFd`'s descriptor, whose
+        // `into_raw_fd` transfers ownership exactly once and stops its Drop,
+        // with no await before this adoption; on its own failure
+        // `from_owned_vsock_fd` has already closed it.
+        let conn = unsafe { Connection::from_owned_vsock_fd(fd, self.cid) };
+        Some(conn.map_err(|e| SandboxError::Backend(format!("wrap vsock fd: {e}"))))
     }
 }
 
@@ -2361,53 +2335,6 @@ async fn run_agent_listener_loop(
                 );
             }
         }
-    }
-}
-
-/// Wrap an AVF-supplied vsock fd, read the first frame, ensure
-/// it's a `SandboxControlHello` bound to THIS listener's sandbox
-/// (the shared [`read_bound_control_hello`] middle), and hand the
-/// connection to the backend's `accept_control_handshake`.
-/// One accepted control connection, from the transport's handoff to the
-/// handshake's verdict: the descriptor moves into a `proxenos_ipc::Connection`
-/// (`peer.cid` = the VM's), the first frame MUST be a `SandboxControlHello`
-/// (else `bad_request` and dropped), and `accept_control_handshake` verifies
-/// nonce + CID and installs the `LiveControlChannel`. Takes the accepted
-/// connection's `OwnedFd` ITSELF, never its raw descriptor: the future
-/// owns a closing handle from the moment it is built, so a future dropped
-/// before its first poll (the runtime shutting down, the accept loop aborted
-/// with a spawn in flight) closes the descriptor exactly once through the
-/// `OwnedFd`'s Drop instead of leaking a bare integer; the wrap happens
-/// before the first await, and `Connection` closes on Drop from there on.
-/// Pinned by `avf_control_handshake_future_owns_its_connection_until_polled`.
-async fn control_handshake(
-    backend: Arc<NativeMacOsVmBackend>,
-    sandbox_id: SandboxId,
-    cid: u32,
-    conn: OwnedFd,
-) {
-    let fd = conn.into_raw_fd();
-    // SAFETY: `fd` is the `OwnedFd`'s descriptor, whose `into_raw_fd`
-    // transfers ownership exactly once and stops its Drop;
-    // `from_owned_vsock_fd` adopts it and, on its own failure, has already
-    // closed it (the stream it built is dropped).
-    let outcome = match unsafe { Connection::from_owned_vsock_fd(fd, cid) } {
-        Ok(mut conn) => {
-            async {
-                let hello =
-                    read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await?;
-                backend.accept_control_handshake(conn, hello).await
-            }
-            .await
-        }
-        Err(e) => Err(SandboxError::Backend(format!("wrap vsock fd: {e}"))),
-    };
-    if let Err(e) = outcome {
-        tracing::warn!(
-            sandbox_id = %sandbox_id,
-            error = %e,
-            "macOS guest handshake failed"
-        );
     }
 }
 
@@ -2741,7 +2668,7 @@ mod tests {
         use std::io::{ErrorKind, Read as _};
 
         let mut peers = Vec::new();
-        let mut accept = AcceptTasks::new();
+        let mut accept = super::super::AcceptTasks::new();
         for _ in 0..4 {
             let (peer, held) = UnixStream::pair().unwrap();
             peer.set_nonblocking(true).unwrap();
@@ -4299,40 +4226,6 @@ mod tests {
         }
     }
 
-    /// The control-port handshake future OWNS its accepted connection from
-    /// construction (gortyn/3.3 re-review): the accept loop spawns it with
-    /// no await in between, so a future dropped before its first poll — the
-    /// loop aborted by the supervisor with a spawn in flight, the runtime
-    /// shutting down — closes the guest's descriptor exactly once through
-    /// the connection's Drop. The old loop moved a bare `into_raw_fd()`
-    /// integer across an await and into the task; a cancellation there
-    /// dropped an `i32` and leaked the duplicated descriptor. Observed from
-    /// the guest's side of a socketpair: EOF once the unpolled future is
-    /// dropped (`WouldBlock` would be the leak).
-    #[tokio::test]
-    async fn avf_control_handshake_future_owns_its_connection_until_polled() {
-        use std::io::{ErrorKind, Read as _};
-
-        let tmp = TempDir::new().unwrap();
-        let backend = test_env(&tmp).await;
-        let (mut guest, accepted) = UnixStream::pair().unwrap();
-        guest.set_nonblocking(true).unwrap();
-        // The transport's handoff shape: `Listener::accept` yields the
-        // connection's `OwnedFd`, which the loop hands to the handshake.
-        let conn = OwnedFd::from(accepted);
-
-        let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn);
-        assert!(
-            matches!(guest.read(&mut [0u8; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
-            "the unpolled future holds the connection open"
-        );
-        drop(future);
-        assert!(
-            matches!(guest.read(&mut [0u8; 1]), Ok(0)),
-            "dropping the unpolled future must close the accepted descriptor"
-        );
-    }
-
     // ---- future/0118: the AVF supervisor's enforced stop ----------------
     //
     // AVF builds no VM in an unsigned test binary, so these drive the
@@ -5054,6 +4947,27 @@ mod tests {
             "row ACTIVE"
         );
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+    }
+
+    /// The close takes the egress policy away, asks for the entry, whose accept
+    /// loops it then ends, and only then clears the sandbox's channel, which the
+    /// control loop stores. There is no
+    /// entry here (it needs a real VM): the live tests
+    /// `a_guest_poweroff_is_observed_and_released` and
+    /// `a_failed_row_write_after_an_observed_vm_stop_says_so` see the wait.
+    #[tokio::test]
+    async fn a_supervisor_removes_the_entry_before_the_channel() {
+        let rig = AvfWallClockRig::new(VmState::Running).await;
+        let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
+        crate::test_support::the_entry_goes_before_the_channel(
+            &rig.backend.active_vms,
+            &rig.backend.control,
+            &rig.egress,
+            rig.sandbox_id,
+            async { rig.set_state(VmState::Stopped) },
+        )
+        .await;
+        join_supervisor(supervisor).await;
     }
 
     /// owed/release-readiness/t11/06: a stop AVF answered with an error names
@@ -5892,6 +5806,19 @@ mod tests {
     }
 
     impl LiveRig {
+        /// Put a [`crate::test_support::LoopEnd`] among the VM's accept loops.
+        async fn watch_the_loops(
+            &self,
+            id: SandboxId,
+        ) -> std::sync::mpsc::Receiver<crate::test_support::AtLoopEnd> {
+            let egress = Some(self.egress.clone());
+            let (end, told) =
+                crate::test_support::LoopEnd::watch(&self.backend.control, egress, id).await;
+            let mut active = self.backend.active_vms.write().await;
+            active.get_mut(&id).unwrap().accept.spawn(end.run());
+            told
+        }
+
         /// Wait for the guest's hello (PRD § 4.5's 3 s, with slack for a
         /// cold framework), then the entry's VM.
         async fn wait_handshake(&self, test: &str, id: SandboxId) -> Arc<Vm> {
@@ -6300,6 +6227,57 @@ mod tests {
         assert_eq!(crash_reports(since), Vec::<String>::new());
     }
 
+    /// Live: a guest that resets (sysrq `b`) reboots in place and dials the
+    /// control port again; the dial is dropped unread, with the one WARN, and the
+    /// row stays ACTIVE (owed/release-readiness/t4/14). One thread, so that the
+    /// test's subscriber sees the loop's lines.
+    #[tokio::test]
+    async fn a_reset_guests_second_dial_is_dropped_unread() {
+        let test = "a_reset_guests_second_dial_is_dropped_unread";
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend::control_host",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        drop(rig.wait_handshake(test, id).await);
+        let reset = ExecCommand {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "echo b > /proc/sysrq-trigger".into(),
+            ],
+            env: vec![],
+            cwd: None,
+            stdin: None,
+            capture_stdout: false,
+            capture_stderr: false,
+            wall_time: Duration::from_secs(1),
+        };
+        // The guest resets under the exec: its report, if any, is incidental.
+        let report = rig.backend.exec_in(rig.pass.clone(), id, reset).await;
+        eprintln!("{test}: exec returned {report:?}");
+        let warned = || events.fields_for(tracing::Level::WARN, &id.to_string());
+        settle(
+            &format!("{test}: the second dial"),
+            Duration::from_secs(15),
+            || std::future::ready(!warned().is_empty()),
+        )
+        .await;
+        let warned = warned();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0]["message"].contains("no nonce pending"));
+        assert!(rig.row(id).await.sandbox.terminated_at.is_none());
+        rig.backend
+            .destroy(rig.pass.clone(), id, "test".into())
+            .await
+            .expect("destroy");
+    }
+
     /// Live: a guest that powers itself off (sysrq `o` through `exec_in`) is
     /// observed by the supervisor's poll, which closes the row `Graceful`
     /// and releases the entry; the process settles to baseline.
@@ -6315,6 +6293,7 @@ mod tests {
         assert_signed(test, &result);
         let id = result.expect("create").id;
         rig.wait_handshake(test, id).await;
+        let loops = rig.watch_the_loops(id).await;
 
         let asked = std::time::Instant::now();
         let report = rig
@@ -6343,6 +6322,10 @@ mod tests {
         let (reason, _) = rig.wait_row_closed(&format!("{test}: row"), id).await;
         let closed_after = asked.elapsed();
         assert_eq!(reason, TerminationReason::Graceful);
+        assert!(
+            loops.try_recv().unwrap().channel,
+            "the close waits for the loops"
+        );
         let settled = rig.settle_to(test, base).await;
         eprintln!(
             "{test}: the row closed {} ms after the poweroff was asked (bound {} s); settled {} µs \

@@ -1069,6 +1069,69 @@ fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> Sa
     ))
 }
 
+/// The accept loops of one VM on any of the three VM tiers, owned as ONE construction:
+/// the loops end only when aborted, and dropping this aborts them all. Built
+/// BEFORE the first loop is spawned and moved into the `ActiveVm`, so a
+/// `create` that fails or is cancelled between its spawns and the insert ends
+/// them too. A loop owns its listener. On macOS that listener holds a strong
+/// reference to its VM and never errors (ruling rr-avf-port-s1-6), so a loop
+/// left running would keep the VM, its console and the drainer thread for the
+/// daemon's life (`future/0323` by another route); on Firecracker and Windows it
+/// would keep the listeners, which outlive the VM. A `JoinSet` aborts its tasks on
+/// drop; this type names that decision, and the pin
+/// `dropping_the_accept_tasks_aborts_every_loop` drives it.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+struct AcceptTasks(tokio::task::JoinSet<()>);
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl AcceptTasks {
+    fn new() -> Self {
+        Self(tokio::task::JoinSet::new())
+    }
+
+    /// Spawn one accept loop under this owner.
+    fn spawn(&mut self, accept_loop: impl Future<Output = ()> + Send + 'static) {
+        self.0.spawn(accept_loop);
+    }
+
+    /// Abort the loops and wait until they are gone. A loop that is at work on
+    /// another thread goes on until its next pause: the control loop can still
+    /// store the sandbox's channel then, so a close clears that map after this.
+    /// A listener's drop is part of a loop's end, and on macOS it waits for the
+    /// VM's queue, so this waits at most [`LOOPS_END_BOUND`]; the loops stay
+    /// aborted. The bound covers this wait only: on macOS the release of the
+    /// VM itself, later in the close, waits for the same queue without one.
+    async fn end(&mut self, sandbox_id: SandboxId) {
+        self.end_within(LOOPS_END_BOUND, sandbox_id).await;
+    }
+
+    /// [`Self::end`] over its bound, so a test need not wait for it.
+    async fn end_within(&mut self, bound: std::time::Duration, sandbox_id: SandboxId) {
+        if tokio::time::timeout(bound, self.0.shutdown())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                bound_secs = bound.as_secs(),
+                "the sandbox's accept loops were aborted but have not ended in time; closing \
+                 the sandbox goes on without them"
+            );
+        }
+    }
+
+    /// Whether there are loops and none has ended.
+    #[cfg(all(test, target_os = "linux"))]
+    fn are_running(&mut self) -> bool {
+        !self.0.is_empty() && self.0.try_join_next().is_none()
+    }
+}
+
+/// How long a close waits for its aborted accept loops ([`AcceptTasks::end`]).
+/// Chosen, not measured: an aborted loop ends at its next pause.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const LOOPS_END_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The one ERROR a supervisor logs when the terminal-row write of an exit it
 /// owns fails (future/0238). It has no caller to tell, and the terminal event
 /// is appended all the same. ONE copy for the four backends.
@@ -1158,6 +1221,39 @@ async fn destroyed_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`AcceptTasks::end`] returns only when a loop that is still at work has
+    /// ended, and for one that does not end it stops waiting at its bound.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ending_the_accept_tasks_waits_for_them_up_to_a_bound() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        for (bound, ends_in_time) in [
+            (Duration::from_secs(20), true),
+            (Duration::from_millis(50), false),
+        ] {
+            let (working_tx, working) = mpsc::channel();
+            let (go_on, wait) = mpsc::channel::<()>();
+            let (ended_tx, ended) = mpsc::channel();
+            let mut accept = AcceptTasks::new();
+            accept.spawn(async move {
+                working_tx.send(()).unwrap();
+                let _ = wait.recv();
+                std::thread::sleep(Duration::from_millis(100));
+                // In the second case nobody listens any more by then.
+                let _ = ended_tx.send(());
+            });
+            working.recv().unwrap();
+            let go_on = (!ends_in_time).then_some(go_on);
+            accept
+                .end_within(bound, SandboxId(uuid::Uuid::new_v4()))
+                .await;
+            assert_eq!(ended.try_recv().is_ok(), ends_in_time);
+            drop(go_on);
+        }
+    }
 
     /// owed/release-readiness/t11/06: the supervisor's event is the destroy's
     /// own only when the reason is the hint's AND a destroy left its record.

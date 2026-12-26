@@ -1281,9 +1281,10 @@ async fn vm_harness_image_is_flushed_before_the_daemon_exits() {
 /// `new` token re-runs its format branch; D18 (a)'s superblock check must then
 /// skip the format. Measured 2026-10-20 (mac-dev): the guest reboots in
 /// place within ~0.46 s (00d1c3c5's run on the first AVF branch), mounts the same filesystem UUID ("recovering
-/// journal", no format), and dials a second hello, which the host refuses
-/// ("control handshake rejected: no pending nonce", WARN) — the one
-/// host-side reset signal. The guest's init then exits and its kernel
+/// journal", no format), and dials the control port again, which the host
+/// drops unread with a WARN (the crate's live test
+/// `a_reset_guests_second_dial_is_dropped_unread`) — the one host-side reset
+/// signal. The guest's init then exits and its kernel
 /// panics, and the VM sits there: the host's old control channel sees no
 /// EOF (an exec in flight does not end) and the framework reports no stop.
 /// This pins the two facts the D18 decisions rest on — the row stays ACTIVE

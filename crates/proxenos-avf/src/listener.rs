@@ -231,8 +231,9 @@ impl ListenerDelegate {
 /// The framework objects a listener keeps alive. `delegate` is the only strong reference to
 /// the delegate: `VZVirtioSocketListener.delegate` is `weak`. `vm` keeps the VM behind
 /// `device` alive for the removal in `drop`, because a listener's drop can run after the
-/// `Vm`'s (the consumer's accept loop is aborted, not joined). The listener therefore holds
-/// back the VM's release, and with it the console's EOF, until it is dropped too.
+/// `Vm`'s (the consumer aborts its accept loop, and waits for the loop's end at most for a
+/// bounded time). The listener therefore holds back the VM's release, and with it the
+/// console's EOF, until it is dropped too.
 struct Handles {
     vm: Retained<VZVirtualMachine>,
     device: Retained<VZVirtioSocketDevice>,

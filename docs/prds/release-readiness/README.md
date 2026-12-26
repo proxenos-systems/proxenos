@@ -4517,6 +4517,12 @@ proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
   - **Pinned by.** `avf_control_handshake_future_owns_its_connection_until_polled`: row 43
     `20261101-081628Z-44649-000000` at `de760bb5`, control row 1. The hook line: no
     discriminating pin.
+    *Note (2026-12-25):
+    `avf_control_handshake_future_owns_its_connection_until_polled` went with the
+    function it tested. The control loop now takes the accepted connection itself;
+    `aborting_the_control_loop_closes_the_connection_it_serves`
+    (`crates/proxenos-sandbox/src/backend/control_host.rs`) pins that it closes with
+    the loop.*
 
 - **C4 — the vendored `arcbox-vz` and its patch removed**
   - **What shipped.** `aa0c82f7`: `third_party/arcbox-vz/`, its patch, the

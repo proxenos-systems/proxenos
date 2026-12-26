@@ -1098,6 +1098,9 @@ See also `docs/architecture/sandboxing.md`,
   `destroy()` aborts the listener task + unlinks the socket; `reconcile_at_startup`
   wipes the sockets dir (no listener survives a daemon restart). `create()` uses a
   `self: &Arc<Self>` receiver so it can spawn the loop.
+  On the VM tiers a control listener serves one connection at a time, and once the
+  nonce is spent it drops every later one unread; on every tier the first frame is
+  at most 4 KiB (`CONTROL_HELLO_MAX_BYTES`).
 - **Tag 50 is reserved permanently for the sandbox control handshake.** Tag 50 in
   `proto/ipc.proto::ClientFrame.body` is `SandboxControlHello`; tag 50 in
   `ServerFrame.body` is `SandboxControlReady`. Both reservations survive
@@ -1657,6 +1660,8 @@ See also `docs/architecture/sandboxing.md`,
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
+    On all three VM tiers a close then waits for its accept loops to end, at most
+    5 s more (`LOOPS_END_BOUND`), before it clears the sandbox's control channel.
   - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
     without an observation. That error fires only when tokio's I/O driver shuts
     down (daemon exit), whose row write needs the same runtime, and the next
@@ -1767,8 +1772,8 @@ See also `docs/architecture/sandboxing.md`,
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is
     still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
-    ACTIVE row for a sub-100 ms window; the row converges without operator
-    action. The tier probes for pidfd
+    ACTIVE row for a sub-100 ms window, or up to 5 s longer when an accept loop
+    does not end; the row converges without operator action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
     Linux 5.10, a non-reaping `waitid(P_PIDFD)` and a harmless signal through
     the pidfd); a host without it has no micro-VM tier, named in the posture
@@ -3108,7 +3113,7 @@ See also `docs/architecture/sandboxing.md`,
   broker's 32 + 32 slots may all be free) nor a daemon-wide descriptor budget (a
   fully wired VM can hold 305 pending duplicates, N VMs 256·N on egress before their
   loops run; the egress semaphore is taken only after dequeue) — control
-  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
+  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once per boot), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
   pending connection costs no host descriptor; the callback answers NO beyond the

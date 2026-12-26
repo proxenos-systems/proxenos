@@ -820,7 +820,14 @@ connection itself, no await between — pinned by
 `avf_control_handshake_future_owns_its_connection_until_polled` (a
 socketpair through the vendored `From<IncomingConnection>`; the unpolled
 future dropped → EOF), red with the raw-descriptor shape spliced back
-(`a222659`). (4) No lock-order cycle, but the full-backlog WARN ran under the
+(`a222659`).
+*Note (2026-12-25):
+`avf_control_handshake_future_owns_its_connection_until_polled` went with the
+function it tested. The control loop now takes the accepted connection itself;
+`aborting_the_control_loop_closes_the_connection_it_serves`
+(`crates/proxenos-sandbox/src/backend/control_host.rs`) pins that it closes
+with the loop.*
+(4) No lock-order cycle, but the full-backlog WARN ran under the
 global registry mutex with a synchronous log sink: `send_connection` is
 private and holds the lock for `try_send` only; `admit_connection` logs
 outside it, WARN once per listener then debug — pinned by

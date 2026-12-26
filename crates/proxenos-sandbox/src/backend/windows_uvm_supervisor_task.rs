@@ -220,30 +220,36 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
 
     // Walk-back of all per-sandbox state. Match destroy()'s cleanup order so the
     // post-condition is identical regardless of which path won.
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // Bound first, so the map's write guard drops at this statement: the wait
+    // for the loops and the hold's release below, which does blocking Win32
+    // work (ACE revoke, unlock, close), are never under the daemon-wide map
+    // lock.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        let image = active.take_harness_image();
+        // The control loop runs the handshake, which puts the channel in
+        // `live_control_channels`: that map is cleared after the loops' end.
+        active.accept.end(ctx.sandbox_id).await;
+        drop(active);
+        // The stop is observed: only now may the image's ACE and lock go.
+        drop(image);
+    }
     ctx.vm_attribution.write().await.remove(&ctx.vm_id);
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
     ctx.live_control_channels
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    // Bound first, so the map's write guard drops at this statement: the
-    // hold's release below does blocking Win32 work (ACE revoke, unlock,
-    // close), never under the daemon-wide map lock.
-    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
-    if let Some(mut active) = removed {
-        // A dropped JoinHandle detaches its task: abort the accept loops,
-        // as `destroy()` does.
-        active.abort_accept_tasks();
-        // The stop is observed: only now may the image's ACE and lock go.
-        drop(active.take_harness_image());
-    }
     ctx.pending_credentials
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
     let when = OffsetDateTime::now_utc();
     if let Err(error) = ctx
