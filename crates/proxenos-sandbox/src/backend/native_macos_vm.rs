@@ -4938,10 +4938,11 @@ mod tests {
             "proxenos_sandbox::backend",
         ));
         let _subscriber = tracing::subscriber::set_default(events.clone());
-        let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
+        let supervisor =
+            rig.spawn_supervisor(StdDuration::from_secs(30), crate::test_support::row_retry);
         rig.set_state(VmState::Stopped);
         join_supervisor(supervisor).await;
-        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        events.await_the_last_row_write(rig.sandbox_id).await;
         assert!(
             rig.row().await.sandbox.terminated_at.is_none(),
             "row ACTIVE"
@@ -4958,7 +4959,8 @@ mod tests {
     #[tokio::test]
     async fn a_supervisor_removes_the_entry_before_the_channel() {
         let rig = AvfWallClockRig::new(VmState::Running).await;
-        let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
+        let supervisor =
+            rig.spawn_supervisor(StdDuration::from_secs(30), crate::test_support::row_retry);
         crate::test_support::the_entry_goes_before_the_channel(
             &rig.backend.active_vms,
             &rig.backend.control,
@@ -4967,6 +4969,44 @@ mod tests {
             async { rig.set_state(VmState::Stopped) },
         )
         .await;
+        join_supervisor(supervisor).await;
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let rig = AvfWallClockRig::new(VmState::Running).await;
+            let supervisor =
+                rig.spawn_supervisor(StdDuration::from_secs(30), crate::test_support::row_retry);
+            crate::test_support::a_row_waits_for_its_event(
+                &rig.backend.store,
+                &*rig.backend.audit,
+                rig.sandbox_id,
+                event_too,
+                async { rig.set_state(VmState::Stopped) },
+            )
+            .await;
+            join_supervisor(supervisor).await;
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        let rig = AvfWallClockRig::new(VmState::Running).await;
+        let store = &rig.backend.store;
+        crate::test_support::refuse_sandbox_row_updates(store.pool_for_test()).await;
+        let supervisor =
+            rig.spawn_supervisor(StdDuration::from_secs(30), crate::test_support::row_retry);
+        rig.set_state(VmState::Stopped);
+        let audit = &*rig.backend.audit;
+        let reason =
+            crate::test_support::a_row_is_written_late(store, audit, &rig.gate, rig.sandbox_id)
+                .await;
+        assert_eq!(reason, TerminationReason::Graceful);
         join_supervisor(supervisor).await;
     }
 

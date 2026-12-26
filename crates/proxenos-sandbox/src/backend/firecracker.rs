@@ -3020,8 +3020,8 @@ mod tests {
         let dir = tmp.path().join("vm");
         std::fs::create_dir(&dir).unwrap();
         let gate = Arc::new(ExitGate::default());
-        let supervisor =
-            super::super::fc_supervisor_task::spawn(super::super::fc_supervisor_task::Context {
+        let supervisor = super::super::fc_supervisor_task::spawn_with_backoff(
+            super::super::fc_supervisor_task::Context {
                 sandbox_id,
                 child,
                 pgid: pid,
@@ -3043,7 +3043,9 @@ mod tests {
                 sandbox_dir: dir.clone(),
                 vmm_cgroup,
                 harness_image_flush_ids: None,
-            });
+            },
+            crate::test_support::row_retry,
+        );
         let mut accept = super::super::AcceptTasks::new();
         accept.spawn(std::future::pending());
         backend.active_vms.write().await.insert(
@@ -4134,7 +4136,7 @@ mod tests {
         ));
         let _subscriber = tracing::subscriber::set_default(events.clone());
         fixture.sigkill_and_await_the_supervisor().await;
-        assert_eq!(events.row_write_errors(fixture.id), 1);
+        events.await_the_last_row_write(fixture.id).await;
         assert_eq!(fixture.reason().await, None, "row ACTIVE");
         assert_eq!(
             fixture.terminal_events().await,
@@ -4187,6 +4189,41 @@ mod tests {
             let channels = backend.control.live_control_channels.read().await;
             assert!(channels.is_empty(), "by_destroy: {by_destroy}");
         }
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let fixture = destroy_fixture().await;
+            crate::test_support::a_row_waits_for_its_event(
+                &fixture.backend.store,
+                &*fixture.backend.audit,
+                fixture.id,
+                event_too,
+                async { fixture.sigkill() },
+            )
+            .await;
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        let fixture = destroy_fixture().await;
+        let store = &fixture.backend.store;
+        crate::test_support::refuse_sandbox_row_updates(store.pool_for_test()).await;
+        fixture.sigkill_and_await_the_supervisor().await;
+        let audit = &*fixture.backend.audit;
+        let reason =
+            crate::test_support::a_row_is_written_late(store, audit, &fixture.gate, fixture.id)
+                .await;
+        assert!(
+            matches!(reason, TerminationReason::BackendError(_)),
+            "{reason:?}"
+        );
     }
 
     /// No observation is never death: a pidfd the reactor cannot watch

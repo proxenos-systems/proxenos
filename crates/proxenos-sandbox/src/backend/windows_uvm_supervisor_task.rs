@@ -32,7 +32,7 @@ use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
-use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_audit::AuditLog;
 use proxenos_hcs_helper::HelperClient;
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{Guid, SandboxId, UserId};
@@ -40,7 +40,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use time::OffsetDateTime;
 use tokio::sync::RwLock;
 
 /// Inputs the supervisor task needs to do its cleanup. Bundled to dodge clippy's
@@ -144,7 +143,12 @@ async fn run(ctx: Context, backoff: fn(u32) -> Duration) {
     loop {
         wait_for_terminal(deadline).await;
         match enforce_wall_clock(&ctx).await {
-            Enforcement::Closed => return,
+            Enforcement::Closed(unwritten) => {
+                if let Some(row) = unwritten {
+                    row.retry(&ctx.store, &*ctx.audit, backoff).await;
+                }
+                return;
+            }
             Enforcement::Unconfirmed(error) => {
                 failed_attempts = failed_attempts.saturating_add(1);
                 let retry_in = backoff(failed_attempts);
@@ -167,8 +171,10 @@ async fn run(ctx: Context, backoff: fn(u32) -> Duration) {
 /// What one wall-clock enforcement attempt established (future/0118).
 enum Enforcement {
     /// The row is closed: the helper confirmed the stop and this attempt
-    /// recorded `WallClockExceeded`, or `destroy()` already owned it.
-    Closed,
+    /// recorded `WallClockExceeded`, or `destroy()` already owned it. `Some` is
+    /// a row that could not be written yet, for [`run`] to try again without the
+    /// gate.
+    Closed(Option<super::UnwrittenRow>),
     /// The helper call failed (its error, rendered): NOTHING was recorded or
     /// released.
     Unconfirmed(String),
@@ -201,7 +207,7 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
             sandbox_id = %ctx.sandbox_id,
             "windows uvm supervisor exiting silently: destroy() owns cleanup"
         );
-        return Enforcement::Closed;
+        return Enforcement::Closed(None);
     }
 
     // M12.3: the wall-clock arm is the only outcome this task can observe (the
@@ -251,14 +257,7 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
         .await
         .remove(&ctx.sandbox_id);
 
-    let when = OffsetDateTime::now_utc();
-    if let Err(error) = ctx
-        .store
-        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await
-    {
-        super::supervisor_row_write_failed(ctx.sandbox_id, &reason, &error);
-    }
+    let unwritten = super::UnwrittenRow::write(&ctx.store, ctx.sandbox_id, &reason).await;
 
     let payload = SandboxUnexpectedTerminationPayload {
         sandbox_id: ctx.sandbox_id.to_string(),
@@ -274,8 +273,7 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
         None,
         Some(ctx.sandbox_id),
     );
-    ctx.audit.append_or_log(event).await;
-    Enforcement::Closed
+    Enforcement::Closed(super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await)
 }
 
 /// Block until a terminal condition. M12.3 has exactly one arm — the wall-clock

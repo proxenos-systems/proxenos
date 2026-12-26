@@ -1553,8 +1553,11 @@ See also `docs/architecture/sandboxing.md`,
   and a retry cannot close it (`future/0238`; native Linux and Firecracker;
   pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
   `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
-  `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
-  other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`).
+  A supervisor whose terminal row write fails tries again five times over about
+  five minutes. A new try writes the row only once the terminal event is in the
+  audit log. If all fail, the row stays ACTIVE until the next daemon start.
+  The other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
   readability): an error from the stop observation claims nothing and leaves
   the entry, the supervisor and the row intact. For Firecracker, a failed
@@ -1698,7 +1701,11 @@ See also `docs/architecture/sandboxing.md`,
   entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
   it may set the reason hint after a successful signal. Every supervisor
   outcome takes the same mutex before testing the flag, removing the active
-  entry, or writing the terminal row/audit event. No pre-lock "kill started"
+  entry, or writing the terminal row/audit event.
+  Only the new tries for a row that this first write could not close, and for its
+  event, run after the mutex is given back: the entry is gone by then, so no other
+  path can claim the row.
+  No pre-lock "kill started"
   flag decides terminal ownership: removing the entry or publishing a flag before
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.

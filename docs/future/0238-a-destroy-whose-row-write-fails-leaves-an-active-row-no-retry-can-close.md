@@ -48,7 +48,17 @@ there is owed with the next change of those files.
 A supervisor has the same path: when a sandbox ends by itself, or at its wall
 clock, and that row write fails, the terminal event is appended but the row
 stays ACTIVE until the next daemon start. All four supervisors dropped the
-error; since 2026-12-25 they log one ERROR. The row and the order are as before.
+error; since 2026-12-25 they log one ERROR.
+
+Since 2026-12-25 a supervisor tries again, after 10, 20, 40, 80 and 160 s
+(`UnwrittenRow` in `backend/mod.rs`), and the ERROR comes when all five new tries have
+failed. An event that the audit log did not take goes first: the row is written only
+when the event is in the log. If all fail, the row stays ACTIVE until the next daemon
+start, as before. A `destroy()` during the tries finds no entry and answers `Ok(())`.
+One case is left: the first row write reports an error although it landed, and the event
+then fails in every try. The ERROR then says that the row is ACTIVE, which it is not,
+and no event is there.
+
 The container tier's start-up reconcile (`native_linux.rs`) still drops the same
 error and appends `sandbox.orphan_reconciled` all the same; the row then closes at
 the next start that can write it. That tier gets no more work before 1.0

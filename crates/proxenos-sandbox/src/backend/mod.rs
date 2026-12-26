@@ -1132,23 +1132,143 @@ impl AcceptTasks {
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const LOOPS_END_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The one ERROR a supervisor logs when the terminal-row write of an exit it
-/// owns fails (future/0238). It has no caller to tell, and the terminal event
-/// is appended all the same. ONE copy for the four backends.
+/// How many new tries a supervisor makes for a terminal row whose first write
+/// failed. With `gate::wall_clock_retry_backoff` they come after 10, 20, 40, 80
+/// and 160 s, about five minutes in all. Chosen, not measured: longer than a
+/// passing lock or a disk that is cleared again, and it ends.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn supervisor_row_write_failed(
+const ROW_WRITE_RETRIES: u32 = 5;
+
+/// The terminal row of an exit that a supervisor owns and could not write yet
+/// (future/0238). ONE copy for the four backends.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[must_use = "the row stays ACTIVE unless `retry` runs"]
+struct UnwrittenRow {
     sandbox_id: SandboxId,
-    reason: &TerminationReason,
-    error: &SandboxError,
-) {
-    tracing::error!(
-        sandbox_id = %sandbox_id,
-        reason = crate::codec::termination_reason_str(reason),
-        %error,
-        "supervisor released the sandbox, but its terminal row write failed; the row stays \
-         ACTIVE until the next daemon start's reconcile orphans it — a destroy will not close \
-         it (future/0238)"
-    );
+    /// The time of the first write, after the walk-back; a later try writes it
+    /// too.
+    when: time::OffsetDateTime,
+    reason: TerminationReason,
+    /// The terminal event, if the audit log did not take it either.
+    event: Option<proxenos_audit::AuditEvent>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl UnwrittenRow {
+    /// The first write, under the exit gate. `None`: the row is closed. The
+    /// caller hands the terminal event to [`Self::append`] either way, so a
+    /// proxd that stops before a later try has recorded the exit if it could.
+    async fn write(
+        store: &crate::store::SandboxStore,
+        sandbox_id: SandboxId,
+        reason: &TerminationReason,
+    ) -> Option<Self> {
+        let when = time::OffsetDateTime::now_utc();
+        let error = store
+            .mark_sandbox_terminated(sandbox_id, when, reason.clone())
+            .await
+            .err()?;
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            reason = crate::codec::termination_reason_str(reason),
+            %error,
+            tries = ROW_WRITE_RETRIES,
+            "supervisor released the sandbox, but could not write its terminal row; trying again"
+        );
+        Some(Self {
+            sandbox_id,
+            when,
+            reason: reason.clone(),
+            event: None,
+        })
+    }
+
+    /// Append the exit's terminal event, under the exit gate, after
+    /// [`Self::write`] gave `unwritten`. An event that the log does not take
+    /// stays with an unwritten row, for its new tries; without one the loss is
+    /// logged.
+    async fn append(
+        unwritten: Option<Self>,
+        audit: &dyn proxenos_audit::AuditLog,
+        event: proxenos_audit::AuditEvent,
+    ) -> Option<Self> {
+        use proxenos_audit::AuditLogExt as _;
+        let Some(mut row) = unwritten else {
+            audit.append_or_log(event).await;
+            return None;
+        };
+        if let Err(error) = audit.append(event.clone()).await {
+            tracing::warn!(
+                sandbox_id = %row.sandbox_id,
+                kind = %event.kind,
+                %error,
+                "supervisor could not append the sandbox's terminal event; trying again before \
+                 its terminal row"
+            );
+            row.event = Some(event);
+        }
+        Some(row)
+    }
+
+    /// One new try. The event goes first: a closed row is not looked at by the
+    /// next start's reconcile, which records the end of an ACTIVE one. A late
+    /// entry carries the time of its append; the row holds the time of the end.
+    /// If an append's commit reports an error although it landed, the next try
+    /// appends the event a second time.
+    async fn try_again(
+        &mut self,
+        store: &crate::store::SandboxStore,
+        audit: &dyn proxenos_audit::AuditLog,
+    ) -> Result<(), SandboxError> {
+        if let Some(event) = &self.event {
+            let appended = audit.append(event.clone()).await;
+            appended.map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+            self.event = None;
+        }
+        store
+            .mark_sandbox_terminated(self.sandbox_id, self.when, self.reason.clone())
+            .await
+    }
+
+    /// The new tries. Call it with the exit gate given back: the active entry
+    /// is gone, so no other path can claim this row, and a `destroy()` that
+    /// waits on the gate must not wait for these. One ERROR when all fail; the
+    /// row then stays ACTIVE until the next start's reconcile.
+    async fn retry(
+        mut self,
+        store: &crate::store::SandboxStore,
+        audit: &dyn proxenos_audit::AuditLog,
+        backoff: fn(u32) -> std::time::Duration,
+    ) {
+        let mut attempt = 1;
+        loop {
+            tokio::time::sleep(backoff(attempt)).await;
+            match self.try_again(store, audit).await {
+                Ok(()) => {
+                    tracing::info!(
+                        sandbox_id = %self.sandbox_id,
+                        attempt,
+                        "supervisor: the sandbox's terminal row is written"
+                    );
+                    return;
+                }
+                Err(_) if attempt < ROW_WRITE_RETRIES => attempt += 1,
+                Err(error) => {
+                    tracing::error!(
+                        sandbox_id = %self.sandbox_id,
+                        reason = crate::codec::termination_reason_str(&self.reason),
+                        %error,
+                        attempt,
+                        event_recorded = self.event.is_none(),
+                        "supervisor released the sandbox, but its terminal row write failed; the \
+                         row stays ACTIVE until the next daemon start's reconcile orphans it — a \
+                         destroy will not close it (future/0238)"
+                    );
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Build the `sandbox.destroyed` audit payload. Shared by all native backends.

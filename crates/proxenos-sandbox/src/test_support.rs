@@ -76,6 +76,28 @@ impl SandboxEvents {
             .collect()
     }
 
+    /// Wait for the ERROR that ends a supervisor's tries for `sandbox`'s
+    /// terminal row, then check its lines: one WARN at the first failure and
+    /// one ERROR after the last new try.
+    pub(crate) async fn await_the_last_row_write(&self, sandbox: proxenos_types::SandboxId) {
+        let id = sandbox.to_string();
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            while self.row_write_errors(sandbox) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        ended.await.expect("the supervisor ends its tries");
+        let warned = self
+            .fields_for(tracing::Level::WARN, &id)
+            .iter()
+            .filter(|f| f["message"].contains("could not write its terminal row"))
+            .count();
+        assert_eq!(warned, 1, "one WARN, at the first failed write");
+        let errors = self.fields_for(tracing::Level::ERROR, &id);
+        assert_eq!(errors.len(), 1, "one ERROR: {errors:?}");
+        assert_eq!(errors[0]["attempt"], "5", "the ERROR follows the last try");
+    }
+
     /// How many ERRORs say that `sandbox`'s terminal-row write failed.
     pub(crate) fn row_write_errors(&self, sandbox: proxenos_types::SandboxId) -> usize {
         self.fields_for(tracing::Level::ERROR, &sandbox.to_string())
@@ -194,6 +216,146 @@ pub(crate) async fn refuse_sandbox_row_updates(pool: &sqlx::SqlitePool) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// Undo [`refuse_sandbox_row_updates`].
+pub(crate) async fn allow_sandbox_row_updates(pool: &sqlx::SqlitePool) {
+    sqlx::query("DROP TRIGGER t7_refuse_terminate")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The schedule for a terminal row's new tries in the supervisors' tests: the
+/// first after a second, so that [`a_row_is_written_late`] can look before it,
+/// the others half a second apart, so that a slow machine still finds one.
+pub(crate) fn row_retry(failed_attempts: u32) -> Duration {
+    if failed_attempts <= 1 {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(500)
+    }
+}
+
+/// A supervisor over [`row_retry`] met [`refuse_sandbox_row_updates`] at its
+/// close. Before the first new try the terminal event is there, the row is
+/// ACTIVE and the exit gate is free; once the store takes the write again, the
+/// row closes with the time of the exit, and no second event follows.
+pub(crate) async fn a_row_is_written_late(
+    store: &crate::store::SandboxStore,
+    audit: &dyn proxenos_audit::AuditLog,
+    gate: &crate::backend::gate::ExitGate,
+    id: proxenos_types::SandboxId,
+) -> crate::sandbox::TerminationReason {
+    let row = async || store.get_sandbox(id).await.unwrap().unwrap().sandbox;
+    let events = async || {
+        audit
+            .query(proxenos_audit::AuditQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.event_kind == "sandbox.unexpected_termination")
+            .count()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while events().await == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the terminal event does not wait for the row");
+    assert!(row().await.terminated_at.is_none(), "row ACTIVE");
+    drop(
+        tokio::time::timeout(Duration::from_millis(500), gate.cleanup_in_progress.lock())
+            .await
+            .expect("the exit gate is free before the first new try"),
+    );
+    let allowed = time::OffsetDateTime::now_utc();
+    allow_sandbox_row_updates(store.pool_for_test()).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while row().await.terminated_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a new try closes the row");
+    let row = row().await;
+    assert!(
+        row.terminated_at.unwrap() < allowed,
+        "the row holds the time of the exit, not of the try"
+    );
+    assert_eq!(events().await, 1);
+    row.termination_reason.unwrap()
+}
+
+/// A supervisor over [`row_retry`] whose sandbox ends, by `end`, while the
+/// store takes neither the terminal row nor the terminal event. When both are
+/// taken again (`event_too`), the row closes and the event is there once. When
+/// the row alone is, it stays ACTIVE after the last try, for the next start.
+pub(crate) async fn a_row_waits_for_its_event(
+    store: &crate::store::SandboxStore,
+    audit: &dyn proxenos_audit::AuditLog,
+    id: proxenos_types::SandboxId,
+    event_too: bool,
+    end: impl Future<Output = ()>,
+) {
+    let pool = store.pool_for_test();
+    refuse_sandbox_row_updates(pool).await;
+    sqlx::query(
+        "CREATE TRIGGER t7_refuse_audit BEFORE INSERT ON audit_entries \
+         BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let logged = std::sync::Arc::new(SandboxEvents::for_target("proxenos_sandbox::backend"));
+    let _subscriber = tracing::subscriber::set_default(logged.clone());
+    end.await;
+    let held = || {
+        let warned = logged.fields_for(tracing::Level::WARN, &id.to_string());
+        warned
+            .iter()
+            .any(|f| f["message"].contains("could not append the sandbox's terminal event"))
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !held() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the supervisor keeps the event");
+    allow_sandbox_row_updates(pool).await;
+    if event_too {
+        sqlx::query("DROP TRIGGER t7_refuse_audit")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let closed = async || {
+        let row = store.get_sandbox(id).await.unwrap().unwrap();
+        row.sandbox.terminated_at.is_some()
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !closed().await && logged.row_write_errors(id) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the supervisor ends its tries");
+    let ends = audit.query(proxenos_audit::AuditQuery::default()).await;
+    let ends = ends
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.event_kind == "sandbox.unexpected_termination")
+        .count();
+    assert_eq!((closed().await, ends), (event_too, usize::from(event_too)));
+    let errors = logged.fields_for(tracing::Level::ERROR, &id.to_string());
+    let recorded: Vec<_> = errors
+        .iter()
+        .map(|f| f["event_recorded"].as_str())
+        .collect();
+    let want: &[&str] = if event_too { &[] } else { &["false"] };
+    assert_eq!(recorded, want);
 }
 
 /// A control channel with nobody at its other end: a flush over it ends at once.

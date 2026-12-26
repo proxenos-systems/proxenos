@@ -4454,7 +4454,8 @@ mod tests {
             "proxenos_sandbox::backend",
         ));
         let _subscriber = tracing::subscriber::set_default(events.clone());
-        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+        let supervisor =
+            rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
         helper
             .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
             .await;
@@ -4462,7 +4463,7 @@ mod tests {
             .await
             .expect("the supervisor ends at its close")
             .unwrap();
-        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        events.await_the_last_row_write(rig.sandbox_id).await;
         assert!(
             rig.row().await.sandbox.terminated_at.is_none(),
             "row ACTIVE"
@@ -4516,7 +4517,8 @@ mod tests {
                 );
                 result.unwrap();
             } else {
-                let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+                let supervisor =
+                    rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
                 helper
                     .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
                     .await;
@@ -4531,6 +4533,56 @@ mod tests {
             let channels = backend.control.live_control_channels.read().await;
             assert!(channels.is_empty(), "by_destroy: {by_destroy}");
         }
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let pipe = scripted_helper_pipe("wall-clock-event-late");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let supervisor =
+                rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
+            crate::test_support::a_row_waits_for_its_event(
+                &rig.env.backend.store,
+                &*rig.env.backend.audit,
+                rig.sandbox_id,
+                event_too,
+                helper.answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop"),
+            )
+            .await;
+            tokio::time::timeout(Duration::from_secs(10), supervisor)
+                .await
+                .expect("the supervisor ends after its tries")
+                .unwrap();
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        let pipe = scripted_helper_pipe("wall-clock-row-late");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let store = &rig.env.backend.store;
+        crate::test_support::refuse_sandbox_row_updates(store.pool_for_test()).await;
+        let supervisor =
+            rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
+        helper
+            .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
+            .await;
+        let audit = &*rig.env.backend.audit;
+        let reason =
+            crate::test_support::a_row_is_written_late(store, audit, &rig.gate, rig.sandbox_id)
+                .await;
+        assert_eq!(reason, TerminationReason::WallClockExceeded);
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends after its row")
+            .unwrap();
     }
 
     /// future/0118, one terminal writer: a `destroy()` between two wall-clock
