@@ -7,7 +7,7 @@ the Proxenos Root app on your phone. You run three commands on the machine:
 | --- | --- |
 | `proxd identity` | Makes the machine's two mesh keys if they don't exist yet, and shows what the phone needs to add it |
 | `proxd join` | Checks the files the phone sends back, asks you to confirm the mesh's root key, installs the files and shows a join code |
-| `proxd leave` | Removes what `proxd join` installed and proxd's own copy of the member list, and nothing else |
+| `proxd leave` | Removes what `proxd join` installed and proxd's own copies of the member list and of the grant set, and nothing else |
 
 None of them starts the daemon. Their output and flags may still change
 between releases, so don't build scripts around them yet.
@@ -176,8 +176,9 @@ proxd leave
 ```
 
 It removes the root key, the member list and the join's own record, if
-`proxd join` installed them, and `snapshot.kept.bin`, proxd's own copy of
-the newest member list. It checks every file before deleting any, and
+`proxd join` installed them, and `snapshot.kept.bin` and
+`grant-set.kept.bin`, proxd's own copies of the newest member list and of
+the newest grant set. It checks every file before deleting any, and
 if one fails a check it deletes nothing: a root key whose bytes differ from
 the one the join installed, a member list the join's root didn't sign, or
 any file it can't tell is the join's stays where it is. Then `proxd leave`
@@ -207,8 +208,9 @@ refuses too while the old join record is there. To clean up by hand:
    list), `join-install.json` (the join's record), and any
    `root-pub.sec1.join-tmp`, `snapshot.bin.join-tmp` or
    `join-install.json.tmp` left by a join that stopped part-way.
-   `snapshot.kept.bin` (and a `snapshot.kept.bin.tmp`) is proxd's own copy
-   of the member list: remove it too if you remove the member list.
+   `snapshot.kept.bin` and `grant-set.kept.bin` (and a `.tmp` beside either)
+   are proxd's own copies of the member list and of the grant set: remove
+   them too if you remove the member list.
 3. Check each one before removing it, and remove only the files you know
    came from a join you ran on this machine: `proxd leave` couldn't confirm
    any of them. Keep `transport.key`, `capability.key` and

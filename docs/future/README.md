@@ -185,7 +185,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0076](./0076-grant-wire-acceptance-proptest-twin.md)** a broad grant-wire acceptance proptest twin — Open · deferred-refinement. Nothing. The canonical wire language is enforced and evidenced today; this is about property-shaped breadth on top of the existing table + frozen-stem coverage, per the house both-kinds rule.
 
-**[0077](./0077-r27-bound-at-the-grant-planes-own-gate.md)** R27's emission bound must be re-implemented at the grant plane's own gate — Open · deferred-refinement. Nothing. The grant plane cannot reach the defect today: its one production caller is hard-coded to `GrantSetSource::File` and already dedups on a `last_bytes` memo, and the two remote-driven variants are `#[allow(dead_code)]` placeholders. This becomes live the moment either distribution path is wired.
+**[0077](./0077-r27-bound-at-the-grant-planes-own-gate.md)** R27's emission bound must be re-implemented at the grant plane's own gate — Open · deferred-refinement. Nothing. The grant plane cannot reach the defect today: its one production caller offers only `GrantSetSource::File`, deduped on a `last_bytes` memo, and the seat's own kept set, once in a run, and the two remote-driven variants are `#[allow(dead_code)]` placeholders. This becomes live the moment either distribution path is wired.
 
 **[0078](./0078-empty-ports-rule-absent-from-invariants.md)** the empty-`ports` lattice rule lives only in the deep-dive, not in `invariants.md` — Open · deferred-refinement. Nothing. The rule is implemented, enforced and tested; this is about where its normative statement lives.
 
