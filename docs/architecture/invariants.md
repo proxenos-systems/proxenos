@@ -3896,7 +3896,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   the port as the vmwp virtual account) with the rights of the user who runs
   proxd: every share, a read-only one too, carries `UseShareRootIdentity` (0x10)
   and that user's token, without admin rights and at medium level at most.
-  Without the token no access list inside the folder holds the guest (measured).
+  Both are needed (measured): with the token alone the guest gets past the
+  access lists inside the folder, and Windows does not add a share that has the
+  flag and no token.
   Before the start the helper opens each folder with that token, to list and
   read; one that the user may not open fails the create, and so does a share
   that cannot be added. A client that is `LocalSystem` gets no share; the daemon
@@ -3936,7 +3938,20 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   then; since shares carry the user's token, a link is one of WSL's kind, which
   Windows programs cannot read through: measured with Developer Mode off),
   `git clone` + clean status, npm `.bin` symlinks execute, and the case probe reads
-  case-sensitive under the rung-1 flag.
+  case-sensitive under the rung-1 flag. The user's rights are pinned by
+  `a_share_is_added_with_the_flag_for_the_users_rights`,
+  `the_cut_token_is_the_users_without_admin_rights`,
+  `local_system_gives_no_share_its_rights` and, live,
+  `live_hcs_a_share_has_only_the_users_rights`; the refusals by
+  `a_create_that_lists_a_share_is_refused_before_hcs`,
+  `a_start_with_a_folder_closed_to_the_user_is_refused`,
+  `a_start_fails_unless_every_folder_was_added`,
+  `a_boot_file_closed_to_the_user_is_refused`,
+  `a_boot_file_by_another_path_than_its_own_is_refused` and, live,
+  `live_hcs_a_folder_closed_to_the_user_fails_the_create`; the order by
+  `a_guest_waits_for_its_shares_and_is_let_go_without_them`,
+  `nothing_is_mounted_before_the_host_says_ready` and, for the guest's command
+  line, `translate_windows_mounts_emits_tokens_and_share_plans`.
 
 - **HCS lifecycle ordering is create → bind → start (load-bearing).** The host
   HvSocket bind addresses the compute-system `VmId`, which must EXIST first (binding
@@ -4035,7 +4050,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   SYSTEM, Administrators and TrustedInstaller can change it, its folder or a folder
   above it. Both refuse a program whose path as given holds a symbolic link, a
   junction or a mounted volume. On the program itself, the right to write its
-  attributes counts as a right to change it.
+  attributes counts as a right to change it. Pinned by
+  `each_right_counts_at_the_steps_where_it_changes_what_runs_table`.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel
