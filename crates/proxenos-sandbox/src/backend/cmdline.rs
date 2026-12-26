@@ -360,9 +360,9 @@ pub(crate) type P9Share = (usize, PathBuf);
 /// ([`GUEST_TMP_DIR`]) unless a spec mount is at or under `/tmp`
 /// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, a read-only Bind, more
 /// than [`MAX_P9_SHARES`] shares, and any writable share when
-/// `landlock_for_shares` is false — the per-thread landlock restriction is
-/// the share server's SOLE filesystem-confinement boundary, so a host that
-/// cannot arm it is refused rather than served unconfined.
+/// `landlock_for_shares` is false — the per-thread landlock restriction
+/// confines every open the share server makes, so a host that cannot arm it
+/// is refused rather than served unconfined.
 ///
 /// A `HarnessImage` becomes `proxenos.disk.0=<dev>:<guest>:<old|new:…>`
 /// (release-readiness harness image) from `image`, the format decision the

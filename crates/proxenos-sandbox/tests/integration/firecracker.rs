@@ -2611,7 +2611,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
     );
 
     // A writable Bind is served as a 9p share. Fail-closed: the per-thread
-    // landlock is the sole fs confinement for a share, so a host that cannot
+    // landlock confines every open a share makes, so a host that cannot
     // arm one refuses instead — that direction is
     // `create_refuses_writable_bind_when_landlock_is_unenforceable`.
     let host_share = fx.state_dir.join("share-host");
@@ -2724,9 +2724,8 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
     );
 
     // Bounded, not a blanket outage: the SAME Landlock-less backend still
-    // creates a sandbox with no writable Bind. Only the share plane — whose
-    // sole filesystem boundary is the landlock the host cannot arm — is
-    // refused.
+    // creates a sandbox with no writable Bind. Only the share plane, whose
+    // opens are confined by the landlock the host cannot arm, is refused.
     let sandbox = fx
         .backend
         .create(

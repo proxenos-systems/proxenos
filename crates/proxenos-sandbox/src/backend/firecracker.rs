@@ -895,10 +895,10 @@ impl FirecrackerBackend {
         // (ADR-0007 D1, the AVF arm). NO `proxenos.mount.<i>` token is ever
         // emitted by this backend (those are virtiofs-specific).
         //
-        // Fail-closed on a landlock-less host: the p9 crate does not
-        // confine paths itself (ADR 0026 as-built — it is designed to run
-        // inside a minijail), so the daemon's per-thread landlock is the
-        // sole filesystem-confinement boundary for a share. A host that
+        // Fail-closed on a landlock-less host: the p9 crate is designed to
+        // run inside a minijail (ADR 0026 as-built), so the daemon's
+        // per-thread landlock is what confines every open a share makes
+        // (`fc_shares`'s module doc has the rest). A host that
         // cannot arm a Landlock ruleset cannot serve a writable share
         // safely, so it is refused at create rather than served
         // unconfined. The answer is the LSM's own — `self.landlock` was

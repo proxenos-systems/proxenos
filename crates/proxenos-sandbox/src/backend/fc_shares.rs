@@ -30,16 +30,25 @@
 //! ## Confinement is ours, not the crate's (the security-load-bearing note)
 //!
 //! We serve with the [`p9`] crate (google/rust-p9, crosvm's 9P2000.L
-//! server). Reading its 0.3 source: `lookup` opens components with
-//! `O_PATH|O_NOFOLLOW` but **does not clamp `..`** and **does not check
-//! attach-root identity**, and `open_fid` reopens a fid through
-//! `/proc/self/fd/N` with `O_NOFOLLOW` **cleared** — so an in-share
+//! server), which is written to run *inside* a mount-namespace/`pivot_root`
+//! minijail (the crosvm deployment). Its `open_fid` reopens a fid through
+//! `/proc/self/fd/N` with `O_NOFOLLOW` **cleared**, so an in-share
 //! symlink pointing outside the root is followed to its target on open.
-//! The crate is written to run *inside* a mount-namespace/`pivot_root`
-//! minijail (the crosvm deployment); it has **no path confinement of its
-//! own**. Our per-thread landlock IS the sole filesystem-confinement
-//! boundary on this tier — not defense-in-depth below a crate floor. The
-//! daemon process is not namespaced, so a serving thread that fails to
+//! Our per-thread landlock is what confines every open, create, remove,
+//! rename and link the server makes.
+//!
+//! Landlock has no right for a change of mode, owner or times, nor for
+//! reading attributes. There the vendored server's own checks hold
+//! (`p9-server-hardening.patch`): a name in a request is one component,
+//! never `..`, so a walk only leads down from the root, and an attribute
+//! change checks that its fid is still beneath it. What the host moves out
+//! while the guest holds a fid on it can still be looked at (names, attributes
+//! and link targets); its attributes cannot be changed, and landlock refuses a
+//! new open. A file that the guest already has open stays open to it, as for
+//! any process. The server also refuses an open that asks for neither read nor
+//! write, so each open asks landlock for something.
+//!
+//! The daemon process is not namespaced, so a serving thread that fails to
 //! arm landlock would have full daemon-euid filesystem reach from a
 //! hostile guest. The backend therefore **fails closed**: it refuses a
 //! writable `Bind` at create-time on a host where Landlock cannot be
@@ -73,13 +82,13 @@
 //! Policy, enforced in the patched server BEFORE the syscall: absolute
 //! targets refuse `EACCES`; relative targets are walked lexically from
 //! the link's parent and refuse `EACCES` on ascent past the share root;
-//! a parent fid outside the root (reachable via `..` walks — landlock
-//! does not restrict `O_PATH` opens) refuses `EACCES`; malformed names
-//! refuse `EINVAL`. `mknod` stays refused. The check is creation-time
-//! and lexical — a later `rename` can make a contained `..`-target
-//! escape on HOST-side resolution (the recorded ADR 0027 residual; the
-//! rename-TOCTOU test below makes it executable) — and the per-thread
-//! landlock remains the sole boundary for everything the SERVER does.
+//! a parent fid outside the root (a directory the host has moved out)
+//! refuses `EACCES`; malformed names refuse `EINVAL`. `mknod` stays
+//! refused. The check is creation-time and lexical — a later `rename` can
+//! make a contained `..`-target escape on HOST-side resolution (the
+//! recorded ADR 0027 residual; the rename-TOCTOU test below makes it
+//! executable) — and the server itself opens nothing out of root through
+//! such a link: that is landlock's part.
 //!
 //! ## The sidecar-ready seam
 //!
@@ -297,7 +306,7 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
         }
     };
     // Self-restrict THIS thread to the share root before reading the
-    // first frame (the sole fs-confinement boundary — see the module doc).
+    // first frame (what it confines, and what not: the module doc).
     // FAIL CLOSED: on any arm where the ruleset is not in force we drop the
     // stream instead of entering the serve loop, so the guest's mount fails
     // rather than being answered by an unconfined daemon-euid server.
@@ -349,10 +358,10 @@ fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
     }
 }
 
-/// Restrict the calling thread to `share_root` via Landlock — the whole
-/// filesystem confinement for a 9p share (the p9 crate self-confines
-/// nothing; module doc). Best-effort ABI v5, matching the entrypoint's
-/// `apply_landlock_from_env` posture.
+/// Restrict the calling thread to `share_root` via Landlock, which confines
+/// every open, create, remove, rename and link of a 9p share (module doc).
+/// Best-effort ABI v5, matching the entrypoint's `apply_landlock_from_env`
+/// posture.
 ///
 /// `Err` means the ruleset is NOT in force and the caller must close the
 /// connection unserved. Every failure arm returns `Err`, including the two
@@ -539,14 +548,24 @@ mod tests {
     const TRENAMEAT: u8 = 74;
     const RRENAMEAT: u8 = 75;
     const TSETATTR: u8 = 26;
+    const RSETATTR: u8 = 27;
     const TGETATTR: u8 = 24;
     const RGETATTR: u8 = 25;
+    const TSTATFS: u8 = 8;
+    const TLCREATE: u8 = 14;
+    const RLCREATE: u8 = 15;
+    const TLINK: u8 = 70;
+    const TMKDIR: u8 = 72;
+    const TUNLINKAT: u8 = 76;
     const RLERROR: u8 = 7;
 
     const NOTAG: u16 = u16::MAX;
     const NOFID: u32 = u32::MAX;
     const QTSYMLINK: u8 = 0x02;
+    const P9_SETATTR_MODE: u32 = 0x0000_0001;
     const P9_SETATTR_UID: u32 = 0x0000_0002;
+    const P9_SETATTR_MTIME: u32 = 0x0000_0020;
+    const P9_SETATTR_MTIME_SET: u32 = 0x0000_0100;
 
     /// A minimal hand-encoded 9P2000.L client — the p9 crate's wire types
     /// (`Tframe`/`Rframe`/`WireFormat`) are private in 0.3, so the escape
@@ -722,6 +741,53 @@ mod tests {
         c.rpc(TLOPEN, 0, &b)
     }
 
+    /// Tlopen(fid, flags). Returns `(reply_type, body)`.
+    fn lopen(c: &mut Client, fid: u32, flags: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&flags.to_le_bytes());
+        c.rpc(TLOPEN, 0, &b)
+    }
+
+    /// Tlcreate(dfid, name, flags, 0o644, gid=0). Returns `(reply_type, body)`.
+    fn lcreate(c: &mut Client, dfid: u32, name: &str, flags: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&flags.to_le_bytes());
+        b.extend_from_slice(&0o644u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        c.rpc(TLCREATE, 0, &b)
+    }
+
+    /// Tlink(dfid, fid, name). Returns `(reply_type, body)`.
+    fn link(c: &mut Client, dfid: u32, fid: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        b.extend_from_slice(&fid.to_le_bytes());
+        put_str(&mut b, name);
+        c.rpc(TLINK, 0, &b)
+    }
+
+    /// Tmkdir(dfid, name, 0o755, gid=0). Returns `(reply_type, body)`.
+    fn mkdir(c: &mut Client, dfid: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&0o755u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        c.rpc(TMKDIR, 0, &b)
+    }
+
+    /// Tunlinkat(dirfd, name, flags=0). Returns `(reply_type, body)`.
+    fn unlink_at(c: &mut Client, dirfd: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dirfd.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        c.rpc(TUNLINKAT, 0, &b)
+    }
+
     /// The body of a Tgetattr(fid) for the basic attributes.
     fn getattr_body(fid: u32) -> Vec<u8> {
         let mut b = Vec::new();
@@ -730,23 +796,51 @@ mod tests {
         b
     }
 
+    /// Tsetattr(fid) with `valid` naming which of `mode` and `mtime_sec`
+    /// apply. Returns `(reply_type, body)`.
+    fn setattr(c: &mut Client, fid: u32, valid: u32, mode: u32, mtime_sec: u64) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&valid.to_le_bytes());
+        b.extend_from_slice(&mode.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // uid
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        b.extend_from_slice(&0u64.to_le_bytes()); // size
+        b.extend_from_slice(&0u64.to_le_bytes()); // atime_sec
+        b.extend_from_slice(&0u64.to_le_bytes()); // atime_nsec
+        b.extend_from_slice(&mtime_sec.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes()); // mtime_nsec
+        c.rpc(TSETATTR, 0, &b)
+    }
+
+    /// Permission bits of a host file.
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     /// Drive a full 9P2000.L session against the REAL `p9::Server` over a
     /// socketpair: prove it serves in-root reads, refuses privilege
     /// escalation (chown), does not follow symlinks at walk, and — with
-    /// landlock — refuses every escape (the crate confines nothing itself;
-    /// module doc). The confinement asserts are gated on the landlock ABI
-    /// probe (like the youki tests); the rest run on every Linux lane.
+    /// landlock — opens nothing out of root (module doc). Deferred on a host
+    /// without landlock, where the connection is closed unserved.
     #[test]
     fn p9_server_serves_in_root_and_confines_escapes() {
         if defer_without_landlock("p9_server_serves_in_root_and_confines_escapes") {
             return;
         }
-        // `base/share` is the attach root; `base/victim.txt` is its sibling
-        // (reached via `..`), both inside one tempdir so nothing leaks.
+        // `base/share` is the attach root; `base/victim.txt` is its sibling,
+        // both inside one tempdir so nothing leaks.
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("share");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("hello.txt"), b"hi").unwrap();
+        std::fs::write(root.join("moved.txt"), b"secret").unwrap();
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
         // A pre-created in-share symlink pointing OUTSIDE the root — the
         // realistic hostile artifact (created host-side so the test does not
@@ -811,24 +905,29 @@ mod tests {
             "walked 'escape' should be a symlink qid"
         );
 
-        // The confinement itself is landlock's (the crate confines nothing),
-        // so gate on the ABI probe. Opening the symlink follows it out of
-        // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
-        // attach root. Either the walk or the open is refused EACCES — never
-        // a successful out-of-root read.
+        // Opening the symlink would follow it out of root (open_fid clears
+        // O_NOFOLLOW).
         assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
-        assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
+
+        // Landlock's own proof: a fid on a file that the host has moved out
+        // of the share since. No link and no name is involved, so the open
+        // reaches the file and landlock alone refuses it.
+        let (ty, _) = walk(&mut c, 0, 4, &["moved.txt"]);
+        assert_eq!(ty, RWALK, "in-root walk failed");
+        std::fs::rename(root.join("moved.txt"), base.path().join("moved.txt")).unwrap();
+        let (ty, rest) = lopen_rdonly(&mut c, 4);
+        assert_eq!(ty, RLERROR, "an out-of-root open must be refused");
+        assert_eq!(le_u32(&rest), libc::EACCES as u32);
 
         drop(c); // EOF → the server thread exits.
         server.join().unwrap();
     }
 
-    /// Assert that reading `names` (which resolve OUTSIDE the share root) is
-    /// refused with EACCES — at the walk (if landlock gates the O_PATH
-    /// lookup) OR at the open (the reopen through `/proc/self/fd`) — never a
-    /// successful `Rlopen`. The refusal is EACCES when landlock denies the
-    /// resolved out-of-root target (the pure-`..` traversal proof), or ELOOP
-    /// when a hostile client `Tlopen`s a symlink fid directly through
+    /// Assert that reading `names` (a link that resolves OUTSIDE the share
+    /// root) is refused — at the walk OR at the open (the reopen through
+    /// `/proc/self/fd`) — never a successful `Rlopen`. The refusal is EACCES
+    /// when landlock denies the resolved out-of-root target, or ELOOP when a
+    /// hostile client `Tlopen`s a symlink fid directly through
     /// `/proc/self/fd` (the kernel's magic-symlink handling — a path the real
     /// v9fs client never takes, since it resolves symlinks client-side).
     /// Both block the out-of-root read; a successful `Rlopen` is the failure.
@@ -954,6 +1053,310 @@ mod tests {
         body.push(0);
         let got = c.try_rpc(TGETATTR, 2, &body);
         assert!(got.is_err(), "one byte more must not be answered: {got:?}");
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// A name in a request is one component. Every request that carries one
+    /// refuses the others with EINVAL, and nothing on disk changes.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_names_are_single_components() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("file.txt"), b"in").unwrap();
+        std::fs::write(root.join("sub").join("there.txt"), b"in").unwrap();
+        std::fs::write(base.path().join("beside.txt"), b"out").unwrap();
+        let tree = || {
+            let mut names = Vec::new();
+            for dir in [base.path().to_path_buf(), root.clone(), root.join("sub")] {
+                for entry in std::fs::read_dir(&dir).unwrap() {
+                    names.push(entry.unwrap().path());
+                }
+            }
+            names.sort();
+            names
+        };
+        let before = tree();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        let (ty, _) = walk(&mut c, 0, 1, &["file.txt"]);
+        assert_eq!(ty, RWALK, "walk to file.txt failed");
+
+        let absolute = base.path().join("beside.txt");
+        let absolute = absolute.to_str().unwrap();
+        let mut failures = Vec::new();
+        let mut newfid = 100;
+        for name in [
+            "",
+            ".",
+            "..",
+            "sub/there.txt",
+            "sub/new",
+            "../beside.txt",
+            absolute,
+        ] {
+            newfid += 1;
+            let replies = [
+                ("walk", walk(&mut c, 0, newfid, &[name])),
+                ("symlink", symlink(&mut c, 0, name, "file.txt")),
+                ("mkdir", mkdir(&mut c, 0, name)),
+                ("link", link(&mut c, 0, 1, name)),
+                ("rename from", rename_at(&mut c, 0, name, 0, "renamed")),
+                ("rename to", rename_at(&mut c, 0, "file.txt", 0, name)),
+                ("unlink", unlink_at(&mut c, 0, name)),
+            ];
+            for (what, (ty, rest)) in replies {
+                if ty != RLERROR || le_u32(&rest) != libc::EINVAL as u32 {
+                    failures.push(format!("{what} {name:?}: type {ty}, body {rest:02x?}"));
+                }
+            }
+            // A create turns its fid into the new file, so it gets its own.
+            newfid += 1;
+            let (ty, _) = walk(&mut c, 0, newfid, &[]);
+            assert_eq!(ty, RWALK, "clone of the root fid failed");
+            let (ty, rest) = lcreate(&mut c, newfid, name, 1);
+            if ty != RLERROR || le_u32(&rest) != libc::EINVAL as u32 {
+                failures.push(format!("create {name:?}: type {ty}, body {rest:02x?}"));
+            }
+        }
+        let after = tree();
+        drop(c);
+        server.join().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
+        assert_eq!(before, after, "a refused name must change nothing on disk");
+    }
+
+    /// Open and create take read, write or both. The fourth value of the access
+    /// mode asks for neither, and is refused with EINVAL.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_open_and_create_ask_for_read_or_write() {
+        const TRUNC: u32 = 0o1000;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("file.txt"), b"kept").unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.path().to_path_buf();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        let mut failures = Vec::new();
+        for (flags, allowed) in [
+            (0, true),
+            (1, true),
+            (2, true),
+            (3, false),
+            (3 | TRUNC, false),
+        ] {
+            let (ty, _) = walk(&mut c, 0, 10 + flags, &["file.txt"]);
+            assert_eq!(ty, RWALK, "walk to file.txt failed");
+            let (ty, _) = walk(&mut c, 0, 2000 + flags, &[]);
+            assert_eq!(ty, RWALK, "clone of the root fid failed");
+            let created = format!("created-{flags}");
+            let replies = [
+                ("open", RLOPEN, lopen(&mut c, 10 + flags, flags)),
+                (
+                    "create",
+                    RLCREATE,
+                    lcreate(&mut c, 2000 + flags, &created, flags),
+                ),
+            ];
+            for (what, ok, (ty, rest)) in replies {
+                let refused = ty == RLERROR && le_u32(&rest) == libc::EINVAL as u32;
+                if (allowed && ty != ok) || (!allowed && !refused) {
+                    failures.push(format!("{what} with flags {flags:#o}: type {ty}"));
+                }
+            }
+            if root.path().join(&created).exists() != allowed {
+                failures.push(format!("{created}: exists is not {allowed}"));
+            }
+        }
+        drop(c);
+        server.join().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
+        assert_eq!(
+            std::fs::read(root.path().join("file.txt")).unwrap(),
+            b"kept",
+            "a refused open must not truncate"
+        );
+    }
+
+    /// No request reaches the attributes of a file outside the share: they are
+    /// neither changed nor read, by whatever name the file is asked for.
+    #[test]
+    fn p9_share_attributes_outside_the_share_are_out_of_reach() {
+        if defer_without_landlock("p9_share_attributes_outside_the_share_are_out_of_reach") {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        let outside = base.path().join("outside.txt");
+        std::fs::write(&outside, b"out").unwrap();
+        set_mode(&outside, 0o644);
+        let mtime = std::fs::metadata(&outside).unwrap().modified().unwrap();
+        let outside_link = base.path().join("outside.link");
+        std::os::unix::fs::symlink("outside.txt", &outside_link).unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        let mut failures = Vec::new();
+        let file_names: [&[&str]; 3] = [
+            &["..", "outside.txt"],
+            &["../outside.txt"],
+            &[outside.to_str().unwrap()],
+        ];
+        for (i, names) in file_names.into_iter().enumerate() {
+            let fid = 30 + i as u32;
+            let replies = [
+                ("walk", walk(&mut c, 0, fid, names)),
+                ("mode", setattr(&mut c, fid, P9_SETATTR_MODE, 0o600, 0)),
+                (
+                    "mtime",
+                    setattr(&mut c, fid, P9_SETATTR_MTIME | P9_SETATTR_MTIME_SET, 0, 1),
+                ),
+                ("getattr", c.rpc(TGETATTR, 0, &getattr_body(fid))),
+                ("statfs", c.rpc(TSTATFS, 0, &fid.to_le_bytes())),
+            ];
+            for (what, (ty, _)) in replies {
+                if ty != RLERROR {
+                    failures.push(format!("{what} by {names:?}: type {ty}"));
+                }
+            }
+        }
+        let _ = walk(&mut c, 0, 40, &["..", "outside.link"]);
+        let (ty, _) = readlink(&mut c, 40);
+        if ty != RLERROR {
+            failures.push(format!("readlink: type {ty}"));
+        }
+        drop(c);
+        server.join().unwrap();
+
+        if mode_of(&outside) != 0o644 {
+            failures.push(format!("the mode is now {:o}", mode_of(&outside)));
+        }
+        if std::fs::metadata(&outside).unwrap().modified().unwrap() != mtime {
+            failures.push("the modification time changed".to_string());
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// An attribute change follows the file, not the handle: it works in the
+    /// share, also on a file that has been removed there, and is refused once
+    /// the host has moved the file out.
+    #[test]
+    fn p9_share_attribute_change_is_refused_once_the_host_moved_the_file_out() {
+        if defer_without_landlock(
+            "p9_share_attribute_change_is_refused_once_the_host_moved_the_file_out",
+        ) {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        // A sibling whose path starts with the share's own.
+        let beside = base.path().join("share-beside");
+        std::fs::create_dir(&beside).unwrap();
+        for name in ["held.txt", "removed.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+            set_mode(&root.join(name), 0o644);
+        }
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        for (fid, name) in [(1, "held.txt"), (2, "removed.txt")] {
+            let (ty, _) = walk(&mut c, 0, fid, &[name]);
+            assert_eq!(ty, RWALK, "walk to {name} failed");
+        }
+
+        let (ty, _) = setattr(&mut c, 1, P9_SETATTR_MODE, 0o640, 0);
+        assert_eq!(ty, RSETATTR, "a change in the share must work");
+        assert_eq!(mode_of(&root.join("held.txt")), 0o640);
+
+        std::fs::remove_file(root.join("removed.txt")).unwrap();
+        let (ty, _) = setattr(&mut c, 2, P9_SETATTR_MODE, 0o600, 0);
+        assert_eq!(ty, RSETATTR, "a change to a removed, held file must work");
+
+        std::fs::rename(root.join("held.txt"), beside.join("held.txt")).unwrap();
+        let (ty, rest) = setattr(&mut c, 1, P9_SETATTR_MODE, 0o600, 0);
+        assert_eq!(ty, RLERROR, "a file outside the share must be refused");
+        assert_eq!(le_u32(&rest), libc::EACCES as u32);
+        assert_eq!(mode_of(&beside.join("held.txt")), 0o640);
+
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// Landlock's part, in both directions: with a handle on a directory that
+    /// the host has moved out of the share, no link and no rename crosses the
+    /// share root, and nothing is created or removed out there.
+    #[test]
+    fn p9_share_no_link_or_rename_crosses_the_share_root() {
+        if defer_without_landlock("p9_share_no_link_or_rename_crosses_the_share_root") {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("in.txt"), b"in").unwrap();
+        std::fs::write(root.join("dir").join("out.txt"), b"out").unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let root_path = root.clone();
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        let fids: [(u32, &[&str]); 3] = [(1, &["dir"]), (2, &["in.txt"]), (3, &["dir", "out.txt"])];
+        for (fid, names) in fids {
+            let (ty, _) = walk(&mut c, 0, fid, names);
+            assert_eq!(ty, RWALK, "walk to {names:?} failed");
+        }
+        let moved = base.path().join("moved");
+        std::fs::rename(root.join("dir"), &moved).unwrap();
+
+        let replies = [
+            ("link out", link(&mut c, 1, 2, "in.txt")),
+            ("link in", link(&mut c, 0, 3, "out.txt")),
+            ("rename out", rename_at(&mut c, 0, "in.txt", 1, "in.txt")),
+            ("rename in", rename_at(&mut c, 1, "out.txt", 0, "out.txt")),
+            ("mkdir", mkdir(&mut c, 1, "new")),
+            ("unlink", unlink_at(&mut c, 1, "out.txt")),
+            ("symlink", symlink(&mut c, 1, "ln", "out.txt")),
+        ];
+        for (what, (ty, rest)) in replies {
+            assert_eq!(ty, RLERROR, "{what} must be refused");
+            let errno = le_u32(&rest);
+            assert!(
+                errno == libc::EACCES as u32 || errno == libc::EXDEV as u32,
+                "{what}: errno {errno}"
+            );
+        }
+        let names = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&root), ["in.txt"]);
+        assert_eq!(names(&moved), ["out.txt"]);
+
         drop(c);
         server.join().unwrap();
     }
@@ -1433,7 +1836,7 @@ mod tests {
         std::fs::create_dir(root.join("pkg")).unwrap();
         std::fs::write(root.join("pkg").join("cli.js"), b"#!/bin/echo").unwrap();
         std::fs::create_dir(root.join("app")).unwrap();
-        // The escape lure — a sibling of the share root, reached via `..`.
+        // The escape lure — a sibling of the share root.
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
@@ -1519,12 +1922,14 @@ mod tests {
             "slash-name should EINVAL"
         );
 
-        // (h) Out-of-root parent fid: `..` walks to base/ (O_PATH is not
-        // landlock-restricted, so the walk itself succeeds); a symlink on it
-        // is refused because the parent is not under the share root, and
-        // nothing lands in base/.
-        let (ty, _) = walk(&mut c, 0, 20, &[".."]);
-        assert_eq!(ty, RWALK, "walk to `..` failed");
+        // (h) Out-of-root parent fid: a directory the host has moved out of
+        // the share. A symlink on it is refused because the parent is not
+        // under the share root, and nothing lands there.
+        std::fs::create_dir(root.join("leaving")).unwrap();
+        let (ty, _) = walk(&mut c, 0, 20, &["leaving"]);
+        assert_eq!(ty, RWALK, "walk to leaving/ failed");
+        let left = base.path().join("left");
+        std::fs::rename(root.join("leaving"), &left).unwrap();
         let (ty, rest) = symlink(&mut c, 20, "planted", "innocent");
         assert_eq!(
             ty, RLERROR,
@@ -1536,7 +1941,7 @@ mod tests {
             "out-of-root parent EACCES"
         );
         assert!(
-            base.path().join("planted").symlink_metadata().is_err(),
+            left.join("planted").symlink_metadata().is_err(),
             "nothing must land outside the share root"
         );
 

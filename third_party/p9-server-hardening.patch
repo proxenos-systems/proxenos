@@ -1,5 +1,5 @@
 p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off,
-and one rule that always holds)
+and four rules that always hold)
 ========================================================================
 
 Vendored interim patch, carried via [patch.crates-io] in the proxenos
@@ -43,11 +43,10 @@ idiom), under a containment policy enforced before the syscall:
   - relative targets are walked lexically from the link's parent
     directory; a walk that ascends past the attach root refuses EACCES
     (landing AT the root is allowed);
-  - the parent fid itself must be under the attach root -- lookup() does
-    not clamp `..`, so a hostile client can hold a directory fid outside
-    the root; such a fid refuses EACCES before any syscall;
-  - malformed names (empty, ".", "..", containing '/') refuse EINVAL
-    (the kernel v9fs client only sends single dentry components).
+  - the parent fid itself must be under the attach root -- the host can
+    move a directory out of it while a client holds the fid; such a fid
+    refuses EACCES before any syscall;
+  - malformed names refuse EINVAL (RULE 2).
 
 The root/parent comparison reads BOTH fds through the server's existing
 /proc handle (fd_path helper; the attach-time root fd is stashed on the
@@ -104,17 +103,34 @@ MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION. That half lives in the
 daemon, not here.
 
 
-THE RULE (no knob): what the server holds to for every caller.
+THE RULES (no knob): what the server holds to for every caller.
 ------------------------------------------------------------------------
 
-Tframe::decode reads a message to its stated end, whatever its
+RULE 1 -- Tframe::decode reads a message to its stated end, whatever its
 body held, so the next message starts where it should. A body that cannot
 be decoded gets its error reply, as upstream intends. If the stream (or
 the agreed message size) ends before the stated end, decode fails and the
 connection ends.
 
+RULE 2 -- a name in a request is one component: not empty, not "." or
+"..", and without '/'. EINVAL otherwise. validate_path_component and its
+calls are upstream's own (37ff8021bdbae5acdb1a971a79741ae23733223f,
+version 0.3.3, not on crates.io as of 2026-12-25); that commit's further
+arms in do_walk are left out, since the call before them has already
+refused what they handle. symlink() uses the same function. Drop this rule
+when the vendored version carries it.
 
-Behavioral tests for the knobs and the rule live in
+RULE 3 -- set_attr() changes a fid only while it is at or beneath the
+attach root (path_below_root, the comparison that KNOB 1 makes for a
+link's parent); EACCES otherwise. The calls behind it go by descriptor and
+check no path. The root fd is therefore kept at every attach, not only with
+`allow_symlinks`.
+
+RULE 4 -- an open or a create asks for read, write or both. The fourth
+value of the access mode, which asks for neither, refuses EINVAL.
+
+
+Behavioral tests for the knobs and the rules live in
 crates/proxenos-sandbox/src/backend/fc_shares.rs -- this vendored crate's
 own test suite is workspace-excluded (root Cargo.toml `exclude`) and does
 not run in the gate.
@@ -143,15 +159,17 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  }
 --- a/src/server/mod.rs
 +++ b/src/server/mod.rs
-@@ -298,6 +298,32 @@
-     Err(io::Error::from_raw_os_error(libc::ENOENT))
- }
+@@ -296,8 +296,44 @@
+     }
  
+     Err(io::Error::from_raw_os_error(libc::ENOENT))
++}
++
 +// PROXENOS PATCH: read the canonical path of `fd` via the server's /proc
-+// handle (the open_fid/link idiom). Both the share root and a link's parent
-+// directory are read this way for the symlink-containment check, so the
-+// comparison is canonical-vs-canonical regardless of how the configured root
-+// path was spelled.
++// handle (the open_fid/link idiom). `path_below_root` reads both the share
++// root and the fid it judges this way, so the comparison is
++// canonical-vs-canonical regardless of how the configured root path was
++// spelled.
 +fn fd_path(proc: &File, fd: &File) -> io::Result<Vec<u8>> {
 +    let pathname = string_to_cstring(format!("self/fd/{}", fd.as_raw_fd()))?;
 +
@@ -171,12 +189,42 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +    }
 +    buf.truncate(len);
 +    Ok(buf)
+ }
+ 
++// PROXENOS PATCH (third_party/p9-server-hardening.patch): a name in a request is one component.
++// Taken from upstream 37ff8021bdbae5acdb1a971a79741ae23733223f (0.3.3, not on crates.io).
++fn validate_path_component(name: &P9String) -> io::Result<()> {
++    let bytes = name.as_bytes();
++    if bytes.is_empty() || bytes.contains(&b'/') || bytes == b"." || bytes == b".." {
++        return Err(io::Error::from_raw_os_error(libc::EINVAL));
++    }
++    Ok(())
 +}
 +
  fn lookup(parent: &File, name: &CStr) -> io::Result<File> {
      // Safe because this doesn't modify any memory and we check the return value.
      let fd = syscall!(unsafe {
-@@ -378,8 +404,37 @@
+@@ -322,6 +358,7 @@
+     let mut current = MaybeOwned::Borrowed(start);
+ 
+     for wname in wnames {
++        validate_path_component(&wname)?;
+         current = MaybeOwned::Owned(lookup(current.as_ref(), wname.as_c_str()).or_else(|e| {
+             if ascii_casefold {
+                 if let Some(libc::ENOENT) = e.raw_os_error() {
+@@ -341,6 +378,11 @@
+ }
+ 
+ fn open_fid(proc: &File, path: &File, p9_flags: u32) -> io::Result<File> {
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): an open asks for read, write or both.
++    if p9_flags & P9_NOACCESS == P9_NOACCESS {
++        return Err(io::Error::from_raw_os_error(libc::EINVAL));
++    }
++
+     let pathname = string_to_cstring(format!("self/fd/{}", path.as_raw_fd()))?;
+ 
+     // We always open files with O_CLOEXEC.
+@@ -378,8 +420,37 @@
      pub gid_map: ServerGidMap,
  
      pub ascii_casefold: bool,
@@ -214,7 +262,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  impl FromStr for Config {
      type Err = &'static str;
  
-@@ -401,6 +456,17 @@
+@@ -401,6 +472,17 @@
                          .map_err(|_| "`ascii_casefold` must be a boolean")?;
                      cfg.ascii_casefold = ascii_casefold;
                  }
@@ -232,7 +280,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  _ => return Err("unrecognized option for p9 config"),
              }
          }
-@@ -416,6 +482,9 @@
+@@ -416,6 +498,9 @@
              uid_map: Default::default(),
              gid_map: Default::default(),
              ascii_casefold: false,
@@ -242,19 +290,19 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          }
      }
  }
-@@ -423,6 +492,11 @@
+@@ -423,6 +508,11 @@
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
-+    // PROXENOS PATCH: a clone of the attach-time root O_PATH fd, kept for the
-+    // symlink-containment check (the configured `cfg.root` path may be
++    // PROXENOS PATCH: a clone of the attach-time root O_PATH fd, kept for
++    // `path_below_root` (the configured `cfg.root` path may be
 +    // non-canonical; /proc/self/fd readlinks of BOTH fds compare
-+    // canonical-vs-canonical). Populated at attach iff `allow_symlinks`.
++    // canonical-vs-canonical). Populated at attach.
 +    root_fd: Option<File>,
  }
  
  impl Server {
-@@ -437,6 +511,9 @@
+@@ -437,6 +527,9 @@
              uid_map,
              gid_map,
              ascii_casefold: false,
@@ -264,7 +312,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -459,6 +536,7 @@
+@@ -459,6 +552,7 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -272,7 +320,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          })
      }
  
-@@ -538,6 +616,13 @@
+@@ -538,6 +632,13 @@
  
      fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
          // TODO: Check attach parameters
@@ -286,20 +334,18 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          match self.fids.entry(attach.fid) {
              btree_map::Entry::Vacant(entry) => {
                  let root = CString::new(self.cfg.root.as_os_str().as_bytes())
-@@ -555,6 +640,12 @@
+@@ -555,6 +656,10 @@
                  let root_path = unsafe { File::from_raw_fd(fd) };
                  let st = stat(&root_path)?;
  
-+                // PROXENOS PATCH: keep a root fd for the symlink-containment
-+                // check. A re-attach overwrites it with an equivalent fd.
-+                if self.cfg.allow_symlinks {
-+                    self.root_fd = Some(root_path.try_clone()?);
-+                }
++                // PROXENOS PATCH: keep a root fd for `path_below_root`. A
++                // re-attach overwrites it with an equivalent fd.
++                self.root_fd = Some(root_path.try_clone()?);
 +
                  let fid = Fid {
                      // Safe because we just opened this fd.
                      path: root_path,
-@@ -616,6 +707,14 @@
+@@ -616,6 +721,14 @@
              Ok(end) => {
                  // Store the new fid if the full walk succeeded.
                  if mds.len() == expected_len {
@@ -314,21 +360,56 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                      let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                      self.fids.insert(
                          walk.newfid,
-@@ -777,9 +876,93 @@
+@@ -734,6 +847,11 @@
+     }
+ 
+     fn lcreate(&mut self, lcreate: Tlcreate) -> io::Result<Rlcreate> {
++        validate_path_component(&lcreate.name)?;
++        // PROXENOS PATCH (third_party/p9-server-hardening.patch): as in `open_fid`.
++        if lcreate.flags & P9_NOACCESS == P9_NOACCESS {
++            return Err(io::Error::from_raw_os_error(libc::EINVAL));
++        }
+         let fid = self.fids.get_mut(&lcreate.fid).ok_or_else(ebadf)?;
+ 
+         if fid.filetype != FileType::Directory {
+@@ -777,11 +895,94 @@
          })
      }
  
 -    fn symlink(&mut self, _symlink: &Tsymlink) -> io::Result<Rsymlink> {
 -        // symlinks are not allowed.
 -        Err(io::Error::from_raw_os_error(libc::EACCES))
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): the path of `path` below the attach
++    // root (empty for the root itself), or EACCES when it is not beneath it. Names are single
++    // components, so a walk only leads down; but the host can move what a fid holds out of the root.
++    fn path_below_root(&self, path: &File) -> io::Result<Vec<u8>> {
++        let root = self.root_fd.as_ref().ok_or_else(ebadf)?;
++        let root_abs = fd_path(&self.proc, root)?;
++        let path_abs = fd_path(&self.proc, path)?;
++        if root_abs.first() != Some(&b'/') || path_abs.first() != Some(&b'/') {
++            // An fd without an absolute path; refuse rather than reason about it.
++            return Err(io::Error::from_raw_os_error(libc::EACCES));
++        }
++
++        if path_abs == root_abs {
++            Ok(Vec::new())
++        } else if root_abs == b"/" {
++            Ok(path_abs[1..].to_vec())
++        } else if path_abs.starts_with(&root_abs) && path_abs.get(root_abs.len()) == Some(&b'/') {
++            Ok(path_abs[root_abs.len() + 1..].to_vec())
++        } else {
++            Err(io::Error::from_raw_os_error(libc::EACCES))
++        }
+     }
+ 
 +    // PROXENOS PATCH (third_party/p9-server-hardening.patch): TSYMLINK under a
 +    // target-containment policy, opt-in via `Config.allow_symlinks`.
 +    //
 +    // Policy: absolute targets refuse EACCES; relative targets are walked
 +    // lexically from the link's parent directory and refuse EACCES if the walk
 +    // ascends past the attach root (landing AT the root is allowed); the parent
-+    // fid itself must be under the attach root (a `..` walk can hold one that
-+    // is not) or the request refuses EACCES; malformed names (empty, ".",
++    // fid itself must be under the attach root (the host can move a directory
++    // out of it) or the request refuses EACCES; malformed names (empty, ".",
 +    // "..", or containing '/') refuse EINVAL. EACCES is upstream's own
 +    // TSYMLINK errno, so refusal semantics stay one errno. The check is
 +    // creation-time and lexical — a later rename of the parent can make a
@@ -341,12 +422,8 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +            return Err(io::Error::from_raw_os_error(libc::EACCES));
 +        }
 +
-+        let name = symlink.name.as_bytes();
-+        if name.is_empty() || name == &b"."[..] || name == &b".."[..] || name.contains(&b'/') {
-+            // Multi-component or degenerate names would break the depth math
-+            // below; the kernel's v9fs client only sends single components.
-+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
-+        }
++        // Multi-component or degenerate names would break the depth math below.
++        validate_path_component(&symlink.name)?;
 +
 +        let target = symlink.symtgt.as_bytes();
 +        if target.first() == Some(&b'/') {
@@ -354,27 +431,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +        }
 +
 +        let fid = self.fids.get(&symlink.fid).ok_or_else(ebadf)?;
-+        let root = self.root_fd.as_ref().ok_or_else(ebadf)?;
-+        let root_abs = fd_path(&self.proc, root)?;
-+        let parent_abs = fd_path(&self.proc, &fid.path)?;
-+        if root_abs.first() != Some(&b'/') || parent_abs.first() != Some(&b'/') {
-+            // A deleted or otherwise non-path fd renders as something other
-+            // than an absolute path; refuse rather than reason about it.
-+            return Err(io::Error::from_raw_os_error(libc::EACCES));
-+        }
-+
-+        let parent_rel: &[u8] = if parent_abs == root_abs {
-+            &[]
-+        } else if root_abs == b"/" {
-+            &parent_abs[1..]
-+        } else if parent_abs.starts_with(&root_abs)
-+            && parent_abs.get(root_abs.len()) == Some(&b'/')
-+        {
-+            &parent_abs[root_abs.len() + 1..]
-+        } else {
-+            // The parent fid is outside the attach root (a `..` walk).
-+            return Err(io::Error::from_raw_os_error(libc::EACCES));
-+        };
++        let parent_rel = self.path_below_root(&fid.path)?;
 +
 +        // /proc/self/fd paths are canonical (no ".", "..", "//"), so the
 +        // parent's depth below the root is its component count.
@@ -408,6 +465,51 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +        Ok(Rsymlink {
 +            qid: statat(&fid.path, symlink.name.as_c_str(), 0).map(Qid::from)?,
 +        })
++    }
++
+     fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
+         // No nodes either.
+         Err(io::Error::from_raw_os_error(libc::EACCES))
+@@ -845,6 +1046,9 @@
+ 
+     fn set_attr(&mut self, set_attr: &Tsetattr) -> io::Result<()> {
+         let fid = self.fids.get(&set_attr.fid).ok_or_else(ebadf)?;
++        // PROXENOS PATCH (third_party/p9-server-hardening.patch): the calls below go by handle and
++        // check no path, so the handle's own place is checked first.
++        self.path_below_root(&fid.path)?;
+         let path = string_to_cstring(format!("self/fd/{}", fid.path.as_raw_fd()))?;
+ 
+         if set_attr.valid & P9_SETATTR_MODE != 0 {
+@@ -1073,6 +1277,7 @@
      }
  
-     fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
+     fn link(&mut self, link: Tlink) -> io::Result<()> {
++        validate_path_component(&link.name)?;
+         let target = self.fids.get(&link.fid).ok_or_else(ebadf)?;
+         let path = string_to_cstring(format!("self/fd/{}", target.path.as_raw_fd()))?;
+ 
+@@ -1092,6 +1297,7 @@
+     }
+ 
+     fn mkdir(&mut self, mkdir: Tmkdir) -> io::Result<Rmkdir> {
++        validate_path_component(&mkdir.name)?;
+         let fid = self.fids.get(&mkdir.dfid).ok_or_else(ebadf)?;
+ 
+         // Safe because this doesn't modify any memory and we check the return value.
+@@ -1102,6 +1308,8 @@
+     }
+ 
+     fn rename_at(&mut self, rename_at: Trenameat) -> io::Result<()> {
++        validate_path_component(&rename_at.oldname)?;
++        validate_path_component(&rename_at.newname)?;
+         let olddir = self.fids.get(&rename_at.olddirfid).ok_or_else(ebadf)?;
+         let newdir = self.fids.get(&rename_at.newdirfid).ok_or_else(ebadf)?;
+ 
+@@ -1119,6 +1327,7 @@
+     }
+ 
+     fn unlink_at(&mut self, unlink_at: Tunlinkat) -> io::Result<()> {
++        validate_path_component(&unlink_at.name)?;
+         let dir = self.fids.get(&unlink_at.dirfd).ok_or_else(ebadf)?;
+ 
+         syscall!(unsafe {
