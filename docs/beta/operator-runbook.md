@@ -743,7 +743,7 @@ ceremony names a relay set without it.
 `docs/beta/README.md` makes retention promises. They hold only if the
 steps that enforce them are live. **Don't send the notice to a tester until
 every check below passes.** If one fails and you can't fix it, edit the
-notice's matching row first, so it says what is actually true. Two rows have
+notice's matching row first, so it says what is actually true. Some rows have
 no check here; the table says so.
 
 ```
@@ -760,6 +760,9 @@ no check here; the table says so.
 | The web proxy's error log: memory only, about 8 days | on the entitlement host, the same three journald settings and a `0` count outside `/run` |
 | The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
 | Your first member list and your root's public key: deleted at the end of the setup session | no check here: this row is kept by hand, in Part E step 7 of each tester's session |
+| Your subscription or grant: until the beta ends, the database destroyed within 30 days after | no check here: A10, when the beta ends |
+| Who you are ↔ your root's fingerprint: deleted within 30 days of the beta's end | no check here: your notes, with A10 when the beta ends |
+| TestFlight: Apple's policy | no check here: Apple keeps it |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
 drop-in on fsn1 is the operator's decision (Q1); without it, change the
@@ -905,15 +908,20 @@ which it was run, before step 7:
   prints anything else, the tester stops there: the switch stays off, the
   tester sends you everything it printed and waits for your answer;
 - turns the switch on again, once `proxd leave` has printed "Left the mesh"
-  or has said that this machine has no join record.
+  or has said that this machine has no join record. If it also says that
+  `config.toml` still has a `[mesh]` table, the tester takes the rest of
+  that table out first.
 
-What stays. On the machine: its own keys, its identity file and, if proxd had
-fetched one, the relay pass (`mesh/voucher.b64`); the pass opens nothing on
-the machine, and proxd removes it when it next starts under another root. On
-the relay, if a machine reached it: the member list it was handed stays in
-memory until the relay restarts, or until seven days after the mesh's last
-pass has run out (a pass runs at most seven days). On the phone: the list it
-signed, and the way on from that is not written yet.
+What stays. On the machine: its own keys, its identity file, an entry in
+proxd's audit log if it had installed the list (the root's public key, the
+list's number and how many machines it held) and, if proxd had fetched one,
+the relay pass (`mesh/voucher.b64`); the pass opens nothing on the machine,
+and proxd removes it when it next starts under another root. On the relay, if
+a machine reached it: the member list it was handed stays in memory until the
+relay restarts, or until seven days after the mesh's last pass has run out (a
+pass runs at most seven days); a hash of the root's public key and the number
+of its newest list stay at most until the relay restarts. On the phone: the
+list it signed, and the way on from that is not written yet.
 
 7. **Clean up.** The tester deletes the request file, on the computer and on
    the phone, and the copies of the two files given to `proxd join` (proxd
