@@ -6,10 +6,11 @@
 //!
 //! A sandbox that may write in a folder can leave a link there, and it is the
 //! user's own like every file the sandbox makes. So a link is followed only
-//! where no sandbox can have put it: root owns the link and the folder that
-//! holds it, and nobody else may write in that folder (`/tmp` and `/var` on
-//! macOS, `/home` on some Linux systems). Windows has no such rule: every
-//! symbolic link, junction and mounted volume is refused there.
+//! where no sandbox can have put it or moved it to: root owns the link, the
+//! folder that holds it and every folder above, and nobody else may write in any
+//! of them (`/tmp` and `/var` on macOS, `/home` on some Linux systems). Windows
+//! has no such rule: every symbolic link, junction and mounted volume is refused
+//! there.
 //!
 //! The look is made once. It does not hold the path: a caller that opens it
 //! later opens what is there then.
@@ -184,8 +185,13 @@ fn walk(
             // A `..` after a missing part is among these: it names no file.
             Err(e) => return Err(unreadable(&next, e)),
         };
-        let the_systems =
-            link.roots && only_root_writes(&resolved).map_err(|e| unreadable(&resolved, e))?;
+        // Who may write in a folder above can move the folders below it, and root's
+        // link with them.
+        let mut the_systems = link.roots;
+        for folder in resolved.ancestors() {
+            the_systems =
+                the_systems && only_root_writes(folder).map_err(|e| unreadable(folder, e))?;
+        }
         if !the_systems {
             return Err(SharedPathError::Link {
                 path: given.to_owned(),
