@@ -38,6 +38,9 @@ merge exists to catch. The one exception is staged --local-base, the commit-msg 
 no network call: no gh call (the base is --base, else main) and no fetch; it merges the local origin/<base>,
 and the header names it as local and not fetched. With no local origin/<base> it is a FAIL and the stage takes
 its no-merge fallback, whose scan still refuses a real hit. A hand run, range and CI keep the fresh fetch.
+What a range changes (rows rX, r10, r14, rL and r20) is read from the merge base of the head and the base, not
+from the base's tip: what main did since the fork is not the branch's change. With no merge base the report is
+a FAIL (row rB) and ends there.
 
 Row verdicts: PASS; JUDGE (a reader rules on the listed lines); FAIL; SKIPPED (the row could not run:
 never a pass); N/A (the row does not apply, with the reason); WAIVERS (range: answered-stop lines the range
@@ -79,9 +82,11 @@ no attributes file outside the tree (the base fetch excepted: it keeps the commi
 a url.insteadOf there can rewrite which main is fetched).
 """
 import argparse
+import contextlib
 import difflib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1405,16 +1410,16 @@ def stage_commit(a):
         shutil.rmtree(raw, ignore_errors=True)
 
 
-def test_fns_added(tree, base_tip, head, grammar):
+def test_fns_added(tree, base, head, grammar):
     """[(path, line, fn name)] for each test fn whose `fn` line base..head adds: each .rs file named by
     `--name-only -z` (a path is never parsed out of a diff header), its added line numbers from its own diff, and
     evidence.mjs's TEST_ATTR and FN_LINE applied by node to the head's file."""
     out = []
-    names = [n for n in git(tree, "diff", "--name-only", "-z", "--diff-filter=AMRC", base_tip, head)[1].split(b"\0")
+    names = [n for n in git(tree, "diff", "--name-only", "-z", "--diff-filter=AMRC", base, head)[1].split(b"\0")
              if n.endswith(b".rs")]
     for raw in names:
         p = raw.decode("utf-8", "surrogateescape")
-        diff = git(tree, "diff", "-U0", "--no-color", "--no-ext-diff", base_tip, head, "--", p)[1]
+        diff = git(tree, "diff", "-U0", "--no-color", "--no-ext-diff", base, head, "--", p)[1]
         nums = set()
         for l in diff.decode("utf-8", "replace").splitlines():
             h = re.match(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", l)
@@ -1454,7 +1459,11 @@ def stage_range(a):
     try:
         if not trial.build(rep, head):
             return finish(rep, out_dir, head, raw)
-        bt = trial.base_tip
+        bt, mb = trial.base_tip, trial.merge_base(head)
+        if mb is None:
+            rep.row("rB", "the merge base of the head and the base", "FAIL",
+                    ["no merge base of the head and the base: the range's changes cannot be read"])
+            return finish(rep, out_dir, head, raw)
         commits = [c for c in git_out(trial.dir, "rev-list", "--reverse", head, "^" + bt).splitlines() if c]
         # The answered file is the branch's: named, CI's, or the repo's current branch when its tip is the head.
         cb = current_branch(repo)
@@ -1462,7 +1471,7 @@ def stage_range(a):
             cb if cb and git_out(repo, "rev-parse", "HEAD") == head else "")
         rep.header.append("%d commit(s) in %s..head; answered file %s" % (
             len(commits), bt[:12], answered_name(branch) if branch else "(no branch named: none read)"))
-        changed = sorted(set(p for p in git_out(trial.dir, "diff", "--name-only", bt, head).splitlines() if p))
+        changed = sorted(set(p for p in git_out(trial.dir, "diff", "--name-only", mb, head).splitlines() if p))
         selfc = [p for p in changed if SELF_CHANGE.match(p)]
         if selfc:
             rep.row("rX", "self-change: the range changes the checks the merge runs (tier judged again)", "JUDGE", selfc)
@@ -1507,7 +1516,7 @@ def stage_range(a):
         # Each commit's own added lines, not the net diff: an address one commit adds and a later one removes is
         # still published in the history the per-commit scan below rules with --address-ok. A merge's own lines are
         # those its combined diff adds against every parent (a line from one side is that side's commit's).
-        per_commit = diff_u0(trial.dir, bt, head)
+        per_commit = diff_u0(trial.dir, mb, head)
         for c in commits:
             ps = git_out(trial.dir, "log", "-1", "--format=%P", c).split()
             if len(ps) < 2:
@@ -1569,7 +1578,7 @@ def stage_range(a):
                                                                         "HEAD"])
         node_row(rep, "r9v", "evidence validate on the merge", trial.dir, ["tools/evidence/evidence.mjs", "validate"])
         row_ledger_form(rep, trial.dir, git(trial.dir, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-                                            "--dst-prefix=b/", bt, head)[1]
+                                            "--dst-prefix=b/", mb, head)[1]
                         .decode(errors="replace"), "range")
         row_census(rep, repo, changed, a)
         grammar, gwhy = evidence_grammar(trial.dir)
@@ -1583,14 +1592,14 @@ def stage_range(a):
         rep.row("r12", "each commit's Re-verified trailers: touched's grammar, shas and runs",
                 {0: "PASS" if tl else "N/A", 1: "JUDGE", 3: "SKIPPED", 4: "FAIL"}[worst],
                 [l for _, l in tl] or ["no Re-verified trailer"])
-        r20_r21(rep, trial.dir, repo, bt, head, commits, msgs, grammar, gwhy, a)
+        r20_r21(rep, trial.dir, repo, mb, head, commits, msgs, grammar, gwhy, a)
         return finish(rep, out_dir, head, raw)
     finally:
         trial.close()
         shutil.rmtree(raw, ignore_errors=True)
 
 
-def r20_r21(rep, tree, repo, bt, head, commits, msgs, grammar, gwhy, a):
+def r20_r21(rep, tree, repo, mb, head, commits, msgs, grammar, gwhy, a):
     t20 = "a test the range adds that no record or batch names"
     t21 = "a splice claim the run does not show"
     if grammar is None:
@@ -1598,7 +1607,7 @@ def r20_r21(rep, tree, repo, bt, head, commits, msgs, grammar, gwhy, a):
         rep.row("r21", t21, "SKIPPED", [gwhy])
         return
     try:
-        fns = test_fns_added(tree, bt, head, grammar)
+        fns = test_fns_added(tree, mb, head, grammar)
     except (RuntimeError, ValueError, KeyError) as e:
         rep.row("r20", t20, "SKIPPED", [str(e)])
         fns = None
@@ -3032,6 +3041,69 @@ def plants(t):
     rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
     t.check("range: r20 reads a test fn in a file named like pathspec magic (:(glob)zz.rs)",
             "a_magic_named_case" in body.split("r20 ", 1)[-1].split("\nr21", 1)[0])
+    reset()
+
+    # --- range, main ahead of the fork: what only main did since is not the branch's change; what the branch did is
+    def lines(first, last):
+        return "%s\n%s%s\n" % (first, "kept\n" * 8, last)
+
+    def add_three(repo, tag):
+        t.write(repo, "docs/at-%s.md" % tag, "Reach it at %s on the lab net.\n" % addr)
+        t.write(repo, "docs/decisions/pending/zz-%s.md" % tag, "| Id | Date | Decision |\n|---|---|---|\n| %s%s-row-1 "
+                "| 2026-01-01 | A row with no section. |\n" % (F_RR, tag))
+        t.write(repo, "crates/x/src/%s.rs" % tag, "#[test]\nfn a_case_of_%s() {}\n" % tag)
+
+    listed = ("docs/listed.md", "tools/tracker/listed.md")
+    census = os.path.join(t.tmp, "census-range.md")
+    open(census, "w").write("## 3. Files\n\n| # | file |\n|---|---|\n| 1 | docs/listed.md |\n")
+    t.g(W, "config", "proxenos.checks.census", census)
+    add_three(t.remote, "main")
+    for rel in listed:
+        t.write(t.remote, rel, lines("one", "two"))
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "docs: main before the fork\n\n" + co)
+    t.g(W, "fetch", "-q", "origin")
+    fork = t.g(W, "rev-parse", "origin/main")
+    t.g(t.remote, "rm", "-q", "docs/at-main.md", "docs/decisions/pending/zz-main.md", "crates/x/src/main.rs")
+    for rel in listed:
+        t.write(t.remote, rel, lines("one", "two, changed by main"))
+    t.g(t.remote, "add", "-A")
+    t.g(t.remote, "commit", "-q", "-m", "docs: main after the fork\n\n" + co)
+    reset(fork)
+    t.write(W, "docs/quiet.md", "A note.\n")
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: a note\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    for rid, want, what in (("rX", "PASS", "a file of the checks changed"), ("r10", "PASS", "a census file changed"),
+                            ("r14", "PASS", "an address line removed"), ("rL", "N/A", "a ledger row removed"),
+                            ("r20", "N/A", "a test removed")):
+        t.expect("range, main ahead: %s only on main is not the branch's" % what, body, rid, (want,))
+    reset(fork)
+    add_three(W, "branch")
+    for rel in listed:
+        t.write(W, rel, lines("one, changed by the branch", "two"))
+    t.g(W, "add", "-A")
+    t.g(W, "commit", "-q", "-m", "docs: the branch's own\n\n" + co)
+    rc, body, _ = t.stage(["range", "--branch", "feature"] + R)
+    for rid, want, what in (("rX", "JUDGE", "a file of the checks changed"), ("r10", "FAIL", "a census file changed"),
+                            ("r14", "FAIL", "an address line added"), ("rL", "FAIL", "a ledger row added"),
+                            ("r20", "JUDGE", "a test added")):
+        t.expect("range, main ahead: %s by the branch is still read" % what, body, rid, (want,))
+    # no merge base: git refuses such a merge (rM), so the answer is planted
+    asked, out = Trial.merge_base, io.StringIO()
+    Trial.merge_base = lambda self, head: None
+    try:
+        with contextlib.redirect_stdout(out):
+            rc = stage_range(parser().parse_args(["range", "--base", "main", "--out-dir", t.reports] + R))
+    finally:
+        Trial.merge_base = asked
+    body = open(re.search(r"report (\S+)", out.getvalue()).group(1)).read()
+    t.expect("range: no merge base fails", body, "rB", ("FAIL",))
+    t.check("range: no merge base ends the report: exit 1, and no row read from an empty change",
+            rc == 1 and not re.search(r"^(rX|r10|r14|rL|r20)\s", body, re.M), str(rc))
+    t.g(W, "config", "--unset", "proxenos.checks.census")
+    t.g(t.remote, "reset", "-q", "--hard", t.main)
+    t.g(W, "fetch", "-q", "origin")
     reset()
 
     # --- commit stage: approval inputs, the path list, a merge commit's tree
