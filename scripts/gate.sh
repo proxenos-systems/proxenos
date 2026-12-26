@@ -179,6 +179,11 @@ if [ "$tier" = avf ]; then
   # `skip: <test>: …`, and the direct oMLX arm's documented-limitation exit.
   # These can all return success without completing the arm's assertions.
   avf_log="$(mktemp)"
+  # Where the log is kept, in gitignored target/: a push log then names, by path
+  # and hash, the record of which VM tests ran and how long each took. Copied
+  # after the run, so a `cargo clean` beside the suite takes nothing the skip
+  # check reads. A tree git cannot read counts as dirty (2>&1).
+  avf_kept="target/gate-logs/avf-$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)$([ -z "$(git status --porcelain 2>&1)" ] || printf %s -dirty)-$$.log"
   if cargo nextest run --workspace --success-output immediate -E "$avf_filter" >"$avf_log" 2>&1; then
     printf 'PASS  %s\n' "avf (nextest)"
   else
@@ -190,6 +195,11 @@ if [ "$tier" = avf ]; then
   if [ -n "$avf_skips" ]; then
     echo "WARN  avf: $(printf '%s\n' "$avf_skips" | wc -l | tr -d ' ') skip/limitation diagnostic(s) in the filter (the affected test arms did not complete):"
     printf '%s\n' "$avf_skips" | sed 's/^/      /'
+  fi
+  if mkdir -p target/gate-logs && cp "$avf_log" "$avf_kept" && avf_sha="$(shasum -a 256 <"$avf_kept")"; then
+    echo "avf log: $PWD/$avf_kept sha256 ${avf_sha%% *}"
+  else
+    echo "WARN  avf log: not kept (no copy with a hash at $avf_kept); the verdict is the tests' own"
   fi
   rm -f "$avf_log"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
