@@ -47,10 +47,11 @@
 #     kernel.org's sha256sums.asc, whose signature verifies against the
 #     "Kernel.org checksum autosigner" key (B886 8C80 BA62 A1FF FAF5 FDA9 632D
 #     3A06 589D A6B1, fetched over kernel.org WKD) — re-verify that way on a bump.
-#   NOT pinned: the apt toolchain (gcc, binutils, flex, bison) comes from the
-#   live trixie mirror on build day, as in every guest image here. A toolchain
-#   update can move the vmlinux bytes; CI's doc-baseline sha check
-#   (FCGUEST_VMLINUX_SHA256) is what notices.
+#   NOT pinned in an ordinary build: the apt toolchain (gcc, binutils, flex, bison)
+#   comes from the live trixie mirror on build day, as in every guest image here. A
+#   toolchain update can move the vmlinux bytes; CI's doc-baseline sha check
+#   (FCGUEST_VMLINUX_SHA256) is what notices. A release build takes the packages of
+#   assets/guest-snapshot and stops on another kernel than KERNEL_SHA256.
 #
 # Output:
 #   $OUT_DIR/vmlinux  -- the x86_64 ELF kernel Firecracker loads via the
@@ -71,6 +72,15 @@ mkdir -p "$OUT_DIR"
 
 log() { echo "build-firecracker-kernel: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_check
+
+# The kernel that this file builds with Debian's packages of assets/guest-snapshot,
+# the same as CI's FCGUEST_VMLINUX_SHA256 (docs/build/base-image.md).
+KERNEL_SHA256=6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+
 # The build container, by digest (lockstep with ./Containerfile's Debian pin).
 BUILD_IMAGE="debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
@@ -83,7 +93,9 @@ if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
     exit 1
 fi
 
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_check chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -96,10 +108,11 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
 # Deterministic-ish kernel build: pinned version, fixed build user/host/timestamp
 # (KBUILD_BUILD_*). The `:z` relabel lets rootless podman write the host volume
 # (the SELinux denial that bites on Fedora/Bazzite otherwise).
-"$ENGINE" run --rm --platform linux/amd64 \
+"$ENGINE" run --rm -i --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
     -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     "$BUILD_IMAGE" \
     bash -c '
         set -euo pipefail
@@ -107,6 +120,9 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         export KBUILD_BUILD_TIMESTAMP="@0"
         export KBUILD_BUILD_USER=proxenos
         export KBUILD_BUILD_HOST=proxenos-guest-build
+        # The script on stdin.
+        cat > /tmp/guest-apt-snapshot.sh
+        sh /tmp/guest-apt-snapshot.sh use
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev \
@@ -186,14 +202,15 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         # For the archive of its sources: the configuration it was built with.
         cp .config /out/vmlinux.config
         log "done"
-    ' >&2
+    ' < "$SCRIPT_DIR/../guest-apt-snapshot.sh" >&2
 
-SIZE=$(stat -c %s "$OUT_DIR/vmlinux")
+SIZE=$(($(wc -c < "$OUT_DIR/vmlinux")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$OUT_DIR/vmlinux" | cut -d' ' -f1)
 else
     SHA=$(shasum -a 256 "$OUT_DIR/vmlinux" | cut -d' ' -f1)
 fi
+guest_release_kernel "$SHA" "$KERNEL_SHA256"
 log "[2/2] ok -> $OUT_DIR/vmlinux ($SIZE bytes, linux-$KERNEL_VERSION)"
 log "  sha256 = $SHA"
 echo "$SHA  vmlinux ($SIZE bytes, linux-$KERNEL_VERSION)"
