@@ -1156,15 +1156,13 @@ async fn present_expired(
     .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
     .0;
     let mjolnir_id = read_id32(artifacts, JOINER)?;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        tokio::time::timeout(
+    let conn: Arc<dyn MeshConn> = tokio::time::timeout(
             PATIENCE,
             transport.dial_with_relay(mjolnir_id, relay, &[], STOA_ALPN),
         )
         .await
         .map_err(|_| anyhow::anyhow!("a2a dial to {JOINER} timed out"))?
-        .map_err(|e| anyhow::anyhow!("a2a dial to {JOINER}: {e}"))?,
-    );
+        .map_err(|e| anyhow::anyhow!("a2a dial to {JOINER}: {e}"))?.into_conn_for_test();
 
     let mut stream = conn
         .open_stream()

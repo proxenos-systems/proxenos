@@ -51,6 +51,9 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
             chain_depth: 1,
             not_before_unix: now - 60,
             not_after_unix: now + 3600,
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             ..Default::default()
         })
         .unwrap();
@@ -529,6 +532,9 @@ impl DoorRig {
                 chain_depth: 1,
                 not_before_unix: now - 60,
                 not_after_unix: now + 3600,
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 ..Default::default()
             })
             .unwrap();
@@ -1174,16 +1180,17 @@ fn the_relay_gate_excludes_exactly_the_reasons_this_door_authors() {
             "{reason} is both door-authored and local-only"
         );
     }
-    // The ruled width, stated once: the broker's 39, less the 4 local-only
+    // The ruled width, stated once: the broker's 40, less the 4 local-only
     // approval outcomes, + the key-holding seat's 2.
     assert_eq!(
         proxenos_audit::AGENT_REQUEST_REASONS.len()
             - DOOR_AUTHORED_REASONS.len()
             - proxenos_audit::LOCAL_ONLY_REASONS.len(),
-        37,
-        "the relay gate accepts 37 reasons (36 RULED 2026-09-19, unchanged by \
+        38,
+        "the relay gate accepts 38 reasons (36 RULED 2026-09-19, unchanged by \
          gortyn/phase-6's local-only four; target_service_unverified joined \
-         with future/0284); a registered append moves this and \
+         with future/0284, no_capability_key with coordinator-roles part 1); \
+         a registered append moves this and \
          needs a ruling, not a number bump"
     );
 }

@@ -34,7 +34,7 @@ fn input_strategy() -> impl Strategy<Value = Input> {
         1 => (any::<u64>(), ".{0,16}")
             .prop_map(|(code, reason)| Input::PeerClosed { code, reason }),
         1 => Just(Input::Revoked),
-        1 => prop_oneof![Just(KeylessEnd::Peer), Just(KeylessEnd::Local)]
+        1 => prop_oneof![Just(KeylessEnd::Peer), any::<bool>().prop_map(|dialed| KeylessEnd::Local { dialed })]
             .prop_map(|end| Input::Keyless { end }),
         1 => Just(Input::RelayDeauthorized),
         1 => Just(Input::LocalShutdown),

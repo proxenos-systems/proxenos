@@ -1618,6 +1618,7 @@ these milestones enforce.
 background scheduling and its on-demand pins, the local-slot clauses of the sweep and of
 registration, and J1), and milestone 4's G1 and E1. Pins 7, 9, 10, 11, 12 and 15 go with them.
 The sentences of the approved texts that describe these parts are left out until then.
+*(2026-12-25: built. See "The rest of part 1 as built" below.)*
 
 | Pin | What shipped | Pinned by | Deviation |
 |---|---|---|---|
@@ -1753,3 +1754,144 @@ below. The patches, the predictions and the run order were frozen by hash before
 - No splice gives a seat's two presence tasks a gate each.
 - Nothing proves that a refusal is marked under the lock that judged the peer.
 - The splice of a private promotion needs J1, so it comes with milestone 3.
+
+## The rest of part 1 as built (close text, 2026-12-25)
+
+This closes what #864 left: milestone 3 (J1, the local-slot clauses of the sweep and of
+registration, F1) and milestone 4's G1 and E1, with pins 7, 9, 10, 11, 12 and 15 and the rest of
+pins 3 and 8. The sentences left out of the approved texts are back in their files, with stoa for
+a2a.
+
+**Whom it concerns.** A seat whose own certificate has no capability key. A peer with no key was
+already refused by #864's hook and its check at each request. So this part closes no way in for a
+stranger or for a relay's coordinator. It restrains the keyless seat itself, and it makes one order
+(registration before use) a matter of types.
+
+| Pin | What shipped | Pinned by | Deviation |
+|---|---|---|---|
+| 3, rest | A dialed connection that is used is always registered, so the sweep finds it | `a_held_outbound_stoa_call_ends_when_its_target_loses_its_key` | none |
+| 7 | A grant covers an operation only while this seat and the peer it names have a key, on every path that reads coverage | `a_peer_with_no_key_is_denied_and_the_grants_other_peer_is_not`, `a_seat_with_no_key_authorizes_nothing`, `membership_is_reported_before_a_missing_key`, `a_lost_key_denies_whichever_of_the_two_lists_came_first`, and own and peer key as dimensions of `the_two_reads_match_the_oracle_and_the_naming_read` | none |
+| 8, rest | A keyless seat's calls reach nobody after a rebind either | `a_seat_without_a_key_dials_nobody_but_for_coordination` | none |
+| 9 | A keyless seat schedules no presence dial and polls no learned coordinator; its configured coordinators stay; a key brings both back with no restart | `a_seat_without_a_key_schedules_no_dial_until_it_has_one`, `a_seat_that_starts_without_a_key_still_polls_its_configured_coordinator`, `the_key_is_back_only_with_a_list_that_gives_the_seat_one`, `a_scheduled_dial_asks_the_latest_list_before_it_leaves`, `a_keyless_peer_is_never_scheduled_for_presence` | The last test is for the site row on keyed targets, which had no pin |
+| 10 | No ordinary call of a keyless seat reaches a target | `a_seat_without_a_key_dials_nobody_but_for_coordination` | The join protocol has no case: choice C is coordination only |
+| 11 | A seat that loses its key closes what it dialed; what a peer dialed stays, unless it rests on a grant | `a_seat_that_loses_its_key_closes_what_it_dialed_and_nothing_else`, `a_call_after_the_key_is_lost_rides_no_cached_connection`, `the_connection_close_table` | See "What it served under a grant" |
+| 12, 15 | A dialed connection carries nothing before registration's yes, across the loss of either end's key, a removal and a lost answer | `a_dialed_connection_carries_nothing_before_registrations_yes`, and three `compile_fail` doctests in `proxenos-ipc` | none |
+
+**What the design did not say, and what was built:**
+
+- **What it served under a grant.** The design gives the local close to connections the seat dialed.
+  With G1 no grant covers anything on a keyless seat, so its sweep also closes the ssh-agent
+  connections on which it had served a key and, except under the `audit` posture, the ssh connections
+  on which it had admitted a service. The seat's log says `keyless(local)` and the peer reads
+  `revoked` (`rr-dist-18-label-1`). Pinned by
+  `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` for the closes and their
+  reasons, and in the daemon by `a_seat_that_lost_its_own_key_retains_no_stream_but_at_audit` and
+  `a_seat_that_lost_its_own_key_retains_no_served_key_at_any_posture` for what the real handlers keep.
+- **E1's name.** The reason is `no_capability_key`, and it has a sentence for the reader inside a
+  sandbox, which every reason needs since the design was written (`rr-operator-e1-name-2`).
+- **The coordinator client's dial.** It is never registered, so J1 gives it a call of its own,
+  `dial_coordination`, which speaks `proxenos/coord/1` and nothing else.
+- **The text of a refused registration.** The caller reads that the seat "stopped admitting this
+  connection", not "the peer", because the seat's own key may be the one that is gone.
+
+### The proofs of this part
+
+One batch, at `d3368fdaf11eb59a62513da7eee33962727bd1d2`, started 2026-12-25 at 19:49 PST, on a
+Mac. That commit's code is the code of `968e1d9feb2648fa33abcd3f8e927bf3a009c6e8`, which the
+review read. Each row changes the code with one patch and runs one test through panoptest:
+`discriminate-package`, with `mesh` on for `proxenos-mesh`, `proxenos-ipc` and
+`proxenos-daemon`, or `discriminate-doc` for the doctests. All 48 rows, from 37 patches, were
+caught (MET: 1 run, 1 failed), each at the line predicted for it. The six controls run the same
+tests with no splice, and all passed. The patches, the predictions and the run order were frozen
+by hash before the batch.
+
+| Control | Run | Counts |
+|---|---|---|
+| `proxenos-mesh` | `20261226-034950Z-97356-000000` | 13 run, 0 failed |
+| `proxenos-ipc` | `20261226-035014Z-8865-000000` | 1 run, 0 failed |
+| `proxenos-grants` | `20261226-035021Z-12271-000000` | 3 run, 0 failed |
+| `proxenos-kernel` | `20261226-035022Z-13062-000000` | 1 run, 0 failed |
+| `proxenos-daemon` | `20261226-035023Z-13961-000000` | 2 run, 0 failed |
+| `proxenos-ipc`, doctests | `20261226-035025Z-14925-000000` | 10 run, 0 failed |
+
+| Pin | What the splice changes | Test | Run | Failed at |
+|---|---|---|---|---|
+| 3 | a stoa call's connection is handed out without being registered | `a_held_outbound_stoa_call_ends_when_its_target_loses_its_key` | `20261226-035056Z-26857-000000` | mesh/supervisor.rs:22373 |
+| 7 | the peer's key is asked before its membership | `membership_is_reported_before_a_missing_key` | `20261226-035646Z-71200-000000` | grants/tests/keyless_table.rs:275 |
+| 7 | the grant checks do not ask for this seat's key | `a_seat_with_no_key_authorizes_nothing` | `20261226-035649Z-71863-000000` | grants/tests/keyless_table.rs:183 |
+| 7 | the grant checks do not ask for the peer's key | `a_peer_with_no_key_is_denied_and_the_grants_other_peer_is_not` | `20261226-035651Z-72985-000000` | grants/tests/keyless_table.rs:119 |
+| 7 | the grant checks do not ask for this seat's key | `a_lost_key_denies_whichever_of_the_two_lists_came_first` | `20261226-035653Z-74307-000000` | kernel/grant_plane.rs:1669 |
+| 7 | the grant checks do not ask for the peer's key | `a_lost_key_denies_whichever_of_the_two_lists_came_first` | `20261226-035658Z-76506-000000` | kernel/grant_plane.rs:1669 |
+| 7 | the grant checks do not ask for this seat's key | `a_seat_that_lost_its_own_key_retains_no_stream_but_at_audit` | `20261226-035701Z-76721-000000` | daemon/ssh.rs:2226 |
+| 7 | the grant checks do not ask for this seat's key | `a_seat_that_lost_its_own_key_retains_no_served_key_at_any_posture` | `20261226-035716Z-77323-000000` | daemon/mesh_ssh_agent/tests.rs:919 |
+| 8 | a rebind wraps the view in one that forgets the own key | `a_seat_without_a_key_dials_nobody_but_for_coordination` | `20261226-035303Z-34090-000000` | mesh/supervisor.rs:21366 |
+| 8 | a rebind wraps the view in one that forgets the own key | `the_keyless_rule_survives_a_rebind` | `20261226-035315Z-34691-000000` | ipc/transport.rs:4403 |
+| 9 | the rule asks the own key before the coordination arm | `a_seat_that_starts_without_a_key_still_polls_its_configured_coordinator` | `20261226-035322Z-35125-000000` | mesh/supervisor.rs:21977 |
+| 9 | the return of the key is read and not acted on | `a_seat_that_starts_without_a_key_still_polls_its_configured_coordinator` | `20261226-035348Z-36339-000000` | mesh/supervisor.rs:21977 |
+| 9 | neither scheduling nor the last check asks about the key | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035409Z-37198-000000` | mesh/supervisor.rs:21808 |
+| 9 | a waiting dial is not ended when the key goes | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035418Z-37671-000000` | mesh/supervisor.rs:21178 |
+| 9 | a dial asks nothing more before it leaves | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035443Z-38645-000000` | mesh/supervisor.rs:21814 |
+| 9 | the token that ends waiting dials is never renewed | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035454Z-39609-000000` | mesh/supervisor.rs:21178 |
+| 9 | the return of the key is read and not acted on | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035519Z-40706-000000` | mesh/supervisor.rs:21179 |
+| 9 | learned coordinators are still polled | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035542Z-41848-000000` | mesh/supervisor.rs:21795 |
+| 9 | a target is judged by membership alone | `a_keyless_peer_is_never_scheduled_for_presence` | `20261226-035548Z-42719-000000` | mesh/supervisor.rs:21926 |
+| 9 | a dial asks nothing more before it leaves | `a_scheduled_dial_asks_the_latest_list_before_it_leaves` | `20261226-035556Z-46428-000000` | mesh/supervisor.rs:21895 |
+| 9 | an ended wait asks the member list alone | `a_seat_without_a_key_schedules_no_dial_until_it_has_one` | `20261226-035605Z-50756-000000` | mesh/supervisor.rs:21814 |
+| 9 | a wait that ran out does not ask the member list | `a_scheduled_dial_asks_the_latest_list_before_it_leaves` | `20261226-035613Z-54055-000000` | mesh/supervisor.rs:21895 |
+| 9 | a seat that the list drops counts as keyed again | `the_key_is_back_only_with_a_list_that_gives_the_seat_one` | `20261226-035619Z-57283-000000` | mesh/supervisor.rs:21842 |
+| 9 | a key once missing reads as missing for good | `the_key_is_back_only_with_a_list_that_gives_the_seat_one` | `20261226-035628Z-62022-000000` | mesh/supervisor.rs:21843 |
+| 9 | every seat outside the list counts as keyless | `the_key_is_back_only_with_a_list_that_gives_the_seat_one` | `20261226-035637Z-66397-000000` | mesh/supervisor.rs:21843 |
+| 9 | a poisoned lock counts as a key | `the_key_is_back_only_with_a_list_that_gives_the_seat_one` | `20261226-035641Z-70306-000000` | mesh/supervisor.rs:21854 |
+| 10 | `before_connect` accepts a keyless seat's dial; the after-handshake check stays | `a_seat_without_a_key_dials_nobody_but_for_coordination` | `20261226-035246Z-32938-000000` | mesh/supervisor.rs:21366 |
+| 10 | the rule does not ask about this seat's own key | `a_seat_without_a_key_dials_nobody_but_for_coordination` | `20261226-035255Z-33586-000000` | mesh/supervisor.rs:21366 |
+| 11 | the sweep does not ask about this seat's own key | `a_seat_that_loses_its_key_closes_what_it_dialed_and_nothing_else` | `20261226-035131Z-28538-000000` | mesh/supervisor.rs:21424 |
+| 11 | the sweep does not ask about this seat's own key | `a_call_after_the_key_is_lost_rides_no_cached_connection` | `20261226-035139Z-28979-000000` | mesh/supervisor.rs:21256 |
+| 11 | a lost own key is reported as the peer's | `the_connection_close_table` | `20261226-035158Z-29765-000000` | mesh/supervisor.rs:21076 |
+| 11 | a lost own key is reported as the peer's | `a_call_after_the_key_is_lost_rides_no_cached_connection` | `20261226-035202Z-30090-000000` | mesh/supervisor.rs:21679 |
+| 11 | a lost own key closes accepted connections too | `a_seat_that_loses_its_key_closes_what_it_dialed_and_nothing_else` | `20261226-035207Z-30406-000000` | mesh/supervisor.rs:21429 |
+| 11 | a lost own key closes accepted connections too | `the_connection_close_table` | `20261226-035211Z-30701-000000` | mesh/supervisor.rs:21076 |
+| 11 | a close for want of a grant never names the own key | `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` | `20261226-035215Z-31005-000000` | mesh/supervisor.rs:21546 |
+| 11 | what was served closes with the bytes for what was dialed | `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` | `20261226-035222Z-31500-000000` | mesh/supervisor.rs:21550 |
+| 11 | the own key is named before the own membership | `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` | `20261226-035229Z-31844-000000` | mesh/supervisor.rs:21578 |
+| 11 | the ssh sweep always says `grant-revoked` | `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` | `20261226-035234Z-32176-000000` | mesh/supervisor.rs:21550 |
+| 11 | the agent sweep always says `grant-revoked` | `what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end` | `20261226-035238Z-32458-000000` | mesh/supervisor.rs:21552 |
+| 12, 15 | stoa and inference get the usable connection before registration checks | `a_dialed_connection_carries_nothing_before_registrations_yes` | `20261226-035026Z-15828-000000` | mesh/supervisor.rs:20965 |
+| 12, 15 | ssh gets it before registration checks | `a_dialed_connection_carries_nothing_before_registrations_yes` | `20261226-035033Z-19278-000000` | mesh/supervisor.rs:20966 |
+| 12, 15 | the agent protocol gets it before registration checks | `a_dialed_connection_carries_nothing_before_registrations_yes` | `20261226-035042Z-24325-000000` | mesh/supervisor.rs:20966 |
+| 12, 15 | the presence pinger starts before the check | `a_dialed_connection_carries_nothing_before_registrations_yes` | `20261226-035048Z-25971-000000` | mesh/supervisor.rs:21008 |
+| 12 | registration does not ask about this seat's own key | `a_dialed_connection_carries_nothing_before_registrations_yes` | `20261226-035118Z-27658-000000` | mesh/supervisor.rs:20965 |
+| 15 | a candidate of another bind is closed and its entry stays | `a_candidate_of_another_bind_is_closed_and_never_served` | `20261226-035123Z-28060-000000` | mesh/supervisor.rs:20631 |
+| 15 | `Candidate` gets a public `open_stream` | the doctest on `Candidate` for `dial`, line 387 | `20261226-035724Z-83574-000000` | ipc/transport.rs:387 |
+| 15 | `Candidate` gets a public `open_stream` | the doctest on `Candidate` for `dial_with_relay`, line 395 | `20261226-035727Z-84538-000000` | ipc/transport.rs:395 |
+| 15 | `dial_coordination` takes a protocol | the doctest on `dial_coordination`, line 1943 | `20261226-035729Z-85398-000000` | ipc/transport.rs:1943 |
+
+**How to read the rows:**
+
+- The rows for pins 3, 12 and 15 hold the splice of a private promotion that the first batch left
+  out because it needed J1.
+- The doctest rows, their control included, also make `mesh` a default feature of
+  `proxenos-ipc`, as in the first batch (owed/release-readiness/t9/145). The control ran all ten
+  `compile_fail` doctests of `transport.rs`.
+- Which test each splice should turn red was written down before the kit's first trial, with these
+  exceptions: one row whose test was left open between two (an ended wait that asks the member list
+  alone), three second rows for splices that turned a further test red in the trial, and the splice
+  that asks the own key before the coordination arm, added after it. The lines come from the
+  uncited trials, on the same code, and not from reading alone.
+- There were four uncited trials, in a scratch clone. One was stopped after its controls. In the
+  second, every splice but one turned a test red; that one did not build, because it added a public
+  method without documentation. The third ran it again, corrected, with the added splice. The
+  fourth tried the script that runs a row.
+- The poisoned-lock row's first panic, at `supervisor.rs:21849`, is its fixture's, which poisons
+  the lock. The failure is at 21854.
+- The `proxenos-mesh` control passed with nextest's LEAK mark on one test,
+  `a_candidate_of_another_bind_is_closed_and_never_served`. The predictions allowed for a mark
+  there: the trial had shown one in six of its runs, on three other tests.
+
+**What no splice covers:**
+
+- What closes on a lost own key is judged with the supervisor's test handlers. Only two rows use the
+  daemon's real ones, and for retention alone.
+- The presence splice starts the pinger before the check. The attendant has no splice of its own.
+- The texts of the log lines about the key.
+- The property test on key coverage has no row here. Its splice, with this seat's key not asked, is
+  cited in the `Re-verified:` line of `968e1d9feb2648fa33abcd3f8e927bf3a009c6e8`.

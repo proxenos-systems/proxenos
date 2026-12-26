@@ -1715,16 +1715,13 @@ mod tests {
             .unwrap()
             .0,
         );
-        use proxenos_ipc::MeshTransport as _;
-        let c_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
-            tokio::time::timeout(
-                PATIENCE,
-                c_transport.dial(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
-            )
-            .await
-            .expect("c dial timed out")
-            .expect("member C must be admitted"),
-        );
+        let c_conn: Arc<dyn proxenos_ipc::MeshConn> = tokio::time::timeout(
+            PATIENCE,
+            c_transport.dial_for_test(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
+        )
+        .await
+        .expect("c dial timed out")
+        .expect("member C must be admitted");
 
         let a_key = CapabilityKey::from_seed(&a_seed);
         let now = now_unix();
@@ -1873,15 +1870,13 @@ mod tests {
         // An UNSERVING seat (A: serve_inference=false): a valid PoolManage
         // envelope still refuses `unexpected_op` — an unserved op IS an
         // unexpected op on this seat — and the denial audits on A's chain.
-        let ca_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
-            tokio::time::timeout(
-                PATIENCE,
-                c_transport.dial(a.local_id, &a.bound, proxenos_mesh::STOA_ALPN),
-            )
-            .await
-            .expect("c dial to a timed out")
-            .expect("member C must be admitted at A"),
-        );
+        let ca_conn: Arc<dyn proxenos_ipc::MeshConn> = tokio::time::timeout(
+            PATIENCE,
+            c_transport.dial_for_test(a.local_id, &a.bound, proxenos_mesh::STOA_ALPN),
+        )
+        .await
+        .expect("c dial to a timed out")
+        .expect("member C must be admitted at A");
         let b_key = CapabilityKey::from_seed(&b_seed);
         let env = mint(
             &b_key,
@@ -1990,7 +1985,7 @@ mod tests {
         );
         let refused = tokio::time::timeout(
             PATIENCE,
-            d_transport.dial(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
+            d_transport.dial_for_test(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
         )
         .await;
         match refused {

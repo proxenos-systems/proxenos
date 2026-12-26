@@ -31,6 +31,9 @@ timeout) and one SQLite pool in `ee/`.
 - transport.rs's two hits are `dial` and `dial_with_relay` themselves.
 - The two `connect_with` hits are SQLite pools.
 
+*(2026-12-25: the coordinator client now dials with `dial_coordination(`, still under
+`DIAL_BOUND`, so a new search needs that pattern too.)*
+
 No agora or app code dials the mesh. The join step's door client, the next dial site, does not
 exist yet.
 

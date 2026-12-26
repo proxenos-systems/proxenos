@@ -1400,7 +1400,9 @@ mod tests {
                             // would put every one of them in the band. See
                             // CERT_NOT_AFTER for why it is the ceiling's max.
                             not_after_unix: CERT_NOT_AFTER,
-                            capability_pubkey: vec![],
+                            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                                .public_bytes()
+                                .to_vec(),
                             transport_key_kind: 0,
                             not_before_unix: NOW - 86_400,
                             key_provenance: 0,
