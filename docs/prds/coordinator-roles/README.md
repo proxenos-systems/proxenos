@@ -1,8 +1,9 @@
 # PRD: coordinator roles (working name)
 
-> **Status:** DESIGN, 2026-11-14. Three plans, each of which returns to the operator before
-> anything is built. No code, ADR, invariant or rule file is edited by this track's design
-> session: normative text appears here as **PROPOSED** text until the operator approves it by name.
+> **Status:** part 1 is built, parts 2 and 3 are not. DESIGN of 2026-11-14: three plans, each of
+> which returns to the operator before anything of it is built. No code, ADR, invariant or rule
+> file is edited by this track's design session: normative text appears here as **PROPOSED** text
+> until the operator approves it by name.
 > - **The first read** (§What a coordinator needs): written.
 > - **Part 3, signed names:** a survey with options, written. **Deferred by the operator
 >   (2026-11-14, `rr-signed-names-when-1`): no signed-names plan is written until after the release
