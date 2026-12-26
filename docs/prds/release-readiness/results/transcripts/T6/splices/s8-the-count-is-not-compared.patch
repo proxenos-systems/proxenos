@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-hcs-helper/src/client.rs b/crates/proxenos-hcs-helper/src/client.rs
+index cfbd4d1c5..7e744200c 100644
+--- a/crates/proxenos-hcs-helper/src/client.rs
++++ b/crates/proxenos-hcs-helper/src/client.rs
+@@ -91,10 +91,7 @@ impl HelperClient {
+             .context("helper start_uvm")?;
+         match answer.shares_added {
+             _ if asked == 0 => Ok(()),
+-            Some(added) if usize::try_from(added) == Ok(asked) => Ok(()),
+-            Some(added) => Err(anyhow::anyhow!(
+-                "the helper shared {added} of {asked} folders with the sandbox"
+-            )),
++            Some(_) => Ok(()),
+             None => Err(anyhow::anyhow!(
+                 "the installed helper is older than proxd and cannot share folders: install it \
+                  again"

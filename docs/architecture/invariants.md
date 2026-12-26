@@ -3882,24 +3882,39 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   init=/sbin/proxenos-init` (byzantion/9.9–9.10 — SCSI/storvsc attachment, no
   initrd; the pre-9.9 fat-initramfs `rdinit=` arm is REMOVED),
   `proxenos.transport=hvsock` (the
-  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000). (The 564
+  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000), and,
+  for a sandbox with host folders, `proxenos.mounts=after-ready` (the guest
+  mounts only after proxd's answer to its hello). (The 564
   Plan9 share plane below is the tier's one justified data-plane addition.)
 
 - **Host `Bind`s ride vp9fs Plan9 shares on HvSocket port 564 (byzantion/9.7–9.8).**
-  The PLATFORM serves, not the daemon — the AVF-twin shape: each `Bind` becomes a
-  `Plan9Share { Name, AccessName, Path, Port: 564, Flags }` entry in the creation
-  document's `Devices.Plan9.Shares[]` (skip-if-none), and Windows' vp9fs (the vmwp
-  virtual account) serves 9P2000.L over HvSocket; the daemon runs no file server
+  The PLATFORM serves, not the daemon — the AVF-twin shape: each `Bind` becomes
+  a `Plan9Share { Name, AccessName, Path, Port: 564, Flags }` that the helper
+  adds to the started VM by `HcsModifyComputeSystem`. The creation document
+  holds an empty `Devices.Plan9` (none without a `Bind`), and the helper refuses
+  one that lists a share. Windows' vp9fs serves 9P2000.L over HvSocket (it binds
+  the port as the vmwp virtual account) with the rights of the user who runs
+  proxd: every share, a read-only one too, carries `UseShareRootIdentity` (0x10)
+  and that user's token, without admin rights and at medium level at most.
+  Both are needed (measured): with the token alone the guest gets past the
+  access lists inside the folder, and Windows does not add a share that has the
+  flag and no token.
+  Before the start the helper opens each folder with that token, to list and
+  read; one that the user may not open fails the create, and so does a share
+  that cannot be added. A client that is `LocalSystem` gets no share; the daemon
+  runs no file server
   and binds no 564 listener. All of a UVM's shares MUX on the ONE port,
   distinguished by the per-share `AccessName` (the guest's 9p `aname`,
   `proxenos_mount_<i>`) — unlike the Firecracker tier's port-per-share 52003–52006.
   The no-nonce attribution is structural: the 564 service entry is per-UVM by
-  construction (the 52001/52002 model) and the share set is fixed in the creation
-  document, immutable after create. The entry is added IFF the sandbox has shares,
-  scoped `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)` — never World, and NO daemon SID
+  construction (the 52001/52002 model) and the share set is fixed by the request
+  that starts the VM: the guest mounts only after proxd has confirmed every
+  share, and proxd adds none later. The entry is added IFF the sandbox has
+  shares, scoped `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)` — never World, and NO daemon SID
   (unlike control/egress/inference: the daemon is not a party on this plane — the
   recorded S2 set, probed on Mjolnir 2026-07-21). `Flags = LinuxMetadata (0x4) |
-  CaseSensitive (0x8) | ReadOnly (0x1 iff ro)` — rw→12, ro→13; CaseSensitive is
+  CaseSensitive (0x8) | UseShareRootIdentity (0x10) | ReadOnly (0x1 iff ro)` —
+  rw→28, ro→29; CaseSensitive is
   ALWAYS set (the S3 ladder's rung 1: under LinuxMetadata alone NTFS
   case-insensitivity shows through — `touch a A` yields ONE file — silently
   corrupting Linux workloads; the flag alone flips it, live-proven, no NTFS
@@ -3919,14 +3934,32 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   seven):** exec bits round-trip (via a second attach of the same host dir),
   symlinks create/readlink/resolve and materialize as REAL NTFS symlinks
   host-side (vp9fs admits absolute + root-escaping targets — its policy, not
-  ours; recorded, unlike the FC p9 server's ADR-0027 containment), `git clone` +
-  clean status, npm `.bin` symlinks execute, and the case probe reads
-  case-sensitive under the rung-1 flag.
+  ours; recorded, unlike the FC p9 server's ADR-0027 containment) (as measured
+  then; since shares carry the user's token, a link is one of WSL's kind, which
+  Windows programs cannot read through: measured with Developer Mode off),
+  `git clone` + clean status, npm `.bin` symlinks execute, and the case probe reads
+  case-sensitive under the rung-1 flag. The user's rights are pinned by
+  `a_share_is_added_with_the_flag_for_the_users_rights`,
+  `the_cut_token_is_the_users_without_admin_rights`,
+  `local_system_gives_no_share_its_rights` and, live,
+  `live_hcs_a_share_has_only_the_users_rights`; the refusals by
+  `a_create_that_lists_a_share_is_refused_before_hcs`,
+  `a_start_with_a_folder_closed_to_the_user_is_refused`,
+  `a_start_fails_unless_every_folder_was_added`,
+  `a_boot_file_closed_to_the_user_is_refused`,
+  `a_boot_file_by_another_path_than_its_own_is_refused` and, live,
+  `live_hcs_a_folder_closed_to_the_user_fails_the_create`; the order by
+  `a_guest_waits_for_its_shares_and_is_let_go_without_them`,
+  `nothing_is_mounted_before_the_host_says_ready` and, for the guest's command
+  line, `translate_windows_mounts_emits_tokens_and_share_plans`.
 
 - **HCS lifecycle ordering is create → bind → start (load-bearing).** The host
   HvSocket bind addresses the compute-system `VmId`, which must EXIST first (binding
   before create → `WSAEADDRNOTAVAIL`); the bind still precedes `start`, strictly
-  closing the AVF post-start accept race. HCS create/start/shutdown are
+  closing the AVF post-start accept race. Shares come after the start, because
+  Windows takes one with a token only then (measured). So a guest with shares
+  says hello before it mounts, and proxd answers only when the helper has
+  reported every share. HCS create/start/shutdown are
   synchronous-blocking → each runs under `spawn_blocking`. The hypervisor-stamped
   `VmId` (from `getpeername` on the control channel) is the `SandboxId` attribution;
   the retained `SandboxControlHello` nonce is verified and a mismatch is rejected.
@@ -3935,8 +3968,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **Privilege split: the per-user daemon never runs as SYSTEM/elevated for HCS.**
   The elevated HCS lifecycle is confined to a narrow privileged helper
-  (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
-  `ShutdownUvm`; it refuses a VM document that names a RAM disk), driven by the
+  (`proxenos-hcs-helper`) that does ONLY VM-lifecycle
+  (`CreateUvm`/`StartUvm`/`ShutdownUvm`) and adds that VM's shares with the
+  connecting user's own token, without admin rights (it refuses a VM document
+  that lists a share or names a RAM disk, and a kernel or boot disk file that
+  this user may not read or whose path leads elsewhere), driven by the
   authenticated per-user broker over a SCOPED named
   pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
   `LocalSystem`; the pipe is OWNED by the helper's own token user (`LocalSystem`
@@ -4013,7 +4049,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `proxd.exe` by its resolved path, and only when no account but the caller's,
   SYSTEM, Administrators and TrustedInstaller can change it, its folder or a folder
   above it. Both refuse a program whose path as given holds a symbolic link, a
-  junction or a mounted volume.
+  junction or a mounted volume. On the program itself, the right to write its
+  attributes counts as a right to change it. Pinned by
+  `each_right_counts_at_the_steps_where_it_changes_what_runs_table`.
 
 - **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
   `future/0037` discharged in full).** The pinned from-source kernel

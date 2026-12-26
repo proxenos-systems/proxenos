@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+index 7989a2548..c4fc9275b 100644
+--- a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+@@ -2183,13 +2183,7 @@ async fn handshake_once_shared(
+     mut shares: tokio::sync::watch::Receiver<Shares>,
+ ) -> Result<(), SandboxError> {
+     let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's UVM").await?;
+-    let shares = *shares
+-        .wait_for(|shares| *shares != Shares::Coming)
+-        .await
+-        .map_err(|_| {
+-            SandboxError::Backend("the UVM did not start with its shared folders".into())
+-        })?;
+-    let after_ready = shares == Shares::Added;
++    let after_ready = *shares.borrow_and_update() != Shares::None;
+     backend
+         .control
+         .accept_control_handshake_of(&**backend, conn, hello, after_ready)
