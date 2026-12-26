@@ -30,8 +30,9 @@ const MAX_LINKS: u32 = 40;
 pub const SHARED_PATH_LIMIT: Duration = Duration::from_secs(30);
 
 /// How many looks can be under way at once in one daemon, and, counted apart, how
-/// many opens. One that never gets an answer keeps its thread, and the pool those
-/// threads come from (512 by tokio's default) also serves the rest of the daemon.
+/// many opens, or second looks where the backend opens nothing itself. One that
+/// never gets an answer keeps its thread, and the pool those threads come from
+/// (512 by tokio's default) also serves the rest of the daemon.
 pub const SHARED_PATH_PLACES: usize = 64;
 
 /// Why a host path is not shared.

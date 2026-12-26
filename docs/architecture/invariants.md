@@ -3091,7 +3091,19 @@ See also `docs/architecture/sandboxing.md`,
   (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on both
   backends, so `mount_shares_from_cmdline` is gated on `proxenos.transport=vsock`
   and is a strict no-op on the Linux container path (which carries no mount
-  tokens).
+  tokens). Each share is handed to the framework by the folder's number
+  (`/.vol/<device>/<number>`), read at create without following a link; a link that
+  stands on the path then, or a folder that cannot be looked at or changes during the
+  look, is refused in the words of the look. Only where the volume answers that its
+  numbers may be used again (no `VOL_CAP_FMT_PATH_FROM_ID`) the path is handed over,
+  with a log line. Records and messages keep the path. Pinned by
+  `a_folder_is_given_by_its_number_and_a_link_is_refused`,
+  `the_number_leads_to_the_folder_whatever_takes_its_name`,
+  `each_bind_gets_its_own_folder_by_its_number`,
+  `a_folder_without_a_lasting_number_is_given_by_its_path`,
+  `a_folder_that_changes_during_the_look_is_refused`,
+  `a_volume_has_to_say_that_a_number_is_not_used_again` and
+  `avf_create_refuses_a_link_that_took_a_shared_folders_place`.
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
   the AVF binding + its Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only

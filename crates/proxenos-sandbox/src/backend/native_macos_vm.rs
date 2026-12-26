@@ -36,6 +36,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::avf_shares::ShareFolder;
 use crate::backend::cmdline::VirtioShare;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingClientFiles, PendingCredentialEntry, PendingCredentials,
@@ -590,6 +591,7 @@ impl NativeMacOsVmBackend {
         guest_rootdisk: &std::path::Path,
         cmdline: &str,
         shares: &[VirtioShare],
+        folders: &[ShareFolder],
         harness_image: Option<&std::path::Path>,
     ) -> Result<(Vm, ConsoleOutput, u32), SandboxError> {
         // CPU rounding (Decision 7 / Required-AVF-surface "macOS
@@ -615,12 +617,15 @@ impl NativeMacOsVmBackend {
         // (`read_only = true`) reject guest writes host-side, so an RO
         // bind denies writes with EROFS even though the guest has no
         // landlock/seccomp (the VM boundary + virtio-fs RO are the
-        // enforcement on AVF).
+        // enforcement on AVF). `folders` has the folder of each share, both in
+        // the order of the spec's binds.
+        debug_assert_eq!(shares.len(), folders.len(), "a folder for each share");
         let shares: Vec<DirectoryShare<'_>> = shares
             .iter()
-            .map(|share| DirectoryShare {
+            .zip(folders)
+            .map(|(share, folder)| DirectoryShare {
                 tag: &share.tag,
-                host: &share.host,
+                host: folder.as_path(),
                 read_only: share.readonly,
             })
             .collect();
@@ -950,6 +955,12 @@ impl NativeMacOsVmBackend {
         // reads the spec and the wired sink only).
         crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
+        // Each shared folder is looked at once more and, where its volume allows,
+        // named by its number, so that a link put at its path from now on changes
+        // nothing. Ahead of the image: a refused share must not leave a freshly
+        // created one behind.
+        let folders = super::avf_shares::share_folders(&spec.mounts).await?;
+
         // R5 (the AVF build of the release-readiness harness image): the lock
         // PRE-CHECK. Open (or create), check and `flock` the recipe's image
         // with Firecracker's discipline, so a held or a planted image refuses
@@ -1026,6 +1037,7 @@ impl NativeMacOsVmBackend {
             guest_rootdisk,
             &cmdline,
             &plan.shares,
+            &folders,
             image_path,
         ) {
             Ok(built) => built,
@@ -2511,6 +2523,7 @@ mod tests {
             &initrd,
             &rootdisk,
             cmdline,
+            &[],
             &[],
             None,
         ) {
@@ -4071,49 +4084,147 @@ mod tests {
         assert!(plan.client_files.is_none());
     }
 
+    /// Who creates in a test of the create door.
+    struct DoorRig {
+        backend: Arc<NativeMacOsVmBackend>,
+        pool: sqlx::SqlitePool,
+        capabilities: CapabilityEngineImpl,
+        user: UserId,
+        session: SessionId,
+        cap: CapabilityId,
+    }
+
+    impl DoorRig {
+        async fn new(tmp: &TempDir) -> Self {
+            use proxenos_capabilities::{CapabilityBinding, CapabilityGrant};
+            use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+
+            let (backend, pool) = test_env_with_pool(tmp).await;
+            let identity = SqliteIdentityStore::new(pool.clone(), backend.audit.clone());
+            let user = identity
+                .get_or_create_local_user(OsUserInfo {
+                    uid_or_sid: "1000".into(),
+                    username: "create-door-test".into(),
+                    display_name: "Create door test".into(),
+                })
+                .await
+                .unwrap();
+            let session = identity
+                .open_session(
+                    &user,
+                    ClientInfo {
+                        name: "create-door-test".into(),
+                        version: "0".into(),
+                        host: "localhost".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let capabilities = CapabilityEngineImpl::new(pool.clone(), backend.audit.clone());
+            let cap = capabilities
+                .issue(
+                    CapabilityGrant::sandbox_lifecycle_all(),
+                    CapabilityBinding::Session(session.id),
+                    user.id,
+                    session.id,
+                    None,
+                    "test.create_door".into(),
+                )
+                .await
+                .unwrap();
+            Self {
+                backend,
+                pool,
+                capabilities,
+                user: user.id,
+                session: session.id,
+                cap: cap.id,
+            }
+        }
+
+        async fn pass(&self) -> CapabilityCheckPass {
+            use proxenos_capabilities::{CapabilityGrant, CheckContext};
+            self.capabilities
+                .check(
+                    self.cap,
+                    &CapabilityGrant::sandbox_lifecycle_all(),
+                    CheckContext {
+                        calling_task: None,
+                        calling_session: Some(self.session),
+                        calling_sandbox: None,
+                        operation_summary: "test.create".into(),
+                    },
+                )
+                .await
+                .unwrap()
+        }
+
+        async fn create(
+            &self,
+            pass: CapabilityCheckPass,
+            mounts: Vec<Mount>,
+        ) -> Result<Sandbox, SandboxError> {
+            self.backend
+                .create(
+                    pass,
+                    plan_spec(mounts, NetworkingMode::None, vec![]),
+                    self.user,
+                    None,
+                    self.session,
+                    crate::EgressCapabilities::default(),
+                )
+                .await
+        }
+    }
+
+    /// The backend looks at each shared folder itself: a link in the path is refused
+    /// by name, before an identity is taken or a harness image is made.
+    #[tokio::test]
+    async fn avf_create_refuses_a_link_that_took_a_shared_folders_place() {
+        let tmp = TempDir::new().unwrap();
+        let at = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir(at.join("beside")).unwrap();
+        std::os::unix::fs::symlink(at.join("beside"), at.join("link")).unwrap();
+        let rig = DoorRig::new(&tmp).await;
+        let initial_cid = rig.backend.next_cid.load(Ordering::Relaxed);
+        let image = at.join("harness_image");
+
+        let result = rig
+            .create(
+                rig.pass().await,
+                vec![
+                    Mount::Bind {
+                        host: at.join("link"),
+                        guest: "/workspace".into(),
+                        readonly: false,
+                    },
+                    Mount::HarnessImage {
+                        image: image.clone(),
+                        guest: "/harness".into(),
+                    },
+                ],
+            )
+            .await;
+        let expected = proxenos_ipc::resolve_shared_path(&at.join("link"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            matches!(result, Err(SandboxError::InvalidSpec(ref message)) if *message == expected),
+            "{result:?}"
+        );
+        assert!(!image.exists(), "no harness image was made");
+        assert_eq!(rig.backend.next_cid.load(Ordering::Relaxed), initial_cid);
+    }
+
     /// Drive the actual create door, without an AVF entitlement or an image.
     /// A plan-only test cannot observe identity allocation before validation.
     #[tokio::test]
     async fn avf_create_refuses_a_guest_path_before_allocating_identity() {
-        use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CheckContext};
-        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
         use std::collections::BTreeSet;
 
         let tmp = TempDir::new().unwrap();
-        let (backend, pool) = test_env_with_pool(&tmp).await;
-        let identity = SqliteIdentityStore::new(pool.clone(), backend.audit.clone());
-        let user = identity
-            .get_or_create_local_user(OsUserInfo {
-                uid_or_sid: "1000".into(),
-                username: "guest-path-test".into(),
-                display_name: "Guest path test".into(),
-            })
-            .await
-            .unwrap();
-        let session = identity
-            .open_session(
-                &user,
-                ClientInfo {
-                    name: "guest-path-test".into(),
-                    version: "0".into(),
-                    host: "localhost".into(),
-                },
-            )
-            .await
-            .unwrap();
-        let capabilities = CapabilityEngineImpl::new(pool.clone(), backend.audit.clone());
-        let grant = CapabilityGrant::sandbox_lifecycle_all();
-        let cap = capabilities
-            .issue(
-                grant.clone(),
-                CapabilityBinding::Session(session.id),
-                user.id,
-                session.id,
-                None,
-                "test.guest_path".into(),
-            )
-            .await
-            .unwrap();
+        let rig = DoorRig::new(&tmp).await;
+        let (backend, pool) = (&rig.backend, &rig.pool);
         let files = || {
             std::fs::read_dir(tmp.path())
                 .unwrap()
@@ -4140,34 +4251,13 @@ mod tests {
                     readonly: false,
                 },
             ] {
-                let pass = capabilities
-                    .check(
-                        cap.id,
-                        &grant,
-                        CheckContext {
-                            calling_task: None,
-                            calling_session: Some(session.id),
-                            calling_sandbox: None,
-                            operation_summary: "test.create".into(),
-                        },
-                    )
-                    .await
-                    .unwrap();
+                let pass = rig.pass().await;
                 // Capability checks may audit; create's refusal must not.
                 let audit_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
-                    .fetch_one(&pool)
+                    .fetch_one(pool)
                     .await
                     .unwrap();
-                let result = backend
-                    .create(
-                        pass,
-                        plan_spec(vec![mount], NetworkingMode::None, vec![]),
-                        user.id,
-                        None,
-                        session.id,
-                        crate::EgressCapabilities::default(),
-                    )
-                    .await;
+                let result = rig.create(pass, vec![mount]).await;
                 let expected =
                     super::super::check_guest_mount_path(std::path::Path::new(guest)).unwrap_err();
                 assert!(
@@ -4176,11 +4266,11 @@ mod tests {
                     "{guest:?}: {result:?}"
                 );
                 let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sandboxes")
-                    .fetch_one(&pool)
+                    .fetch_one(pool)
                     .await
                     .unwrap();
                 let audit_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
-                    .fetch_one(&pool)
+                    .fetch_one(pool)
                     .await
                     .unwrap();
                 assert_eq!(rows, 0);
