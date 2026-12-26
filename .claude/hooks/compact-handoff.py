@@ -77,13 +77,13 @@ from memory.
 step.
 6. If the block or the kickoff names a log of the user's words, name that \
 file, and leave out only those of the user's messages that the conversation \
-shows to be logged there. Quote every other one word for word, all that they \
-typed after the block was written included. Quote every limit they set that \
-still holds, also one that the block states, unless the conversation shows \
-that this limit is in a file that the block or the kickoff names for the \
-limits: then name that file and say that it is to be read before acting on \
-anything. A log of their words is not such a file. If neither names such a \
-log, list the messages.
+shows to be logged there. Quote every other one word for word, also one that \
+the block restates, all that they typed after the block was written \
+included. Quote every limit they set that still holds, also one that the \
+block states, unless the conversation shows that this limit is in a file \
+that the block or the kickoff names for the limits: then name that file and \
+say that it is to be read before acting on anything. A log of their words is \
+not such a file. If neither names such a log, list the messages.
 
 If no such block was written, write a full summary and keep: the active \
 kickoff path, the commit table state, the modified files, the gate commands, \
@@ -180,12 +180,14 @@ def run_tests():
     report("PreCompact text keeps the old preserve list for a session with no block",
            all(s in PRE_COMPACT for s in ("kickoff path", "commit table", "modified files",
                                           "gate commands")))
-    with_block = PRE_COMPACT.split("If no such block was written")[0]
+    cut = "If no such block was written"
+    with_block = PRE_COMPACT.split(cut)[0]
     report("PreCompact text, for a session with a block: names the log and the limits file, quotes what is not there",
-           all(s in with_block for s in (
+           PRE_COMPACT.count(cut) == 1 and all(s in with_block for s in (
                "names a log of the user's words, name that file",
                "only those of the user's messages that the conversation shows to be logged there",
-               "Quote every other one word for word, all that they typed after the block was written included",
+               "Quote every other one word for word, also one that the block restates, all that they typed after the "
+               "block was written included",
                "Quote every limit they set that still holds, also one that the block states, unless the "
                "conversation shows that this limit is in a file that the block or the kickoff names for the "
                "limits: then name that file and say that it is to be read before acting on anything. "
