@@ -56,6 +56,19 @@ anyone.
   yet: its ceremony composer only handles changes that touch no grants, and
   the tool that composes a new mesh doesn't ship in any download. So
   onboarding is a session with the operator.
+- **Check three things on the phone before you sign your mesh's first member
+  list.** The "Add machine" rows are your machines plus one. Each of your
+  machines' rows shows the first 16 characters of the endpoint id that
+  `proxd identity` printed on that machine. The remaining row is the beta
+  relay's coordinator: it reads "No capability key" and shows
+  `7b430383ad6895d1`. Its whole endpoint id is
+  `7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b`. If one
+  of these is not so, close without signing and tell the operator.
+- **What the coordinator does.** Your phone signs the list of machines in your
+  mesh, but it isn't always on. The coordinator holds the newest list and
+  hands it to your machines, and it helps them find each other. When you
+  remove a machine, that is how the others find out. It can't change the list:
+  only your phone can sign it, and every machine checks the signature.
 - **Your machines' certificates last 90 days.** Before they lapse, you sign a
   renewal ceremony on your phone. If they lapse, your machines stop reaching
   each other until you do.

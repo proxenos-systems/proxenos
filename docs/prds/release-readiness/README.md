@@ -520,7 +520,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   release URL on the private repository, `app/src-tauri/tauri.conf.json:45`,
   H13).
 - **Testers:** five or fewer internal team members, onboarded by an
-  operator-composed ceremony. There is no GUI pairing at BETA: the app
+  operator-led ceremony. There is no GUI pairing at BETA: the app
   composer expresses only `grants: none`, and `mesh-root` ships in no
   bundle. This is a stated descope.
 - **The personal Apple team and Developer ID** stay active and unrevoked

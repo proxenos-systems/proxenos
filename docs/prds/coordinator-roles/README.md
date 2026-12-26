@@ -12,7 +12,7 @@
 >   Who may hold the names is open. ADR 0030 decision 6 is unchanged.
 > - **Part 1, the empty capability slot's one meaning:** the operator made nine picks among the
 >   proposed options: A1-default with a stated answer, B1, D1, E1, F1 on-demand and G1
->   (`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), then H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stays open. The outside
+>   (`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), then H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stayed open then. The outside
 >   reviewer read the fold of those picks and returned CLEAR after one fix round; in that last
 >   read it applied one correction of its own. The operator approved the three normative texts
 >   by name on 2026-11-15 (`rr-coord-p1-approve-1`): the invariant bullet, the rule-file headline and

@@ -77,6 +77,8 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    capability key at all (the target, rr-compose-q4-1), or, as the fallback, the composer makes the
    key on the tester's own machine and keeps no secret half. A coordinator that already holds a key
    cannot be converted in place, so a mesh with one stays under the rule above.
+   *2026-12-25: the fallback no longer closes this item, since the rule above no longer allows it
+   (rr-operator-coord-keyless-1).*
 
 ## Related
 

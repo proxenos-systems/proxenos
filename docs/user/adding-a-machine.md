@@ -39,6 +39,13 @@ The lock is a small empty file beside the state directory (for example
 `~/Library/Application Support/.proxenos.proxd-lock` on a Mac), so your
 account must be able to create files in the state directory's parent.
 
+**Where `proxd` is, if you installed only the desktop app.** On a Mac it is
+inside the app: `/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux,
+turn on "Start the daemon at login" in the app's Settings once: the app then
+keeps a copy at `~/.local/share/proxenos/bin/proxd`, which stays when the
+switch is off. `proxd identity` and `proxd join` need the daemon stopped:
+turn that switch off before step 1, and on again at the end of step 3.
+
 ## 1. Show the machine's identity
 
 ```
@@ -99,6 +106,12 @@ When it has installed the files, it prints the lines to add to
 (once the phone has the step; see "What the phone does today").
 Add the printed lines to `config.toml` in the state directory, then start
 the daemon.
+
+**What the coordinator does.** Your phone signs the list of machines in your
+mesh, but it isn't always on. The coordinator holds the newest list and
+hands it to your machines, and it helps them find each other. When you
+remove a machine, that is how the others find out. It can't change the list:
+only your phone can sign it, and every machine checks the signature.
 
 If your mesh has no relay, the printed lines include a `[[mesh.peers]]`
 entry for each machine already in the mesh, and this machine's own entry,
