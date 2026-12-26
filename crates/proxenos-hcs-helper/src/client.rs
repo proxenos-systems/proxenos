@@ -14,9 +14,9 @@ use proxenos_proto::hcs_helper::{
 use proxenos_types::Guid;
 
 /// How long [`HelperClient::shutdown_uvm`] waits, from the connect to the answer.
-/// The helper's own stop waits on HCS for [`proxenos_hcs::STOP_WAITS_MS`] at most;
-/// this is that and half as much again. A stop that the helper takes up within
-/// those 30 s of slack is not cut short; a later one may still work unconfirmed.
+/// The helper's own stop waits on HCS for [`proxenos_hcs::STOP_WAITS_MS`] at most,
+/// 70 s; the rest is slack. A stop that the helper takes up within those 20 s is not
+/// cut short; a later one may still work unconfirmed.
 const STOP_DEADLINE: Duration = Duration::from_secs(90);
 const _: () = assert!(STOP_DEADLINE.as_millis() > proxenos_hcs::STOP_WAITS_MS as u128);
 

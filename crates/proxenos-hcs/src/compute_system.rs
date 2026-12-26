@@ -13,15 +13,17 @@ use std::ptr;
 use std::time::Duration;
 
 use proxenos_types::Guid;
-use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Foundation::{GENERIC_ALL, LocalFree};
 use windows_sys::Win32::System::HostComputeSystem::{
     HCS_OPERATION, HCS_SYSTEM, HcsCloseComputeSystem, HcsCloseOperation, HcsCreateComputeSystem,
-    HcsCreateOperation, HcsModifyComputeSystem, HcsShutDownComputeSystem, HcsStartComputeSystem,
-    HcsTerminateComputeSystem, HcsWaitForOperationResult,
+    HcsCreateOperation, HcsEnumerateComputeSystems, HcsModifyComputeSystem, HcsOpenComputeSystem,
+    HcsShutDownComputeSystem, HcsStartComputeSystem, HcsTerminateComputeSystem,
+    HcsWaitForOperationResult,
 };
 
 use crate::document::add_plan9_share_request;
 use crate::error::HcsError;
+use crate::system_list::{self, Listed};
 use crate::user_token::UserToken;
 
 // Match the spike's operation waits.
@@ -31,9 +33,12 @@ const SHUTDOWN_TIMEOUT_MS: u32 = 30_000;
 // The forced stop after a failed graceful one gets the same bound (no
 // separate measurement).
 const TERMINATE_TIMEOUT_MS: u32 = SHUTDOWN_TIMEOUT_MS;
+// Not measured. A list that takes longer is an error, and the stop is asked for again.
+const LIST_TIMEOUT_MS: u32 = 10_000;
 /// The longest that a stop waits on HCS: [`ComputeSystem::shutdown`], then
+/// [`ComputeSystem::look_up`] when that handle is dead, then
 /// [`ComputeSystem::terminate`]. A caller's own deadline has to be longer.
-pub const STOP_WAITS_MS: u32 = SHUTDOWN_TIMEOUT_MS + TERMINATE_TIMEOUT_MS;
+pub const STOP_WAITS_MS: u32 = SHUTDOWN_TIMEOUT_MS + LIST_TIMEOUT_MS + TERMINATE_TIMEOUT_MS;
 
 /// UTF-16, NUL-terminated, for the HCS wide-string params.
 fn wide(s: &str) -> Vec<u16> {
@@ -190,6 +195,49 @@ impl ComputeSystem {
         if adopted.system.is_none() {
             return Err(HcsError::Handle {
                 context: "HcsCreateComputeSystem",
+                detail: "succeeded but returned a null handle",
+            });
+        }
+        Ok(adopted)
+    }
+
+    /// Ask Windows whether it knows a compute system of this `id`, and whether it is
+    /// ours. It opens none: closing the last handle of one can end it.
+    pub fn look_up(id: Guid) -> Result<Listed, HcsError> {
+        let op = Operation::new()?;
+        // SAFETY: a null query asks for every system; op is valid.
+        let hr = unsafe { HcsEnumerateComputeSystems(ptr::null(), op.handle()) };
+        if hr < 0 {
+            return Err(HcsError::Hcs {
+                context: "HcsEnumerateComputeSystems",
+                hr,
+                result_doc: String::new(),
+            });
+        }
+        let list = op.wait("HcsEnumerateComputeSystems", LIST_TIMEOUT_MS)?;
+        system_list::find(&list, id)
+    }
+
+    /// Open the compute system `id`, which another handle or another process made. The
+    /// caller has seen [`Listed::Ours`] for it.
+    pub fn open(id: Guid) -> Result<Self, HcsError> {
+        let id_w = wide(&id.to_string());
+        let mut system: HCS_SYSTEM = ptr::null_mut();
+        // SAFETY: id_w is a NUL-terminated UTF-16 buffer that outlives the call;
+        // &mut system receives the handle.
+        let hr = unsafe { HcsOpenComputeSystem(id_w.as_ptr(), GENERIC_ALL, &mut system) };
+        // Before any return, as in `create` (R18).
+        let adopted = Self::adopt(system);
+        if hr < 0 {
+            return Err(HcsError::Hcs {
+                context: "HcsOpenComputeSystem",
+                hr,
+                result_doc: String::new(),
+            });
+        }
+        if adopted.system.is_none() {
+            return Err(HcsError::Handle {
+                context: "HcsOpenComputeSystem",
                 detail: "succeeded but returned a null handle",
             });
         }

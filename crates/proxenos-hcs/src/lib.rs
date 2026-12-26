@@ -13,7 +13,8 @@
 //! # What lives here
 //!
 //! - `ComputeSystem` (Windows only) — the HCS lifecycle: `create` / `start` /
-//!   `shutdown` / `close`, and `add_plan9_share` on a running VM, porting the spike
+//!   `shutdown` / `close`, `add_plan9_share` on a running VM, and `look_up` / `open`
+//!   of one by its id, porting the spike
 //!   harness's async-operation handling
 //!   (`HcsCreateOperation` / `HcsWaitForOperationResult`). The `id` GUID passed to
 //!   `create` **is** the HvSocket `VmId` (empirically confirmed by the spike).
@@ -33,6 +34,8 @@
 //! - `UserToken` (Windows only) — the connected user's rights without admin rights,
 //!   for the folders that a sandbox shares (owed release-readiness/t6/03);
 //!   [`UserTokenError`] says why a token was refused.
+//! - [`Listed`] — what Windows' own list says of a VM's id, and [`VM_OWNER`], the owner
+//!   that makes one ours (owed release-readiness/t6/08).
 //! - [`HcsError`] — the crate error type (HRESULT + result document).
 //! - The recipe's harness image (release-readiness harness image): the pure
 //!   [`vm_account_sid`], [`image_sddl`], [`image_sweep_candidates`] and
@@ -51,6 +54,7 @@ mod document;
 mod error;
 mod image;
 mod service;
+mod system_list;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod token_rule;
 
@@ -65,6 +69,7 @@ pub use image::{
     vm_account_sid,
 };
 pub use service::service_guid_for_port;
+pub use system_list::{Listed, VM_OWNER};
 pub use token_rule::UserTokenError;
 
 #[cfg(target_os = "windows")]

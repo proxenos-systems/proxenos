@@ -753,7 +753,7 @@ impl NativeWindowsVmBackend {
         // `.scsi_rootdisk()` below), so it never calls `.initrd()` — `InitRdPath` is
         // omitted from the document. (The `.initrd()` builder is the control-only
         // HCS smoke test's path, which this VHDX boot does not use.)
-        let mut doc_builder = ComputeSystemDocument::new("proxenos")
+        let mut doc_builder = ComputeSystemDocument::new(proxenos_hcs::VM_OWNER)
             .kernel(own_path(&self.guest_kernel)?, cmdline)
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
