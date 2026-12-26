@@ -58,7 +58,7 @@
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
-//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's: a peer that keeps a read, a write or a notice waiting past its limit (reason `request-deadline`), a request it cannot read (`bad-frame`), one with no body (`no-body`), or an answer it could not write (`answer-failed`); the hosted loop drops the connection there without this code |
+//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's: a peer that keeps a read, a write or a notice waiting past its limit (reason `request-deadline`), a request it cannot read (`bad-frame`), one with no body (`no-body`), or an answer it could not write (`answer-failed`); the hosted loop drops the connection there without this code; and a seat's stoa serving loop, with `request-deadline`, `bad-frame` and `answer-failed` in the same cases |
 //! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
@@ -344,6 +344,8 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// not write (`answer-failed`). The hosted loop drops the connection there
 /// without this code. A coordinator's client closes with it too
 /// (`request-deadline`), on a coordinator that leaves an exchange unfinished.
+///
+/// A seat's stoa serving loop closes with it for the same reasons but `no-body`.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 /// Application close code: the connection's selected path transits a relay

@@ -50,11 +50,12 @@ use crate::carrier::Gated;
 use crate::coord::{read_frame, write_frame};
 use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
-use crate::{MeshCallError, STOA_ALPN};
+use crate::{CLOSE_PROTOCOL_ERROR, MeshCallError, STOA_ALPN};
 
-/// Bound on one outbound stoa phase (the dial, sending the request, the response
-/// wait, each by itself) — the redial-machinery bound reused; a wedged peer must
-/// not park a dispatch arm forever.
+/// Bound on one stoa phase: outbound the dial, sending the request and the response
+/// wait, each by itself; on the serving side a request's arrival and its answer's
+/// write. The redial-machinery bound reused; a wedged peer must not park a dispatch
+/// arm or a serving loop forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 // A dial under this bound must not outlast the accept side's handshake deadline.
 const _: () =
@@ -207,19 +208,31 @@ pub trait StoaHandler: Send + Sync {
 /// Serve sequential request streams on one accepted stoa connection until it
 /// closes (peer close, transport loss, or the epoch sweep's teardown — the
 /// registry watcher reports closure; this loop just exits).
+///
+/// A request has [`CALL_TIMEOUT`] to arrive, and its answer as long to leave. A
+/// peer that takes longer, or breaks the protocol, has its connection closed here,
+/// with the reasons that the coordinator's loop gives
+/// ([`crate::coord_server::serve_conn`]): the registry holds the connection too, so
+/// a loop that only ended would leave it open, unserved.
 pub(crate) async fn serve_conn(conn: Arc<dyn MeshConn>, handler: Gated<dyn StoaHandler>) {
     let peer = conn.peer_id();
-    loop {
+    let fault: &[u8] = loop {
         let mut stream = match conn.accept_stream().await {
             Ok(s) => s,
             // Connection closing/closed — the watcher attributes the cause.
             Err(_) => return,
         };
-        let request: StoaRequest = match read_frame(&mut stream).await {
-            Ok(r) => r,
-            Err(e) => {
+        let request: StoaRequest = match tokio::time::timeout(CALL_TIMEOUT, read_frame(&mut stream))
+            .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
                 tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "stoa request frame error");
-                return;
+                break b"bad-frame";
+            }
+            Err(_) => {
+                tracing::debug!(target: "mesh", peer = %hex(&peer), "stoa request read timed out");
+                break b"request-deadline";
             }
         };
         // A refused carrier's stream is dropped unanswered (`crate::carrier`).
@@ -227,11 +240,19 @@ pub(crate) async fn serve_conn(conn: Arc<dyn MeshConn>, handler: Gated<dyn StoaH
             continue;
         };
         let response = handler.handle(by, request).await;
-        if let Err(e) = write_frame(&mut stream, &response).await {
-            tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "stoa response write error");
-            return;
+        match tokio::time::timeout(CALL_TIMEOUT, write_frame(&mut stream, &response)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "stoa response write error");
+                break b"answer-failed";
+            }
+            Err(_) => {
+                tracing::debug!(target: "mesh", peer = %hex(&peer), "stoa response write timed out");
+                break b"request-deadline";
+            }
         }
-    }
+    };
+    conn.close(CLOSE_PROTOCOL_ERROR, fault);
 }
 
 /// The daemon-facing outbound handle: a clonable sender into the supervisor
@@ -398,10 +419,14 @@ async fn exchange(conn: &RequestConn, frame: &StoaRequest) -> Result<StoaRespons
 
 #[cfg(test)]
 mod tests {
+    use std::sync::RwLock;
+
     use proxenos_ipc::{MeshStream, PlainMeshStream};
+    use tokio::io::AsyncWriteExt;
 
     use super::*;
     use crate::CLOSE_SHUTDOWN;
+    use crate::carrier::{Served, testing};
     use crate::outbound::testing::{Stalling, registered};
 
     /// A peer that grants no stream, and one that takes the stream and never
@@ -427,6 +452,73 @@ mod tests {
             assert_eq!(started.elapsed(), CALL_TIMEOUT);
             drop(conn);
             assert_eq!(peer.closes(), [(CLOSE_SHUTDOWN, STOA_DONE.to_vec())]);
+        }
+    }
+
+    /// Answers every request with more than the test's stream holds.
+    struct Wordy;
+
+    #[async_trait::async_trait]
+    impl StoaHandler for Wordy {
+        async fn handle(&self, _: MeshId, _: AuthorizedSet, _: StoaRequest) -> StoaResponse {
+            StoaResponse {
+                body: Some(stoa_response::Body::Refused(StoaRefused {
+                    reason: "x".repeat(4096),
+                })),
+            }
+        }
+    }
+
+    /// Whatever goes wrong on a served connection closes it, with a reason, and
+    /// nothing that the peer leaves undone holds the loop for longer than
+    /// [`CALL_TIMEOUT`].
+    #[tokio::test(start_paused = true)]
+    async fn a_served_stoa_connection_closes_on_any_fault() {
+        const NOW: Duration = Duration::ZERO;
+        let whole: &[u8] = &[0, 0, 0, 0];
+        for (at, sent, stays, reason, after) in [
+            (
+                "no request",
+                &[0, 0, 0, 1, 0xff][..],
+                true,
+                &b"bad-frame"[..],
+                NOW,
+            ),
+            (
+                "half a length",
+                &[0, 0],
+                true,
+                b"request-deadline",
+                CALL_TIMEOUT,
+            ),
+            (
+                "answer unread",
+                whole,
+                true,
+                b"request-deadline",
+                CALL_TIMEOUT,
+            ),
+            ("answer not wanted", whole, false, b"answer-failed", NOW),
+        ] {
+            let (mut theirs, ours) = tokio::io::duplex(64);
+            let conn = Stalling::after(vec![Box::new(PlainMeshStream::new(ours))]);
+            let set = Arc::new(RwLock::new(AuthorizedSet::default()));
+            let handler: Arc<dyn StoaHandler> = Arc::new(Wordy);
+            let handler = Served::new(handler).behind(testing::gate(conn.peer_id(), set));
+            theirs.write_all(sent).await.unwrap();
+            let held = stays.then_some(theirs);
+            let started = tokio::time::Instant::now();
+            // The outer limit turns a missing one into a failure, not a hang.
+            tokio::time::timeout(CALL_TIMEOUT * 2, serve_conn(conn.clone(), handler))
+                .await
+                .unwrap_or_else(|_| panic!("{at}: the loop still waits"));
+            assert_eq!(started.elapsed(), after, "{at}");
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_PROTOCOL_ERROR, reason.to_vec())],
+                "{at}"
+            );
+            drop(held);
         }
     }
 
