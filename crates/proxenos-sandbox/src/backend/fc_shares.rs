@@ -24,8 +24,8 @@
 //! so a self-restricted thread from tokio's `spawn_blocking` pool would
 //! poison the pool for every later, unrelated user. `spawn_blocking` is
 //! therefore forbidden here. Threads are bounded at ≤ [`MAX_P9_SHARES`]
-//! per sandbox (the `trans=fd` client opens exactly one connection per
-//! mount); the VMM's death closes the UDS peers and the threads exit.
+//! per sandbox (a share takes one connection for the life of its VM); the
+//! VMM's death closes the UDS peers and the threads exit.
 //!
 //! ## Confinement is ours, not the crate's (the security-load-bearing note)
 //!
@@ -103,8 +103,7 @@ use landlock::RulesetStatus;
 use proxenos_types::SandboxId;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::Interest;
 use tokio::net::UnixListener;
 
 // The share ports and the share ceiling live beside the cmdline token that
@@ -427,48 +426,33 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     }
 }
 
-/// RAII ownership of one share listener's sole serving slot.
-struct ShareOccupancyPermit(Arc<AtomicBool>);
-
-impl Drop for ShareOccupancyPermit {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
-fn try_occupy_share(occupied: &Arc<AtomicBool>) -> Option<ShareOccupancyPermit> {
-    occupied
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .ok()
-        .map(|_| ShareOccupancyPermit(Arc::clone(occupied)))
-}
-
-/// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3),
-/// shaped like [`crate::backend::firecracker`]'s egress loop. Each
-/// accepted `UnixStream` is a guest `trans=fd` mount connection; it is
+/// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3). The
+/// accepted `UnixStream` is the guest's `trans=fd` mount connection; it is
 /// handed to a dedicated `std::thread` running [`serve_p9_connection`]
 /// (never `spawn_blocking` — the thread self-restricts; module doc).
 ///
-/// Each share listener admits one live connection. A second connection to the
-/// same share is dropped synchronously, while other share listeners remain
-/// independently available; reconnect succeeds after the serving thread
-/// exits. Like egress/inference there is no per-connection
-/// attribution and no handshake — the per-(VM, share) listener is the
-/// identity, stronger than egress: one listener, one `(sandbox_id,
-/// host_root)` pair fixed at create.
+/// Each share takes ONE connection for the life of its VM: the guest mounts it
+/// once, at boot, and never dials again. The listener closes as soon as that
+/// connection has sent its first byte, so a share whose connection has ended
+/// stays gone for as long as the sandbox lives. A connection that ends before
+/// its first byte was never the mount's (the guest retries a connect that timed
+/// out), so the loop waits for the next.
+///
+/// Like egress/inference there is no per-connection attribution and no
+/// handshake — the per-(VM, share) listener is the identity, stronger than
+/// egress: one listener, one `(sandbox_id, host_root)` pair fixed at create.
 pub(super) async fn run_p9_share_accept_loop(
     listener: UnixListener,
     share_root: PathBuf,
     sandbox_id: SandboxId,
     share_index: usize,
 ) {
-    let occupied = Arc::new(AtomicBool::new(false));
     // future/0089: the shared IPC accept support (see the control loop in
     // `firecracker.rs`). The share plane is the one closest to the
     // daemon's descriptor ceiling (8196 reserved per share), so an EMFILE
     // here was the most likely way to lose a live VM's share for good.
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
-    loop {
+    let stream = loop {
         let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
@@ -478,49 +462,47 @@ pub(super) async fn run_p9_share_accept_loop(
                     error = %e,
                     "firecracker 9p share mux accept loop closed on a fatal accept fault"
                 );
-                break;
+                return;
             }
         };
-        let Some(occupancy) = try_occupy_share(&occupied) else {
-            tracing::warn!(
+        match stream.ready(Interest::READABLE).await {
+            Ok(ready) if !ready.is_read_closed() => break stream,
+            _ => tracing::debug!(
                 sandbox_id = %sandbox_id,
                 share_index,
-                "9p share serving-thread cap reached; dropping connection"
-            );
-            drop(stream);
-            continue;
-        };
-        // Hand the async stream to a blocking std stream for the dedicated
-        // serving thread. The permit releases this listener's occupancy on
-        // conversion failure, thread-spawn failure, normal exit, or panic.
-        let std_stream = match stream.into_std().and_then(|s| {
+                "9p share connection ended before its first byte; waiting for the next"
+            ),
+        }
+    };
+    drop((listener, accepting));
+
+    // Hand the async stream to a blocking std stream for the dedicated
+    // serving thread.
+    let served = stream
+        .into_std()
+        .and_then(|s| {
             s.set_nonblocking(false)?;
             Ok(s)
-        }) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "9p share: into_std failed; dropping connection"
-                );
-                continue;
-            }
-        };
-        let root = share_root.clone();
-        let spawned = std::thread::Builder::new()
-            .name(format!("p9-share-{share_index}"))
-            .spawn(move || {
-                let _occupancy = occupancy;
-                serve_p9_connection(std_stream, &root);
-            });
-        if let Err(e) = spawned {
-            tracing::warn!(
-                sandbox_id = %sandbox_id,
-                error = %e,
-                "9p share: serving thread spawn failed; dropping connection"
-            );
-        }
+        })
+        .and_then(|s| {
+            std::thread::Builder::new()
+                .name(format!("p9-share-{share_index}"))
+                .spawn(move || {
+                    serve_p9_connection(s, &share_root);
+                    tracing::info!(
+                        sandbox_id = %sandbox_id,
+                        share_index,
+                        "9p share connection ended; this sandbox does not get the share back"
+                    );
+                })
+        });
+    if let Err(e) = served {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            share_index,
+            error = %e,
+            "9p share could not be served; this sandbox does not get the share back"
+        );
     }
 }
 
@@ -528,6 +510,7 @@ pub(super) async fn run_p9_share_accept_loop(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::sync::Arc;
     use std::time::Duration;
 
     // 9P2000.L message type codes (see the Linux `net/9p` protocol).
@@ -1476,23 +1459,113 @@ mod tests {
         assert_eq!(all.num_permits(), 3);
     }
 
-    #[test]
-    fn p9_share_occupancy_is_per_listener_and_reconnects_after_drop() {
-        let first_listener = Arc::new(AtomicBool::new(false));
-        let second_listener = Arc::new(AtomicBool::new(false));
+    /// A share takes one connection for the life of its VM: none beside it and
+    /// none after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_takes_one_connection_for_the_life_of_a_vm() {
+        if defer_without_landlock("p9_share_takes_one_connection_for_the_life_of_a_vm") {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            root.path().to_path_buf(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
 
-        let first = try_occupy_share(&first_listener).expect("first mount is admitted");
+        tokio::task::spawn_blocking(move || {
+            let mut version = 65536u32.to_le_bytes().to_vec();
+            put_str(&mut version, "9P2000.L");
+            let another_is_answered = || {
+                StdUnixStream::connect(&sock)
+                    .and_then(|s| Client::new(s).try_rpc(TVERSION, NOTAG, &version))
+                    .is_ok()
+            };
+
+            let mut mount = Client::new(StdUnixStream::connect(&sock).unwrap());
+            handshake(&mut mount);
+            assert!(!another_is_answered(), "none beside the mount's");
+            let (ty, _) = mount.rpc(TGETATTR, 0, &getattr_body(0));
+            assert_eq!(ty, RGETATTR, "the mount's connection goes on");
+            drop(mount);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!another_is_answered(), "none after the mount's has ended");
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), accept)
+            .await
+            .expect("the accept loop ends with its connection")
+            .unwrap();
+    }
+
+    /// A connection that ends before its first byte was not the mount's: the
+    /// share still waits for that one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_waits_past_a_connection_that_sent_nothing() {
+        if defer_without_landlock("p9_share_waits_past_a_connection_that_sent_nothing") {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            root.path().to_path_buf(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
+
+        tokio::task::spawn_blocking(move || {
+            for _ in 0..3 {
+                drop(StdUnixStream::connect(&sock).expect("the share still waits"));
+            }
+            let mut mount = Client::new(StdUnixStream::connect(&sock).unwrap());
+            handshake(&mut mount);
+        })
+        .await
+        .unwrap();
+        accept.abort();
+    }
+
+    /// A share whose sandbox ends before the guest has mounted lets go of its
+    /// listener and of a connection that has sent nothing yet.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_ended_before_the_mount_keeps_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            root.path().to_path_buf(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
+        let mut waiting = StdUnixStream::connect(&sock).unwrap();
+        waiting
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        // Time to be accepted; a connection still in the queue ends in a reset.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!accept.is_finished(), "the share waits for the first byte");
+
+        accept.abort();
+        assert!(accept.await.unwrap_err().is_cancelled());
+        let ended = waiting.read(&mut [0u8; 1]);
         assert!(
-            try_occupy_share(&first_listener).is_none(),
-            "a second connection to the same share is refused"
+            match &ended {
+                Ok(read) => *read == 0,
+                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+            },
+            "the waiting connection is closed: {ended:?}"
         );
-        let other = try_occupy_share(&second_listener)
-            .expect("one occupied share must not block a different listener");
-
-        drop(first);
-        let reconnect = try_occupy_share(&first_listener)
-            .expect("the share admits a reconnect after its server exits");
-        drop((other, reconnect));
+        assert!(StdUnixStream::connect(&sock).is_err(), "nobody listens");
     }
 
     /// The syscall half actually moves the process limit, and is

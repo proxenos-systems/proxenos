@@ -1572,7 +1572,7 @@ impl FirecrackerBackend {
         };
 
         // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
-        // individual listener admits one live mount connection.
+        // takes one connection, the guest's mount.
         let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
             .into_iter()
             .map(|(listener, host_root, index)| {

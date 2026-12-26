@@ -29,9 +29,9 @@ use std::path::PathBuf;
 pub(crate) const P9_SHARE_PORT_BASE: u32 = 52003;
 
 /// The maximum number of writable `Bind` shares per Firecracker sandbox
-/// (ports 52003–52006). Each listener admits one live connection — the
-/// `trans=fd` client opens exactly one connection per mount, so a bounded
-/// accept never starves. More than this at create is a typed refusal
+/// (ports 52003–52006). Each listener takes one connection for the life of
+/// the VM: the `trans=fd` client opens exactly one per mount, and the guest
+/// mounts a share once. More than this at create is a typed refusal
 /// ([`firecracker_mount_tokens`]).
 pub(crate) const MAX_P9_SHARES: u32 = 4;
 
