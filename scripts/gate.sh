@@ -198,10 +198,12 @@ if [ "$tier" = avf ]; then
   fi
   if mkdir -p target/gate-logs && cp "$avf_log" "$avf_kept" && avf_sha="$(shasum -a 256 <"$avf_kept")"; then
     echo "avf log: $PWD/$avf_kept sha256 ${avf_sha%% *}"
+    rm -f "$avf_log"
   else
-    echo "WARN  avf log: not kept (no copy with a hash at $avf_kept); the verdict is the tests' own"
+    # A copy that broke off must not pass for a log; the whole one stays.
+    rm -f "$avf_kept"
+    echo "WARN  avf log: not kept in target/gate-logs, still at $avf_log; the verdict is the tests' own"
   fi
-  rm -f "$avf_log"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
   echo "GATE: PASSED (avf)"; exit 0
 fi

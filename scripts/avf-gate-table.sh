@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 table_tmp="$(mktemp -d)" && [ -n "$table_tmp" ] && table_tmp="$(cd "$table_tmp" && pwd -P)" \
   || { echo 'avf-gate-table: mktemp -d failed' >&2; exit 2; }
 trap 'rm -rf "$table_tmp"' EXIT
-mkdir -p "$table_tmp/bin" "$table_tmp/tree/scripts"
+mkdir -p "$table_tmp/bin" "$table_tmp/tmp" "$table_tmp/tree/scripts"
 tree="$table_tmp/tree"
 logs="$tree/target/gate-logs"
 cp .gitignore "$tree/"
@@ -37,6 +37,20 @@ cat >"$table_tmp/bin/date" <<'EOF'
 #!/usr/bin/env bash
 [ "$*" = '-u +%Y%m%dT%H%M%SZ' ] || { echo "fake date: unexpected call: $*" >&2; exit 99; }
 echo 20260102T030405Z
+EOF
+# The gate's temporary files in a folder of the table's own: macOS's mktemp
+# does not follow TMPDIR.
+cat >"$table_tmp/bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+exec /usr/bin/mktemp "${0%/bin/mktemp}/tmp/gate.XXXXXX"
+EOF
+# A copy that breaks off, on demand.
+cat >"$table_tmp/bin/cp" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${FAKE_GATE_CP_BREAKS:-}" ] || exec /bin/cp "$@"
+head -c 5 "$1" >"$2"
+echo 'fake cp: no space left' >&2
+exit 1
 EOF
 cat >"$table_tmp/bin/cargo-nextest" <<'EOF'
 #!/usr/bin/env bash
@@ -95,11 +109,12 @@ row() {
 
 # log_row <name> <nextest exit> <-dirty or empty> <runs>: each run leaves one
 # file that holds the transcript, is named for its time and head, and is printed
-# with its own hash; the transcript's skip line still warns.
+# with its own hash; the transcript's skip line still warns, and no temporary
+# file stays.
 log_row() {
   local name="$1" nextest_exit="$2" dirty="$3" runs="$4" output='' verdict=PASS transcript f n
   transcript="transcript of $name"$'\n'"  $skipping"
-  rm -rf "$logs"
+  rm -rf "$logs" "$table_tmp/tmp"; mkdir "$table_tmp/tmp"
   for ((n = 0; n < runs; n++)); do
     output+="$(PATH="$table_tmp/bin:$PATH" FAKE_GATE_TRANSCRIPT="$transcript" \
       FAKE_GATE_EXIT="$nextest_exit" "$tree/scripts/gate.sh" avf 2>&1)"$'\n'
@@ -114,7 +129,35 @@ log_row() {
       || verdict='FAIL (no line with the path and hash)'
   done
   [ "$(grep -Fxc "      $skipping" <<<"$output")" -eq "$runs" ] || verdict='FAIL (the skip line was not read)'
+  [ -z "$(ls -A "$table_tmp/tmp")" ] || verdict='FAIL (a temporary file stays)'
   [ "$n" -eq "$runs" ] || verdict="FAIL ($n log(s), expected $runs)"
+  printf '%s  %s\n' "$verdict" "$name"
+  if [ "$verdict" != PASS ]; then
+    fails=$((fails + 1))
+    printf '%s\n' "$output" | sed 's/^/    | /'
+  fi
+}
+
+# lost_row <name> <nextest exit>: the log cannot be kept. The verdict is the
+# tests' own, no part of a log stays in the folder, and the WARN names the whole
+# one, which is still there.
+lost_row() {
+  local name="$1" nextest_exit="$2" output status verdict=PASS left want='GATE: PASSED (avf)' want_exit=0
+  [ "$nextest_exit" -eq 0 ] || { want='GATE: FAILED (avf)'; want_exit=1; }
+  rm -rf "$table_tmp/tmp"; mkdir "$table_tmp/tmp"
+  output="$(PATH="$table_tmp/bin:$PATH" FAKE_GATE_TRANSCRIPT="transcript of $name" \
+    FAKE_GATE_EXIT="$nextest_exit" "$tree/scripts/gate.sh" avf 2>&1)"
+  status=$?
+  left="$(grep -lFx "transcript of $name" "$table_tmp/tmp"/* 2>/dev/null)"
+  if [ "$status" -ne "$want_exit" ] || ! grep -Fxq "$want" <<<"$output"; then
+    verdict="FAIL (exit $status, expected $want_exit and '$want')"
+  elif [ -z "$left" ]; then
+    verdict='FAIL (the whole log is gone)'
+  elif ! grep -Fxq "WARN  avf log: not kept in target/gate-logs, still at $left; the verdict is the tests' own" <<<"$output"; then
+    verdict='FAIL (no WARN that names the whole log)'
+  elif [ -n "$(ls "$logs"/avf-* 2>/dev/null)" ]; then
+    verdict='FAIL (a part of a log stays in the folder)'
+  fi
   printf '%s  %s\n' "$verdict" "$name"
   if [ "$verdict" != PASS ]; then
     fails=$((fails + 1))
@@ -137,7 +180,10 @@ row mixed-diagnostics "$(printf '%s\n' "$parity" "  $skipping" "$g1" "  $g1" "$l
 row failing-nextest 'the test assertion failed' 0 'GATE: FAILED (avf)' 101
 rm -rf "$logs"
 echo 'a file where the folder goes' >"$logs"
-row log-cannot-be-kept 'PASS test completed its assertions' 0 'WARN  avf log: not kept'
+lost_row log-folder-cannot-be-made 0
+rm -f "$logs"
+FAKE_GATE_CP_BREAKS=1 lost_row log-copy-breaks-off-on-green 0
+FAKE_GATE_CP_BREAKS=1 lost_row log-copy-breaks-off-on-red 101
 log_row log-kept-on-green 0 '' 1
 log_row log-kept-on-red 101 '' 1
 log_row log-of-two-runs 0 '' 2
