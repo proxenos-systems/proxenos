@@ -163,6 +163,8 @@ pub use owner_only::check_unix;
 pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
 #[cfg(any(unix, windows))]
 pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
+#[cfg(windows)]
+pub use peer::PipeClientProcess;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
