@@ -1193,6 +1193,7 @@ invariants.md ADDs the graduation line:
   first and adds a small app-side restart command if needed
   (launchctl-kickstart-shaped, app-side only). Small, but on the
   critical path of the selection arm.
+  *(Note, 2026-12-25: `launchd.rs` has a refresh since #1090.)*
 - **`toml_edit` is a new dep** (flagged rider). Mitigation: app core
   only, never the daemon; the hand-rolled fallback is recorded; the
   dep decision is re-checked at 6.3 implementation against the

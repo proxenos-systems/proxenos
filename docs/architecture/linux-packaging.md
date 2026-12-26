@@ -88,7 +88,12 @@ churn) — over a systemd **user** service:
 `resolve_proxd()` resolves the binary the service runs, in precedence order:
 
 1. `PROXENOS_PROXD` (explicit operator/dev override),
-2. a `proxd` on `PATH`,
+2. a `proxd` on `PATH`, passing over one in the temporary folder of an
+   AppImage's run: AppRun puts
+   `$APPDIR/usr/bin` first on `PATH`, and the app that an update starts again
+   inherits the `PATH` of the one before (`PROXENOS_PROXD` is held to the same;
+   one in a folder that a person unpacked counts as installed, unless this app
+   itself runs from it),
 3. a known location (`/usr/local/bin/proxd`, `/usr/bin/proxd`),
 4. the AppImage-bundled copy (`$APPDIR/usr/bin/proxd`, or a `usr/bin` sibling of
    the running exe — a `cargo run` dev build returns `None`, the Linux form of
@@ -118,6 +123,11 @@ of where the AppImage currently lives. An **external** `proxd` is operator-manag
 and already stable, so it is `ExecStart`'d in place and **never copied or
 overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
 reports the path the unit actually runs (the stable copy for a bundled proxd).
+When an enabled unit's program is gone, as with a path in a mount that has ended
+or a stable copy removed by hand, the status carries a notice with the way out:
+turning the toggle off and on writes the unit afresh, and the stable copy when
+there is none (one that is there is kept, below). systemd is asked for the
+program over `busctl --json`.
 
 **The launch-at-login toggle copies only on a first install** (#665, operator
 ruling 2026-10-15): with a `proxd` already at the stable path, `enable()`
@@ -133,9 +143,23 @@ Replacing an installed
 twice — by the offer (`proxd_refresh_status`) and again inside the
 `proxd_refresh` command itself — and both compare the bundled
 `proxd --version` with the CONNECTED daemon's `daemon_version`, never the
-installed binary's (the command runs no installed binary). Known limit: a
-hand-run older daemon on the socket can make an older bundle look newer, and
-a refresh then installs that bundle over a newer installed set. Known limit
+installed binary's (the command runs no installed binary). Both also act only
+where the unit is the connected daemon: the unit runs, the app is connected to
+the default state dir's daemon, and the unit starts the stable copy, this app's
+own bundled `proxd`, one in the temporary folder of an AppImage's run (an earlier
+build wrote units of both kinds) or a program that is gone. That folder is known
+by the name the AppImage runtime gives it, `.mount_*` or `appimage_extracted_*`.
+A unit state that cannot be read counts as not running here, and when systemd
+does not tell the unit's program, no refresh is offered: it may be the
+operator's own. Two known limits, on macOS too. A daemon run by hand on the
+default state dir, while the login service keeps failing beside it, counts as
+the service's: the refresh restarts the service, and the old daemon stays
+connected. On Linux that refresh also copies the bundled set over the installed
+one, which may be newer: only the connected daemon's version is compared. And
+all of a user's daemons share one default socket path, and the last one started
+takes it. The app tells them apart by the state dir it connected through, so
+another state dir's daemon that took the socket counts as the login service's
+when the app reached it through the default state dir. Known limit
 (a recorded residual, operator ruling 2026-10-15): a STOPPED installed set
 that cannot start or connect has no in-app recovery — the toggle will not
 copy over it and Refresh is offered only to a connected daemon. The manual
@@ -204,11 +228,14 @@ minisign pubkey from phase-8, with Linux (`linux-x86_64`) artifacts added.
 Tauri swaps the AppImage from its `.tar.gz` artifact. One signed path, one
 vehicle; no Flatpak read-only-`/app` fork.
 
-The **"daemon-updates-with-the-app" invariant is macOS-specific** (the daemon
-lived in the bundle and updated atomically). The honest Linux realization:
+**An app update replaces `proxd`'s file, not the daemon that runs.** So both
+platforms compare versions and offer a refresh:
 
-- On macOS the bundle swap is atomic; `proxd_refresh_status` always reports
-  no-refresh-needed.
+- On macOS the bundle swap brings the new file, and launchd keeps the old
+  process. The offer shows only for the login item that starts this app's own
+  `proxd` and is the connected daemon; the refresh writes the plist again and
+  starts the job from it (`launchd.rs`). Until the daemon is started again, by
+  that or by a new login, the old one runs beside the new files.
 - On Linux the GUI updates via the AppImage (carrying a fresh bundled `proxd`),
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
@@ -241,7 +268,8 @@ lived in the bundle and updated atomically). The honest Linux realization:
   drops live sessions, so it is
   operator-initiated (an offer, never automatic), and it **no-ops for an
   externally-managed `proxd`** (decision 3 — the app never overrides an
-  operator-provided binary, and never copies over it).
+  operator-provided binary, and never copies over it) and for a connected
+  daemon that the unit does not run.
 
 ### The dev dogfood daemon (`tools/selfhost`, Linux)
 

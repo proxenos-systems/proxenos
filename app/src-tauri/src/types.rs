@@ -880,21 +880,19 @@ pub struct LaunchAgentStatus {
     pub running: bool,
     /// The resolved bundled `proxd` path; `None` when not bundled.
     pub proxd_path: Option<String>,
-    /// What turning the toggle on did that `registered`/`running` cannot
-    /// show: on Linux, that it kept a daemon already installed (or running)
-    /// and did NOT install this app's bundled one (#665 round 1). `None`
-    /// from a plain status read, from turning it off, and always on macOS.
+    /// What the switch and the state word cannot say. On Linux: that turning
+    /// the toggle on kept an installed (or running) daemon instead of the
+    /// app's bundled one (#665 round 1). On both platforms: that the login
+    /// item starts a daemon that is gone, and the way out; on macOS also that
+    /// it starts another copy's.
     pub notice: Option<String>,
 }
 
-/// The Linux daemon-refresh state for the Settings pane (v1.0/10.3, decision 4).
-/// The macOS daemon updates atomically inside the app bundle; on Linux the GUI
-/// updates via the AppImage (carrying a fresh bundled `proxd`) while the running
-/// user-service `proxd` is a separate copy, so the app OFFERS to refresh the
-/// service when the running version diverges from the resolved (bundled) one. An
-/// externally-managed `proxd` is never force-refreshed (`external` true ⇒
-/// `refresh_available` false; decision 3). On macOS this is always
-/// no-refresh-needed (the bundle swap is atomic).
+/// The daemon-refresh state for the Settings pane (v1.0/10.3, decision 4). An
+/// app update brings a new bundled `proxd`, but the daemon that runs stays the
+/// old one, so the app OFFERS to refresh it when the bundled one is newer. A
+/// daemon that is not this app's to refresh is never offered one (`external`
+/// true ⇒ `refresh_available` false; decision 3).
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct ProxdRefreshState {
@@ -902,14 +900,17 @@ pub struct ProxdRefreshState {
     /// `daemon_version`), or `None` when not connected.
     pub running_version: Option<String>,
     /// The version of the `proxd` the app would (re)deploy — the resolved
-    /// binary's `--version` — or `None` when none resolved.
+    /// binary's `--version` — or `None` when none resolved, or when `external`.
     pub resolved_version: Option<String>,
-    /// Whether the resolved `proxd` is externally provided (on `PATH` / a known
-    /// install location / `PROXENOS_PROXD`) rather than the AppImage-bundled
-    /// copy. When true the app defers to it and never offers a refresh.
+    /// Whether the daemon is not this app's to refresh: the connected daemon is
+    /// not the login service's, or that service starts another program than this
+    /// app's `proxd`. On Linux also: the resolved `proxd` is externally
+    /// provided (on `PATH` / a known install location / `PROXENOS_PROXD`)
+    /// rather than the AppImage-bundled copy. When true the app never offers a
+    /// refresh.
     pub external: bool,
-    /// Whether a refresh is offered: the service runs the app's bundled `proxd`
-    /// and the running version differs from the resolved one.
+    /// Whether a refresh is offered: the app's bundled `proxd` is strictly
+    /// newer than the running daemon, and not `external`.
     pub refresh_available: bool,
 }
 
