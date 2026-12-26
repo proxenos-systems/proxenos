@@ -518,8 +518,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **Desktop builds to testers:** the local build scripts (a `release.yml`
   dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
   unpublished draft, `docs/build/release.md`); updates are
-  manual while the repository is private (the updater endpoint is a GitHub
-  release URL on the private repository, `app/src-tauri/tauri.conf.json:45`,
+  manual while no release is published (the updater endpoint is a GitHub
+  release URL, `app/src-tauri/tauri.conf.json:45`,
   H13).
 - **Testers:** five or fewer internal team members, onboarded by an
   operator-led ceremony. There is no GUI pairing at BETA: the app
@@ -1566,7 +1566,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3: answered from the tree — the snapshot installs, WARNs and serves (`crates/proxenos-agora/src/lib.rs`, `run_hosted`) |
 | H11 | Creating a Developer ID certificate requires the Account Holder role. | W1 |
 | H12 | Apple accepts a `.beta` suffix for a standalone app record. | W1 |
-| H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
+| H13 | The desktop updater gets a 404 while no release is published. | the first tester install |
 | H14 | fsn1's events-file rotation matches production's. | Unread at R3 (the builder may not reach fsn1); the beta relay keeps no events file (`events_jsonl` unset since W2), so nothing of the beta's depends on it |
 
 H6 is the outcome of the operator's answers to App Store Connect's
