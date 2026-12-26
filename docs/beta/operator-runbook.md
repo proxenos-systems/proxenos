@@ -894,13 +894,13 @@ which it was run, before step 7:
   mistyped line;
 - runs `proxd leave` with the full path, on a Mac
   `/Applications/Proxenos.app/Contents/MacOS/proxd leave`. It prints "Left
-  the mesh. Removed:" and the files: the root key, the member list, its
-  record of the join, and proxd's own copy of the list if the daemon had
-  started. Where the join installed nothing, it says that this machine has
-  no join record and removes nothing, which is right there. If it says that
-  it could not take the state directory's lock, proxd has not stopped yet:
-  wait until the switch shows off, and run it again. If it refuses for
-  another reason, it removes nothing and says what to do by hand
+  the mesh. Removed:" and the files it removed: after a finished join the
+  root key, the member list, its record of the join, and proxd's own copy
+  of the list if the daemon had started. Where the join installed nothing,
+  it says that this machine has no join record and removes nothing, which
+  is right there. If it says that this state directory is in use, proxd has
+  not stopped yet: wait until the switch shows off, and run it again. If it
+  refuses for another reason, it removes nothing and says what to do by hand
   ([`adding-a-machine.md`](../user/adding-a-machine.md), "Leaving a mesh");
 - turns the switch on again.
 
