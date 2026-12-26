@@ -75,6 +75,12 @@ appear in the conversation, or leave them out. Never rebuild or shorten one \
 from memory.
 5. The flush itself is finished. Do not list it as a pending task or a next \
 step.
+6. Do not list the user's messages one by one if the block or the kickoff \
+names a log of the user's words: name that file, and quote word for word \
+only what the user typed after the block was written. Quote every limit they \
+set that still holds, unless a file that the block or the kickoff names \
+holds the limits: then name that file and say that it is to be read before \
+acting on anything. If neither names such a log, list the messages.
 
 If no such block was written, write a full summary and keep: the active \
 kickoff path, the commit table state, the modified files, the gate commands, \
@@ -169,6 +175,13 @@ def run_tests():
     report("PreCompact text keeps the old preserve list for a session with no block",
            all(s in PRE_COMPACT for s in ("kickoff path", "commit table", "modified files",
                                           "gate commands")))
+    report("PreCompact text points to the log of the user's words and the file of their limits, else keeps the list",
+           all(s in PRE_COMPACT for s in (
+               "names a log of the user's words: name that file",
+               "word for word only what the user typed after the block was written",
+               "Quote every limit they set that still holds, unless a file",
+               "name that file and say that it is to be read before acting on anything",
+               "If neither names such a log, list the messages")))
     report("both texts fit under the hook output cap",
            len(PRE_COMPACT) < OUTPUT_CAP and len(AFTER_COMPACT) < OUTPUT_CAP)
 
