@@ -50,8 +50,8 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingCredentials, ReconcileReport, orphan_active_rows,
-    read_bound_control_hello,
+    ControlHost, ControlListener, PeerAttribution, PendingCredentials, ReconcileReport,
+    orphan_active_rows, read_bound_control_hello, serve_control_connections,
 };
 use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::backend::harness_image::ImageFormat;
@@ -123,21 +123,11 @@ pub(super) struct ActiveUvm {
     /// Supervisor task join handle. `destroy()` aborts it after the cleanup mutex
     /// is taken.
     supervisor: tokio::task::JoinHandle<()>,
-    /// Per-UVM control-service ([`NativeWindowsVmBackend::CONTROL_PORT`]) HvSocket
-    /// accept-loop join handle. Aborting it drops the moved-in
-    /// [`HvSocketListener`], whose `Drop` closes the socket and releases the parked
-    /// blocking `accept`, ending the loop.
-    control_accept_task: tokio::task::JoinHandle<()>,
-    /// Per-UVM egress-service HvSocket accept-loop join handle (the macOS port-52001
-    /// analogue). `None` in M12.3 — the egress data-plane is deferred to M12.4
-    /// (it needs a raw `AF_HYPERV` stream, not the framed `Connection` the control
-    /// path uses). `destroy()` aborts it when wired.
-    egress_task: Option<tokio::task::JoinHandle<()>>,
-    /// Per-UVM inference-service HvSocket accept-loop join handle (the macOS
-    /// port-52002 analogue). `None` in M12.3 — the inference data-plane is deferred
-    /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
-    /// wired.
-    inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// The per-UVM HvSocket accept loops: control, and egress and inference when
+    /// their channels are wired. Dropping the entry aborts them, which drops
+    /// each loop's [`HvSocketListener`]; its `Drop` closes the socket and
+    /// releases the parked blocking `accept`.
+    pub(super) accept: super::AcceptTasks,
     /// The recipe's harness image this UVM attaches at LUN 1, when the spec
     /// carries one: its lock and this VM's ACE, released only after an
     /// OBSERVED stop (see [`HarnessImageHold`]).
@@ -145,20 +135,6 @@ pub(super) struct ActiveUvm {
 }
 
 impl ActiveUvm {
-    /// Abort the per-UVM accept loops. Dropping the entry would only detach
-    /// them, leaving the control loop parked in its blocking HvSocket
-    /// `accept`; both cleanup owners (`close_uvm` and the wall-clock arm) call
-    /// this; the AVF twin's `AcceptTasks` aborts its loops on drop.
-    pub(super) fn abort_accept_tasks(&self) {
-        self.control_accept_task.abort();
-        if let Some(egress_task) = &self.egress_task {
-            egress_task.abort();
-        }
-        if let Some(inference_task) = &self.inference_task {
-            inference_task.abort();
-        }
-    }
-
     /// Move the harness image's hold out of the entry, for the wall-clock arm
     /// to release after its observed stop.
     pub(super) fn take_harness_image(&mut self) -> Option<HarnessImageHold> {
@@ -926,13 +902,19 @@ impl NativeWindowsVmBackend {
 
         // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
         //    the host is already accepting when the guest dials.
+        //    `accept` is dropped, which ends the loops, wherever this `create`
+        //    ends before the insert (`AcceptTasks`).
         let (gate, shares_ready) = SharesGate::new(if shares.is_empty() {
             Shares::None
         } else {
             Shares::Coming
         });
-        let control_accept_task = tokio::spawn(run_hvsocket_control_loop(
-            listener,
+        let mut accept = super::AcceptTasks::new();
+        accept.spawn(run_hvsocket_control_loop(
+            ControlService {
+                listener,
+                sandbox_id,
+            },
             Arc::clone(self),
             sandbox_id,
             shares_ready,
@@ -940,18 +922,7 @@ impl NativeWindowsVmBackend {
 
         // 5. Boot the compute system and add its shares — delegated to the helper.
         if let Err(e) = start_with_shares(&self.helper, vm_id, shares, gate).await {
-            control_accept_task.abort();
-            self.vm_attribution.write().await.remove(&vm_id);
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
+            self.forget_failed_create(accept, vm_id, sandbox_id).await;
             // Ask the helper to shut the created-but-unbooted UVM down.
             self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
@@ -999,18 +970,7 @@ impl NativeWindowsVmBackend {
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
-            control_accept_task.abort();
-            self.vm_attribution.write().await.remove(&vm_id);
-            self.control
-                .pending_nonces
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
+            self.forget_failed_create(accept, vm_id, sandbox_id).await;
             self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
             return Err(insert_err);
@@ -1037,28 +997,32 @@ impl NativeWindowsVmBackend {
                 )
                 .await;
         }
-        let egress_task =
-            match (egress_listener, self.egress.clone()) {
-                (Some(egress_listener), Some(egress)) => Some(tokio::spawn(
-                    run_hvsocket_egress_loop(egress_listener, egress, sandbox_id),
-                )),
-                _ => None,
-            };
-        let inference_task = match (inference_listener, self.inference.clone()) {
-            (Some(inference_listener), Some(sink)) => {
-                let handle = sink.open(sandbox_id);
-                Some(tokio::spawn(run_hvsocket_inference_loop(
-                    inference_listener,
-                    handle,
-                    sandbox_id,
-                )))
-            }
-            _ => None,
-        };
+        if let (Some(egress_listener), Some(egress)) = (egress_listener, self.egress.clone()) {
+            accept.spawn(run_hvsocket_egress_loop(
+                egress_listener,
+                egress,
+                sandbox_id,
+            ));
+        }
+        if let (Some(inference_listener), Some(sink)) = (inference_listener, self.inference.clone())
+        {
+            let handle = sink.open(sandbox_id);
+            accept.spawn(run_hvsocket_inference_loop(
+                inference_listener,
+                handle,
+                sandbox_id,
+            ));
+        }
 
         // 7. Supervisor (wall-clock + gate; the HCS spontaneous-exit arm is deferred
         //    to M12.4/M12.5).
         let gate = Arc::new(ExitGate::default());
+        // The gate is held from before the supervisor's start until the entry is
+        // in the map: the supervisor's clean-up, which removes the entry, waits
+        // for it. A `create` cancelled in between gives it back, and leaves the
+        // UVM with its supervisor.
+        let creating = Arc::clone(&gate);
+        let until_inserted = creating.cleanup_in_progress.lock().await;
         let supervisor = super::windows_uvm_supervisor_task::spawn(
             super::windows_uvm_supervisor_task::Context {
                 sandbox_id,
@@ -1087,12 +1051,12 @@ impl NativeWindowsVmBackend {
                 vm_id,
                 gate,
                 supervisor,
-                control_accept_task,
-                egress_task,
-                inference_task,
+                accept,
                 harness_image: image_hold.take(),
             },
         );
+        // Before the append below, whose rollback takes the gate.
+        drop(until_inserted);
 
         // Mount records are backend truth (byzantion/9.1): each writable/ro `Bind`
         // records `realization = "9p"` (the vp9fs Plan9 share wired at byzantion/9.7),
@@ -1116,6 +1080,34 @@ impl NativeWindowsVmBackend {
         }
 
         Ok(sandbox)
+    }
+
+    /// The state that proxd holds for a UVM whose `create` failed with its
+    /// control loop running. The guest may have its channel already, so the loop
+    /// ends first.
+    async fn forget_failed_create(
+        &self,
+        mut accept: super::AcceptTasks,
+        vm_id: Guid,
+        sandbox_id: SandboxId,
+    ) {
+        accept.end(sandbox_id).await;
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.vm_attribution.write().await.remove(&vm_id);
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// A create failure after `create_uvm`, with no row written: ask the
@@ -1381,7 +1373,9 @@ impl NativeWindowsVmBackend {
     /// closed; `Ok(false)` = no entry (the supervisor or a concurrent destroy
     /// got there first). An `Err` from the helper claims nothing and releases
     /// nothing — the entry, the supervisor and the harness image's lock and
-    /// ACE all stay, and the retry is the ordinary call.
+    /// ACE all stay, and the retry is the ordinary call. An `Err` from the row
+    /// write after a confirmed stop says so: the row stays ACTIVE with no entry,
+    /// and the next start's reconcile closes it (future/0238).
     async fn close_uvm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
         let Some((gate, harness_image)) = self
             .active_vms
@@ -1436,14 +1430,16 @@ impl NativeWindowsVmBackend {
         // The stop is observed: only now may the image's ACE and lock go.
         drop(active.harness_image.take());
 
-        // Cancel the supervisor + accept loop. Aborting the accept loop drops the
-        // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
-        // the parked blocking `accept`. (egress/inference tasks are `None` in M12.3.)
+        // Cancel the supervisor and the accept loops. Each loop drops its
+        // `HvSocketListener`, whose `Drop` closes the socket and releases the
+        // parked blocking `accept`.
         active.supervisor.abort();
-        active.abort_accept_tasks();
+        // The policy goes first: a connection that a loop accepted lives on in
+        // a task of its own, and the wait for the loops can take its bound.
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
+        active.accept.end(sandbox_id).await;
 
         self.vm_attribution.write().await.remove(&active.vm_id);
         self.forfeit_pending_handshake(sandbox_id).await;
@@ -1456,7 +1452,8 @@ impl NativeWindowsVmBackend {
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+            .map_err(|e| super::row_write_failed(sandbox_id, "stopped", e))?;
         Ok(true)
     }
 
@@ -1514,7 +1511,32 @@ impl NativeWindowsVmBackend {
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+            .map_err(|error| {
+                // Not `row_write_failed`: the survivor stays in the map, and the
+                // helper takes a stop of a UVM it no longer has as done, so the
+                // next destroy does close this row (future/0238).
+                let stopped = survivor.vm_id.is_some();
+                tracing::error!(
+                    sandbox_id = %sandbox_id,
+                    stopped,
+                    %error,
+                    "a survivor's terminal row write failed; the row stays ACTIVE until another \
+                     destroy or the next daemon start closes it"
+                );
+                SandboxError::Backend(if stopped {
+                    format!(
+                        "sandbox {sandbox_id} is stopped but its terminal row could not be \
+                         written ({error}); destroy it again to close the row"
+                    )
+                } else {
+                    format!(
+                        "the record of sandbox {sandbox_id} names no VM, so none was stopped; its \
+                         terminal row could not be written ({error}); destroy it again to close \
+                         the row"
+                    )
+                })
+            })?;
 
         // Remove after the terminal store write, before the fallible audit
         // append, matching the normal destroy arm's idempotence: a retry must
@@ -1912,60 +1934,74 @@ impl PeerAttribution for NativeWindowsVmBackend {
 /// value the Unix loops use in `proxenos_ipc` (future/0089).
 const HVSOCKET_ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Per-UVM control-service HvSocket accept loop — the Windows analog of the AVF
-/// twin's `run_vsock_listener_loop`. The listener is bound to a fixed
-/// `(vm_id, control_service_guid)`, so every accepted connection is structurally
-/// from this sandbox's UVM; the handshake independently re-verifies the
-/// hypervisor-stamped `VmId` against `vm_attribution`. A per-connection accept
-/// fault is retried, exhaustion backs off, and only a FATAL fault ends the loop
-/// (`proxenos_hcs::classify_accept_error`, future/0089) — at WARN; aborting the
-/// [`tokio::task::JoinHandle`] drops the moved-in listener, whose `Drop` closes
-/// the socket and releases the parked `accept`.
+/// Per-UVM control-service HvSocket accept loop: the shared
+/// [`serve_control_connections`] over this UVM's listener. Aborting it
+/// (`AcceptTasks`) drops the listener, whose `Drop` closes the socket and
+/// releases the parked `accept`, and the connection being served.
 ///
-/// Each connection has a task of its own, which ending this loop does not end. One that
-/// waits for the UVM's shares ends with `shares` (see [`SharesGate`]).
+/// The connection being served also waits here for the UVM's `shares`, and for the
+/// guest to mount them ([`handshake_once_shared`]); a later one waits its turn
+/// meanwhile.
 async fn run_hvsocket_control_loop(
-    listener: HvSocketListener,
+    service: impl ControlListener,
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
     shares: tokio::sync::watch::Receiver<Shares>,
 ) {
-    loop {
-        let owned = match listener.accept().await {
-            Ok(s) => s,
-            Err(e) => match proxenos_hcs::classify_accept_error(&e) {
-                proxenos_hcs::AcceptFault::RetryNow => continue,
+    let nonces = backend.control.pending_nonces.clone();
+    serve_control_connections(service, nonces, sandbox_id, |conn| {
+        handshake_once_shared(&backend, sandbox_id, conn, shares.clone())
+    })
+    .await;
+}
+
+/// The control service's listener, bound to a fixed `(vm_id,
+/// control_service_guid)`: every accepted connection is structurally from this
+/// sandbox's UVM, and the handshake independently re-verifies the
+/// hypervisor-stamped `VmId`, which rides into `PeerInfo.vm_id`, against
+/// `vm_attribution`.
+struct ControlService {
+    listener: HvSocketListener,
+    sandbox_id: SandboxId,
+}
+
+impl ControlListener for ControlService {
+    /// A per-connection accept fault is retried, exhaustion backs off, and only
+    /// a FATAL fault ends the loop (`proxenos_hcs::classify_accept_error`,
+    /// future/0089), at WARN.
+    async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+        loop {
+            let e = match self.listener.accept().await {
+                Ok(owned) => {
+                    let (sock, peer_vm_id) = owned.into_parts();
+                    let conn = Connection::from_owned_hvsocket(sock, peer_vm_id);
+                    return Some(
+                        conn.map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}"))),
+                    );
+                }
+                Err(e) => e,
+            };
+            match proxenos_hcs::classify_accept_error(&e) {
+                proxenos_hcs::AcceptFault::RetryNow => {}
                 proxenos_hcs::AcceptFault::Backoff => {
                     tracing::warn!(
-                        sandbox_id = %sandbox_id,
+                        sandbox_id = %self.sandbox_id,
                         error = %e,
                         backoff_ms = HVSOCKET_ACCEPT_BACKOFF.as_millis() as u64,
                         "windows per-UVM control accept failed on resource exhaustion; backing off"
                     );
                     tokio::time::sleep(HVSOCKET_ACCEPT_BACKOFF).await;
-                    continue;
                 }
                 proxenos_hcs::AcceptFault::Fatal => {
                     tracing::warn!(
-                        sandbox_id = %sandbox_id,
+                        sandbox_id = %self.sandbox_id,
                         error = %e,
                         "windows per-UVM control accept loop closed on a fatal accept fault"
                     );
-                    break;
+                    return None;
                 }
-            },
-        };
-        let backend = Arc::clone(&backend);
-        let shares = shares.clone();
-        tokio::spawn(async move {
-            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned, shares).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "windows guest handshake failed"
-                );
             }
-        });
+        }
     }
 }
 
@@ -2154,25 +2190,6 @@ fn log_com0(file: std::fs::File, sandbox_id: SandboxId) {
     });
 }
 
-/// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
-/// contract, no `unsafe`, unlike the AVF twin's `from_owned_vsock_fd` + `libc`),
-/// read the first frame, ensure it's a `SandboxControlHello` bound to THIS
-/// listener's sandbox (the shared [`read_bound_control_hello`] middle), and hand
-/// the connection to the backend's `accept_control_handshake`. The peer's
-/// hypervisor-stamped `VmId` rides through `from_owned_hvsocket` into
-/// `PeerInfo.vm_id`.
-async fn handshake_one_conn(
-    backend: Arc<NativeWindowsVmBackend>,
-    sandbox_id: SandboxId,
-    owned: OwnedHvSocket,
-    shares: tokio::sync::watch::Receiver<Shares>,
-) -> Result<(), SandboxError> {
-    let (sock, peer_vm_id) = owned.into_parts();
-    let conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
-        .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
-    handshake_once_shared(&backend, sandbox_id, conn, shares).await
-}
-
 /// The handshake on `conn`, answered only once the UVM's shares are there: the guest
 /// mounts them on the answer, and takes commands only then. If they never come, the
 /// connection closes unanswered.
@@ -2207,9 +2224,9 @@ enum Shares {
 }
 
 /// Holds a guest's hello back while the helper starts its UVM and adds the shares (owed
-/// release-readiness/t6/03). Every connection of that guest waits on it. It goes with
-/// the start: opened when the shares are there, and dropped when they are not or the
-/// create itself is dropped, which ends each wait.
+/// release-readiness/t6/03). The control loop serves one connection at a time, and that
+/// one waits on it. It goes with the start: opened when the shares are there, and dropped
+/// when they are not or the create itself is dropped, which ends the wait.
 struct SharesGate(tokio::sync::watch::Sender<Shares>);
 
 impl SharesGate {
@@ -2990,6 +3007,160 @@ mod tests {
         }
     }
 
+    /// The control loop of a UVM over connections that the test makes, with its nonce, one
+    /// credential for its guest and its shares still to come.
+    struct SharedUvm {
+        env: TestEnv,
+        sandbox_id: SandboxId,
+        vm_id: Guid,
+        nonce: [u8; 32],
+        gate: SharesGate,
+        accept: super::super::AcceptTasks,
+        dials: tokio::sync::mpsc::UnboundedSender<Connection>,
+        _tmp: TempDir,
+    }
+
+    struct Dials(tokio::sync::mpsc::UnboundedReceiver<Connection>);
+
+    impl ControlListener for Dials {
+        async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+            self.0.recv().await.map(Ok)
+        }
+    }
+
+    impl SharedUvm {
+        async fn starting() -> Self {
+            let tmp = TempDir::new().unwrap();
+            let env = test_env(&tmp).await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let (_, nonce) = NativeWindowsVmBackend::fresh_nonce_pair().unwrap();
+            let control = &env.backend.control;
+            let nonces = &control.pending_nonces;
+            nonces.write().await.insert(sandbox_id, nonce);
+            let entry = crate::backend::control_host::PendingCredentialEntry {
+                name: "TOKEN".into(),
+                handle_id: proxenos_types::HandleId(Uuid::new_v4()),
+                operation: proxenos_capabilities::CredentialOperation::EnvInject("TOKEN".into()),
+            };
+            let credentials = PendingCredentials {
+                owning_task: None,
+                entries: vec![entry],
+            };
+            let queued = &control.pending_credentials;
+            queued.write().await.insert(sandbox_id, credentials);
+            let attribution = &env.backend.vm_attribution;
+            attribution.write().await.insert(vm_id, sandbox_id);
+
+            let (gate, shares) = SharesGate::new(Shares::Coming);
+            let (dials, dialed) = tokio::sync::mpsc::unbounded_channel();
+            let backend = Arc::clone(&env.backend);
+            let mut accept = super::super::AcceptTasks::new();
+            accept.spawn(run_hvsocket_control_loop(
+                Dials(dialed),
+                backend,
+                sandbox_id,
+                shares,
+            ));
+            Self {
+                env,
+                sandbox_id,
+                vm_id,
+                nonce,
+                gate,
+                accept,
+                dials,
+                _tmp: tmp,
+            }
+        }
+
+        /// The guest's end of a connection on which it has said hello.
+        async fn dial(&self) -> Connection {
+            let (daemon, mut guest) = loopback_conn_pair(self.vm_id);
+            let hello = control_hello(self.sandbox_id, self.nonce);
+            guest.send(&hello).await.unwrap();
+            self.dials.send(daemon).unwrap();
+            guest
+        }
+
+        async fn has_channel(&self) -> bool {
+            let backend = &self.env.backend;
+            backend.has_live_control_channel(self.sandbox_id).await
+        }
+
+        async fn credential_is_unused(&self) -> bool {
+            let queued = &self.env.backend.control.pending_credentials;
+            queued.read().await.contains_key(&self.sandbox_id)
+        }
+    }
+
+    /// proxd says nothing on `guest`, and does not close it either.
+    async fn assert_waits(guest: &mut Connection, when: &str) {
+        let said = tokio::time::timeout(Duration::from_millis(200), guest.recv::<ServerFrame>());
+        assert!(said.await.is_err(), "{when}: the connection does not wait");
+    }
+
+    async fn assert_ready(guest: &mut Connection) {
+        let answer = tokio::time::timeout(Duration::from_secs(10), guest.recv::<ServerFrame>())
+            .await
+            .expect("the guest is answered");
+        let body = answer.unwrap().unwrap().body;
+        assert!(
+            matches!(body, Some(server_frame::Body::SandboxControlReady(_))),
+            "{body:?}"
+        );
+    }
+
+    async fn assert_closed_unanswered(guest: &mut Connection, when: &str) {
+        let end = tokio::time::timeout(Duration::from_secs(10), guest.recv::<ServerFrame>())
+            .await
+            .unwrap_or_else(|_| panic!("{when}: the connection stays open"));
+        assert!(!matches!(end, Ok(Some(_))), "{when}: {end:?}");
+    }
+
+    /// The loop serves one connection of a guest with shares through both of its waits.
+    /// A second one waits its turn and is dropped unread, since the nonce is spent then.
+    #[tokio::test]
+    async fn a_guest_with_shares_is_served_alone() {
+        let uvm = SharedUvm::starting().await;
+        let mut first = uvm.dial().await;
+        let mut second = uvm.dial().await;
+        assert_waits(&mut first, "during the start").await;
+        assert_waits(&mut second, "during the start").await;
+
+        uvm.gate.open();
+        assert_ready(&mut first).await;
+        assert_waits(&mut second, "during the mounts").await;
+        assert!(!uvm.has_channel().await, "a channel before the mounts");
+        assert!(uvm.credential_is_unused().await);
+
+        first.send(&entrypoint_hello()).await.unwrap();
+        assert_closed_unanswered(&mut second, "after the mounts").await;
+        assert!(uvm.has_channel().await);
+        assert!(!uvm.credential_is_unused().await);
+    }
+
+    /// A close or a failed create ends the loop, and with it the connection that it
+    /// serves, during the start as during the mounts. The sandbox gets no channel, and
+    /// the credential queued for it was not used.
+    #[tokio::test]
+    async fn ending_the_control_loop_ends_both_waits_for_shares() {
+        for mounting in [false, true] {
+            let when = if mounting { "the mounts" } else { "the start" };
+            let mut uvm = SharedUvm::starting().await;
+            let mut guest = uvm.dial().await;
+            if mounting {
+                uvm.gate.open();
+                assert_ready(&mut guest).await;
+            }
+            assert_waits(&mut guest, when).await;
+            uvm.accept.end(uvm.sandbox_id).await;
+            assert_closed_unanswered(&mut guest, when).await;
+            assert!(!uvm.has_channel().await, "{when}");
+            assert!(uvm.credential_is_unused().await, "{when}");
+        }
+    }
+
     /// The path that goes into the document is the file's own, without the prefix, also
     /// through a junction. The helper refuses any other. Windows can forbid a process to
     /// follow a junction that a user made (seen in one started over SSH): then there is
@@ -3689,12 +3860,12 @@ mod tests {
 
     /// users + auth_methods + sessions fixture rows (the attach_channel seeding,
     /// verbatim in shape).
-    /// A never-completing task standing in for a supervisor or accept
-    /// loop, plus a flag set when its future is dropped (an abort is
+    /// A never-completing future standing in for a supervisor or accept
+    /// loop, plus a flag set when it is dropped (an abort is
     /// observed as the drop, not the `abort()` call — the Linux twin's
     /// `pending_task_with_flags`).
-    fn pending_task() -> (
-        tokio::task::JoinHandle<()>,
+    fn pending_with_flag() -> (
+        impl Future<Output = ()> + Send + 'static,
         Arc<std::sync::atomic::AtomicBool>,
     ) {
         struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
@@ -3705,11 +3876,12 @@ mod tests {
         }
         let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let inner = Arc::clone(&dropped);
-        let task = tokio::spawn(async move {
-            let _guard = DropFlag(inner);
+        let guard = DropFlag(inner);
+        let pending = async move {
+            let _guard = guard;
             std::future::pending::<()>().await
-        });
-        (task, dropped)
+        };
+        (pending, dropped)
     }
 
     /// Register the host-side footprint of a LIVE UVM: an `ActiveUvm`
@@ -3737,8 +3909,11 @@ mod tests {
             Some(format!("uvm_{vm_id}")),
         )
         .await;
-        let (supervisor, supervisor_dropped) = pending_task();
-        let (control_accept_task, accept_dropped) = pending_task();
+        let (supervisor, supervisor_dropped) = pending_with_flag();
+        let supervisor = tokio::spawn(supervisor);
+        let (accept_loop, accept_dropped) = pending_with_flag();
+        let mut accept = super::super::AcceptTasks::new();
+        accept.spawn(accept_loop);
         let gate = Arc::new(ExitGate::default());
         env.backend.active_vms.write().await.insert(
             sandbox_id,
@@ -3746,9 +3921,7 @@ mod tests {
                 vm_id,
                 gate: Arc::clone(&gate),
                 supervisor,
-                control_accept_task,
-                egress_task: None,
-                inference_task: None,
+                accept,
                 harness_image: None,
             },
         );
@@ -4788,7 +4961,8 @@ mod tests {
             "proxenos_sandbox::backend",
         ));
         let _subscriber = tracing::subscriber::set_default(events.clone());
-        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+        let supervisor =
+            rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
         helper
             .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
             .await;
@@ -4796,12 +4970,126 @@ mod tests {
             .await
             .expect("the supervisor ends at its close")
             .unwrap();
-        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        events.await_the_last_row_write(rig.sandbox_id).await;
         assert!(
             rig.row().await.sandbox.terminated_at.is_none(),
             "row ACTIVE"
         );
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+    }
+
+    /// A `create` that fails with its control loop running waits for the loop
+    /// before it clears the sandbox's channel, and keeps nothing of the UVM.
+    #[tokio::test]
+    async fn a_failed_create_waits_for_its_loop_and_keeps_nothing() {
+        let pipe = scripted_helper_pipe("failed-create-forgets");
+        let rig = WallClockRig::new(&pipe).await;
+        let backend = &rig.env.backend;
+        let (end, told) =
+            crate::test_support::LoopEnd::watch(&backend.control, None, rig.sandbox_id).await;
+        let mut accept = super::super::AcceptTasks::new();
+        accept.spawn(end.run());
+        backend
+            .forget_failed_create(accept, rig.vm_id, rig.sandbox_id)
+            .await;
+        assert!(told.try_recv().unwrap().channel);
+        let control = &backend.control;
+        assert!(control.live_control_channels.read().await.is_empty());
+        assert!(control.pending_nonces.read().await.is_empty());
+        assert!(backend.vm_attribution.read().await.is_empty());
+    }
+
+    /// Both closes, the supervisor's and destroy's, take the egress policy away,
+    /// then wait for the accept loops, and only then clear the sandbox's channel,
+    /// which the control loop stores.
+    #[tokio::test]
+    async fn a_close_waits_for_its_loops_before_it_clears_the_channel() {
+        for by_destroy in [false, true] {
+            let pipe = scripted_helper_pipe("close-waits-for-loops");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let backend = &rig.env.backend;
+            let id = rig.sandbox_id;
+            let egress = backend.egress.clone();
+            let (end, told) =
+                crate::test_support::LoopEnd::watch(&backend.control, egress, id).await;
+            let mut active = backend.active_vms.write().await;
+            active.get_mut(&id).unwrap().accept.spawn(end.run());
+            drop(active);
+            if by_destroy {
+                let pass = destroy_pass(&rig).await;
+                let (result, ()) = tokio::join!(
+                    backend.destroy(pass, id, "test".into()),
+                    helper.answer_next(rig.vm_id, FakeReply::Confirm, "destroy's stop"),
+                );
+                result.unwrap();
+            } else {
+                let supervisor =
+                    rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
+                helper
+                    .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
+                    .await;
+                tokio::time::timeout(Duration::from_secs(10), supervisor)
+                    .await
+                    .expect("the supervisor ends")
+                    .unwrap();
+            }
+            let (channel, policy) = (true, false);
+            let at_the_end = crate::test_support::AtLoopEnd { channel, policy };
+            assert_eq!(told.try_recv(), Ok(at_the_end), "by_destroy: {by_destroy}");
+            let channels = backend.control.live_control_channels.read().await;
+            assert!(channels.is_empty(), "by_destroy: {by_destroy}");
+        }
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let pipe = scripted_helper_pipe("wall-clock-event-late");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let supervisor =
+                rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
+            crate::test_support::a_row_waits_for_its_event(
+                &rig.env.backend.store,
+                &*rig.env.backend.audit,
+                rig.sandbox_id,
+                event_too,
+                helper.answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop"),
+            )
+            .await;
+            tokio::time::timeout(Duration::from_secs(10), supervisor)
+                .await
+                .expect("the supervisor ends after its tries")
+                .unwrap();
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        let pipe = scripted_helper_pipe("wall-clock-row-late");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let store = &rig.env.backend.store;
+        crate::test_support::refuse_sandbox_row_updates(store.pool_for_test()).await;
+        let supervisor =
+            rig.spawn_supervisor(Duration::from_millis(20), crate::test_support::row_retry);
+        helper
+            .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
+            .await;
+        let audit = &*rig.env.backend.audit;
+        let reason =
+            crate::test_support::a_row_is_written_late(store, audit, &rig.gate, rig.sandbox_id)
+                .await;
+        assert_eq!(reason, TerminationReason::WallClockExceeded);
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends after its row")
+            .unwrap();
     }
 
     /// future/0118, one terminal writer: a `destroy()` between two wall-clock
@@ -4859,6 +5147,111 @@ mod tests {
         helper.assert_no_request(Duration::from_millis(200)).await;
         assert_eq!(rig.events("sandbox.unexpected_termination").await, 0);
         assert_eq!(rig.events("sandbox.destroyed").await, 1);
+    }
+
+    /// future/0238: a destroy whose terminal-row write fails after the helper
+    /// confirmed the stop says so, with one ERROR, and leaves the row ACTIVE
+    /// with no entry.
+    #[tokio::test]
+    async fn a_failed_row_write_after_a_confirmed_shutdown_says_so() {
+        let pipe = scripted_helper_pipe("destroy-row-refused");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        let backend = &rig.env.backend;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let pass = destroy_pass(&rig).await;
+        let (result, ()) = tokio::join!(
+            backend.destroy(pass, rig.sandbox_id, "test".into()),
+            helper.answer_next(rig.vm_id, FakeReply::Confirm, "destroy's stop"),
+        );
+        let err = result.expect_err("the row write was refused").to_string();
+        assert!(
+            err.contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        assert!(
+            rig.row().await.sandbox.terminated_at.is_none(),
+            "row ACTIVE"
+        );
+        assert!(
+            !backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&rig.sandbox_id)
+        );
+        assert_eq!(rig.events("sandbox.destroyed").await, 0);
+    }
+
+    /// future/0238, a survivor of a degraded start: a destroy whose
+    /// terminal-row write fails keeps the survivor, so the next destroy closes
+    /// the row, as the error says. For a row that names no VM the error does not
+    /// speak of a stop.
+    #[tokio::test]
+    async fn a_survivors_failed_row_write_is_closed_by_the_next_destroy() {
+        for named in [true, false] {
+            let pipe = scripted_helper_pipe("survivor-row-refused");
+            let mut helper = ScriptedHelper::serve(&pipe);
+            let rig = WallClockRig::new(&pipe).await;
+            let backend = &rig.env.backend;
+            drop(backend.active_vms.write().await.remove(&rig.sandbox_id));
+            backend.degraded_survivors.write().await.insert(
+                rig.sandbox_id,
+                Arc::new(DegradedSurvivor {
+                    vm_id: named.then_some(rig.vm_id),
+                    cleanup_in_progress: Mutex::new(()),
+                }),
+            );
+            let pool = backend.store.pool_for_test();
+            crate::test_support::refuse_sandbox_row_updates(pool).await;
+            let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+                "proxenos_sandbox::backend::native_windows_vm",
+            ));
+            let _subscriber = tracing::subscriber::set_default(events.clone());
+            let pass = destroy_pass(&rig).await;
+            let (result, ()) = tokio::join!(
+                backend.destroy(pass.clone(), rig.sandbox_id, "first".into()),
+                async {
+                    if named {
+                        let what = "the first destroy's stop";
+                        helper
+                            .answer_next(rig.vm_id, FakeReply::Confirm, what)
+                            .await;
+                    }
+                },
+            );
+            let err = result.expect_err("the row write was refused").to_string();
+            assert!(err.ends_with("destroy it again to close the row"), "{err}");
+            assert_eq!(err.contains("is stopped"), named, "{err}");
+            assert_eq!(err.contains("none was stopped"), !named, "{err}");
+            assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+            assert_eq!(rig.events("sandbox.destroyed").await, 0);
+
+            crate::test_support::allow_sandbox_row_updates(pool).await;
+            let (result, ()) = tokio::join!(
+                backend.destroy(pass, rig.sandbox_id, "second".into()),
+                async {
+                    if named {
+                        let what = "the second destroy's stop";
+                        helper
+                            .answer_next(rig.vm_id, FakeReply::Confirm, what)
+                            .await;
+                    }
+                },
+            );
+            result.expect("the second destroy closes the row");
+            assert_eq!(
+                rig.row().await.sandbox.termination_reason,
+                Some(TerminationReason::Killed { signal: 9 })
+            );
+            assert!(backend.degraded_survivors.read().await.is_empty());
+            assert_eq!(rig.events("sandbox.destroyed").await, 1);
+        }
     }
 
     /// future/0118, the other ordering: an unconfirmed `destroy()` claims

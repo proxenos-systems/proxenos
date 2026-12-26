@@ -94,14 +94,13 @@ use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
-use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_audit::AuditLog;
 use proxenos_avf::{Vm, VmState};
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use time::OffsetDateTime;
 use tokio::sync::RwLock;
 
 /// Inputs the supervisor task needs to do its cleanup. Bundled
@@ -406,13 +405,35 @@ enum Event {
     Deadline,
 }
 
+/// `state` and `stop` hold the VM, and [`run_to_close`] drops them with the
+/// exit gate, so the new tries for an unwritten row hold neither.
 async fn run<S, SF, F, Fut>(
     ctx: Context,
+    state: S,
+    stop: F,
+    backoff: fn(u32) -> Duration,
+    late_sent: Arc<AtomicBool>,
+) where
+    S: Fn() -> SF,
+    SF: std::future::Future<Output = Option<VmState>>,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<StopOutcome, StopFailure>>,
+{
+    if let Some(row) = run_to_close(&ctx, state, stop, backoff, late_sent).await {
+        row.retry(&ctx.store, &*ctx.audit, backoff).await;
+    }
+}
+
+/// The task up to its close: `Some` is a terminal row that could not be
+/// written yet.
+async fn run_to_close<S, SF, F, Fut>(
+    ctx: &Context,
     state: S,
     mut stop: F,
     backoff: fn(u32) -> Duration,
     late_sent: Arc<AtomicBool>,
-) where
+) -> Option<super::UnwrittenRow>
+where
     S: Fn() -> SF,
     SF: std::future::Future<Output = Option<VmState>>,
     F: FnMut() -> Fut,
@@ -461,7 +482,7 @@ async fn run<S, SF, F, Fut>(
                 sandbox_id = %ctx.sandbox_id,
                 "supervisor exiting silently: destroy() owns cleanup"
             );
-            return;
+            return None;
         }
 
         // The flags are read at each close, not once per round: a late dispatch
@@ -479,10 +500,10 @@ async fn run<S, SF, F, Fut>(
         };
         match event {
             Event::Observed(Outcome::Stopped) => {
-                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
+                return close(ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Event::Observed(Outcome::Error) => {
-                return close(&ctx, reason(Exit::Error, paused_seen)).await;
+                return close(ctx, reason(Exit::Error, paused_seen)).await;
             }
             Event::Observed(Outcome::Paused) | Event::Deadline => {}
         }
@@ -491,10 +512,10 @@ async fn run<S, SF, F, Fut>(
         // not one either: the stop attempt goes ahead.
         match state().await {
             Some(VmState::Stopped) => {
-                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
+                return close(ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Some(VmState::Error) => {
-                return close(&ctx, reason(Exit::Error, paused_seen)).await;
+                return close(ctx, reason(Exit::Error, paused_seen)).await;
             }
             Some(VmState::Paused) => paused_seen = true,
             _ => {}
@@ -502,12 +523,12 @@ async fn run<S, SF, F, Fut>(
 
         match stop().await {
             Ok(StopOutcome::Stopped) => {
-                return close(&ctx, reason(Exit::StopAnswered, paused_seen)).await;
+                return close(ctx, reason(Exit::StopAnswered, paused_seen)).await;
             }
             // The guard observed the VM stopped: not this attempt's stop, so
             // a `Stopped` read like any other (#796's fourth delta, finding 1).
             Ok(StopOutcome::ObservedStopped) => {
-                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
+                return close(ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Err(failure) => {
                 // Nothing recorded, nothing released: the entry, the
@@ -536,20 +557,32 @@ async fn run<S, SF, F, Fut>(
 /// Close the row the supervisor owns: walk back the per-sandbox state,
 /// record `reason`, emit the terminal event
 /// (`super::supervisor_terminal_event`). Called under
-/// the gate, after a stop or a terminal state was OBSERVED.
-async fn close(ctx: &Context, reason: TerminationReason) {
+/// the gate, after a stop or a terminal state was OBSERVED. `Some` is a row
+/// that could not be written yet, for [`run`] to try again without the gate.
+async fn close(ctx: &Context, reason: TerminationReason) -> Option<super::UnwrittenRow> {
     // Walk-back of all per-sandbox state. Match destroy()'s
     // cleanup order so post-condition is identical regardless of
     // which path won.
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // The entry's accept loops end first. They drop their listeners, which
+    // release the VM (`ActiveVm`'s construction), and the control loop runs the
+    // handshake, which puts the channel in `live_control_channels`: that map is
+    // cleared after it. Bound first, so the wait is not under the map's lock.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        active.accept.end(ctx.sandbox_id).await;
+    }
     ctx.attribution.unregister_vsock(ctx.cid).await;
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
     ctx.live_control_channels
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    // Dropping the entry aborts its accept loops, which drop their
-    // listeners, which release the VM (`ActiveVm`'s construction).
-    drop(ctx.active_vms.write().await.remove(&ctx.sandbox_id));
     ctx.pending_credentials
         .write()
         .await
@@ -563,18 +596,8 @@ async fn close(ctx: &Context, reason: TerminationReason) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
-    let when = OffsetDateTime::now_utc();
-    if let Err(error) = ctx
-        .store
-        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await
-    {
-        super::supervisor_row_write_failed(ctx.sandbox_id, &reason, &error);
-    }
+    let unwritten = super::UnwrittenRow::write(&ctx.store, ctx.sandbox_id, &reason).await;
 
     let event = super::supervisor_terminal_event(
         &ctx.gate,
@@ -588,7 +611,7 @@ async fn close(ctx: &Context, reason: TerminationReason) {
         ctx.actor_user,
         Some(ctx.sandbox_id),
     );
-    ctx.audit.append_or_log(event).await;
+    super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await
 }
 
 #[derive(Debug)]

@@ -30,6 +30,10 @@ live leg `vm_guest_reset_reboots_in_place_without_a_reformat`):
 This exists today with the virtio-fs harness folder (the folder stays bound to the hung VM). With
 the harness image switched on, the held image is the user-visible consequence.
 
+*Note (2026-12-25): the rebooted guest's dial is now dropped unread, with one WARN per sandbox
+("the guest dialed its control port with no nonce pending"), in place of the refused hello above.
+The signal that the first candidate fix needs is still there.*
+
 ## Bounds
 
 - Nothing is lost that the guest synced before the reset. The reset itself is the guest's own act

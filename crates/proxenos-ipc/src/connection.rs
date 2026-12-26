@@ -379,7 +379,26 @@ impl Connection {
 
     /// Receive the next prost message. Returns `Ok(None)` on clean EOF.
     pub async fn recv<M: prost::Message + Default>(&mut self) -> Result<Option<M>, IpcError> {
-        decode_message(self.framed.next().await)
+        decode_message(self.framed.next().await, MAX_FRAME_BYTES)
+    }
+
+    /// [`Self::recv`] with a smaller limit for this one frame: a length prefix
+    /// over `max_bytes` is refused as soon as it is decoded, with no wait for the
+    /// body and no room made for it. The limit is [`MAX_FRAME_BYTES`] again when
+    /// the call ends, also when it is cancelled.
+    pub async fn recv_at_most<M: prost::Message + Default>(
+        &mut self,
+        max_bytes: usize,
+    ) -> Result<Option<M>, IpcError> {
+        struct Limited<'a>(&'a mut FramedTransport);
+        impl Drop for Limited<'_> {
+            fn drop(&mut self) {
+                self.0.codec_mut().set_max_frame_length(MAX_FRAME_BYTES);
+            }
+        }
+        let limited = Limited(&mut self.framed);
+        limited.0.codec_mut().set_max_frame_length(max_bytes);
+        decode_message(limited.0.next().await, max_bytes)
     }
 }
 
@@ -397,7 +416,7 @@ impl ConnectionWriteHalf<'_> {
 impl ConnectionReadHalf<'_> {
     /// Receive the next prost message. Returns `Ok(None)` on clean EOF.
     pub async fn recv<M: prost::Message + Default>(&mut self) -> Result<Option<M>, IpcError> {
-        decode_message(self.framed.next().await)
+        decode_message(self.framed.next().await, MAX_FRAME_BYTES)
     }
 }
 
@@ -416,22 +435,23 @@ fn encode_message<M: prost::Message>(msg: &M) -> Result<Bytes, IpcError> {
 
 fn decode_message<M: prost::Message + Default>(
     frame: Option<Result<BytesMut, io::Error>>,
+    max_bytes: usize,
 ) -> Result<Option<M>, IpcError> {
     match frame {
         None => Ok(None),
         Some(Ok(bytes)) => Ok(Some(M::decode(bytes)?)),
-        Some(Err(e)) => Err(map_decode_error(e)),
+        Some(Err(e)) => Err(map_decode_error(e, max_bytes)),
     }
 }
 
-fn map_decode_error(e: io::Error) -> IpcError {
+fn map_decode_error(e: io::Error, max_bytes: usize) -> IpcError {
     // LengthDelimitedCodec rejects oversized lengths with InvalidData.
     if e.kind() == io::ErrorKind::InvalidData {
         let msg = e.to_string().to_lowercase();
         if msg.contains("max") || msg.contains("frame") {
             return IpcError::FrameTooLarge {
                 size: 0,
-                max: MAX_FRAME_BYTES,
+                max: max_bytes,
             };
         }
     }
@@ -581,9 +601,48 @@ mod tests {
             .decode(&mut buf)
             .expect_err("a length prefix over MAX_FRAME_BYTES must be rejected");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        match map_decode_error(err) {
+        match map_decode_error(err, MAX_FRAME_BYTES) {
             IpcError::FrameTooLarge { max, .. } => assert_eq!(max, MAX_FRAME_BYTES),
             other => panic!("expected FrameTooLarge, got {other:?}"),
         }
+    }
+    /// `recv_at_most` limits its one frame: a frame at the limit arrives, one
+    /// past it is refused on its length prefix alone, and the next `recv` takes
+    /// a frame of any size again, also after a cancelled call.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recv_at_most_limits_one_frame() {
+        use tokio::io::AsyncWriteExt as _;
+        let message = |bytes: usize| PingResponse {
+            daemon_version: "v".repeat(bytes),
+        };
+        let limit = message(100).encoded_len();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut ours = Connection::from_uds_server(ours).unwrap();
+        let mut theirs = Connection::from_uds_server(theirs).unwrap();
+
+        theirs.send(&message(100)).await.unwrap();
+        let got: PingResponse = ours.recv_at_most(limit).await.unwrap().unwrap();
+        assert_eq!(got, message(100), "a frame at the limit arrives");
+
+        let idle = std::time::Duration::from_millis(20);
+        let cancelled = tokio::time::timeout(idle, ours.recv_at_most::<PingResponse>(limit)).await;
+        assert!(cancelled.is_err(), "nothing was sent");
+        theirs.send(&message(5000)).await.unwrap();
+        let got: PingResponse = ours.recv().await.unwrap().unwrap();
+        assert_eq!(got, message(5000), "the limit went with the call");
+
+        let (ours, mut raw) = UnixStream::pair().unwrap();
+        let mut ours = Connection::from_uds_server(ours).unwrap();
+        let prefix = u32::try_from(limit + 1).unwrap().to_be_bytes();
+        raw.write_all(&prefix).await.unwrap();
+        let bound = std::time::Duration::from_secs(5);
+        let refused = tokio::time::timeout(bound, ours.recv_at_most::<PingResponse>(limit))
+            .await
+            .expect("refused on the prefix, with no body sent");
+        assert!(
+            matches!(refused, Err(IpcError::FrameTooLarge { max, .. }) if max == limit),
+            "{refused:?}"
+        );
     }
 }
