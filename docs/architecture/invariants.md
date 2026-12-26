@@ -5014,7 +5014,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     rather than asserted, apart from an exact, commit-cited transition listed
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7),
+    `SignedFiles` (the tenth, joined 2026-12-26).
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the

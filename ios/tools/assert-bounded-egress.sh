@@ -109,6 +109,8 @@ SIGNING_FILES=(
   # row strings the approver reads, so a quiet edit here changes what a
   # human believes they are signing.
   "$APP_DIR/GrantDiff.swift"
+  # CeremonyEngine.sign rests on its signers() to refuse an epoch signed before.
+  "$APP_DIR/SignedFiles.swift"
 )
 
 # The approved exceptions to check 3, one per signing-file change a human
