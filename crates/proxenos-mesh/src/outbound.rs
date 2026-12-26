@@ -119,6 +119,8 @@ pub(crate) mod testing {
     use std::sync::Mutex;
 
     use proxenos_ipc::{CloseCause, MeshError, MeshId, PathMetrics};
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
@@ -139,6 +141,9 @@ pub(crate) mod testing {
     pub(crate) struct Stalling {
         streams: Mutex<Vec<Box<dyn MeshStream>>>,
         closes: Mutex<Vec<(u32, Vec<u8>)>>,
+        granted: Notify,
+        /// Cancelled when the connection is over, which a test decides.
+        pub(crate) over: CancellationToken,
     }
 
     impl Stalling {
@@ -146,7 +151,20 @@ pub(crate) mod testing {
             Arc::new(Self {
                 streams: Mutex::new(streams),
                 closes: Mutex::default(),
+                granted: Notify::new(),
+                over: CancellationToken::new(),
             })
+        }
+
+        /// One more stream, for whoever waits for one.
+        pub(crate) fn grant(&self, stream: Box<dyn MeshStream>) {
+            self.streams.lock().unwrap().push(stream);
+            self.granted.notify_one();
+        }
+
+        /// How many streams it has not handed out.
+        pub(crate) fn left(&self) -> usize {
+            self.streams.lock().unwrap().len()
         }
 
         pub(crate) fn closes(&self) -> Vec<(u32, Vec<u8>)> {
@@ -154,11 +172,13 @@ pub(crate) mod testing {
         }
 
         async fn next(&self) -> Result<Box<dyn MeshStream>, MeshError> {
-            // The guard is gone before the await, or the future is not `Send`.
-            let next = self.streams.lock().unwrap().pop();
-            match next {
-                Some(stream) => Ok(stream),
-                None => std::future::pending().await,
+            loop {
+                // The guard is gone before the await, or the future is not `Send`.
+                let next = self.streams.lock().unwrap().pop();
+                match next {
+                    Some(stream) => return Ok(stream),
+                    None => self.granted.notified().await,
+                }
             }
         }
     }
@@ -187,7 +207,8 @@ pub(crate) mod testing {
             self.closes.lock().unwrap().push((code, reason.to_vec()));
         }
         async fn closed(&self) -> CloseCause {
-            std::future::pending().await
+            self.over.cancelled().await;
+            CloseCause::Transport("over".into())
         }
     }
 }
