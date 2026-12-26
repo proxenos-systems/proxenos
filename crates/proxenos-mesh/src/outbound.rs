@@ -97,7 +97,7 @@ pub(crate) async fn register(
             _close: close,
         }),
         Some(None) => Err(MeshCallError::Unreachable(
-            "the installed authorized set stopped admitting the peer during the dial".into(),
+            "the installed authorized set stopped admitting this connection during the dial".into(),
         )),
         None => {
             close.candidate.close(CLOSE_SHUTDOWN, b"shutdown");

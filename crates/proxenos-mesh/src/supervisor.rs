@@ -501,7 +501,7 @@ pub(crate) enum Event {
     /// A dial attempt succeeded.
     Dialed { peer: MeshId, conn: Candidate },
     /// A dial attempt failed (`attempted: false` = skipped pre-dial because
-    /// the peer left the set — no backoff growth).
+    /// the peer left the set, or either end lost its key — no backoff growth).
     DialFailed { peer: MeshId, attempted: bool },
     /// A pong matched an outstanding ping.
     Pong { key: ConnKey, rtt: Duration },
@@ -1073,6 +1073,15 @@ fn connection_close(
     })
 }
 
+/// Whether a presence dial from `local` to `peer` could register now: the
+/// question [`connection_close`] answers for the connection it would give. A
+/// poisoned lock says no.
+fn may_dial(authorized: &RwLock<AuthorizedSet>, local: &MeshId, peer: &MeshId) -> bool {
+    authorized.read().is_ok_and(|set| {
+        connection_close(&set, local, peer, Direction::WeDialed, now_unix()).is_none()
+    })
+}
+
 /// Whether a connection ending for `reason` was closed by this seat's own
 /// hand — a sweep or shutdown — rather than found dead or closed by the peer.
 /// The PRD's terminal table gives the two different close rows
@@ -1486,6 +1495,12 @@ pub(crate) struct SupervisorCore {
     /// is forgotten, so its next lapse reports again. Cleared when the epoch
     /// moves.
     lapse_reported: LapseReported,
+    /// Whether this seat was a member with no capability key when it was last
+    /// asked ([`Self::follow_own_key`]).
+    own_key_missing: bool,
+    /// Ends the presence dials that are waiting out a backoff, when this seat
+    /// loses its key; a fresh one when the key is back.
+    waiting_dials: CancellationToken,
     /// The seat's self-published directory services (composed in `start()`
     /// — `run()`'s session publishes and the serving-directory self-seed
     /// share it).
@@ -2131,6 +2146,7 @@ impl SupervisorCore {
             .unwrap_or_else(PoisonError::into_inner)
             .refill();
         self.report_lapsed_members(now);
+        self.follow_own_key();
         self.sweep(now);
         self.reconcile_redials();
         self.reconcile_coordinator_clients();
@@ -2448,6 +2464,7 @@ impl SupervisorCore {
         epoch_moved: bool,
     ) {
         self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
+        self.follow_own_key();
         if epoch_moved {
             self.lapse_reported = LapseReported::default();
         }
@@ -3041,13 +3058,48 @@ impl SupervisorCore {
             .collect()
     }
 
+    /// Follow this seat's own capability slot (coordinator-roles part 1, F1).
+    /// While it is empty the seat schedules no presence dial and polls no
+    /// coordinator it learned from a directory: the admission hook refuses the
+    /// first before they leave, and the second are seats, which refuse a member
+    /// with no key. Its configured coordinators stay: one of them may admit it,
+    /// and is how a list with its key can reach it. The key is back only when a
+    /// list holds this seat with one: a list that drops a seat without a key
+    /// gives it none, and neither does a poisoned lock. Asked after every
+    /// install and on every tick, so neither the loss nor the return of the key
+    /// needs a restart. The hook, registration and the sweep read the installed
+    /// set themselves and do not depend on this.
+    fn follow_own_key(&mut self) {
+        let missing = self.authorized.read().map_or(self.own_key_missing, |set| {
+            set.is_keyless(&self.local_id)
+                || (self.own_key_missing && !set.contains(&self.local_id))
+        });
+        if missing == self.own_key_missing {
+            return;
+        }
+        self.own_key_missing = missing;
+        if missing {
+            tracing::warn!(target: "mesh", "{OWN_KEY_MISSING}");
+            self.waiting_dials.cancel();
+            self.reconcile_coordinator_clients();
+        } else {
+            tracing::info!(target: "mesh", "{OWN_KEY_BACK}");
+            self.waiting_dials = CancellationToken::new();
+            for state in self.redial.values_mut() {
+                state.attempt = 0;
+            }
+        }
+    }
+
     /// Reconcile the derived coordinator clients (byzantion/5.4): fetch
     /// targets = membership ∩ directory entries advertising `coord` (the
     /// client directory ∪ the serving directory), never self, never a
     /// static `[[mesh.coordinators]]` id (a static entry always wins its
     /// derived twin — the manual override). One `coordinator::client` per
     /// target, spawned under a child of run()'s token and cancelled when
-    /// the target stops qualifying (left the set or stopped advertising).
+    /// the target stops qualifying (left the set or stopped advertising), and
+    /// when this seat loses its own capability key
+    /// ([`follow_own_key`](Self::follow_own_key)).
     /// The semantic bar: a seat that reaches ANY one coordinator learns the
     /// others with zero config.
     fn reconcile_coordinator_clients(&mut self) {
@@ -3085,7 +3137,7 @@ impl SupervisorCore {
                 }
             }
         }
-        desired.retain(|id, _| !self.static_coordinator_ids.contains(id));
+        desired.retain(|id, _| !self.own_key_missing && !self.static_coordinator_ids.contains(id));
 
         // Cancel clients whose target no longer qualifies…
         let sessions = &mut self.coordinator_sessions;
@@ -3166,10 +3218,16 @@ impl SupervisorCore {
 
     /// Schedule a dial for every target (static + derived) that is
     /// authorized, has no live connection, and has no dial in flight.
-    /// Revoked/absent peers are never dialed (checked here AND re-checked
-    /// pre-dial inside the task); inbound-only peers are not in this list
-    /// and are never redialed.
+    /// A peer that registration would refuse is never dialed: one that is
+    /// revoked or absent, or a member with no capability key, which may only be
+    /// dialed for coordination (checked here AND re-checked pre-dial inside the
+    /// task). Nor is anyone while this seat has no key itself
+    /// ([`follow_own_key`](Self::follow_own_key)). Inbound-only peers are not in
+    /// this list and are never redialed.
     fn reconcile_redials(&mut self) {
+        if self.own_key_missing {
+            return;
+        }
         let targets = self.dial_targets();
         for target in targets {
             let peer = target.id;
@@ -3183,12 +3241,7 @@ impl SupervisorCore {
             {
                 continue;
             }
-            let authorized = self
-                .authorized
-                .read()
-                .map(|s| s.contains_at(&peer, now_unix()))
-                .unwrap_or(false);
-            if !authorized {
+            if !may_dial(&self.authorized, &self.local_id, &peer) {
                 continue;
             }
             let state = self.redial.entry(peer).or_default();
@@ -3199,18 +3252,21 @@ impl SupervisorCore {
             let delay = backoff_delay(state.attempt);
             let transport = self.transport.clone();
             let authorized = self.authorized.clone();
+            let local = self.local_id;
+            let ended = self.waiting_dials.clone();
             let tx = self.tx.clone();
             self.tasks.spawn(async move {
                 if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = ended.cancelled() => {}
+                    }
                 }
-                // Pre-dial re-check: the peer may have been revoked while we
-                // backed off.
-                let still_member = authorized
-                    .read()
-                    .map(|s| s.contains_at(&target.id, now_unix()))
-                    .unwrap_or(false);
-                if !still_member {
+                // Pre-dial re-check: while we backed off the peer may have been
+                // revoked, or either end may have lost its key. An ended wait
+                // never dials, whatever the set says by now: a list that drops
+                // this seat can install before this task runs again.
+                if ended.is_cancelled() || !may_dial(&authorized, &local, &target.id) {
                     let _ = tx
                         .send(Event::DialFailed {
                             peer: target.id,
@@ -5276,6 +5332,16 @@ const OWN_CERT_LAPSED: &str = "this seat's own certificate has expired: every pe
     and no snapshot can reach it over the mesh; re-run the ceremony and copy the new snapshot \
     file onto this seat";
 
+/// Logged when this seat finds its own capability slot empty, at start or after
+/// an install.
+const OWN_KEY_MISSING: &str = "this seat has no capability key in the installed member list: it \
+    dials its configured coordinators and no other machine; to change that, have the member list \
+    signed again with this seat's key";
+
+/// Logged when a later list gives the key back.
+const OWN_KEY_BACK: &str = "this seat has a capability key in the installed member list again: it \
+    dials the other machines again";
+
 /// One lapsed member: its id, and its sole device uuid and expiry when known.
 type Lapse = (MeshId, Option<String>, Option<u64>);
 
@@ -5716,6 +5782,8 @@ impl MeshSupervisor {
             coord_clients: HashMap::new(),
             static_coordinator_ids: cfg.coordinators.iter().map(|c| c.id).collect(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services,
             poll_interval: cfg.poll_interval,
             coord_shutdown: None,
@@ -7866,6 +7934,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -8007,6 +8077,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -9296,6 +9368,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -9445,6 +9519,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -9702,6 +9778,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -11260,6 +11338,8 @@ mod tests {
             coord_clients: HashMap::new(),
             static_coordinator_ids: HashSet::new(),
             lapse_reported: LapseReported::default(),
+            own_key_missing: false,
+            waiting_dials: CancellationToken::new(),
             services: vec![],
             poll_interval: Duration::from_millis(50),
             coord_shutdown: None,
@@ -19158,6 +19238,8 @@ mod tests {
                 coord_clients: HashMap::new(),
                 static_coordinator_ids: HashSet::new(),
                 lapse_reported: LapseReported::default(),
+                own_key_missing: false,
+                waiting_dials: CancellationToken::new(),
                 services: vec![],
                 poll_interval: Duration::from_millis(50),
                 coord_shutdown: None,
@@ -20891,7 +20973,7 @@ mod tests {
                                 | Meanwhile::OwnKeyDropped
                                 | Meanwhile::Removed,
                                 Err(MeshCallError::Unreachable(why)),
-                            ) if why.contains("stopped admitting the peer") => {}
+                            ) if why.contains("stopped admitting this connection") => {}
                             (_, other) => panic!("{at}: {other:?}"),
                         }
                     }
@@ -21002,12 +21084,19 @@ mod tests {
 
         impl Rig {
             async fn new(id_peer: MeshId) -> Self {
+                Self::hooked(id_peer, AdmissionHook::new).await
+            }
+
+            async fn hooked(
+                id_peer: MeshId,
+                hook: impl FnOnce(Arc<RwLock<AuthorizedSet>>) -> AdmissionHook,
+            ) -> Self {
                 let (mut core, root, _, _) = serving_core().await;
                 let sk = random_secret();
                 let id_self = *sk.public().as_bytes();
                 let mut alpns: Vec<_> = DIALED.iter().map(|a| a.to_vec()).collect();
                 alpns.push(COORD_ALPN.to_vec());
-                let hook = AdmissionHook::new(core.authorized.clone());
+                let hook = hook(core.authorized.clone());
                 let (seat, registrar) = IrohTransport::bind_local(sk, alpns, hook).await.unwrap();
                 (core.transport, core.registrar) = (Arc::new(seat), registrar);
                 core.local_id = id_self;
@@ -21030,8 +21119,22 @@ mod tests {
             }
 
             fn list(&self, keyed: bool) -> Vec<u8> {
+                let own = [self.id_self];
+                self.list_without(if keyed { &[] } else { &own })
+            }
+
+            /// The next member list, holding the peer alone.
+            fn install_without_this_seat(&mut self) {
+                self.epoch += 1;
+                let members = [(self.id_peer, TARGET_UUID)];
+                let list = snapshot_bytes(&self.root, self.epoch, &members, &[]);
+                self.core.on_tick(Some(list), now_unix());
+                let installed = self.core.installed.read().unwrap().epoch;
+                assert_eq!(installed, self.epoch, "the list installs");
+            }
+
+            fn list_without(&self, keyless: &[MeshId]) -> Vec<u8> {
                 let members = [(self.id_self, SELF_UUID), (self.id_peer, TARGET_UUID)];
-                let keyless: &[MeshId] = if keyed { &[] } else { &[self.id_self] };
                 snapshot_bytes_keyless(&self.root, self.epoch, &members, keyless)
             }
 
@@ -21043,6 +21146,20 @@ mod tests {
                 self.core.on_tick(Some(list), now_unix());
                 let installed = self.core.installed.read().unwrap().epoch;
                 assert_eq!(installed, self.epoch, "the list installs");
+            }
+
+            /// Run the loop's events until `done`.
+            async fn until(&mut self, what: &str, done: impl Fn(&SupervisorCore) -> bool) {
+                tokio::time::timeout(PATIENCE, async {
+                    while !done(&self.core) {
+                        tokio::select! {
+                            event = self.events.recv() => self.core.on_event(event.unwrap()),
+                            () = tokio::time::sleep(Duration::from_millis(1)) => {}
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("never: {what}"));
             }
 
             fn stoa(&mut self) -> Answer {
@@ -21432,6 +21549,293 @@ mod tests {
                 .map(|c| (c.kind, c.direction))
                 .collect();
             assert_eq!(left, [(ConnKind::Presence, Direction::TheyDialed)]);
+        }
+
+        /// The peers and protocols that a seat asked to dial.
+        type Dials = Arc<Mutex<HashSet<(MeshId, Vec<u8>)>>>;
+
+        /// The seat's rule, with every dial it is asked about written down: the
+        /// hook asks before a packet leaves, so an attempt it refuses counts too.
+        #[derive(Debug)]
+        struct Recording {
+            set: Arc<RwLock<AuthorizedSet>>,
+            asked: Dials,
+        }
+
+        impl proxenos_ipc::MembershipView for Recording {
+            fn admits(&self, id: &MeshId) -> bool {
+                self.set.admits(id)
+            }
+
+            fn keyless_answer(
+                &self,
+                peer: &MeshId,
+                alpn: &[u8],
+                side: ConnSide,
+                local: &MeshId,
+            ) -> proxenos_ipc::KeylessAnswer {
+                if side == ConnSide::Outgoing {
+                    self.asked.lock().unwrap().insert((*peer, alpn.to_vec()));
+                }
+                self.set.keyless_answer(peer, alpn, side, local)
+            }
+        }
+
+        /// Pin 9: a seat without a key attempts no presence dial and polls no
+        /// coordinator it learned from a directory, also when its hook would
+        /// refuse them; a dial that waits out a backoff ends at the install. A
+        /// list that drops the seat brings neither back. A list with the key
+        /// brings both back with no restart, and a second loss ends them again.
+        #[tokio::test]
+        async fn a_seat_without_a_key_schedules_no_dial_until_it_has_one() {
+            let target = counting().await;
+            let asked = Dials::default();
+            let mut rig = Rig::hooked(target.id, |set| {
+                AdmissionHook::with_view(Arc::new(Recording {
+                    set,
+                    asked: asked.clone(),
+                }))
+            })
+            .await;
+            let (presence, coordination) = (
+                (target.id, PRESENCE_ALPN.to_vec()),
+                (target.id, COORD_ALPN.to_vec()),
+            );
+            let both = HashSet::from([presence.clone(), coordination]);
+            let up = |core: &SupervisorCore| {
+                core.registry.contains_key(&target.id)
+                    && core.coord_clients.contains_key(&target.id)
+                    && *asked.lock().unwrap() == both
+            };
+            let waits = |core: &SupervisorCore| core.redial[&target.id].inflight;
+            rig.core.coord_shutdown = Some(CancellationToken::new());
+            rig.core.static_peers = vec![StaticPeer {
+                id: target.id,
+                relay_url: None,
+                hints: target.hints.clone(),
+            }];
+            // Another coordinator's listing says that the target serves both.
+            let entry = DirEntry {
+                presence: true,
+                coord: true,
+                ..DirEntry::default()
+            };
+            rig.core
+                .directory
+                .insert(TEST_COORD, HashMap::from([(target.id, entry)]));
+
+            for round in ["the first loss", "the second loss"] {
+                rig.install(true);
+                rig.until(&format!("{round}: dialed while keyed"), up).await;
+
+                // A dial that would wait about a minute.
+                rig.core.registry.clear();
+                rig.core.redial.get_mut(&target.id).unwrap().attempt = 16;
+                asked.lock().unwrap().clear();
+                rig.core.on_tick(None, now_unix());
+                // After a loss and a return, too: an end left over from the
+                // loss would send the dial off at once, every time.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(waits(&rig.core), "{round}: a dial waits");
+                assert!(
+                    !asked.lock().unwrap().contains(&presence),
+                    "{round}: the dial did not wait"
+                );
+
+                rig.install(false);
+                assert!(rig.core.coord_clients.is_empty(), "{round}");
+                if round == "the second loss" {
+                    // Dropped before the waiting dial's task runs again.
+                    rig.install_without_this_seat();
+                }
+                rig.until(&format!("{round}: the waiting dial ends"), |core| {
+                    !waits(core)
+                })
+                .await;
+                for tick in 0..4 {
+                    // A list that drops the seat does not give the key back.
+                    if tick == 2 {
+                        rig.install_without_this_seat();
+                    } else {
+                        rig.core.on_tick(None, now_unix());
+                    }
+                    assert!(!waits(&rig.core), "{round}, {tick}: a dial was scheduled");
+                    assert!(rig.core.coord_clients.is_empty(), "{round}, {tick}");
+                }
+                assert!(
+                    !asked.lock().unwrap().contains(&presence),
+                    "{round}: a dial was attempted"
+                );
+            }
+        }
+
+        /// Every order in which lists take this seat's key, drop the seat and
+        /// bring it back: the key is back only with a list that holds the seat
+        /// with one. A seat dropped with its key is no member, which is not this
+        /// question. A poisoned lock changes nothing.
+        #[tokio::test]
+        async fn the_key_is_back_only_with_a_list_that_gives_the_seat_one() {
+            let mut rig = Rig::new(*random_secret().public().as_bytes()).await;
+            assert!(!rig.core.own_key_missing, "the first list");
+            // The seat in the list: with a key, without one, or not at all.
+            for (step, keyed, missing) in [
+                ("dropped with its key", None, false),
+                ("back without one", Some(false), true),
+                ("dropped without one", None, true),
+                ("back without one again", Some(false), true),
+                ("dropped again", None, true),
+                ("back with one", Some(true), false),
+                ("the key taken", Some(false), true),
+            ] {
+                match keyed {
+                    Some(keyed) => rig.install(keyed),
+                    None => rig.install_without_this_seat(),
+                }
+                assert_eq!(rig.core.own_key_missing, missing, "{step}");
+            }
+
+            let set = rig.core.authorized.clone();
+            std::thread::spawn(move || {
+                let _held = set.write().unwrap();
+                panic!("poison the lock");
+            })
+            .join()
+            .unwrap_err();
+            rig.core.follow_own_key();
+            assert!(rig.core.own_key_missing, "a poisoned lock");
+        }
+
+        /// A dial scheduled under one list asks the installed one before it
+        /// leaves: it is not attempted once its peer has lost its key, or its
+        /// place in the list. Nothing is polled between the two lists: this
+        /// runtime has one thread, and the test does not wait there.
+        #[tokio::test]
+        async fn a_scheduled_dial_asks_the_latest_list_before_it_leaves() {
+            for peer_stays in [true, false] {
+                let target = counting().await;
+                let mut rig = Rig::new(target.id).await;
+                rig.core.static_peers = vec![StaticPeer {
+                    id: target.id,
+                    relay_url: None,
+                    hints: target.hints.clone(),
+                }];
+                rig.install(true);
+                assert!(rig.core.redial[&target.id].inflight, "scheduled");
+
+                rig.epoch += 1;
+                let list = if peer_stays {
+                    rig.list_without(&[target.id])
+                } else {
+                    let members = [(rig.id_self, SELF_UUID)];
+                    snapshot_bytes(&rig.root, rig.epoch, &members, &[])
+                };
+                rig.core.on_tick(Some(list), now_unix());
+
+                let attempted = tokio::time::timeout(PATIENCE, async {
+                    loop {
+                        match rig.events.recv().await.unwrap() {
+                            Event::DialFailed { peer, attempted } if peer == target.id => {
+                                return attempted;
+                            }
+                            other => rig.core.on_event(other),
+                        }
+                    }
+                })
+                .await
+                .expect("the dial reports its end");
+                assert!(!attempted, "the peer stays: {peer_stays}");
+                assert_eq!(target.attempts.load(SeqCst), 0, "{peer_stays}");
+            }
+        }
+
+        /// A member that lost its key is no presence target either, named in the
+        /// config or learned from a directory: the hook would refuse each dial.
+        #[tokio::test]
+        async fn a_keyless_peer_is_never_scheduled_for_presence() {
+            for named in [true, false] {
+                let target = counting().await;
+                let mut rig = Rig::new(target.id).await;
+                if named {
+                    rig.core.static_peers = vec![StaticPeer {
+                        id: target.id,
+                        relay_url: None,
+                        hints: target.hints.clone(),
+                    }];
+                }
+                let entry = DirEntry {
+                    presence: true,
+                    ..DirEntry::default()
+                };
+                rig.core
+                    .directory
+                    .insert(TEST_COORD, HashMap::from([(target.id, entry)]));
+                rig.epoch += 1;
+                let list = rig.list_without(&[target.id]);
+                rig.core.on_tick(Some(list), now_unix());
+                assert_eq!(rig.core.dial_targets().len(), 1, "it is a target");
+                assert!(rig.core.redial.is_empty(), "named {named}: scheduled");
+
+                rig.install(true);
+                assert!(
+                    rig.core.redial[&target.id].inflight,
+                    "named {named}: with its key it is dialed"
+                );
+            }
+        }
+
+        /// F1 end to end, from the start: a seat whose first list gives it no
+        /// key polls the coordinator in its config, dials no peer, and dials its
+        /// peers once a list on disk gives it one.
+        #[tokio::test]
+        async fn a_seat_that_starts_without_a_key_still_polls_its_configured_coordinator() {
+            let dir = custody_tempdir();
+            let id_seat = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let (coordinator, peer) = (counting().await, counting().await);
+            let root = MeshRoot::generate();
+            let members = [
+                (id_seat, SELF_UUID),
+                (peer.id, TARGET_UUID),
+                (coordinator.id, "00000000-0000-4000-8000-0000000000a6"),
+            ];
+            let without = snapshot_bytes_keyless(&root, 1, &members, &[id_seat]);
+            let paths = write_paths(dir.path(), &root, &without);
+            let mut cfg = config(
+                &paths,
+                inert_keepalive(),
+                vec![StaticPeer {
+                    id: peer.id,
+                    relay_url: None,
+                    hints: peer.hints.clone(),
+                }],
+            );
+            cfg.coordinators = vec![CoordinatorPeer {
+                id: coordinator.id,
+                relay_url: None,
+                hints: coordinator.hints.clone(),
+            }];
+            let sup = MeshSupervisor::start(cfg).await.unwrap();
+            let token = CancellationToken::new();
+            let run = tokio::spawn(sup.run(token.clone()));
+            let asked = async |of: &Counting, alpn: &[u8]| {
+                tokio::time::timeout(PATIENCE, async {
+                    while !of.asked.lock().unwrap().contains(alpn) {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("never: {}", String::from_utf8_lossy(alpn)));
+            };
+
+            asked(&coordinator, COORD_ALPN).await;
+            assert_eq!(peer.attempts.load(SeqCst), 0);
+
+            let with = snapshot_bytes(&root, 2, &members, &[]);
+            std::fs::write(&paths.snapshot, with).unwrap();
+            asked(&peer, PRESENCE_ALPN).await;
+            token.cancel();
+            run.await.unwrap();
         }
     }
 
