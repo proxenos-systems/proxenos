@@ -286,6 +286,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `.claude/rules/vm-backends.md`) — never a raw `kill(pid)` (bar an init refused at
   or before its start), nor a path merely derived from a possibly-recycled PID.
 - `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
+- proxd writes no literal environment variable into a sandbox's row, neither its
+  name nor its value.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
@@ -294,7 +296,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
   agent door) holds one spare descriptor across `accept(2)` — best effort, never
   a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
-  one, at WARN or above (invariants.md).
+  one (WARN or above) or, for a 9p share, with its one mount (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;

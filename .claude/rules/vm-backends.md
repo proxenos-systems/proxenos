@@ -54,16 +54,18 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
-  typed); each connection serves on a dedicated landlocked thread — the SOLE
-  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
-  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
-  vendored `p9`.
+  typed); each share takes one connection for its VM's life, served on a
+  dedicated landlocked thread, refused at create where landlock cannot be ARMED
+  (the LSM's answer, never a kernel-version parse) or the source is missing, no
+  folder, a link or gives no answer in 30 s; names, attribute changes and the
+  symlink policy (ADR 0027) are the vendored `p9`'s own checks.
 - The share ceiling and the descriptor budget are ONE change: the bounded fid
   table, the per-share reservation and `NOFILE_TARGET` move together, and a
   create that cannot reserve refuses with the existing `unavailable` code.
 - The per-VM mux accept loops (control/egress/inference/drop/9p) share the
   IPC listener's fault classification (`proxenos_ipc::UnixAcceptSupport`);
-  only a fatal `accept(2)` ends one, and never silently (WARN).
+  only a fatal `accept(2)` ends one, and never silently (WARN); the 9p one also
+  ends with its one connection.
 - A Firecracker guest's relays send their bytes in length-marked pieces, greeting
   first, an empty piece as the end (Firecracker swallows a half-close); proxd
   refuses a data connection without the greeting; both sides change together

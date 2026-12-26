@@ -191,6 +191,7 @@ m25() {
 }
 m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProduct = \"systems.proxenos.beta.relay.yearly\""; done = 1 }'; }
 m80() { edit "$SV" '{ print } /^import / && !done { print "private let bundleID = \"systems.proxenos.Root.beta\""; done = 1 }'; }
+m81() { edit "$SV" '{ print } /^import / && !done { print "private let oldService = \"systems.proxenos.ProxenosRoot\""; done = 1 }'; }
 m27() { edit "$SUB" '/^#endif/ && !done { print; print "    static var productIDs: [String] { [] }"; done = 1; next } { print }'; }
 m28() { edit "$SUB" '/^#endif/ && !done { print; print "    static let legacyID = \"systems.proxenos.relay.monthly\""; done = 1; next } { print }'; }
 m29() { edit "$CB" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.beta\.relay\.yearly"/, "\"systems.proxenos.relay.yearly\"") } { print }'; }
@@ -456,6 +457,7 @@ CASES=(
   "M25|m25|$FAIL4|configuration $APP_DEBUG_ID's bundle id|Debug carrying the beta bundle id"
   "M26|m26|$FAIL5|outside Subscription.swift|a beta product id in SubscriptionView.swift"
   "M80|m80|$FAIL5|outside Subscription.swift|the beta bundle id, which only extends the keychain name, in SubscriptionView.swift"
+  "M81|m81|$FAIL5|outside Subscription.swift|the retired keychain name, in SubscriptionView.swift"
   "M27|m27|$FAIL5|one 'static let productIDs = [' per arm|a second productIDs declaration"
   "M28|m28|$FAIL5|product id literal outside the ring block|a product id outside the ring block"
   "M29|m29|$FAIL5|compose.beta.yaml's product ids|compose.beta.yaml carrying the production id"

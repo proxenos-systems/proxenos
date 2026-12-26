@@ -5032,6 +5032,30 @@ mod tests {
         rig.assert_no_stop(StdDuration::from_millis(200)).await;
     }
 
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let rig = AvfWallClockRig::new(VmState::Running).await;
+        crate::test_support::refuse_sandbox_row_updates(rig.backend.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let supervisor = rig.spawn_supervisor(StdDuration::from_secs(30), avf_retry_fast);
+        rig.set_state(VmState::Stopped);
+        join_supervisor(supervisor).await;
+        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        assert!(
+            rig.row().await.sandbox.terminated_at.is_none(),
+            "row ACTIVE"
+        );
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+    }
+
     /// owed/release-readiness/t11/06: a stop AVF answered with an error names
     /// nobody for the exit that follows, and does not keep a later destroy
     /// from being named: a destroy's or a create rollback's (`None`), over the

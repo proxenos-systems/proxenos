@@ -171,6 +171,8 @@ APPROVED_CHANGES=(
   # (rr-operator-root-keychain-3).
   "$APP_DIR/SecureEnclaveSigner.swift a95070e4984648daf4ad4656fa616ae0fc949fc9 b65e8dcceacb8c641ad663fb6a9fa772b7901726 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
   "$APP_DIR/Baseline.swift 058c508557639ace5070b7cf0c839e54b27da850 472cdff447b1de75e231fb77f062058af2e5dcd0 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
+  # The moving code is out again, approved by name (rr-operator-root-keychain-3).
+  "$APP_DIR/SecureEnclaveSigner.swift b65e8dcceacb8c641ad663fb6a9fa772b7901726 2176960b17cf459c107fc65e9c6fc9b8618ba720 e2c8122a2a130078ac91729db78c5555c8849721"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -792,9 +794,9 @@ arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -o
 # Product.products(for:)) escapes the ring block. The one other
 # `systems.proxenos.` literal the app holds is the keychain service name. It is
 # spelt like the production bundle id, so that id passes here too; the beta
-# id does not (the closing quote). The old name goes with owed/release-readiness/t13/98.
+# id does not (the closing quote).
 stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
-  | grep -v -e ':"systems.proxenos.Root"$' -e ':"systems.proxenos.ProxenosRoot"$' || true)"
+  | grep -v ':"systems.proxenos.Root"$' || true)"
 [ -z "$stray_ids" ] \
   || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
 

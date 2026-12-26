@@ -4447,6 +4447,38 @@ mod tests {
         helper.assert_no_request(Duration::from_millis(200)).await;
     }
 
+    /// future/0238, the supervisor's side: a sandbox that the wall clock ends
+    /// while the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let pipe = scripted_helper_pipe("wall-clock-row-refused");
+        let mut helper = ScriptedHelper::serve(&pipe);
+        let rig = WallClockRig::new(&pipe).await;
+        crate::test_support::refuse_sandbox_row_updates(rig.env.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let supervisor = rig.spawn_supervisor(Duration::from_millis(20), retry_fast);
+        helper
+            .answer_next(rig.vm_id, FakeReply::Confirm, "the wall clock's stop")
+            .await;
+        tokio::time::timeout(Duration::from_secs(10), supervisor)
+            .await
+            .expect("the supervisor ends at its close")
+            .unwrap();
+        assert_eq!(events.row_write_errors(rig.sandbox_id), 1);
+        assert!(
+            rig.row().await.sandbox.terminated_at.is_none(),
+            "row ACTIVE"
+        );
+        assert_eq!(rig.events("sandbox.unexpected_termination").await, 1);
+    }
+
     /// future/0118, one terminal writer: a `destroy()` between two wall-clock
     /// attempts owns the row (`Killed { 9 }`, one `sandbox.destroyed`), and the
     /// supervisor's next attempt is the silent loser — no helper call, no

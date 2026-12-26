@@ -895,10 +895,10 @@ impl FirecrackerBackend {
         // (ADR-0007 D1, the AVF arm). NO `proxenos.mount.<i>` token is ever
         // emitted by this backend (those are virtiofs-specific).
         //
-        // Fail-closed on a landlock-less host: the p9 crate does not
-        // confine paths itself (ADR 0026 as-built — it is designed to run
-        // inside a minijail), so the daemon's per-thread landlock is the
-        // sole filesystem-confinement boundary for a share. A host that
+        // Fail-closed on a landlock-less host: the p9 crate is designed to
+        // run inside a minijail (ADR 0026 as-built), so the daemon's
+        // per-thread landlock is what confines every open a share makes
+        // (`fc_shares`'s module doc has the rest). A host that
         // cannot arm a Landlock ruleset cannot serve a writable share
         // safely, so it is refused at create rather than served
         // unconfined. The answer is the LSM's own — `self.landlock` was
@@ -956,11 +956,19 @@ impl FirecrackerBackend {
             landlock_for_shares,
             opened_image.as_ref().map(|o| o.format.as_ref()),
         )?;
+        // Each shared folder is opened once, here; from now on the share is that
+        // handle.
+        let mut p9_roots = Vec::with_capacity(p9_shares.len());
+        for (index, host) in p9_shares {
+            let limit = super::fc_shares::SHARE_ROOT_LIMIT;
+            let root = super::fc_shares::open_share_root_within(host, limit).await?;
+            p9_roots.push((index, root));
+        }
 
-        let p9_fd_reservation = if p9_shares.is_empty() {
+        let p9_fd_reservation = if p9_roots.is_empty() {
             None
         } else {
-            let requested = p9_shares.len();
+            let requested = p9_roots.len();
             Some(
                 Arc::clone(&self.p9_share_admission)
                     .try_acquire_many_owned(requested as u32)
@@ -1092,14 +1100,14 @@ impl FirecrackerBackend {
 
         // byzantion/9.3: one more mux listener per writable Bind (the 9p
         // share plane, `v.sock_5200{3+i}`), bound BEFORE InstanceStart like
-        // the trio. Carries `(listener, host root, share index)` for the
+        // the trio. Carries `(listener, share root, share index)` for the
         // accept loops spawned after the VMM configures.
-        let mut p9_listeners: Vec<(UnixListener, PathBuf, usize)> =
-            Vec::with_capacity(p9_shares.len());
-        for (index, host_root) in &p9_shares {
-            let port = super::fc_shares::P9_SHARE_PORT_BASE + *index as u32;
+        let mut p9_listeners: Vec<(UnixListener, std::fs::File, usize)> =
+            Vec::with_capacity(p9_roots.len());
+        for (index, share_root) in p9_roots {
+            let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
             match bind_mux(port) {
-                Ok(listener) => p9_listeners.push((listener, host_root.clone(), *index)),
+                Ok(listener) => p9_listeners.push((listener, share_root, index)),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
                     self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
@@ -1572,12 +1580,12 @@ impl FirecrackerBackend {
         };
 
         // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
-        // individual listener admits one live mount connection.
+        // takes one connection, the guest's mount.
         let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
             .into_iter()
-            .map(|(listener, host_root, index)| {
+            .map(|(listener, share_root, index)| {
                 tokio::spawn(super::fc_shares::run_p9_share_accept_loop(
-                    listener, host_root, sandbox_id, index,
+                    listener, share_root, sandbox_id, index,
                 ))
             })
             .collect();
@@ -4151,6 +4159,29 @@ mod tests {
         );
         assert_eq!(fixture.reason().await, None);
         assert!(fixture.terminal_events().await.is_empty());
+    }
+
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let fixture = destroy_fixture().await;
+        crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        fixture.sigkill_and_await_the_supervisor().await;
+        assert_eq!(events.row_write_errors(fixture.id), 1);
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert_eq!(
+            fixture.terminal_events().await,
+            vec!["sandbox.unexpected_termination"]
+        );
     }
 
     /// No observation is never death: a pidfd the reactor cannot watch
