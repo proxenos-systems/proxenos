@@ -19,7 +19,7 @@ identity, the join block, and a place to type the join code. Until it does:
 - add the machine at a ceremony as you do now, with the two keys from the
   identity line (`endpoint_id` and `capability_pubkey`);
 - give `proxd join` the two files the phone shares after the ceremony
-  (`root-pub.sec1` and `snapshot.bin`); the pasted block needs a phone app
+  (`root-pub.sec1` and `snapshot-1.bin`); the pasted block needs a phone app
   that makes it;
 - `proxd join` still shows a join code at the end; there is nowhere to type
   it yet, and nothing waits for it.
@@ -38,6 +38,15 @@ done.
 The lock is a small empty file beside the state directory (for example
 `~/Library/Application Support/.proxenos.proxd-lock` on a Mac), so your
 account must be able to create files in the state directory's parent.
+
+**Where `proxd` is, if you installed only the desktop app.** On a Mac it is
+inside the app: `/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux
+the app keeps a copy at `~/.local/share/proxenos/bin/proxd` once "Start the
+daemon at login" has been on in its Settings, and the copy stays when the
+switch is off. On both, turn that switch on once first (it also writes the
+first `config.toml`), and type the full path wherever this guide says
+`proxd`. `proxd identity` and `proxd join` need the daemon stopped: turn the
+switch off before step 1, and on again at the end of step 3.
 
 ## 1. Show the machine's identity
 
@@ -77,8 +86,12 @@ of text.
 With the files:
 
 ```
-proxd join root-pub.sec1 snapshot.bin
+proxd join root-pub.sec1 snapshot-1.bin
 ```
+
+The phone names the member list by its number, which goes up with each list
+it signs: `snapshot-1.bin` is a mesh's first. Use the name of the file the
+phone gave you, here and wherever this guide says `snapshot-1.bin`.
 
 Or paste the block (it starts with `proxenos-join v1`), then end the input
 (Ctrl-D, or Ctrl-Z then Enter on Windows):
@@ -89,16 +102,28 @@ proxd join -
 
 `proxd join` first checks that the member list is signed by the root key it
 came with, and that it names this machine's own keys. Then it asks you to
-type the 16 characters the phone shows under the mesh's root key. It shows
-nothing of the key it received until what you type matches: read the
-characters from the phone, never from the message that carried the files.
+type 16 characters: the Fingerprint that the phone shows when you tap "Show
+root key QR + fingerprint" (four groups of four), not the "Public key" line
+of its first screen. It shows nothing of the key it received until what you
+type matches: read the characters from the phone, never from the message
+that carried the files.
 For an unattended install, give them with `--root-fingerprint`.
 
 When it has installed the files, it prints the lines to add to
 `config.toml`, then a join code. Type the join code into the phone to finish
 (once the phone has the step; see "What the phone does today").
 Add the printed lines to `config.toml` in the state directory, then start
-the daemon.
+the daemon. With the two files and a mesh that has a relay, it prints only
+the `[mesh]` line and says that no coordinator entry is printed: also add
+the coordinator and subscription lines that the relay's operator gives you.
+
+**What the coordinator does, if your mesh has one.** Your phone signs the
+list of machines in your mesh, but it isn't always on, and it sends the list
+nowhere itself. Once a new list is on one of your machines, the coordinator
+gets it from there, holds it and hands it to the others, and it helps them
+find each other. When you remove a machine, that is how the others find out.
+It can't change the list: only your phone can sign it, and every machine
+checks the signature.
 
 If your mesh has no relay, the printed lines include a `[[mesh.peers]]`
 entry for each machine already in the mesh, and this machine's own entry,
@@ -215,7 +240,8 @@ Replace them:
    mesh with no relay, and no coordinator other than this machine,
    nothing brings it to them: each one keeps trusting the old keys until
    the new member list is put on it. To put a member list on a machine,
-   copy `snapshot.bin` over the one its `[mesh]` table uses (by default in
+   copy the phone's new list over the `snapshot.bin` its `[mesh]` table
+   uses (by default in
    the state directory's `mesh` folder). It must be newer than the list the
    machine last had: proxd does not go back to an older one, also after a
    restart. On Windows, copy it, do not move it: a moved file keeps its
@@ -239,7 +265,7 @@ Replace them:
    doesn't already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
    the new one `proxd join` prints. They let it in only once each has the
-   member list you gave `proxd join`: put that `snapshot.bin` on each of
+   member list you gave `proxd join`: put that list on each of
    them. If this machine serves the mesh's coordinator
    (`serve_coordinator = true`), the other machines' coordinator entry
    still names its old `endpoint_id`, and they stop getting membership

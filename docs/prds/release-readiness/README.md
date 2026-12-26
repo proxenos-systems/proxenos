@@ -237,10 +237,11 @@ outside user reaches runs a build that holds it.
   unchecked.
 
 - **DIST-14** `owed/release-readiness/t13/85` holds, before any outside
-  tester's mesh is composed, hand-held first testers included: the
-  coordinator's capability key is made and destroyed on the tester's own
-  machine and never reaches a company machine. It does not gate internal
-  testing or W3 (rr-compose-path-3; listed by rr-owed-dist-lines-1117-1).
+  tester's mesh is composed, hand-held first testers included: the relay's
+  coordinator is a member with no capability key from the mesh's first member
+  list on. It does not gate internal testing or W3
+  (rr-operator-coord-keyless-1, rr-compose-path-3; listed by
+  rr-owed-dist-lines-1117-1).
 - **DIST-15** `owed/release-readiness/t13/98` is done, before any outside
   tester gets a build: the root app's stored keychain items have moved to the
   new name, and the moving code is out again (rr-root-keychain-name-1,
@@ -517,11 +518,11 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **Desktop builds to testers:** the local build scripts (a `release.yml`
   dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
   unpublished draft, `docs/build/release.md`); updates are
-  manual while the repository is private (the updater endpoint is a GitHub
-  release URL on the private repository, `app/src-tauri/tauri.conf.json:45`,
+  manual while no release is published (the updater endpoint is a GitHub
+  release URL, `app/src-tauri/tauri.conf.json:45`,
   H13).
 - **Testers:** five or fewer internal team members, onboarded by an
-  operator-composed ceremony. There is no GUI pairing at BETA: the app
+  operator-led ceremony. There is no GUI pairing at BETA: the app
   composer expresses only `grants: none`, and `mesh-root` ships in no
   bundle. This is a stated descope.
 - **The personal Apple team and Developer ID** stay active and unrevoked
@@ -593,9 +594,10 @@ Other tracks carry their own inventories in their PRDs.
 | Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Deleted within 30 days of the beta's end (`docs/beta/operator-runbook.md` A10) |
+| A tester's first member list and root key, for the operator's check | the two files the phone shares at the first signing. `snapshot-<number>.bin`: one certificate per machine and one for the coordinator (endpoint id, device uuid, capability public key or none, the fixed user id `operator`, the role `member`, no routes, the date the certificate ends), the relay set (name, address, region) and any revoked ids. `root-pub.sec1`: the root's public key. Public values, no secret; the names typed on the phone are not in the list | tester → operator, in the setup session | the operator's Mac | Deleted at the end of that session, also when it ends early, and no copy of what the check printed is kept (`docs/beta/operator-runbook.md` Part E step 7). The root's hash stays in the comp row and the mapping (the two rows above) |
 | Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; one bind line was read at W2b on 2026-11-18 (`subscription bound`, `outcome="updated"`; rr-w2b-0061-verdicts-1); the re-bind and refused forms are from source. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
 | Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
-| Beta relay (agora-beta) | slots in RAM; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
+| Beta relay (agora-beta) | slots in RAM, each with the newest signed member list it has been given for its mesh (what a list holds: the row "A tester's first member list and root key" above); no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
 | Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
 | Relay QUIC address discovery (agora on UDP 7842, the beta relay and fsn1, from the redeploy) | a prober's source IP and UDP port as the relay sees them, and the QUIC/TLS connection state; no endpoint id and no certificate (the prober presents none), though the relay could join the UDP port to a seat's relay connection by IP and timing | any prober → the relay, which returns that address to the prober | relay RAM only; not the journal, not `events.jsonl` | the connection's life: a seat keeps one connection per address family open while that relay is in its map; it ends when the seat stops, when the relay restarts, or after 35 s without traffic |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple; Apple passes the crash logs and feedback on to us, and we use them only to fix bugs | Apple; the crash logs and feedback passed to us are kept in App Store Connect | Apple's policy; the app adds no analytics |
@@ -638,8 +640,8 @@ first epoch of the re-root is an unusual shape.
   production mesh; sandbox purchases cost nothing and access is a
   time-limited comp grant; what the beta box and relay log (the inventory
   above); TestFlight sends crash data and feedback to Apple, the desktop app
-  reports nothing; the desktop app does not update itself while the
-  repository is private; the AppImage is not signed and comes from the
+  reports nothing; the desktop app does not update itself during the beta,
+  since no release is published; the AppImage is not signed and comes from the
   operator directly; member certs need a ceremony every 90 days; a machine can
   stay off the mesh after its network returns, until proxd restarts
   (`future/0157`); losing the phone means re-pairing; no Windows testers; the
@@ -1564,7 +1566,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3: answered from the tree — the snapshot installs, WARNs and serves (`crates/proxenos-agora/src/lib.rs`, `run_hosted`) |
 | H11 | Creating a Developer ID certificate requires the Account Holder role. | W1 |
 | H12 | Apple accepts a `.beta` suffix for a standalone app record. | W1 |
-| H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
+| H13 | The desktop updater gets a 404 while no release is published. | the first tester install |
 | H14 | fsn1's events-file rotation matches production's. | Unread at R3 (the builder may not reach fsn1); the beta relay keeps no events file (`events_jsonl` unset since W2), so nothing of the beta's depends on it |
 
 H6 is the outcome of the operator's answers to App Store Connect's

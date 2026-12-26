@@ -434,6 +434,50 @@ async fn the_single_mesh_coordinator_admits_a_keyless_member() {
     agora.stop().await;
 }
 
+/// owed/release-readiness/t13/85: agora coordinates when its OWN certificate
+/// holds no capability key. A control, not a pin: agora reads no capability
+/// slot, so it has no check of its own that this holds in place. It stands
+/// against a later change that would make the coordinator need a key.
+#[tokio::test]
+async fn the_single_mesh_coordinator_serves_with_no_capability_key_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let (id_a, id_b) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        (id_b, "00000000-0000-4000-8000-0000000000db"),
+        agora_member(),
+    ];
+    let keyless = [agora_member().0];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &keyless);
+    let snap2 = snapshot_bytes_keyless(&root, 2, &members, &keyless);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+    let set = set_from(&snap1, &authority);
+    assert!(
+        set.is_keyless(&agora.id) && !set.is_keyless(&id_a) && !set.is_keyless(&id_b),
+        "the fixture's coordinator, and no other member, has an empty slot"
+    );
+
+    // Each member's own hook carries the seat's rule, and lets it dial a
+    // keyless member for coordination.
+    let (_ta, conn_a) = member_conn(1, set.clone(), &agora).await;
+    let (_tb, conn_b) = member_conn(2, set, &agora).await;
+    match request(&conn_a, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("expected newer, got {other:?}"),
+    }
+    match request(&conn_a, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    assert_eq!(await_notify(&conn_b).await.epoch, 2);
+    agora.stop().await;
+}
+
 /// Owed t9/109: the loop closes its endpoint before it returns. Left to its
 /// last handle's drop, the endpoint is aborted, and the shutdown closes just
 /// queued can be lost. The test's own handle keeps the endpoint alive, so that
@@ -1580,6 +1624,57 @@ mod hosted_multitenant {
             request(&conn, fetch(&auth, 1)).await.body,
             Some(coord_response::Body::NotNewer(_))
         ));
+        agora.stop().await;
+    }
+
+    /// owed/release-readiness/t13/85, the hosted half: the hosted coordinator
+    /// takes a slot's first member list, and serves it, when that list gives
+    /// agora's own certificate no capability key. A control, not a pin, as
+    /// its single-mesh twin says.
+    #[tokio::test]
+    async fn the_hosted_coordinator_serves_with_no_capability_key_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let root = MeshRoot::generate();
+        let auth = root.root_public_sec1();
+        let id_m = *secret(0xc1).public().as_bytes();
+        agora.registry.get_or_create(&auth, now_unix());
+        let snap = snapshot_bytes_keyless(
+            &root,
+            1,
+            &[
+                (agora.id, "00000000-0000-4000-8000-00000000a90a"),
+                (id_m, "00000000-0000-4000-8000-0000000000dc"),
+            ],
+            &[agora.id],
+        );
+        let set = set_from(&snap, &auth);
+        assert!(
+            set.is_keyless(&agora.id) && !set.is_keyless(&id_m),
+            "the fixture's coordinator, and not its member, has an empty slot"
+        );
+
+        // The member fills the slot with the mesh's first list.
+        let (filler, conn) = dial(0xc1, set.clone(), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn, publish(&snap)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(slot.is_member(&id_m) && slot.is_member(&agora.id));
+        drop(conn);
+        drop(filler);
+
+        // A fresh connection is admitted and served the list from the slot.
+        let (_t, conn) = dial(0xc1, set, &agora).await;
+        match request(&conn, fetch(&auth, 0)).await.body {
+            Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap),
+            other => panic!("expected newer, got {other:?}"),
+        }
         agora.stop().await;
     }
 

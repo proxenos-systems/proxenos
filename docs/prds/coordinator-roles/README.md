@@ -12,13 +12,15 @@
 >   Who may hold the names is open. ADR 0030 decision 6 is unchanged.
 > - **Part 1, the empty capability slot's one meaning:** the operator made nine picks among the
 >   proposed options: A1-default with a stated answer, B1, D1, E1, F1 on-demand and G1
->   (`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), then H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stays open. The outside
+>   (`rr-coord-p1-a-1`, `rr-coord-p1-b-1`, `rr-coord-p1-d-1`, `rr-coord-p1-e-1`, `rr-coord-p1-f-1`, `rr-coord-p1-g-1`), then H1, I1 and J1 (`rr-coord-p1-h-1`, `rr-coord-p1-i-1`, `rr-coord-p1-j-1`); C stayed open then. The outside
 >   reviewer read the fold of those picks and returned CLEAR after one fix round; in that last
 >   read it applied one correction of its own. The operator approved the three normative texts
 >   by name on 2026-11-15 (`rr-coord-p1-approve-1`): the invariant bullet, the rule-file headline and
 >   the ADR 0020 amendment, with C's brackets open. The operator also accepted the close
->   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); the stage table's phone lines
->   stay **PROPOSED** until C is chosen (`rr-coord-p1-phone-lines-1`). Nothing is built.
+>   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); C was chosen
+>   (`rr-coord-roles-c-1`), and the stage table's phone lines stay **PROPOSED** until their final
+>   wording is approved (`rr-coord-p1-phone-lines-1`). Milestones 1 and 2 are built (#864); the rest
+>   is owed to a second PR (see "Part 1 as built").
 > - **Part 2, the coordinator on by default:** not yet written. It goes for approval with the
 >   results of a host spike this session writes and does not run.
 > **Track name:** open; the operator may rename it and this directory.
@@ -1605,7 +1607,8 @@ and pins are numbered as above.
 
 **Changed above since, on 2026-12-17** (`rr-ledger-marks-table-2`): the unfilled reference marks
 were filled, and two sentences were reworded: the one that named those marks, and the first one on
-where a name comes from, in option set 3.
+where a name comes from, in option set 3. **And on 2026-12-25:** the header's account of part 1 was
+brought up to date (C was chosen, and milestones 1 and 2 are built).
 
 **Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
 `rr-coord-roles-c-1`), D1, H1 and I1. The normative texts above entered their files cut to what
