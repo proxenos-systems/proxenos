@@ -6374,10 +6374,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   folder of it, or of a later one, that this root signed, that does not
   say which root did, or that cannot be read; an empty folder does not
   count. Nothing is signed while the list itself cannot be read. A list
-  that cannot be read, and files that cannot be settled, are told at once,
-  at a start and at an import too. Another root's folder of the same epoch
-  is kept beside the list's folders as `earlier-epoch-<N>-<time>`, not
-  listed. The tests are in
+  that cannot be read, and files that cannot be settled, are told at a
+  start and at an import. Another root's folder of the same epoch is kept
+  beside the list's folders as `earlier-epoch-<N>-<time>`, not listed.
+  The tests are in
   `SigningStateTests.swift`: `aReviewOfOtherRecordsIsNotSigned`,
   `aSigningNeverMakesARoot`,
   `theNextStartHasEveryRecordedFileAndNoOther`,
