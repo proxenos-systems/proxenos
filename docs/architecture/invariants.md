@@ -335,7 +335,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   gate; at an equal number, the kept one. If the gate refuses it, no older list
   is used: the seat starts with no members. That number is a floor for the
   whole run: a list below it is refused as a rollback, whatever source it comes
-  from.
+  from. The rule does not hold across a state folder restored as a whole, a
+  proxd that ends before an installed list is written, a kept list removed by
+  hand or one that the root did not sign, a leave followed by a new join, a
+  root switched away and back, or a downgrade to a build before it: the start
+  then knows only of the lists that it finds, and these can be older.
 - **A start never goes back behind the newest grant set the seat had
   installed.** The seat keeps the newest set it installed, byte for byte, in
   `<state_dir>/mesh/grant-set.kept.bin`, and a start reads it and the
