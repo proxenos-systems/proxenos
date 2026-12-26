@@ -283,6 +283,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `.claude/rules/vm-backends.md`) — never a raw `kill(pid)` (bar an init refused at
   or before its start), nor a path merely derived from a possibly-recycled PID.
 - `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
+- proxd writes no literal environment variable into a sandbox's row, neither its
+  name nor its value.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
