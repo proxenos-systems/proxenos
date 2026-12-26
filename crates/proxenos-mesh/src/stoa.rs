@@ -48,12 +48,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::carrier::Gated;
 use crate::coord::{read_frame, write_frame};
+use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
-use crate::{MeshCallError, STOA_ALPN, outbound};
+use crate::{MeshCallError, STOA_ALPN};
 
-/// Bound on one outbound stoa phase (dial, and separately the response wait) —
-/// the redial-machinery bound reused; a wedged peer must not park a dispatch
-/// arm forever.
+/// Bound on one outbound stoa phase (the dial, sending the request, the response
+/// wait, each by itself) — the redial-machinery bound reused; a wedged peer must
+/// not park a dispatch arm forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 // A dial under this bound must not outlast the accept side's handshake deadline.
 const _: () =
@@ -368,24 +369,66 @@ async fn call_inner(
     // Request-scoped by design: `conn` closes the connection when it drops,
     // which is on every exit below, before the outcome reaches the caller.
     let conn = outbound::register(conn, STOA_DONE, loop_tx).await?;
-    let mut stream = conn.open_stream().await?;
-    write_frame(&mut stream, &frame)
-        .await
-        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-    let response: StoaResponse = tokio::time::timeout(CALL_TIMEOUT, read_frame(&mut stream))
-        .await
-        .map_err(|_| MeshCallError::Unreachable("response timed out".into()))?
-        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
-    match response.body {
+    match exchange(&conn, &frame).await?.body {
         Some(stoa_response::Body::Refused(r)) => Err(MeshCallError::Refused(r.reason)),
         Some(body) => Ok(body),
         None => Err(MeshCallError::Protocol("missing response body".into())),
     }
 }
 
+/// One request out on the registered connection, and its answer in.
+async fn exchange(conn: &RequestConn, frame: &StoaRequest) -> Result<StoaResponse, MeshCallError> {
+    // One deadline over the open and the write: a peer that grants no stream and
+    // one that does not read park the caller alike.
+    let sent = tokio::time::timeout(CALL_TIMEOUT, async {
+        let mut stream = conn.open_stream().await?;
+        write_frame(&mut stream, frame)
+            .await
+            .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
+        Ok::<_, MeshCallError>(stream)
+    });
+    let mut stream = sent
+        .await
+        .map_err(|_| MeshCallError::Unreachable("request timed out".into()))??;
+    tokio::time::timeout(CALL_TIMEOUT, read_frame(&mut stream))
+        .await
+        .map_err(|_| MeshCallError::Unreachable("response timed out".into()))?
+        .map_err(|e| MeshCallError::Unreachable(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
+    use proxenos_ipc::{MeshStream, PlainMeshStream};
+
     use super::*;
+    use crate::CLOSE_SHUTDOWN;
+    use crate::outbound::testing::{Stalling, registered};
+
+    /// A peer that grants no stream, and one that takes the stream and never
+    /// reads the request, hold the caller for [`CALL_TIMEOUT`] and no longer.
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_takes_no_request_is_given_up_after_thirty_seconds() {
+        for grants_a_stream in [false, true] {
+            // Less than the length prefix fits, so the write waits for a reader.
+            let (_unread, ours) = tokio::io::duplex(2);
+            let ours: Box<dyn MeshStream> = Box::new(PlainMeshStream::new(ours));
+            let peer = Stalling::after(grants_a_stream.then_some(ours).into_iter().collect());
+            let conn = registered(peer.clone(), STOA_DONE);
+            let started = tokio::time::Instant::now();
+            // The outer limit turns a missing one into a failure, not a hang.
+            let request = StoaRequest::default();
+            let outcome = tokio::time::timeout(CALL_TIMEOUT * 2, exchange(&conn, &request))
+                .await
+                .unwrap_or_else(|_| panic!("grants_a_stream={grants_a_stream}: no limit"));
+            assert!(
+                matches!(&outcome, Err(MeshCallError::Unreachable(m)) if m == "request timed out"),
+                "grants_a_stream={grants_a_stream}: {outcome:?}"
+            );
+            assert_eq!(started.elapsed(), CALL_TIMEOUT);
+            drop(conn);
+            assert_eq!(peer.closes(), [(CLOSE_SHUTDOWN, STOA_DONE.to_vec())]);
+        }
+    }
 
     /// Round-trip every stoa frame arm through the shared framing — the
     /// encode/decode contract (the coord.rs test idiom). A new op or body
