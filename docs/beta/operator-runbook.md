@@ -743,7 +743,8 @@ ceremony names a relay set without it.
 `docs/beta/README.md` makes retention promises. They hold only if the
 steps that enforce them are live. **Don't send the notice to a tester until
 every check below passes.** If one fails and you can't fix it, edit the
-notice's matching row first, so it says what is actually true.
+notice's matching row first, so it says what is actually true. Some rows have
+no check here; the table says so.
 
 ```
 ! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; grep -c "^events_jsonl" /etc/proxenos-agora-beta/config.toml'
@@ -755,9 +756,13 @@ notice's matching row first, so it says what is actually true.
 |---|---|
 | The relay's system log: memory only, about 8 days | `Storage=volatile`, `MaxRetentionSec=7day` and `MaxFileSec=1day` are printed; the file count outside `/run` is `0` (on fsn1, only files that predate agora-beta); both syslog daemons are inactive |
 | (no relay event file) | the `events_jsonl` count is `0` |
+| The relay's memory: memory only, while the relay runs | no check here: agora-beta keeps its meshes, connections and member lists in memory and writes none of them to a file |
 | The web proxy's error log: memory only, about 8 days | on the entitlement host, the same three journald settings and a `0` count outside `/run` |
 | The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
 | Your first member list and your root's public key: deleted at the end of the setup session | no check here: this row is kept by hand, in Part E step 7 of each tester's session |
+| Your subscription or grant: until the beta ends, the database destroyed within 30 days after | no check here: A10, when the beta ends |
+| Who you are ↔ your root's fingerprint: deleted within 30 days of the beta's end | no check here: your notes, with A10 when the beta ends |
+| TestFlight: Apple's policy | no check here: Apple keeps it |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
 drop-in on fsn1 is the operator's decision (Q1); without it, change the
@@ -900,12 +905,23 @@ which it was run, before step 7:
   it says that this machine has no join record and removes nothing, which
   is right there. If it says that this state directory is in use, proxd has
   not stopped yet: wait until the switch shows off, and run it again. If it
-  refuses for another reason, it removes nothing and says what to do by hand
-  ([`adding-a-machine.md`](../user/adding-a-machine.md), "Leaving a mesh");
-- turns the switch on again.
+  prints anything else, the tester stops there: the switch stays off, the
+  tester sends you everything it printed and waits for your answer;
+- turns the switch on again, once `proxd leave` has printed "Left the mesh"
+  or has said that this machine has no join record. Before that the tester
+  looks into `config.toml` once more: what is left of the `[mesh]` table
+  comes out first.
 
-The machine's own keys stay. The phone keeps the list it signed, and the way
-on from that is not written yet.
+What stays, besides what proxd has logged. On the machine: its own keys, its
+identity file and, if proxd had fetched one, the relay pass
+(`mesh/voucher.b64`); the pass opens nothing on the machine, and proxd
+removes it when it next starts under another root. On the relay, if a machine
+reached it: the root's public key and a hash of it, and the member list the
+relay was handed, stay in memory until the relay restarts, or until seven
+days after the mesh's last pass has run out (a pass runs at most seven
+days); the hash and the number of the mesh's newest list stay at most until
+the relay restarts. On the phone: the list it signed, and the way on from
+that is not written yet.
 
 7. **Clean up.** The tester deletes the request file, on the computer and on
    the phone, and the copies of the two files given to `proxd join` (proxd
