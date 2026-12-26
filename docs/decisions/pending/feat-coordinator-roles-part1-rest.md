@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-coord-notes-1 | 2026-12-25 | Operator: approved eight dated notes in four closed gortyn records and ADR 0029: a lost capability key ends a served connection too, and the bound on refusal rows counts 47 reasons. [§](#rr-operator-coord-notes-1--dated-notes-in-the-older-records-on-a-lost-capability-key) |
 | rr-operator-dist-18-notes-1 | 2026-12-25 | Operator: approved two dated notes for the rest of coordinator roles part 1, one under DIST-18 and one in the gortyn phase-6 record. [§](#rr-operator-dist-18-notes-1--two-dated-notes-beside-the-rest-of-coordinator-roles-part-1) |
 | rr-operator-dist-18-words-1 | 2026-12-25 | Operator: approved eight text changes in the invariants and the mesh rules file for the rest of coordinator roles part 1: seven counts and one new sentence. [§](#rr-operator-dist-18-words-1--the-texts-of-the-rest-of-coordinator-roles-part-1) |
 | rr-operator-e1-name-2 | 2026-12-25 | Operator: the denial reason for a missing capability key (rr-coord-p1-e-1) is named `no_capability_key`, with an approved sentence for the one who reads it. [§](#rr-operator-e1-name-2--the-name-and-the-sentence-of-the-reason-for-a-missing-key) |
 | rr-dist-18-label-1 | 2026-12-25 | Arbiter (provisional, pending the PR's review rounds): a seat that loses its own capability key also closes what it served under a grant; its log names its own missing key and the peer reads `revoked`. [§](#rr-dist-18-label-1--what-a-seat-without-a-key-says-when-it-closes-what-it-served) |
+
+### rr-operator-coord-notes-1 — dated notes in the older records on a lost capability key
+
+- **Date:** 2026-12-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The review of #1087 found that older texts give a wrong account of this work. ADR 0029 and four closed gortyn records name a left-out grant, an expiry and a lost membership as the only causes that close a served connection, and read `revoked` as a lost membership. The phase-4 record derives its bound on refusal rows from 41 reasons. May each place get a dated note?
+- **Decision:** Yes, all eight as shown. Seven say that a lost capability key, a seat's own or its peer's, ends a served connection too, and what the two logs then say. One gives the bound again with 47 reasons. No old text is changed.
+- **Why:** The reason shown: a closed phase's record and an ADR change only with the operator's yes by name, and someone who follows them would look for a removed member or a lapsed certificate and find neither.
+- **Supersedes:** none
 
 ### rr-operator-dist-18-notes-1 — two dated notes beside the rest of coordinator roles part 1
 

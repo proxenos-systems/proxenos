@@ -704,7 +704,8 @@ phase of its own); any snapshot format change.
   reasoning the recommendation did not weigh — freshness and budgets gate NEW
   operations, so tearing down a live stream because a courier is late is an
   availability loss with no authorization gain. The teardown triggers stay
-  revocation-by-omission, TTL expiry, and membership loss. `covered()` skips
+  revocation-by-omission, TTL expiry, and membership loss *(2026-12-25,
+  coordinator-roles part 1: and a lost capability key)*. `covered()` skips
   staleness deliberately and says so (`proxenos-grants/src/verify.rs`,
   "Staleness is the other deliberate skip"); a sweep that later wants
   frozen-courier teardown must compare `set.issued_at_unix()` against its own
