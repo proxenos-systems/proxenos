@@ -6293,7 +6293,36 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `Documents/SignedArtifacts/epoch-<N>/` (public material only — no
   secrets) with a standing per-epoch export list DECOUPLED from import
   state; no subsequent import — including the monotonic-guard replay —
-  may clobber a signed snapshot's export. Capability-key custody is the
+  may clobber a signed snapshot's export.
+  **A signing works from what its review showed.** `sign` reads the
+  record, the anchor and the witness once and refuses, before any key
+  prompt, when they are not what the review was made from. It uses the
+  stored root and never creates one. Its files are written and read back
+  outside the export list, then the record is saved, then the files move
+  to the list in one step. What a stop of the app, or an error of the
+  save, leaves in between is settled from the phone's records, after an
+  error at once, else at the next start, import or signing: a recorded
+  signing's files are listed, and files that the records show were never
+  recorded are removed. Where the records cannot tell, the files wait,
+  unlisted, until the next recorded signing; a new signing of the same
+  request takes their place. Nothing is signed while files that must be
+  listed or removed cannot be. An epoch is refused when the list holds a
+  folder of it, or of a later one, that this root signed, that does not
+  say which root did, or that cannot be read; an empty folder does not
+  count. Nothing is signed while the list itself cannot be read. Another
+  root's folder of the same epoch is kept beside the list's folders as
+  `earlier-epoch-<N>-<time>`, not listed. The tests are in
+  `SigningStateTests.swift`: `aReviewOfOtherRecordsIsNotSigned`,
+  `aSigningNeverMakesARoot`,
+  `theNextStartHasEveryRecordedFileAndNoOther`,
+  `aSaveErrorAfterTheRecordListsTheFiles`,
+  `nothingIsSignedWhileEarlierFilesCannotBeRemoved`,
+  `anEpochWithThisRootsFilesIsNotSignedAgain`,
+  `laterFilesBarAnEarlierEpoch`, `aFolderThatCannotBeReadBarsItsEpoch`,
+  `anEmptyFolderBarsNothing`, `nothingIsSignedWhileTheListCannotBeRead`,
+  `filesWaitBesideLostRecordsUntilTheNextSigning`,
+  `theSameRequestSignedAgainReplacesItsWaitingFiles` and
+  `anotherRootsFilesAreSetAside`. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
   logged, the same owner-only enforcement on both platforms (0600, owned by
   the process's effective user and, on macOS, carrying no extended allow

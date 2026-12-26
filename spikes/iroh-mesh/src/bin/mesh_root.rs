@@ -60,8 +60,10 @@
 //!
 //! `provision --from-request` is the re-root REHEARSAL's stand-in for that
 //! fresh phone (`tools/reroot/rehearse-loopback.sh`): it signs a genesis
-//! request's `new` rows under a fresh in-process root, allocating fresh
-//! uuids for the same keys. Dev-software custody, never a ceremony tool.
+//! request's `new` rows under a fresh in-process root, with fresh
+//! uuids and the keys the request gives (a row with no capability key is
+//! minted with none, and the output names it). Dev-software custody, never a
+//! ceremony tool.
 
 use iroh_mesh_spike::allowance::{
     AllowanceCommand, manifest_json, new_allowance, parse_allowance_args, reissue,
@@ -121,10 +123,13 @@ fn usage() -> ! {
          else at runtime.\n\
          provision --from-request is the re-root rehearsal's stand-in for a\n\
          FRESH phone: it signs a --new-root request's members as epoch 1 under a\n\
-         new in-process root with fresh uuids (keys unchanged), writing\n\
+         new in-process root with fresh uuids and the keys the request gives\n\
+         (a row with no capability key is minted with none, and the output\n\
+         names it), writing\n\
          root-pub.sec1, snapshot-1.bin and uuid-map.tsv (endpoint, new uuid,\n\
-         proposed petname). It refuses existing members, grants, and an\n\
-         installed_epoch of 1 or more (the phone's floor). Rig use only.\n\
+         proposed petname). It refuses existing members, grants, an\n\
+         installed_epoch of 1 or more (the phone's floor), and two rows that\n\
+         hold one endpoint or one capability key. Rig use only.\n\
          \n\
          compose-request writes a VERSION-5 ceremony request (fresh ceremony_id;\n\
          installed_epoch read from --installed, the anti-rollback floor) against\n\

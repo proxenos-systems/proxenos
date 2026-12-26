@@ -29,7 +29,9 @@ use std::str::FromStr;
 use libc::__fsid_t as fsid_t;
 #[cfg(not(target_os = "android"))]
 use libc::fsid_t;
-use read_dir::read_dir;
+pub use read_dir::dirent_name;
+pub use read_dir::read_dir;
+use read_dir::DirEntry;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -199,6 +201,86 @@ fn statat(d: &File, name: &CStr, flags: libc::c_int) -> io::Result<libc::stat64>
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the attributes of a name that a listing
+// of `dir` has just given, or `None` if its file is gone by now. Public for its test, which lives
+// with the others in fc_shares.rs.
+pub fn stat_listed(dir: &File, name: &CStr) -> io::Result<Option<libc::stat64>> {
+    match statat(dir, name, 0) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        st => st.map(Some),
+    }
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the number and the kind of an entry as
+// the folder itself has them, for one whose attributes cannot be read.
+fn qid_in_folder(dirent: &DirEntry) -> Qid {
+    Qid {
+        ty: match dirent.type_ {
+            libc::DT_DIR => P9_QTDIR,
+            libc::DT_LNK => P9_QTSYMLINK,
+            _ => P9_QTFILE,
+        },
+        version: 0,
+        path: dirent.ino,
+    }
+}
+
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the loop of readdir(), with the source of
+// the entries as an argument: at most `count` bytes of entries of `dir`, for one reply. Public for
+// its test, which lives with the others in fc_shares.rs.
+pub fn listing(
+    dir: &File,
+    count: u32,
+    left_out_a_name: &mut bool,
+    mut next: impl FnMut() -> Option<io::Result<DirEntry>>,
+) -> io::Result<Vec<u8>> {
+    let mut cursor = Cursor::new(Vec::with_capacity(count as usize));
+
+    while let Some(dirent) = next() {
+        // One entry that cannot be given does not end the listing: its name is not UTF-8, or its
+        // file is gone. EINVAL from the folder itself has the same kind as such a name, but it has
+        // an errno.
+        let given = match dirent {
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput && e.raw_os_error().is_none() => {
+                *left_out_a_name = true;
+                None
+            }
+            // What was read before the error goes first. The next request starts behind it and
+            // meets the error.
+            Err(_) if !cursor.get_ref().is_empty() => break,
+            dirent => {
+                let dirent = dirent?;
+                match stat_listed(dir, dirent.name.as_c_str()) {
+                    Ok(st) => st.map(|st| (Qid::from(st), dirent)),
+                    // As a local listing does, which asks for no attributes.
+                    Err(_) => Some((qid_in_folder(&dirent), dirent)),
+                }
+            }
+        };
+        let Some((qid, dirent)) = given else {
+            continue;
+        };
+
+        let entry = Dirent {
+            qid,
+            offset: dirent.offset,
+            ty: dirent.type_,
+            name: dirent.name,
+        };
+
+        let byte_size = entry.byte_size() as usize;
+
+        if cursor.get_ref().capacity() - cursor.get_ref().len() < byte_size {
+            // No more room in the buffer.
+            break;
+        }
+
+        entry.encode(&mut cursor)?;
+    }
+
+    Ok(cursor.into_inner())
 }
 
 fn stat(f: &File) -> io::Result<libc::stat64> {
@@ -520,6 +602,8 @@ pub struct Server {
     // with it (/proc/self/fd readlinks of BOTH fds compare
     // canonical-vs-canonical, however `cfg.root` is spelled).
     root_fd: Option<File>,
+    // PROXENOS PATCH: see `left_out_a_name`.
+    left_out_a_name: bool,
 }
 
 impl Server {
@@ -560,6 +644,7 @@ impl Server {
             proc,
             cfg,
             root_fd: None,
+            left_out_a_name: false,
         })
     }
 
@@ -569,6 +654,12 @@ impl Server {
         let mut server = Server::with_config(cfg)?;
         server.root_fd = Some(root);
         Ok(server)
+    }
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): whether a listing has left out a name
+    // because it is not UTF-8, so that the caller can say so.
+    pub fn left_out_a_name(&self) -> bool {
+        self.left_out_a_name
     }
 
     pub fn keep_fds(&self) -> Vec<RawFd> {
@@ -1188,33 +1279,14 @@ impl Server {
         }
         .byte_size();
         let count = min(self.cfg.msize - header_size, readdir.count);
-        let mut cursor = Cursor::new(Vec::with_capacity(count as usize));
 
         let dir = fid.file.as_mut().ok_or_else(ebadf)?;
         let mut dirents = read_dir(dir, readdir.offset as libc::c_long)?;
-        while let Some(dirent) = dirents.next().transpose()? {
-            let st = statat(&fid.path, dirent.name.as_c_str(), 0)?;
+        let data = listing(&fid.path, count, &mut self.left_out_a_name, || {
+            dirents.next()
+        })?;
 
-            let entry = Dirent {
-                qid: st.into(),
-                offset: dirent.offset,
-                ty: dirent.type_,
-                name: dirent.name,
-            };
-
-            let byte_size = entry.byte_size() as usize;
-
-            if cursor.get_ref().capacity() - cursor.get_ref().len() < byte_size {
-                // No more room in the buffer.
-                break;
-            }
-
-            entry.encode(&mut cursor)?;
-        }
-
-        Ok(Rreaddir {
-            data: Data(cursor.into_inner()),
-        })
+        Ok(Rreaddir { data: Data(data) })
     }
 
     fn fsync(&mut self, fsync: &Tfsync) -> io::Result<()> {
