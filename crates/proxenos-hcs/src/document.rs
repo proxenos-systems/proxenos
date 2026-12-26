@@ -60,6 +60,11 @@ const PLAN9_FLAG_READ_ONLY: i32 = 0x1;
 /// corrupts Linux workloads that carry case-differing names.
 const PLAN9_FLAG_CASE_SENSITIVE: i32 = 0x8;
 
+/// hcsshim `Plan9FlagUseShareRootIdentity`: `vp9fs` serves the share with the
+/// rights of the token that it was added with (owed release-readiness/t6/03).
+/// Measured on Windows 11: the flag without a token changes nothing.
+const PLAN9_FLAG_USE_SHARE_ROOT_IDENTITY: i32 = 0x10;
+
 // ---- The serde model of the SchemaVersion-2.1 document. ----
 // Field idents are snake_case; `rename_all = "PascalCase"` renders the HCS names.
 // Only `SizeInMB` needs an explicit rename (an all-caps acronym PascalCase would
@@ -161,6 +166,38 @@ struct Plan9 {
     shares: Vec<Plan9Share>,
 }
 
+/// The change that adds one share to a running compute system. Never read back, and
+/// no part of the document.
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct AddPlan9Share {
+    resource_path: &'static str,
+    request_type: &'static str,
+    settings: Plan9Share,
+}
+
+/// The `HcsModifyComputeSystem` request that adds the share `aname` of `host_path`,
+/// served with the rights of the token that goes with the call: `readonly` or not,
+/// `UseShareRootIdentity` is always there (owed release-readiness/t6/03).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn add_plan9_share_request(aname: &str, host_path: &str, readonly: bool) -> String {
+    let request = AddPlan9Share {
+        resource_path: "VirtualMachine/Devices/Plan9/Shares",
+        request_type: "Add",
+        settings: Plan9Share {
+            name: aname.to_owned(),
+            access_name: aname.to_owned(),
+            path: host_path.to_owned(),
+            port: PLAN9_PORT,
+            flags: PLAN9_FLAG_LINUX_METADATA
+                | PLAN9_FLAG_CASE_SENSITIVE
+                | PLAN9_FLAG_USE_SHARE_ROOT_IDENTITY
+                | if readonly { PLAN9_FLAG_READ_ONLY } else { 0 },
+        },
+    };
+    serde_json::to_string(&request).expect("plain data always serializes")
+}
+
 /// A single SCSI attachment. The byzantion/9.9 VHDX rootdisk is
 /// `{ Type: "VirtualDisk", Path: "...rootdisk.vhdx", ReadOnly: true }` — HCS
 /// attaches it read-only so the guest enumerates it as `/dev/sda` and boots
@@ -245,6 +282,7 @@ pub struct ComputeSystemDocument {
     processor_count: u32,
     com0_named_pipe: String,
     services: BTreeMap<String, ServiceConfig>,
+    plan9_device: bool,
     plan9_shares: Vec<Plan9Share>,
     scsi_rootdisk: Option<String>,
     scsi_harness_image: Option<String>,
@@ -263,6 +301,7 @@ impl ComputeSystemDocument {
             processor_count: 2,
             com0_named_pipe: String::new(),
             services: BTreeMap::new(),
+            plan9_device: false,
             plan9_shares: Vec::new(),
             scsi_rootdisk: None,
             scsi_harness_image: None,
@@ -355,6 +394,14 @@ impl ComputeSystemDocument {
         self
     }
 
+    /// Give the compute system a `Plan9` device with no share in it, for shares that
+    /// are added once it runs (owed release-readiness/t6/03). The caller also adds
+    /// the [`PLAN9_PORT`] service entry.
+    pub fn plan9_device(mut self) -> Self {
+        self.plan9_device = true;
+        self
+    }
+
     /// Attach `vhdx_path` as the read-only SCSI rootdisk (controller 0, LUN 0 —
     /// the guest enumerates it as `/dev/sda`, booting `root=/dev/sda ro`). Always
     /// read-only (byzantion/9.9 ledger 8 — the read-only-root posture); pairs with
@@ -424,7 +471,7 @@ impl ComputeSystemDocument {
                         },
                     },
                     com_ports,
-                    plan9: (!self.plan9_shares.is_empty()).then(|| Plan9 {
+                    plan9: (self.plan9_device || !self.plan9_shares.is_empty()).then(|| Plan9 {
                         shares: self.plan9_shares.clone(),
                     }),
                     scsi: self.scsi_attachments().map(|attachments| {
@@ -581,6 +628,23 @@ pub fn check_no_ram_disk(document_json: &str) -> Result<(), String> {
             "refusing a document that names a RAM disk (InitRdPath): proxd never sends one"
                 .to_string(),
         ),
+    }
+}
+
+/// Refuse a document that lists a Plan9 share. Windows serves such a share without
+/// the user's token, and so past the access lists inside the folder (owed
+/// release-readiness/t6/03, measured). The empty device that
+/// [`ComputeSystemDocument::plan9_device`] writes passes.
+pub fn check_no_plan9_share(document_json: &str) -> Result<(), String> {
+    let document: Document =
+        serde_json::from_str(document_json).map_err(|e| format!("document is not proxd's: {e}"))?;
+    match document.virtual_machine.devices.plan9 {
+        Some(plan9) if !plan9.shares.is_empty() => Err(
+            "refusing a document that lists a shared folder: the shares come with the start \
+             request (proxd is older than this helper?)"
+                .to_string(),
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -1072,6 +1136,54 @@ mod tests {
             assert!(err.contains("RAM disk (InitRdPath)"), "{err}");
         }
         check_no_ram_disk(&every_device_json()).unwrap();
+    }
+
+    /// Owed release-readiness/t6/03: the request to the letter. 28 and 29 are what
+    /// makes Windows use the token that goes with it.
+    #[test]
+    fn a_share_is_added_with_the_flag_for_the_users_rights() {
+        for (readonly, flags) in [(false, 28), (true, 29)] {
+            assert_eq!(
+                add_plan9_share_request("proxenos_mount_0", r"D:\a b\ws", readonly),
+                format!(
+                    r#"{{"ResourcePath":"VirtualMachine/Devices/Plan9/Shares","RequestType":"Add","Settings":{{"Name":"proxenos_mount_0","AccessName":"proxenos_mount_0","Path":"D:\\a b\\ws","Port":564,"Flags":{flags}}}}}"#
+                )
+            );
+        }
+    }
+
+    /// Owed release-readiness/t6/03: a listed share is refused in either form the
+    /// document's types can be written, the read-only one too. A document with the
+    /// empty device passes every check of the helper, and so does one without.
+    #[test]
+    fn a_document_that_lists_a_share_is_refused() {
+        let read_only = ComputeSystemDocument::new("proxenos")
+            .plan9_share("proxenos_mount_0", r"C:\host\ws", true)
+            .to_json();
+        let as_array = with_device(
+            &every_device_json(),
+            "Plan9",
+            r#"[[["proxenos_mount_0","proxenos_mount_0","C:\\host\\ws",564,12]]]"#,
+        );
+        for json in [every_device_json(), read_only, as_array] {
+            check_document_keys(&json).expect("INSTRUMENT: the key check admits it");
+            let err = check_no_plan9_share(&json).unwrap_err();
+            assert!(err.contains("lists a shared folder"), "{err}");
+        }
+
+        let empty = ComputeSystemDocument::new("proxenos")
+            .plan9_device()
+            .to_json();
+        let v: Value = serde_json::from_str(&empty).unwrap();
+        assert_eq!(
+            v["VirtualMachine"]["Devices"]["Plan9"],
+            serde_json::json!({"Shares": []})
+        );
+        for json in [empty, sample_json()] {
+            document_disk_attachments(&json).unwrap();
+            check_document_keys(&json).unwrap();
+            check_no_plan9_share(&json).unwrap();
+        }
     }
 
     /// serde_json keeps the last of two equal keys, so without the strict
