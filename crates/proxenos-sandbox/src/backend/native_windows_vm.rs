@@ -820,7 +820,8 @@ impl NativeWindowsVmBackend {
         {
             // A failed call may still have left a UVM in the helper (a reply
             // lost after the create): a held image is released only once the
-            // helper confirms there is none (an unknown id is its no-op `Ok`).
+            // helper confirms there is none (its `Ok` for an id that Windows does
+            // not know).
             if image_hold.is_some() {
                 self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                     .await;
@@ -1563,10 +1564,10 @@ impl NativeWindowsVmBackend {
     /// Shape follows the Firecracker sibling (the other backend whose children
     /// outlive the daemon): kill pass first, shared orphan body second. Identity
     /// comes from the `uvm_<guid>` `backend_handle` `create` persists;
-    /// `ShutdownUvm` on an unknown id is a documented no-op in the helper, so a
-    /// helper that also restarted is safe. The orphan body runs only if EVERY
-    /// addressable shutdown succeeds — a row is never orphaned while its UVM may
-    /// still be live.
+    /// a helper that also restarted stops the UVM by its id, and says "gone" only
+    /// when Windows does not know it (owed release-readiness/t6/08). The orphan
+    /// body runs only if EVERY addressable shutdown succeeds — a row is never
+    /// orphaned while its UVM may still be live.
     ///
     /// **Degraded start.** The helper is an AutoStart service and proxd starts at
     /// login, so "the helper is not reachable yet" is an ordinary startup race,
@@ -3068,9 +3069,9 @@ mod tests {
     /// survive daemon-process exit"), true only before M12.5b moved the handle
     /// into the helper.
     ///
-    /// The real `run_helper` cannot be the observation point: its `ShutdownUvm`
-    /// handler treats an unknown `vm_id` as already-gone and answers ok, which is
-    /// byte-identical to never having been asked. So this stands up a RECORDING
+    /// The real `run_helper` cannot be the observation point: with admin rights its
+    /// `ShutdownUvm` handler answers ok for a `vm_id` that Windows does not know,
+    /// which is byte-identical to never having been asked. So this stands up a RECORDING
     /// helper on a private pipe and asserts the exact request set.
     #[tokio::test]
     async fn reconcile_asks_the_helper_to_shut_down_surviving_uvms() {

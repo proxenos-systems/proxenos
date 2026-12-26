@@ -219,22 +219,25 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
     let vms = vms.clone();
     // `Ok` here is the daemon's observed stop: it releases the harness image's
     // lock and the VM's ACE on it. `stop_uvm` holds the rule for it. The HCS
-    // calls block (up to 30 s each), and the handle closes on that thread too.
+    // calls block (up to `STOP_WAITS_MS` together), and the handle closes on that
+    // thread too.
     let stop = tokio::task::spawn_blocking(move || {
         crate::stop_policy::stop_uvm(
             &vms,
             vm_id,
             |vm: &Vm| vm.system.shutdown(),
             |vm: &Vm| vm.system.terminate(),
+            || ComputeSystem::look_up(vm_id),
+            || ComputeSystem::open(vm_id)?.terminate(),
         )
     })
     .await
     .context("join shutdown task")?
-    .context("the UVM's stop is unconfirmed; its handle is kept for a retry")?;
+    .context("the UVM's stop is unconfirmed; it can be asked for again")?;
     match stop {
-        // Idempotent: an unknown vm_id is already gone.
+        // Idempotent: a VM that neither the helper nor Windows knows is already gone.
         Stop::Unknown => {
-            tracing::info!(%vm_id, "helper shutdown: unknown vm_id (already gone)");
+            tracing::info!(%vm_id, "helper shutdown: unknown to Windows too (already gone)");
         }
         Stop::Confirmed => tracing::info!(%vm_id, "helper shut down UVM"),
     }
@@ -353,9 +356,9 @@ mod tests {
     }
 
     /// A path of the client's that does not answer holds its own request and nothing
-    /// else: while a create waits for one, the helper answers a stop. The runtime has one
-    /// thread, so an open on it would hold the stop too, and so would one under the
-    /// table's lock.
+    /// else: while a create waits for one, the helper answers a start of the same VM. The
+    /// runtime has one thread, so an open on it would hold the start too, and so would one
+    /// under the table's lock. A stop would do as well, but it asks Windows for the VM.
     #[tokio::test]
     async fn an_open_that_does_not_answer_holds_no_other_request() {
         let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
@@ -380,21 +383,24 @@ mod tests {
         });
         // Let the create get to its open.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let stop = HelperRequest {
+        let start = HelperRequest {
             request_id: 11,
-            body: Some(helper_request::Body::Shutdown(ShutdownUvm { vm_id })),
+            body: Some(helper_request::Body::Start(StartUvm {
+                vm_id,
+                shares: Vec::new(),
+            })),
         };
         // Well before the open gives up by itself, after 5 s.
-        let stopped = tokio::time::timeout(
+        let started = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            process(stop, &vms, unknown_client()),
+            process(start, &vms, unknown_client()),
         )
         .await
-        .expect("the stop does not wait for the open");
-        assert!(stopped.ok, "{}", stopped.error);
+        .expect("the start does not wait for the open");
+        assert!(started.error.contains("unknown vm_id"), "{}", started.error);
         assert!(
             !create.is_finished(),
-            "the stop was answered while the create still waited"
+            "the start was answered while the create still waited"
         );
         answer.send(()).expect("the create waits");
         let refused = create.await.expect("the create ends");
@@ -410,7 +416,8 @@ mod tests {
     /// the `O:`: without it the pipe is owned
     /// by `BUILTIN\Administrators` and the client refuses. Not elevated, the
     /// token's default owner is already the user, so the test passes either way.
-    /// `ShutdownUvm` for an unknown `vm_id` is idempotent and touches no HCS.
+    /// The answer to a stop of an unknown VM is Windows' own: "gone" with admin rights,
+    /// a refusal of the list without them. Either came through the pipe.
     #[tokio::test]
     async fn the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted() {
         use std::os::windows::io::AsHandle as _;
@@ -452,10 +459,16 @@ mod tests {
         );
         drop(raw);
 
-        crate::HelperClient::new(name.clone())
+        if let Err(e) = crate::HelperClient::new(name.clone())
             .shutdown_uvm(proxenos_types::Guid::from_bytes([0x5a; 16]))
             .await
-            .expect("the daemon's client admits the helper's pipe and gets an answer");
+        {
+            let e = format!("{e:#}");
+            assert!(
+                e.contains("helper returned error"),
+                "the daemon's client admits the helper's pipe and gets an answer: {e}"
+            );
+        }
 
         shutdown.cancel();
         helper
