@@ -382,12 +382,14 @@ impl LiveLeg {
         let bytes = grant_set_bytes(&self.root, seq, with_grant);
         let outcome = install_grant_set(
             &self.plane,
+            self.plane.seat_device_uuid().as_deref(),
             self.audit.as_ref(),
             &self.root_pub,
             &bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
             false,
+            None,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
@@ -952,12 +954,14 @@ impl TwoSeatRig {
     async fn install_prepared(&self, seq: u64, bytes: &[u8], wake: bool) {
         let outcome = install_grant_set(
             &self.plane,
+            self.plane.seat_device_uuid().as_deref(),
             self.target_audit.as_ref(),
             &self.root_pub,
             bytes,
             GrantSetSource::File,
             wake.then_some(&self.sweep),
             false,
+            None,
         )
         .await;
         assert_eq!(outcome, GrantSetOutcome::Installed { seq });
