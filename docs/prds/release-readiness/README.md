@@ -246,6 +246,8 @@ outside user reaches runs a build that holds it.
   tester gets a build: the root app's stored keychain items have moved to the
   new name, and the moving code is out again (rr-root-keychain-name-1,
   rr-operator-root-keychain-2; listed by rr-owed-dist-lines-1117-1).
+  *(2026-12-25, PR #1085: the item is Fixed. Every device that used the old name has
+  moved, and the moving code is out.)*
 - **DIST-16** `owed/release-readiness/t13/107` is settled, before any
   outside tester gets a build: each of the two beta steps of the US move
   that are not shown (the relays' voucher-issuer pin and the app's default
