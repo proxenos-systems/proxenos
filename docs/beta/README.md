@@ -44,7 +44,7 @@ anyone.
 ## The desktop app
 
 - **It doesn't update itself during the beta.** Its updater looks for
-  releases in a repository that is still private, so it can't find them.
+  a published release, and there is none yet, so it finds nothing.
   When a new build is ready, the operator sends it to you and you install
   it by hand.
 - **On Linux, the AppImage is not signed.** It comes from the operator

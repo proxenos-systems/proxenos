@@ -777,7 +777,7 @@ The first tester's session is the first time that this request is signed on a
 real phone. If the phone or the relay refuses it, the session ends there: do
 step 7, and remove the comp grant (A9) if it was added.
 
-**Before the session.** The repository is still private, so send the tester
+**Before the session.** Send the tester
 `first-request.example.json`, `seat-config.toml` and the relay's three
 values: the name `usw1-1`, the address
 `https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Build
