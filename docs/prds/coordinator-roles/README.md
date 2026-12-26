@@ -1607,7 +1607,8 @@ and pins are numbered as above.
 
 **Changed above since, on 2026-12-17** (`rr-ledger-marks-table-2`): the unfilled reference marks
 were filled, and two sentences were reworded: the one that named those marks, and the first one on
-where a name comes from, in option set 3.
+where a name comes from, in option set 3. **And on 2026-12-25:** the header's account of part 1 was
+brought up to date (C was chosen, and milestones 1 and 2 are built).
 
 **Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
 `rr-coord-roles-c-1`), D1, H1 and I1. The normative texts above entered their files cut to what

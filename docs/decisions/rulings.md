@@ -1032,7 +1032,7 @@ Field meanings:
 | rr-compose-s1-start-1 | 2026-11-13 | Spent. Operator: set the phone-side compose host spike to start that night on Fable 5.2 at high effort. | #853 |
 | rr-compose-q3-1 | 2026-11-13 | Operator: edits to the root app's guarded files or its bounded-egress guard script are not approved as a class; each comes to the operator by name, as a plan showing its lines and reason. [§](#rr-compose-q3-1--guarded-file-edits-come-to-the-operator-one-by-one) | #853 |
 | rr-compose-q11-1 | 2026-11-13 | Operator: slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) may sign against a named member list the phone has never installed; the join design (how a new machine joins a mesh from the phone) must close that gap for adding a machine. [§](#rr-compose-q11-1--slice-a-accepts-the-named-list-limit-the-join-design-closes-it) | #853 |
-| rr-compose-q8-2 | 2026-11-13 | Operator: no interim desktop compose option is built; if an outside tester is helped by hand first, the key step happens on their own machine in that session. [§](#rr-compose-q8-2--no-interim-desktop-compose-option) | #853 |
+| rr-compose-q8-2 | 2026-11-13 | Partly superseded by rr-operator-coord-keyless-1. Operator: no interim desktop compose option is built; if an outside tester is helped by hand first, the key step happens on their own machine in that session. [§](#rr-compose-q8-2--no-interim-desktop-compose-option) | #853 |
 | rr-compose-q1-1 | 2026-11-13 | Operator: the phone-side compose plan lives under `docs/prds/phone-compose/`, apart from the release-readiness PRD. | #853 |
 | rr-compose-q8-1 | 2026-11-13 | Partly superseded by rr-compose-q8-3. Operator: outside-tester onboarding (owed t13/83's hold) waits for slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and for the phone-driven add as well; the operator and the testers they set up by hand are exempt. [§](#rr-compose-q8-1--outside-onboarding-waits-for-the-phone-driven-add-too) | #853 |
 | rr-compose-q7-1 | 2026-11-13 | Operator: the compose request format is defined once, in Rust, with committed test vectors; the first iOS build emits it with a small Swift encoder checked against them. [§](#rr-compose-q7-1--one-rust-definition-of-the-request-format-with-a-swift-encoder) | #853 |
@@ -8054,7 +8054,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** Should `mesh-root` gain an interim option, so an outside tester can be helped by hand before the phone path exists?
 - **Decision:** No. If an outside tester is helped by hand before then, the key step is done on the tester's own machine during that session, and no stopgap tool is written.
 - **Why:** The operator picked the recommended option. It can be reversed: the option could still be built if a tester turns up.

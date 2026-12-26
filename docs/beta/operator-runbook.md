@@ -774,16 +774,31 @@ first member list on. No key is made for it anywhere: never give it `--mint`
 or `--adopt`. B3's `--mint` is for our own test mesh only.
 
 The first tester's session is the first time that this request is signed on a
-real phone. If the phone or the relay refuses it, the session ends there.
+real phone. If the phone or the relay refuses it, the session ends there: do
+step 7, and remove the comp grant (A9) if it was added.
 
-1. **The root and the grant.** The tester creates the root in LLM Root Beta
-   and sends you its public key, `root-pub.sec1`. Add the comp grant (A9).
+**Before the session.** The repository is still private, so send the tester
+`first-request.example.json`, `seat-config.toml` and the relay's three
+values: the name `usw1-1`, the address
+`https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Build
+the two tools that step 5 runs:
+
+```
+! cd ~/workspace/proxenos/spikes/iroh-mesh && cargo build --examples
+```
+
+1. **The root.** The tester creates the root in LLM Root Beta, in a build
+   that has the shorter no-key line (owed t13/85, point 3). The phone writes
+   the root's public key, `root-pub.sec1`, only when it signs, so the comp
+   grant (A9) waits for step 5.
 
 **Where `proxd` is.** On a Mac it is inside the app:
-`/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux, turn on "Start
-the daemon at login" in the app's Settings once: the app then keeps a copy at
-`~/.local/share/proxenos/bin/proxd`, which stays when the switch is off.
-`proxd identity` and `proxd join` need the daemon stopped: turn that switch
+`/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux the app keeps a
+copy at `~/.local/share/proxenos/bin/proxd` once "Start the daemon at login"
+has been on in its Settings, and the copy stays when the switch is off. On
+both, the tester turns that switch on once first (it also writes the first
+`config.toml`), and types the full path wherever a step says `proxd`.
+`proxd identity` and `proxd join` need the daemon stopped: turn the switch
 off before step 2, and on again at the end of step 6.
 
 2. **Each machine's identity.** On each machine the tester runs
@@ -797,37 +812,68 @@ off before step 2, and on again at the end of step 6.
    - the entry named `relay-coordinator`: its `endpoint_id` is agora-beta's,
      as the tester notice gives it. It has no `capability_pubkey` line. Do
      not add one;
-   - `relays`: the beta relay, with the name, address and region of B3.
-4. **Sign.** The tester imports the request on the phone and checks three
+   - `relays`: the beta relay, with the three values you sent.
+4. **Sign.** The tester puts the request file on the phone and imports it
+   with the app's file picker (it takes a `.json` file), then checks four
    things before signing:
    - the "Add machine" rows are the tester's machines plus one;
    - each machine's row shows the first 16 characters of the `endpoint_id`
-     that machine printed;
+     and of the `capability_pubkey` that machine printed;
    - the remaining row reads "No capability key" and shows the first 16
-     characters of agora-beta's endpoint id.
+     characters of agora-beta's endpoint id;
+   - the relay's row reads `usw1-1 · Relay authorized` and
+     `https://usw1-1.relay.beta.proxenos.systems  (us-west)`.
 
-   If one of them is not so, the tester closes without signing. The relay's
+   If one of them is not so, the tester closes without signing, corrects the
+   request and imports it again: nothing is saved before signing. The relay's
    row says "If you only expected a renewal, check with the sender first.",
    and "Close without signing" is highlighted: both are expected here, since
    this request adds a relay.
-5. **Your check, before any machine joins.** The tester sends you
-   `snapshot.bin`, one of the two files the phone shares. It holds public
-   values only, and the relay gets the same list from the tester's machines.
-   Verify it under the tester's root, and read the coordinator's slot:
+5. **Your two checks and the grant, before any machine joins.** The tester
+   sends you the two files the phone shares, `root-pub.sec1` and
+   `snapshot-1.bin` (the member list). A number above 1 means that the phone
+   had already recorded an earlier list: stop. The files hold public values
+   only, and the relay gets the same list from the tester's machines.
+
+   First the root. The tester taps "Show root key QR + fingerprint" on the
+   phone and reads you the Fingerprint (four groups of four). It must equal
+   the first 16 characters that this prints:
 
    ```
-   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <snapshot.bin> <the tester's root-pub.sec1> && target/debug/examples/dump_members <snapshot.bin> | jq '.members[] | select(.endpoint_id == "7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b") | .capability_pubkey'
+   ! shasum -a 256 <full path of root-pub.sec1>
+   ```
+
+   Then verify the list under that root, and read the coordinator's slot:
+
+   ```
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <full path of snapshot-1.bin> <full path of root-pub.sec1> && target/debug/examples/dump_members <full path of snapshot-1.bin> | jq '.members[] | select(.endpoint_id == "7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b") | .capability_pubkey'
    ```
 
    Expect `"verified": true`, a `member_count` of the tester's machines plus
-   one, and as the last line `""` (an empty string). Anything else, or no
-   last line: stop. No machine joins with this member list.
+   one, and as the last line `""` (an empty string). A "No such file" error
+   is a wrong path: fix the command and run it again. Anything else, or no
+   last line: stop. No machine joins with this member list, no grant is
+   added, and the session ends there (step 7). The phone has saved the list,
+   and the way on from that is not written yet.
+
+   If both checks pass, add the comp grant (A9, on the beta entitlement host)
+   for that `root-pub.sec1`.
 6. **Join.** On each machine the tester runs
-   `proxd join root-pub.sec1 snapshot.bin` with the phone's two files. With
-   these two files `proxd join` prints no coordinator entry, and says so. Add
-   the lines of [`seat-config.toml`](seat-config.toml) to the machine's
-   `config.toml`, with agora-beta's endpoint id in place of the zeros, then
-   turn the switch on again. The join code it shows at the end is not needed:
-   the phone has no place to type it yet.
-7. **Clean up.** The tester deletes the request file. Delete your copy of
-   `snapshot.bin`.
+   `proxd join root-pub.sec1 snapshot-1.bin` with the phone's two files. It
+   asks for 16 characters: the tester types the Fingerprint from "Show root
+   key QR + fingerprint", not the "Public key" line of the phone's first
+   screen. With these two files `proxd join` prints no coordinator entry, and
+   says so. Add the `[mesh]` line it prints and the lines of
+   [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
+   with agora-beta's endpoint id in place of the zeros, then turn the switch
+   on again. The join code it shows at the end is not needed: the phone has
+   no place to type it yet. Then the tester opens the app's Fleet pane: under
+   Coordinator, the row that begins with the first 8 characters of
+   agora-beta's endpoint id must show Connected "yes". If it does not, the
+   machine has not reached the coordinator, and the session ends there:
+   step 7, and remove the comp grant (A9).
+7. **Clean up.** The tester deletes the request file, on the computer and on
+   the phone, and the copies of the two files given to `proxd join` (proxd
+   installed its own). Delete your copies of `root-pub.sec1` and
+   `snapshot-1.bin`. Keep no copy of what step 5 printed. Do this step also
+   when the session ends early.

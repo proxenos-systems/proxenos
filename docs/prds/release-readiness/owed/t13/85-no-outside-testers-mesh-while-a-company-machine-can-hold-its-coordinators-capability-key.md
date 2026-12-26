@@ -79,6 +79,20 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    cannot be converted in place, so a mesh with one stays under the rule above.
    *2026-12-25: the fallback no longer closes this item, since the rule above no longer allows it
    (rr-operator-coord-keyless-1).*
+3. The phone's line for a member with no capability key still says that the member can connect and
+   use granted access. The operator dropped that sentence (rr-operator-coord-keyless-1). The app
+   build that the first outside tester signs with has the shorter line.
+4. The session for a tester's first mesh (`docs/beta/operator-runbook.md`, Part E) was read against
+   the code and not run. A run must still settle, before or in the first outside tester's session:
+   - that a real phone signs the first request, and that the verifying tools accept its member list
+     under the production policy (the repository's test signs with a software root);
+   - that the beta relay's coordinator takes a new root's first member list in which it holds no
+     capability key;
+   - that the desktop app's Fleet pane shows the coordinator as connected only once the relay has
+     accepted that list;
+   - that the phone app's build matches this tree: the rows for a member with no capability key,
+     and the shorter line of point 3;
+   - how the request file reaches the phone from a Mac and from Linux.
 
 ## Related
 
