@@ -644,8 +644,7 @@ pub fn revoke_all_toggle(change: &SetChange, inventory_rebuilt: bool) -> String 
 /// The keyless member's line.
 pub const NO_CAPABILITY_KEY: &str = "No capability key. Other machines will refuse requests \
                                      issued in this member's name for their audit logs, model \
-                                     lists or inference. It can still connect as a member and \
-                                     use granted access.";
+                                     lists or inference.";
 
 /// How a re-added endpoint's capability key changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

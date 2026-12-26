@@ -20,8 +20,7 @@ struct NewMemberCopyTests {
         #expect(
             NewMemberCopy.capabilityLine(nil)
                 == "No capability key. Other machines will refuse requests issued in "
-                + "this member's name for their audit logs, model lists or inference. "
-                + "It can still connect as a member and use granted access.")
+                + "this member's name for their audit logs, model lists or inference.")
         #expect(NewMemberCopy.endpointLine(Self.endpoint) == "endpoint 0123456789abcdef…")
     }
 

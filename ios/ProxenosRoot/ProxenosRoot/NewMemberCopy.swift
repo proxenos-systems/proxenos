@@ -12,13 +12,11 @@ import Foundation
 /// phone's recorded endpoint beside the requested one. Kept out of the view
 /// so a quiet edit to what the approver reads fails a test.
 enum NewMemberCopy {
-    /// The no-key line. Interim, until seats enforce more for a member with
-    /// no key; it states only what a missing key costs today, never that
-    /// every request is impossible.
+    /// The no-key line, in the operator's words: what a missing key costs,
+    /// never that every request is impossible.
     static let noCapabilityKey =
         "No capability key. Other machines will refuse requests issued in this "
-        + "member's name for their audit logs, model lists or inference. It can "
-        + "still connect as a member and use granted access."
+        + "member's name for their audit logs, model lists or inference."
 
     /// The new-member row's heading when its keys match no member: a new
     /// machine, or, when it re-adds the endpoint of a member the request

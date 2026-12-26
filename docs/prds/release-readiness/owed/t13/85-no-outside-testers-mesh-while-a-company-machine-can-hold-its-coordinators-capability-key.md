@@ -82,6 +82,8 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
 3. The phone's line for a member with no capability key still says that the member can connect and
    use granted access. The operator dropped that sentence (rr-operator-coord-keyless-1). The app
    build that the first outside tester signs with has the shorter line.
+   *2026-12-25: done. The line ends after "inference", in the app and in
+   `crates/proxenos-root-ceremony`. A build that holds it is still to be made.*
 4. The session for a tester's first mesh (`docs/beta/operator-runbook.md`, Part E) was read against
    the code and not run. A run must still settle, before or in the first outside tester's session:
    - that the tester's proxd and desktop app come from a build that holds coordinator roles part 1
