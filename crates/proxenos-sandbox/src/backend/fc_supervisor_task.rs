@@ -363,10 +363,13 @@ async fn run(mut ctx: Context) {
     }
 
     let when = OffsetDateTime::now_utc();
-    let _ = ctx
+    if let Err(error) = ctx
         .store
         .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await;
+        .await
+    {
+        super::supervisor_row_write_failed(ctx.sandbox_id, &reason, &error);
+    }
 
     let event = super::supervisor_terminal_event(
         &ctx.gate,

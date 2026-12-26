@@ -245,6 +245,8 @@ outside user reaches runs a build that holds it.
   tester gets a build: the root app's stored keychain items have moved to the
   new name, and the moving code is out again (rr-root-keychain-name-1,
   rr-operator-root-keychain-2; listed by rr-owed-dist-lines-1117-1).
+  *(2026-12-25, PR #1085: the item is Fixed. Every device that used the old name has
+  moved, and the moving code is out.)*
 - **DIST-16** `owed/release-readiness/t13/107` is settled, before any
   outside tester gets a build: each of the two beta steps of the US move
   that are not shown (the relays' voucher-issuer pin and the app's default
@@ -3188,6 +3190,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   built, 2026-10-20). Pins:
   `a_harness_image_encodes_for_persistence_but_never_decodes`,
   `a_raw_create_cannot_name_a_harness_image`; no splice.
+  *Note (2026-12-25): "matches backend truth" holds for the mounts. A new row
+  leaves the literal environment variables out (rr-operator-sandbox-rows-1).*
 - **D16 — an interrupted first format is disclosed, not repaired (D16)**
   Operator (2026-10-20), option (a). Shipped as N8's window that no sync
   covers: a torn first format is "delete it to reset". No pin.

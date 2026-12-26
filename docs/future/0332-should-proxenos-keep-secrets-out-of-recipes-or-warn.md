@@ -27,8 +27,9 @@ every program there can read it. The secret itself stays in the operating system
 typed there is stored as it is:
 
 - **In the recipe's row** in `state.db`, until the text is edited out or the recipe is removed.
-- **For `extra_env`, also in the row of each sandbox** launched from the recipe. Destroying the sandbox or removing the
-  recipe does not remove that row.
+- **For `extra_env`, also in the rows of older sandboxes:** a new sandbox's row holds none of its values, but a row from
+  before that change (2026-12-25) still holds what it had. Destroying the sandbox or removing the recipe does not
+  remove that row.
 - **Wherever a recipe is shown:** `recipe list`, `recipe get` and the app's editor give the whole text to a caller that
   may manage recipes.
 

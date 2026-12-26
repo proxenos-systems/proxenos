@@ -80,8 +80,8 @@ QEMU's `mapped`/`mapped-xattr` models were
 rejected (they keep the host safe but make host-side tools see garbage,
 defeating the point of sharing). The threat is a guest planting a link that
 HOST-side tools later follow (grep, backup, editor); the containment check
-closes that passive-read channel, and the per-thread landlock remains the sole
-boundary for every operation the *server* performs. **Recorded residual:** the
+closes that passive-read channel, and the per-thread landlock refuses the
+*server's* own open through such a link. **Recorded residual:** the
 check is creation-time and lexical, so a later `rename` of a link's parent can
 re-point a contained `..`-target on host-side resolution (a rename-TOCTOU test
 asserts the server still follows nothing out of root). Full decision + threat

@@ -165,8 +165,8 @@ PR #865's CI); on
 bun 1.4.4 `-x` finds the `.bin` (not run through the share; `future/0049` §1).
 The containment check is creation-time and
 lexical — a later `rename` can re-point a contained `..`-target, the recorded
-ADR 0027 residual — with the per-thread landlock remaining the sole boundary
-for every operation the server performs. `future/0049` §1 records the decision;
+ADR 0027 residual — and the per-thread landlock refuses the server's own open
+through it. `future/0049` §1 records the decision;
 §2 (the 9p performance ceiling) is the remaining open item on this tier.
 
 Off the VM floor the **workspace** stays required: a forgotten folder must not

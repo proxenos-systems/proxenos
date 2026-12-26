@@ -33,14 +33,14 @@ use uuid::Uuid;
 // Public encode/decode entry points
 // =============================================================================
 
-/// Encode a [`SandboxSpec`] to the prost wire form persisted in
-/// `sandboxes.spec_payload`.
+/// Encode a [`SandboxSpec`] to its prost wire form. A new row's
+/// `sandboxes.spec_payload` gets this form without the literal environment
+/// variables; an older row can still hold them.
 pub fn encode_spec(spec: &SandboxSpec) -> Vec<u8> {
     spec_to_proto(spec).encode_to_vec()
 }
 
-/// Decode a [`SandboxSpec`] from the prost wire form persisted in
-/// `sandboxes.spec_payload`.
+/// Decode a [`SandboxSpec`] from its prost wire form.
 pub fn decode_spec(bytes: &[u8]) -> Result<SandboxSpec, SandboxError> {
     let p = proto::SandboxSpecProto::decode(bytes)
         .map_err(|e| SandboxError::Backend(format!("decode SandboxSpec: {e}")))?;
