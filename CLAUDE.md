@@ -291,7 +291,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
   agent door) holds one spare descriptor across `accept(2)` — best effort, never
   a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
-  one, at WARN or above (invariants.md).
+  one (WARN or above) or, for a 9p share, with its one mount (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;

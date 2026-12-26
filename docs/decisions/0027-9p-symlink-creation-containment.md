@@ -18,6 +18,11 @@
 > sandbox — Firecracker backend" (the normative recast lands with the
 > implementation), the byzantion/9.5 close text in the phase-9 PRD (the
 > measurement this decision consumes).
+> **Amended (decisions 2 and 4, 2026-12-25):** a walk no longer leaves
+> the share root, so a parent outside it is a folder that the host has
+> moved out; the refusal stands. The vendored crate now also carries
+> checks on names and attribute changes (ADR 0026's note of the same
+> date).
 
 ## Context
 
