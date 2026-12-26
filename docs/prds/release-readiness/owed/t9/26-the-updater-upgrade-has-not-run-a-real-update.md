@@ -53,6 +53,8 @@ local manifest, update from the app's Settings, and confirm the bundled `proxd` 
 daemon reconnected. It costs two notarized builds and an estimated hour at the VM, and a person has to
 click the update. Its last recorded run, 0.7.0→0.7.1 (`docs/prds/v1.0/phase-8.6-close-checklist.md:8`), predates
 this updater.
+*(Note, 2026-12-25: the running daemon is still vN after the update. The run also presses Refresh daemon and
+reads the version that the app then shows for the daemon.)*
 
 ## Bounds
 

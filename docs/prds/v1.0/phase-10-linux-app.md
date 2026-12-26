@@ -62,7 +62,7 @@ The self-contained AppImage (GUI + bundled `proxd` + webkit2gtk-4.1), `tauri-plu
 - **The updater path stays signed and single** — AppImage self-updates via the minisign-verified endpoint; no unsigned path introduced.
 - **The brokered flagship is real, recorded, and on the devbox** — not authored-and-gated-but-unrun (the phase-9 lesson); the in-phase Linux gate is met with a recorded run.
 - **The terminal pane's PTY path is devbox-proven** — gated like the other live tests; no claim that hosted-CI PTY works (`future/0052`).
-- (Honesty) the daemon-updates-with-the-app invariant is **macOS-specific**; the Linux realization is a version-check-and-refresh, recorded as such.
+- (Honesty) the daemon-updates-with-the-app invariant is **macOS-specific**; the Linux realization is a version-check-and-refresh, recorded as such. *(Note, 2026-12-25: not so on macOS either; see the note at decision 4 in the design notes.)*
 
 ## Testing strategy
 
@@ -72,7 +72,7 @@ The inherited flagship is the integration truth (devbox, env-gated, recorded). T
 
 1. **The Linux youki→LM Studio brokered flagship passes on the devbox, recorded** (the phase-9 hard gate, discharged).
 2. `cargo tauri build` is green on Linux; the cfg-gates flipped; the CI Linux Tauri build job produces an AppImage; macOS not regressed.
-3. `systemd.rs` installs/starts/stops/reports a `proxd` user service with installed-then-bundled resolution; the app manages and connects to it on Linux (incl. an immutable distro); the version-refresh behavior works and no-ops for external `proxd`.
+3. `systemd.rs` installs/starts/stops/reports a `proxd` user service with installed-then-bundled resolution; the app manages and connects to it on Linux (incl. an immutable distro); the version-refresh behavior works and no-ops for external `proxd`. *(Note, 2026-12-25: the recorded runs below show the login switch, not a refresh. By the code, the app started from the AppImage took its own `proxd` on `PATH` for an installed one, so the unit named the AppImage's mount and every refresh was refused. #1090 fixes that; it has not been run in an AppImage yet.)*
 4. The **AppImage** is self-contained (GUI + `proxd` + webkit2gtk-4.1), runs end-to-end on Linux, and retains the signed `tauri-plugin-updater` path with Linux artifacts.
 5. **The app e2e on Linux:** LM Studio detected, pools rendered, the `route.decided` feed live, the terminal pane attached to the Claude Code sandbox (devbox-gated) — recorded.
 6. `future/0028` (the `proxd` split seam) recorded with its index row; `docs/architecture/linux-packaging.md` + the as-built pass; **`0.10.0`**; kinds at **43**; no new daemon dep.

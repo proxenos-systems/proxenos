@@ -30,6 +30,11 @@
 > onboarding ~40 s. Deep-dive: `docs/architecture/app.md`; normative rules in
 > `invariants.md` "Control-plane app + distribution"; as-built per-item
 > notes below.
+> **Note (2026-12-25):** what the 0.7.0→0.7.1 run showed as updated is the
+> daemon's file in the app. The harness's `verify` reads that file's version,
+> whether the launchd job is loaded and whether the endpoint answers, not the
+> version of the daemon that runs. By the code, that one stays the old one until
+> it is started again; since #1090 the app offers this as a refresh.
 > **Remaining to a tagged PUBLIC release** (the separate soft-public-
 > availability gate, NOT phase-8): CI signing secrets + an Actions-budgeted
 > `release.yml` run; the ADR-0009 go-public/licensing items; the
@@ -60,7 +65,7 @@ The app's relationship to oMLX is governed by **four normative tenets** (design-
 5. **The terminal pane**: xterm.js wired to the PTY frames via a Tauri stream channel — the one-click "Claude Code in a sandbox, attached" experience.
 6. **The oMLX tenets implemented**: deep-link affordances (oMLX.app detection), onboarding's register-a-running-oMLX flow and coexistence framing, no engine-management UI anywhere, the calibrate consequence dialog.
 7. **Credential surface** including the `sk-ant-oat` refusal surfaced with the subscription-mount-pattern pointer.
-8. **Distribution**: DMG signed + notarized in CI (`notarytool`), the daemon as launchd helper in the bundle, `tauri-plugin-updater` with pinned pubkey + static signed manifest, Homebrew Cask, update path verified end-to-end (install vN → update vN+1, daemon helper updated alongside). *(Note, 2026-10-30: verified on the updater of its day; the re-run on the updater and plugins #791 moved is `owed/release-readiness/t9/26`.)*
+8. **Distribution**: DMG signed + notarized in CI (`notarytool`), the daemon as launchd helper in the bundle, `tauri-plugin-updater` with pinned pubkey + static signed manifest, Homebrew Cask, update path verified end-to-end (install vN → update vN+1, daemon helper updated alongside). *(Note, 2026-10-30: verified on the updater of its day; the re-run on the updater and plugins #791 moved is `owed/release-readiness/t9/26`.)* *(Note, 2026-12-25: the daemon's file, not the daemon that runs; see the note in the status block.)*
 9. **Onboarding under 10 minutes** for a user with oMLX already installed (the sketch's goal, kept as acceptance).
 10. The landscape entry (oMLX integrations pane; the 0017 foil; the revisit rule); docs; **`0.8.0`** + the as-built pass.
 
@@ -118,7 +123,7 @@ Onboarding (detect/register oMLX, hosted configure-or-skip, the seeded recipe, t
 - **The PTY pipe carries bytes, not policy** — attach is capability-gated like every sandbox operation; the mode-switched connection adds no new authority.
 - **Jobs add no audit kinds and no authority** — the wrapped operations' gates and audit are unchanged; kinds stay **43**.
 - **Updater key pinned; no remote content in the WebView; lockfile committed; the JS audit check green in CI (`bun audit` or equivalent per the 8.3 verification).**
-- **The daemon helper updates with the app** — one version, one bundle (the sketch's piggyback rule).
+- **The daemon helper updates with the app** — one version, one bundle (the sketch's piggyback rule). *(Note, 2026-12-25: the daemon's file, not the daemon that runs; see the note in the status block.)*
 
 ## Testing strategy
 
@@ -132,7 +137,7 @@ Onboarding (detect/register oMLX, hosted configure-or-skip, the seeded recipe, t
 4. The five surfaces functional per design-notes decision 5, including the explain view and the `route.decided` feed.
 5. The oMLX tenets visibly implemented (deep-links, onboarding coexistence framing, zero engine-management UI) and the landscape entry landed.
 6. The `sk-ant-oat` refusal surfaced with the mount-pattern pointer.
-7. A signed, notarized DMG installs on a clean machine; the launchd helper registers; **an in-app update from vN to vN+1 completes with the daemon updated alongside**.
+7. A signed, notarized DMG installs on a clean machine; the launchd helper registers; **an in-app update from vN to vN+1 completes with the daemon updated alongside**. *(Note, 2026-12-25: the daemon's file, not the daemon that runs; see the note in the status block.)*
 8. Onboarding under 10 minutes with oMLX already installed.
 9. Docs/README/CLAUDE.md as-built; **`0.8.0`**; the PRD as-built pass.
 10. Standard gate green; the JS toolchain (Bun) scoped to `app/`; no new audit kinds; no daemon behavior changes outside 8.1/8.2.
