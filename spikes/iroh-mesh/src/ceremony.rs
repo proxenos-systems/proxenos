@@ -384,16 +384,18 @@ pub fn rig_sign_genesis(
     let mut certs = Vec::new();
     let mut allocations: Vec<Allocation> = Vec::new();
     for row in &request.new {
-        anyhow::ensure!(
-            !allocations
-                .iter()
-                .any(|(endpoint, _, _)| endpoint == &row.endpoint_id),
-            "endpoint {} appears twice in the request",
-            row.endpoint_id
-        );
         let endpoint = crate::snapshot::hex_decode32(&row.endpoint_id).ok_or_else(|| {
             anyhow::anyhow!("endpoint_id {:?} is not 32 hex bytes", row.endpoint_id)
         })?;
+        // By the bytes, which the signed list holds: a request may spell one
+        // endpoint in two letter cases.
+        anyhow::ensure!(
+            !allocations
+                .iter()
+                .any(|(seen, _, _)| crate::snapshot::hex_decode32(seen) == Some(endpoint)),
+            "endpoint {} appears twice in the request",
+            row.endpoint_id
+        );
         // The phone reads an absent key, `null` and "" as one spelling of
         // "no key" (`CeremonyRequest`'s decode); anything else must be a key.
         let capability = match row.capability_pubkey.as_deref() {
@@ -1068,6 +1070,22 @@ mod tests {
                 .to_string();
             assert!(err.contains("is not 32 hex bytes"), "{bad:?}: {err}");
         }
+    }
+
+    /// The signed list holds an endpoint's bytes, so one endpoint spelled in
+    /// two letter cases is one seat enrolled twice. The verifier refuses such
+    /// a list whole (`DuplicateEndpointBinding`); the rig refuses to sign it.
+    #[test]
+    fn rig_genesis_refuses_one_endpoint_in_two_letter_cases() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let request = String::from_utf8(genesis_with_a_second_row(""))
+            .unwrap()
+            .replace(KEYED_ENDPOINT, &"ab".repeat(32))
+            .replace(KEYLESS_ENDPOINT, &"AB".repeat(32));
+        let err = rig_sign_genesis(&root, request.as_bytes(), 1_900_000_000, 86_400)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("appears twice"), "{err}");
     }
 
     /// A misspelled key line is an unknown field, which the request's reader
