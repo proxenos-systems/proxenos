@@ -349,7 +349,8 @@ impl std::fmt::Debug for NativeLinuxBackend {
 /// such a create always failed; 0.7.0 can, and this keeps it refused.
 ///
 /// It fails closed: a path proxd cannot check, a missing one included, is
-/// refused with the reason. Symbolic links are followed, as libcontainer does.
+/// refused with the reason. The create core has resolved the path before, so no
+/// link was in it then; one put there since is followed, here and by libcontainer.
 /// The check is made at create, so it does not bind a caller who swaps the path
 /// before the mount.
 fn refuse_special_bind_sources(mounts: &[Mount]) -> Result<(), SandboxError> {

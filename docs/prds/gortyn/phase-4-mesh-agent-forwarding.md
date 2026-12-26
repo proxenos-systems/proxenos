@@ -512,7 +512,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    (`docs/future/0125` records the deferred namespace check). What the move
    removed is access through the routinely shared STATE directory: the daemon
    refuses startup when a configured door would live lexically at or under
-   state (decision 14; N12's alias residual remains). Before the move a
+   state (decision 14; N12's alias residual remains). *Amended 2026-12-26:*
+   the guard still compares the two paths as written, so an alias of either is
+   not seen. N12 itself now tests a bind's resolved path too; what it still
+   misses is in `invariants.md`. Before the move a
    container-tier sandbox with a state-dir bind was admitted at the daemon's
    uid and its request carried the same absent slot. It is
    recorded on the key-holding seat's rows as `peer_attested_*` — an UNVERIFIED
@@ -3624,7 +3627,8 @@ the selected test FAILED under the splice — unless it says VIOLATED.)*
   making the guard always return `Ok` failed on the equality row (nextest
   `813fdcf1-8a3e-42d9-a111-d1f3933e3865`), then was restored. Relative paths and
   dot components are normalized without resolving symlinks, retaining N12's
-  alias residual. A path over `sun_path` refuses
+  alias residual. *Amended 2026-12-26:* this still holds for the guard; N12
+  now tests a bind's resolved path too. A path over `sun_path` refuses
   before the store opens, naming `XDG_RUNTIME_DIR`
   (`20260920-004712Z-19838-000000` off-by-one,
   `20260920-004715Z-20018-000000` the wrong platform's limit; the limit is
