@@ -9,8 +9,9 @@ zero-infra model — a **signed static `latest.json` manifest** on a CDN
 signature-verification done in the **Rust core** (never the WebView, so
 the CSP stays no-remote-content). `tauri-plugin-process` relaunches into
 the new version afterward. Because the bundled `proxd` ships inside the
-`.app`, **the daemon updates alongside the app** — one bundle, one
-version (the phase's piggyback rule).
+`.app`, **the daemon's file updates with the app** — one bundle, one
+version (the phase's piggyback rule). The daemon that runs is still the old
+one: the app then offers to refresh it (Settings, with a dot on its nav item).
 
 The **app side is wired** (the plugins, the `updater:default` +
 `process:default` permissions, and the Settings ▸ *Software updates*
@@ -130,8 +131,10 @@ This is acceptance, not aspiration:
 2. Publish **vN+1** (a real or test build) + its `latest.json`.
 3. In the app: *Settings ▸ Software updates ▸ Check for updates ▸
    Install*. The app downloads, verifies, installs, and relaunches.
-4. Verify the **bundled `proxd` version changed** and the **daemon
-   reconnects** (the version-skew callout clears).
+4. Verify the **bundled `proxd` version changed**. The running daemon is
+   still vN: connect to it, since the app starts unconnected and offers the
+   refresh only once connected. Press **Refresh daemon** in Settings, and
+   verify that the app **reconnects** to vN+1 (the version-skew callout clears).
 
 Verify first against a **locally-served manifest** — the plugin accepts
 any `endpoints` URL, so point it at `http://localhost:8000/latest.json`

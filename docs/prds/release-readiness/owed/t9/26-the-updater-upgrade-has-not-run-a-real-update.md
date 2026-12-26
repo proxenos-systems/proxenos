@@ -53,6 +53,13 @@ local manifest, update from the app's Settings, and confirm the bundled `proxd` 
 daemon reconnected. It costs two notarized builds and an estimated hour at the VM, and a person has to
 click the update. Its last recorded run, 0.7.0→0.7.1 (`docs/prds/v1.0/phase-8.6-close-checklist.md:8`), predates
 this updater.
+*(Note, 2026-12-25: the running daemon is still vN after the update. The run also presses Refresh daemon and
+reads the version that the app then shows for the daemon.)*
+*(Note, 2026-12-26: two test builds, signed ad hoc and with a throwaway updater key, went through this once in a
+macOS 15.7 VM: from `main` at 1ed7e06f (0.31.1) to #1090 at e8a7178d, numbered 0.31.90, served from a local
+address. The app updated itself and opened again, the old daemon ran on, Refresh daemon replaced it, and the new one
+started by itself after a restart of the VM. That is no notarized build and no update from the real feed, so this
+item stays owed.)*
 
 ## Bounds
 

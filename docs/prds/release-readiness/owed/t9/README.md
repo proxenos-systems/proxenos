@@ -356,9 +356,9 @@
 
 **[176](./176-the-advisory-scan-does-not-read-spikes-iroh-mesh-whose-ceremony-tools-are-in-use.md)** The advisory scan does not read spikes/iroh-mesh, whose ceremony tools are in use — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/177: unfiled -->
+**[177](./177-the-appimage-s-daemon-refresh-has-not-run-from-a-real-appimage.md)** The AppImage's daemon refresh has not run from a real AppImage — Fixed · hardening · cost. Fixed: PR #1090 (2026-12-26) — shipped app/src-tauri/src/proxd_refresh.rs::in_an_appimage; deviation one run on one Linux desktop, and the first start at the new login failed and the service's restart brought it up (t9/178); pin none the item asks for a run of two built AppImages with a person at a desktop, which no test here does; run none; applies when the app runs from an AppImage and its login switch is on
 
-<!-- owed/release-readiness/t9/178: unfiled -->
+**[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/179: unfiled -->
 
