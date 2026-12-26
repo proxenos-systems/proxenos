@@ -23,6 +23,29 @@
 > moved out; the refusal stands. The vendored crate now also carries
 > checks on names and attribute changes (ADR 0026's note of the same
 > date).
+> **Amended (decisions 2 and 3, 2026-12-26):** the `..` parts of a target
+> come first now; a `..` after a name refuses `EACCES`. And the server moves
+> no link, and no folder, to a place nearer to the share root, nor gives a
+> link a second name there: `EXDEV`, which tools know as "copy instead". A
+> plain file goes anywhere on the share. So decision 3's residual no longer
+> holds for what a guest makes and moves. No link has to be tracked for it:
+> only the two depths of a move are compared.
+> **The price:** `mv` of a folder or a link to such a place copies it. If the
+> share refuses the link there, or one in the folder (an absolute one, for
+> example), `mv` ends with an error, keeps the source and may leave a part of
+> the copy; what stood under the new name may be gone, as with any `mv` that
+> copies. What only renames ends with an error, for example `git mv` and
+> `git worktree move`, and so does a second name of a link at such a place. A
+> move between two device numbers refuses `EXDEV` too, also between two btrfs
+> subvolumes of one mount. A tool that makes a link with a `..` after a name
+> gets `EACCES`.
+> **What stays:** links from before this change; links that the user made,
+> what leads through them, and what the user moves on the host; the same
+> folder shared by another tier or by another `proxd`; a folder that the host
+> shows at two depths, by a bind mount; a network folder whose host client
+> reads certain plain files as links; a share inside another share, where a mount or a btrfs subvolume
+> lies between the outer root and the link; one folder that the host shows
+> under two device numbers. Current rule: `invariants.md`, "Symlink CREATION".
 
 ## Context
 

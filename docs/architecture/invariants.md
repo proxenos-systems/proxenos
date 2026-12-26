@@ -598,8 +598,7 @@ See also `docs/architecture/capabilities.md`,
   a link; not the runtime directory, which is tested in both spellings), and an alias
   that is no link. Advisory-only is what makes that
   acceptable: the cost is a spurious or a missing log line, never an
-  admission decision — the house precedent is ADR 0027's recorded residual
-  for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
+  admission decision. "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
   detected. Read-only binds that reach none of `~/.ssh`, the state directory and
@@ -4319,13 +4318,24 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   lane (verified, never trusted from the dep). **Symlink CREATION** is admitted
   (ADR 0027) under a vendored `p9` containment policy — the default-off
   `Config.allow_symlinks` knob is on for this call site — that refuses absolute
-  and lexically-root-escaping targets (and out-of-root parent fids) before the
-  `symlinkat`; upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun`
-  installs in a shared workspace (`node_modules/.bin` links). The check is
-  creation-time and lexical (a later `rename` can re-point a contained
-  `..`-target — the recorded residual; a rename-TOCTOU test asserts the server
-  still follows nothing out of root), and it is landlock that refuses such an
-  open; `mknod` stays refused. `spawn_blocking` is forbidden for serving (a
+  targets, targets with more `..` than folders between the link and the root, and
+  a `..` after a name (and out-of-root parent fids) before the `symlinkat`;
+  upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun` installs in a
+  shared workspace (`node_modules/.bin` links). **A link stays at the depth where
+  its target was judged, or deeper:** a move or a second name refuses `EXDEV` when
+  it would bring a link, or a folder, since it may hold one, nearer to the root; a
+  plain file goes anywhere. Creating a link, moving, and a link's second name look
+  and act under one lock for each file system, and a move between two device
+  numbers refuses `EXDEV`. So no link that a guest makes or moves leads out of the
+  share when a program on the host follows it; what this does not cover is listed
+  in ADR 0027's note of 2026-12-26. The server itself opens nothing out of root
+  through any link: landlock refuses it; `mknod` stays refused.
+  Pinned by `a_link_through_another_link_does_not_lead_out`,
+  `a_link_that_moves_nearer_to_the_root_does_not_lead_out`,
+  `a_second_name_of_a_link_does_not_lead_out`,
+  `a_share_puts_links_and_moves_names_one_at_a_time`,
+  `a_waiting_request_is_judged_when_its_turn_comes` and
+  `the_lock_of_names_is_one_for_each_file_system`. `spawn_blocking` is forbidden for serving (a
   self-restricted pooled thread poisons the pool); a share takes ONE connection
   for the life of its VM (therefore ≤ `MAX_P9_SHARES` serving threads per
   sandbox): its listener closes once that connection has sent its first byte,
@@ -4374,8 +4384,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
   out-of-process landlocked sidecar per share root; the shipped serving half
-  is a pure function of `(stream, share_root)`, so a future flip moves only
-  *who* calls it. Guest realization: the `proxenos.mount9p.<i>` entrypoint
+  is a function of `(stream, share_root)` and of one thing that all shares of the
+  process have in common, the lock of names (two shares may serve one folder), so
+  a future flip moves *who* calls it and puts something in that lock's place. Guest realization: the `proxenos.mount9p.<i>` entrypoint
   branch (byzantion/9.4). Pinned by
   `p9_share_takes_one_connection_for_the_life_of_a_vm` (one connection),
   `create_refuses_a_writable_bind_that_is_no_folder` and

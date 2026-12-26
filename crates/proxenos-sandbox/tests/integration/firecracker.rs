@@ -4807,6 +4807,47 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
         "an exec'd guest process must not be able to mount; workarounds:\n{wo}"
     );
 
+    // ---- 5. moves to a place nearer to the share's root ------------------
+    // The server does not move a link or a folder there (EXDEV), so `mv`
+    // copies: it ends well, and each link is made anew at its new place. One
+    // that the share refuses there stays where it is, and so does a folder that
+    // holds one: a link that would lead out, and an absolute one of the host's.
+    let up = host_share.path().join("up");
+    std::fs::create_dir_all(up.join("a/b/venv")).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", up.join("a/b/venv/tool")).unwrap();
+    let moves = r#"
+mkdir -p /workspace/up/a/b/tree && cd /workspace/up || exit 9
+echo file > a/b/file; ln -s file a/b/link
+echo leaf > a/b/tree/leaf; ln -s leaf a/b/tree/to-leaf
+echo top > /workspace/top; ln -s ../../../top a/b/to-top
+for name in file link tree to-top venv; do
+  mv "a/b/$name" "$name"; echo "MV-UP $name rc=$?"
+done
+"#;
+    let u = exec_with_wall(&fx, sandbox.id, &["sh", "-c", moves], vec![], long).await;
+    let uo = format!("{}--- stderr ---\n{}", out(&u), err(&u));
+    eprintln!("FC-LIVE-LINKS: moves up:\n{uo}");
+    for (name, read_at, text) in [
+        ("file", "file", "file\n"),
+        ("link", "link", "file\n"),
+        ("tree", "tree/to-leaf", "leaf\n"),
+    ] {
+        assert!(uo.contains(&format!("MV-UP {name} rc=0")), "{uo}");
+        assert!(up.join("a/b").join(name).symlink_metadata().is_err());
+        assert_eq!(std::fs::read_to_string(up.join(read_at)).unwrap(), text);
+    }
+    assert!(uo.contains("MV-UP to-top rc=1"), "{uo}");
+    assert!(uo.contains("MV-UP venv rc=1"), "{uo}");
+    assert_eq!(
+        std::fs::read_link(up.join("a/b/venv/tool")).unwrap(),
+        std::path::Path::new("/usr/bin/env")
+    );
+    assert!(up.join("to-top").symlink_metadata().is_err());
+    assert_eq!(
+        std::fs::read_to_string(up.join("a/b/to-top")).unwrap(),
+        "top\n"
+    );
+
     // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers
     // realize `node_modules/.bin` entries as symlinks — which is why the
     // containment policy (not a blanket refusal) is what unblocks the case that

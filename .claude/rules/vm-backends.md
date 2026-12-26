@@ -58,7 +58,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   dedicated landlocked thread, refused at create where landlock cannot be ARMED
   (the LSM's answer, never a kernel-version parse) or the source is missing, no
   folder, a link or gives no answer in 30 s; names, attribute changes and the
-  symlink policy (ADR 0027) are the vendored `p9`'s own checks.
+  symlink policy (ADR 0027: no link or folder moves nearer to the root, `EXDEV`)
+  are the vendored `p9`'s own checks.
 - The share ceiling and the descriptor budget are ONE change: the bounded fid
   table, the per-share reservation and `NOFILE_TARGET` move together, and a
   create that cannot reserve refuses with the existing `unavailable` code.
