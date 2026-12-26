@@ -1,0 +1,179 @@
+name: Measure hosted KVM
+
+# A measurement on a branch of its own, never merged: does a GitHub-hosted
+# Linux runner give a job a usable /dev/kvm, and do the live Firecracker tests
+# of proxenos-sandbox pass there? Three runs on each of two images, since one
+# image can start on different machines. The live step is the one ci.yml runs on
+# the self-hosted guests.
+
+on:
+  push:
+    branches: [measure/hosted-kvm]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  guest:
+    # Built once, for every machine below. It goes to them through this branch's
+    # own cache and not as an artifact: an artifact of a public repository can be
+    # downloaded by anyone, and this image would then need its sources beside it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # As in ci.yml's guest-image-firecracker.
+      FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Pull Docker Hub images through the GHCR mirror
+        run: scripts/ci-registry-mirror.sh
+      - name: Restore the kernel cache (vmlinux)
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
+          key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Verify the restored vmlinux
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if ! echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "::warning::the restored vmlinux does not match the pin; rebuilding it from source"
+            rm -f "${OUT_DIR}/vmlinux"
+          fi
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build this commit's Firecracker guest
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/firecracker-guest/build.sh
+          sha256sum "$OUT_DIR/proxenos-firecracker-guest.tar.zst"
+      - name: Hand the guest to the machines below
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          key: measure-hosted-kvm-${{ github.run_id }}-${{ github.run_attempt }}
+
+  live-latest:
+    needs: guest
+    strategy:
+      # Each machine is a reading of its own: one that fails stops no other.
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps: &live
+      - name: The machine
+        run: |
+          echo "image ${ImageOS:-?} ${ImageVersion:-?}; kernel $(uname -r)"
+          lscpu | grep -E 'Model name|^CPU\(s\)|Virtualization|Hypervisor' || true
+          free -h
+          df -h / /tmp
+          echo "user session bus: ${DBUS_SESSION_BUS_ADDRESS:-none}, runtime folder: ${XDG_RUNTIME_DIR:-none}"
+          systemctl --user is-system-running || true
+      - name: What /dev/kvm is, and who may open it
+        id: kvm
+        run: |
+          id
+          if [ ! -e /dev/kvm ]; then
+            echo "::notice::no /dev/kvm on this machine"
+            echo "usable=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          stat -c '%n: %F, %A, owner %U, group %G, device %t:%T' /dev/kvm
+          getfacl -p /dev/kvm 2>/dev/null || true
+          # A subshell opens it for reading and writing and closes it at once.
+          if (exec 3<>/dev/kvm); then
+            echo "::notice::/dev/kvm opens for reading and writing as it is"
+            echo "usable=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The machine is thrown away after this job.
+          sudo chmod 0666 /dev/kvm
+          if (exec 3<>/dev/kvm); then
+            echo "::notice::/dev/kvm opens for reading and writing only after chmod 0666"
+            echo "usable=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::/dev/kvm is there and does not open, chmod 0666 or not"
+            echo "usable=false" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.kvm.outputs.usable == 'true'
+      - name: Take the guest
+        if: steps.kvm.outputs.usable == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          key: measure-hosted-kvm-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Rust toolchain (rust-toolchain.toml)
+        if: steps.kvm.outputs.usable == 'true'
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install cargo-nextest + protoc (apt's protoc on 22.04 is too old)
+        if: steps.kvm.outputs.usable == 'true'
+        uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
+        with:
+          tool: cargo-nextest,protoc
+      - name: Install the libraries that the tests link
+        if: steps.kvm.outputs.usable == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libseccomp-dev libdbus-1-dev pkg-config zstd
+      - name: Build the tests
+        # An empty base image, as ci.yml's msrv job has it: these tests boot the
+        # guest's two files and never read it.
+        if: steps.kvm.outputs.usable == 'true'
+        run: |
+          touch "$RUNNER_TEMP/empty-base-image.tar.zst"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$RUNNER_TEMP/empty-base-image.tar.zst" >>"$GITHUB_ENV"
+          export PROXENOS_PREBUILT_BASE_IMAGE="$RUNNER_TEMP/empty-base-image.tar.zst"
+          cargo nextest run --locked -p proxenos-sandbox --profile ci --no-run
+      - name: The live Firecracker tests
+        # Every line of every test is printed, the passed ones too: the backend
+        # logs each console line of a guest with the time it was read, which
+        # shows how long each guest took to start. No second try: a test that
+        # fails once counts as that.
+        if: steps.kvm.outputs.usable == 'true'
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+        run: |
+          set -euo pipefail
+          # The hosted hard limit leaves no room for shared folders (ci.yml's
+          # test step says why).
+          sudo prlimit --pid $$ --nofile=262144:262144
+          assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+          export PROXENOS_FIRECRACKER_BINARY="${RUNNER_TEMP}/fc-vmm/firecracker"
+          dir="${RUNNER_TEMP}/guest"
+          zstd -dc "$dir/proxenos-firecracker-guest.tar.zst" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
+          export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
+          export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          cargo nextest run --locked -p proxenos-sandbox --profile ci --retries 0 --no-fail-fast --success-output immediate -E 'test(/^firecracker::live_/)'
+
+  live-2204:
+    needs: guest
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    # The same steps as above.
+    steps: *live
