@@ -51,8 +51,9 @@
 //!
 //! Timeouts + heartbeats. The serving side emits `InfProgress` on a ~10 s
 //! cadence from stream accept until the first response frame; the requester
-//! bounds dial+first-frame at ~30 s (the stoa parity) then applies a ~60 s
-//! per-frame gap timeout reset by ANY frame, `InfProgress` included.
+//! bounds the dial, the stream's open and the wait for the first frame at 30 s
+//! each (the stoa parity), then applies a ~60 s per-frame gap timeout reset by
+//! ANY frame, `InfProgress` included.
 //! `InfRefused` and a pre-header gap timeout are before-first-byte (the
 //! requester's chain walks on); after `InfRespHeader` everything is
 //! verbatim — a stream that dies mid-body is truncation (no `InfEnd`),
@@ -105,8 +106,9 @@ use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
 
-/// Bound on the dial and on the wait for the FIRST response frame (the stoa
-/// `CALL_TIMEOUT` parity) — a wedged peer must not park a dispatch arm.
+/// Bound on the dial, on the stream's open and on the wait for the FIRST response
+/// frame, each by itself (the stoa `CALL_TIMEOUT` parity) — a wedged peer must not
+/// park a dispatch arm.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 // A dial under this bound must not outlast the accept side's handshake deadline.
 const _: () =
@@ -1160,6 +1162,9 @@ impl InferenceClient {
 /// the loop and waits for its answer (`ConnKind::Inference` — sweep coverage;
 /// a mid-dial revocation is the answer no), opens the bidi stream, and hands
 /// `(envelope, stream, conn)` to the caller's pump through the oneshot.
+///
+/// The leg ends when its caller has left, wherever it stands: dropping it ends the
+/// dial, and closes the connection once there is one.
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
     peer: MeshId,
@@ -1167,8 +1172,27 @@ pub(crate) async fn dial(
     hints: Vec<SocketAddr>,
     envelope: CapabilityEnvelope,
     loop_tx: mpsc::Sender<Event>,
-    reply: oneshot::Sender<DialReply>,
+    mut reply: oneshot::Sender<DialReply>,
 ) {
+    let leg = dial_and_open(transport, peer, relay_url, hints, envelope, &loop_tx);
+    tokio::select! {
+        dialed = leg => {
+            // Undeliverable, the reply comes back inside the `Err`, which drops the
+            // connection with it.
+            let _ = reply.send(dialed);
+        }
+        () = reply.closed() => {}
+    }
+}
+
+async fn dial_and_open(
+    transport: Arc<IrohTransport>,
+    peer: MeshId,
+    relay_url: Option<String>,
+    hints: Vec<SocketAddr>,
+    envelope: CapabilityEnvelope,
+    loop_tx: &mpsc::Sender<Event>,
+) -> DialReply {
     let dial = async {
         match &relay_url {
             Some(url) => {
@@ -1179,38 +1203,50 @@ pub(crate) async fn dial(
             None => transport.dial(peer, &hints, INFERENCE_ALPN).await,
         }
     };
-    let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => {
-            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
-            return;
-        }
-        Err(_) => {
-            let _ = reply.send(Err(MeshCallError::Unreachable("dial timed out".into())));
-            return;
-        }
-    };
+    let conn = tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial)
+        .await
+        .map_err(|_| MeshCallError::Unreachable("dial timed out".into()))?
+        .map_err(|e| MeshCallError::Unreachable(e.to_string()))?;
     // Register BEFORE first use: the sweep must cover the stream's whole life,
     // and no stream opens for a peer that left the set during the dial.
-    let conn = match outbound::register(conn, INFERENCE_DONE, &loop_tx).await {
-        Ok(conn) => conn,
-        Err(e) => {
-            let _ = reply.send(Err(e));
-            return;
-        }
-    };
+    let conn = outbound::register(conn, INFERENCE_DONE, loop_tx).await?;
     // The registry's handle governs the sweep and the watcher's
     // deregistration, and `conn` is the request's: it closes the connection
-    // when dropped. A failed open drops it here; an undeliverable reply (the
-    // caller abandoned the call mid-dial) hands it back inside the `Err`,
-    // dropping it.
-    let opened = conn.open_stream().await;
-    let _ = reply.send(opened.map(|stream| (envelope, stream, conn)));
+    // when dropped. A failed open drops it here.
+    let stream = open(&conn).await?;
+    Ok((envelope, stream, conn))
+}
+
+/// The request's stream. A peer that grants none is given as long as one that
+/// does not answer.
+async fn open(conn: &RequestConn) -> Result<Box<dyn MeshStream>, MeshCallError> {
+    tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.open_stream())
+        .await
+        .unwrap_or_else(|_| Err(MeshCallError::Unreachable("stream open timed out".into())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outbound::testing::{Stalling, registered};
+
+    /// A peer that grants no stream holds the caller for [`FIRST_FRAME_TIMEOUT`]
+    /// and no longer.
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_grants_no_stream_is_given_up_after_thirty_seconds() {
+        let conn = registered(Stalling::after(Vec::new()), INFERENCE_DONE);
+        let started = Instant::now();
+        // The outer limit turns a missing one into a failure, not a hang.
+        let outcome = tokio::time::timeout(FIRST_FRAME_TIMEOUT * 2, open(&conn))
+            .await
+            .expect("the open has a limit")
+            .map(|_| ());
+        assert!(
+            matches!(&outcome, Err(MeshCallError::Unreachable(m)) if m == "stream open timed out"),
+            "{outcome:?}"
+        );
+        assert_eq!(started.elapsed(), FIRST_FRAME_TIMEOUT);
+    }
 
     /// Round-trip every inference frame arm through the shared framing —
     /// the encode/decode contract (the stoa `frames_round_trip_every_arm`

@@ -19417,6 +19417,7 @@ mod tests {
         };
         use proptest::prelude::*;
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::watch;
 
         const A_UUID: &str = "00000000-0000-4000-8000-0000000000e1";
         const B_UUID: &str = "00000000-0000-4000-8000-0000000000e2";
@@ -19424,9 +19425,6 @@ mod tests {
         /// Spans two outbound frames (the 1 MiB `CHUNK_BYTES`), so the clean
         /// end proves the close waits for a multi-frame body's last byte.
         const BIG_LEN: usize = 3 * 1024 * 1024 / 2;
-        /// How long the abandoning caller waits — well past a loopback dial
-        /// and header write, far short of the scripted stall.
-        const ABANDON_AFTER: Duration = Duration::from_millis(300);
         /// The dialing seat's own close, as its `conn_closed` line names it
         /// (a non-teardown local close folds into `local_shutdown`).
         const DIALER_CLOSE: &str = "local_shutdown";
@@ -19447,7 +19445,8 @@ mod tests {
             /// The caller drops the reply's body after the first chunk while
             /// the upstream is still producing.
             Cancelled,
-            /// The caller gives up before the header (drops the future).
+            /// The caller gives up once the serving seat has its request, before
+            /// the header (drops the future).
             Abandoned,
         }
 
@@ -19476,8 +19475,11 @@ mod tests {
         /// The serving seat's handler: the request's `pool_id` picks the
         /// outcome. `cancelled_upstreams` counts held bodies whose receiver
         /// the serving loop dropped — the serving half of the cancel.
+        #[derive(Clone, Default)]
         struct Scripted {
             cancelled_upstreams: Arc<AtomicUsize>,
+            /// The requests that stall, by the number in their one header.
+            stalled: Arc<watch::Sender<HashSet<Vec<u8>>>>,
         }
 
         #[async_trait::async_trait]
@@ -19516,7 +19518,13 @@ mod tests {
                     }
                     // Stall pre-header until the requester walks away (the
                     // serving loop then drops this future).
-                    "abandoned" => return std::future::pending().await,
+                    "abandoned" => {
+                        let number = header.headers[0].value.clone();
+                        self.stalled.send_modify(|seen| {
+                            seen.insert(number);
+                        });
+                        return std::future::pending().await;
+                    }
                     "clean" => {
                         tokio::spawn(async move {
                             for part in CLEAN_BODY.chunks(8) {
@@ -19562,7 +19570,7 @@ mod tests {
             b_tap: mpsc::UnboundedReceiver<TapEvent>,
             id_a: MeshId,
             id_b: MeshId,
-            cancelled_upstreams: Arc<AtomicUsize>,
+            serving: Scripted,
             token: CancellationToken,
             runs: Vec<tokio::task::JoinHandle<()>>,
             _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -19581,11 +19589,9 @@ mod tests {
             let paths_a = write_paths(dir_a.path(), &root, &snap);
             let paths_b = write_paths(dir_b.path(), &root, &snap);
 
-            let cancelled_upstreams = Arc::new(AtomicUsize::new(0));
+            let serving = Scripted::default();
             let mut cfg_b = config(&paths_b, inert_keepalive(), vec![]);
-            cfg_b.inference_handler = Some(Arc::new(Scripted {
-                cancelled_upstreams: cancelled_upstreams.clone(),
-            }));
+            cfg_b.inference_handler = Some(Arc::new(serving.clone()));
             let (b_tap, sup_b) = start_tapped(cfg_b).await;
             let static_b = StaticPeer {
                 id: id_b,
@@ -19610,7 +19616,7 @@ mod tests {
                 b_tap,
                 id_a,
                 id_b,
-                cancelled_upstreams,
+                serving,
                 token,
                 runs,
                 _dirs: (dir_a, dir_b),
@@ -19650,16 +19656,25 @@ mod tests {
 
         /// One request on the dialing seat, ending by `exit`; asserts the
         /// caller saw exactly that end — on the clean arms, every byte.
-        async fn drive(client: InferenceClient, exit: Exit) {
+        async fn drive(client: InferenceClient, serving: Scripted, exit: Exit) {
             match exit {
                 Exit::Abandoned => {
-                    let gave_up =
-                        tokio::time::timeout(ABANDON_AFTER, client.serve_remote(request(exit)))
-                            .await;
-                    assert!(
-                        gave_up.is_err(),
-                        "the scripted stall must outlast the caller"
-                    );
+                    // Not after a time: a caller that leaves during its dial ends
+                    // the dial, and then there is no connection to count.
+                    static NEXT: AtomicUsize = AtomicUsize::new(0);
+                    let number = NEXT.fetch_add(1, Ordering::SeqCst).to_string();
+                    let mut request = request(exit);
+                    request.headers = vec![("number".into(), number.clone().into_bytes())];
+                    let mut stalled = serving.stalled.subscribe();
+                    let stalls = stalled.wait_for(|seen| seen.contains(number.as_bytes()));
+                    tokio::select! {
+                        got = client.serve_remote(request) => {
+                            panic!("the scripted stall must outlast the caller: {got:?}")
+                        }
+                        seen = tokio::time::timeout(PATIENCE, stalls) => {
+                            seen.expect("the request reaches the serving seat").unwrap();
+                        }
+                    }
                 }
                 Exit::Refused => {
                     let got = client.serve_remote(request(exit)).await;
@@ -19707,7 +19722,7 @@ mod tests {
             for group in groups {
                 let flights: Vec<_> = group
                     .iter()
-                    .map(|&exit| tokio::spawn(drive(p.a.clone(), exit)))
+                    .map(|&exit| tokio::spawn(drive(p.a.clone(), p.serving.clone(), exit)))
                     .collect();
                 for flight in flights {
                     flight.await.expect("a request's assertions failed");
@@ -19750,7 +19765,7 @@ mod tests {
                 "serving seat"
             );
             let started = std::time::Instant::now();
-            while p.cancelled_upstreams.load(Ordering::SeqCst) < cancelled {
+            while p.serving.cancelled_upstreams.load(Ordering::SeqCst) < cancelled {
                 assert!(
                     started.elapsed() < PATIENCE,
                     "a cancelled request's upstream was never released"
@@ -19944,9 +19959,7 @@ mod tests {
             .unwrap()
             .0;
             let b_hints = b.bound_sockets();
-            let handler: Arc<dyn InferenceHandler> = Arc::new(Scripted {
-                cancelled_upstreams: Arc::new(AtomicUsize::new(0)),
-            });
+            let handler: Arc<dyn InferenceHandler> = Arc::new(Scripted::default());
             // Accept + serve one connection the supervisor's way, KEEPING a
             // handle (the registry's): only an explicit close ends it then.
             let serve = || async {
@@ -20325,7 +20338,9 @@ mod tests {
                     }
                     Leg::Inference => {
                         let (reply, outcome) = oneshot::channel();
-                        inference::dial(
+                        // On a task of its own, as in the supervisor, so that
+                        // aborting `Rig::leg` is only the caller's leaving.
+                        tokio::spawn(inference::dial(
                             transport,
                             id_target,
                             None,
@@ -20333,8 +20348,7 @@ mod tests {
                             CapabilityEnvelope::default(),
                             loop_tx,
                             reply,
-                        )
-                        .await;
+                        ));
                         outcome
                             .await
                             .expect("the leg answers")
@@ -20455,6 +20469,25 @@ mod tests {
                     "{leg:?}"
                 );
             }
+        }
+
+        /// An inference leg whose caller has left ends at once and closes its
+        /// connection, though the answer that it waits for never comes.
+        #[tokio::test]
+        async fn an_inference_leg_ends_when_its_caller_leaves() {
+            let mut rig = rig(Leg::Inference).await;
+            let _unanswered = rig.held().await;
+            rig.leg.abort();
+            let cause = tokio::time::timeout(PATIENCE, rig.at_target.closed())
+                .await
+                .expect("the leg goes on without its caller");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: u64::from(CLOSE_SHUTDOWN),
+                    reason: Leg::Inference.done().to_vec(),
+                }
+            );
         }
 
         /// The ways a leg can be left without a yes.
