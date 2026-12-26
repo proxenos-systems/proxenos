@@ -8,7 +8,7 @@
 ## The gap
 
 owed/release-readiness/t9/23 runs `ios/tools/assert-bounded-egress.sh` on the real tree in CI. Its
-check 3 passes a change to one of the nine signing files only when the script's `APPROVED_CHANGES`
+check 3 passes a change to one of the ten signing files only when the script's `APPROVED_CHANGES`
 lists the exact transition. Each entry is `<path> <base blob> <new blob> <commit holding the new
 blob>`. That approval lives in the tree, which has two costs:
 
@@ -23,7 +23,7 @@ sequencing by construction, and ruled to keep the allow-list for now and measure
 
 ## The measurement
 
-The rule in question is a repository ruleset's **"Restrict file paths"** rule over the nine signing
+The rule in question is a repository ruleset's **"Restrict file paths"** rule over the ten signing
 files. It refuses a push that changes those paths, except for the ruleset's bypass actors. As far as
 the filer knows, it is a **push-ruleset** rule. A push ruleset has no branch conditions: it applies
 to every push to the repository (and its fork network), feature branches included. Whether a
@@ -43,7 +43,7 @@ branch ruleset can carry the same rule is the first thing to establish.
 4. What does it cost to keep it right? That covers the path list kept in lockstep with
    `SIGNING_FILES`, and who holds the bypass.
 5. Would a `CODEOWNERS` rule with required review on `ios/tools/assert-bounded-egress.sh` and the
-   nine signing files close the gap #775's review found? CI runs the PR's own copy of the
+   ten signing files close the gap #775's review found? CI runs the PR's own copy of the
    script, so a PR can add its own `APPROVED_CHANGES` entry or drop a path from `SIGNING_FILES`,
    and check 3 passes; today review of `ios/tools/` is the only guard. This question is decided
    together with the push-rule measurement (rr-t9-23-12).

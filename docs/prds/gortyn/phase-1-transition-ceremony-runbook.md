@@ -256,9 +256,9 @@ list of signed artifacts: an epoch that it shows is signed, so export it. If
 it is missing, import the same request again: where nothing was recorded, it
 signs. If it is refused as ALREADY-SIGNED, look at the list again, since an
 import lists files too. Compose a fresh ceremony id only if the epoch is still
-missing and the app does not say that its files could not be moved. The same
-steps stand in the [grant ceremony runbook](phase-1-grant-ceremony-runbook.md),
-§4.*
+missing and the app does not say that files could not be moved or removed, or
+that its list could not be read. The same steps stand in the
+[grant ceremony runbook](phase-1-grant-ceremony-runbook.md), §4.*
 
 **Back up the phone only AFTER the ceremony (§11), never between sign
 and fleet convergence.**

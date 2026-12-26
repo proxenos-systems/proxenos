@@ -85,7 +85,7 @@ struct SigningRefusalCopy {
         #expect(regressed.hasSuffix("get help first. " + Self.noRestore))
         #expect(
             presentableDescription(SignedFilesError.waitingFilesLeft)
-                == "Nothing was signed. Files of an earlier signing that was cut short could not be removed. Restart this phone and try again.")
+                == "Nothing was signed now. Files of an earlier signing that was cut short could not be removed. Restart this phone and try again.")
         #expect(
             presentableDescription(SignedFilesError.notListed(epoch: 4))
                 == "Epoch 4 was signed, but its files could not be moved to the list of signed artifacts. Close the app and open it again: it tries again at every start.")
