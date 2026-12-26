@@ -60,7 +60,7 @@
 
 use crate::daemon::DaemonState;
 use crate::proxd_refresh::{
-    DAEMON_OPS, exec_path_for, one_at_a_time, proxd_version, refresh_at, refresh_offered,
+    DAEMON_OPS, exec_path_for, one_at_a_time, proxd_version, refresh_at, refresh_state,
     resolve_proxd_with, start_refresh,
 };
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
@@ -842,8 +842,9 @@ fn disable_at(
 /// stat of the unit file, which `systemctl --user disable` leaves behind — so
 /// after a hand disable the toggle rendered checked and the pane said
 /// "registered (not currently running)" for a daemon that would never start.
-/// Both answers now come from systemd, the only thing that knows.
-#[tauri::command]
+/// Both answers now come from systemd, the only thing that knows. `async`: it
+/// starts programs, and a slow one must not stop the window.
+#[tauri::command(async)]
 pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     let proxd = resolve_proxd();
     // Report the path the unit ExecStart's — the stable copy for a bundled
@@ -897,25 +898,13 @@ pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppErr
 /// running daemon — e.g. an external/dogfood proxd ahead of the app's bundle — to
 /// the older bundled copy, dropping live sessions, and the banner's "older than"
 /// copy was backwards in that case).
-#[tauri::command]
+///
+/// `async` for the same reason as [`launch_agent_status`].
+#[tauri::command(async)]
 pub fn proxd_refresh_status(
     running_version: Option<String>,
 ) -> Result<ProxdRefreshState, AppError> {
-    let (resolved_version, external) = match resolve_proxd() {
-        Some((path, is_bundled)) => (proxd_version(&path), !is_bundled),
-        None => (None, false),
-    };
-    let refresh_available = refresh_offered(
-        external,
-        running_version.as_deref(),
-        resolved_version.as_deref(),
-    );
-    Ok(ProxdRefreshState {
-        running_version,
-        resolved_version,
-        external,
-        refresh_available,
-    })
+    Ok(refresh_state(resolve_proxd(), running_version))
 }
 
 /// Decision-4: refresh the service to the app's bundled `proxd` (rewrite the
@@ -933,12 +922,12 @@ pub async fn proxd_refresh(
     // replace the daemon while this one waits for its blocking thread or
     // bundled --version subprocess. Keeping the guard through deploy makes
     // overlapping calls refuse instead of checking against an obsolete read.
-    let (one, running_version) = start_refresh(&DAEMON_OPS, &state).await?;
+    let (one, running) = start_refresh(&DAEMON_OPS, &state).await?;
     tauri::async_runtime::spawn_blocking(move || {
         refresh_at(
             &one,
             resolve_proxd(),
-            &running_version,
+            &running.version,
             &proxd_version,
             &mut |proxd: &Path| deploy_unit_guarded(proxd, true, true, &one).map(drop),
         )?;

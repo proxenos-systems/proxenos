@@ -5,7 +5,7 @@
 
 The runbook for acceptance **#7** (a signed + notarized DMG installs on a
 clean machine, the launchd helper registers, and an in-app update from
-**vN → vN+1** completes with the daemon updated alongside) and **#8**
+**vN → vN+1** completes, and the daemon is refreshed on the user's word) and **#8**
 (onboarding under 10 minutes). The harness is
 [`scripts/acceptance/tart-clean-machine.sh`](../../scripts/acceptance/tart-clean-machine.sh).
 
@@ -42,8 +42,9 @@ $A verify                   # bundled proxd version + launchd agent loaded + end
 
 #   Publish vN+1 + its latest.json (see docs/build/updater.md). Then, in the VM:
 #   Settings ▸ Software updates ▸ Check for updates ▸ Install — app downloads,
-#   verifies, installs, relaunches.
-$A verify                   # proxd version is now vN+1; the version-skew callout has cleared
+#   verifies, installs, relaunches. Connect to the daemon, which is still vN: Settings
+#   says so and carries a dot. Press Refresh daemon there; the version-skew callout clears.
+$A verify                   # the bundled proxd is now vN+1 (it reads the file, not the running daemon)
 
 $A down                     # delete the VM (restore-clean)
 ```

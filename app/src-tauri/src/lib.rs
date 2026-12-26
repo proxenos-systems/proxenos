@@ -52,9 +52,7 @@ mod onboarding;
 mod pools;
 #[cfg(feature = "desktop")]
 mod prefs;
-// Only the Linux refresh uses it so far; its tests run on both platforms.
 #[cfg(feature = "desktop")]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod proxd_refresh;
 #[cfg(feature = "desktop")]
 mod recipes;

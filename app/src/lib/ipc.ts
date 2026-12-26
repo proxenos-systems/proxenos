@@ -279,10 +279,9 @@ export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
 }
 
-/** Decision-4 (Linux): compare the running daemon's version (pass the connected
- * session's daemon_version) to the proxd the app would deploy, to decide whether
- * to offer a service refresh. On macOS this always reports no-refresh-needed
- * (the daemon updates atomically with the app bundle). */
+/** Decision-4: compare the running daemon's version (pass the connected
+ * session's daemon_version) to the proxd the app would run, to decide whether
+ * to offer a refresh: an app update leaves the old daemon running. */
 export function proxdRefreshStatus(
   runningVersion?: string | null,
 ): Promise<ProxdRefreshState> {
@@ -291,9 +290,10 @@ export function proxdRefreshStatus(
   });
 }
 
-/** Decision-4 (Linux): refresh the user-service proxd to the app's bundled copy
- * (rewrite the unit + restart). Refuses for an externally-managed proxd. A
- * restart drops live sessions, so this is operator-initiated. No-op on macOS. */
+/** Decision-4: start the app's bundled proxd in place of the running one
+ * (rewrite the login service's file + restart). Refuses for a daemon that is
+ * not this app's to refresh. A restart drops live sessions, so this is
+ * operator-initiated. */
 export function proxdRefresh(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_refresh");
 }

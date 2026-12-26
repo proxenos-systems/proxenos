@@ -3621,7 +3621,9 @@ Capabilities above; this section covers the app + the distribution build.)
   404-soft until public). The **private updater key NEVER lands in the repo**; the
   update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
   `.app`, signed with the updater key (`docs/build/updater.md`).
-- **The daemon helper updates with the app — one bundle, one version.** `proxd`
+- **The daemon helper ships with the app — one bundle, one version.** An update
+  replaces its file; the running daemon stays the old one, and the app offers to
+  refresh it (§"Linux packaging", both platforms). `proxd`
   ships inside the `.app` as a Tauri `externalBin` sidecar (→ `Contents/MacOS/proxd`)
   and runs as a per-user LaunchAgent registered via `launchctl` from the Settings
   toggle (the SMAppService migration is a pre-release revisit —
@@ -3785,12 +3787,18 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   the same minisign-verified GitHub-releases endpoint + pinned pubkey as macOS,
   with Linux (`linux-x86_64`) artifacts added; no unsigned path is introduced,
   no Flatpak fork.
-- **The "daemon-updates-with-the-app" invariant is macOS-specific.** macOS swaps
-  `proxd` atomically inside the bundle. The Linux realization is a
-  version-check-and-**refresh** on connect (`proxd_refresh_status` /
-  `proxd_refresh`): an OFFER (a restart drops live sessions, so never automatic)
-  that rewrites the user unit + restarts, and **no-ops for an externally-managed
-  `proxd`**. Recorded as the Linux realization, not an atomic swap.
+- **An app update never restarts the running daemon; the app offers to.** The
+  update replaces `proxd`'s file (inside the bundle on
+  macOS, in the AppImage on Linux), not the daemon that runs. Both platforms
+  answer with a version-check-and-**refresh** on connect
+  (`proxd_refresh_status` / `proxd_refresh`): an OFFER (a restart drops live
+  sessions, so never automatic) that rewrites the login service's file +
+  restarts, for a strictly newer bundle only, and **no-ops for a daemon that is
+  not the app's to refresh**: an externally-managed `proxd` on Linux; on macOS
+  one that is not the login item's, or a login item that starts another program.
+  Tests: `a_newer_bundle_is_offered_where_the_refresh_reaches_the_daemon` (the
+  offer on macOS), `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`
+  (the command, both platforms).
 - **The lifecycle is a systemd *user* service.** `~/.config/systemd/user/
   proxd.service` via `systemctl --user` — no root, no system service, no
   immutable-base change (the AppImage + user-service shape is the immutable-distro

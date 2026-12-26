@@ -26,10 +26,23 @@
 //! proxd keeps the file itself (owed release-readiness/t13/208). It is an
 //! environment variable and not a flag because an older proxd ignores a
 //! variable it doesn't know, but refuses to start on such a flag.
+//!
+//! **Daemon refresh.** An app update replaces `proxd`'s file in the bundle,
+//! by the updater or by hand, and launchd keeps the old process running. So
+//! the app compares the two versions and OFFERS a refresh, as on Linux
+//! (`proxd_refresh.rs`): it writes the plist again and starts the job from
+//! it, never on its own, since that ends running sandboxes. Until then the
+//! old daemon runs beside the new files.
 
+use crate::daemon::{ConnectedAt, DaemonState};
+use crate::proxd_refresh::{
+    DAEMON_OPS, LoginItem, TEMPORARY_COPY, is_default_daemon, login_item, login_item_notice,
+    one_at_a_time, proxd_version, refresh_at, refresh_state, start_refresh,
+};
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tokio::sync::{Mutex, MutexGuard};
 
 /// The LaunchAgent label and plist basename.
 const LABEL: &str = "systems.proxenos.daemon";
@@ -140,8 +153,32 @@ fn launchctl(args: &[&str]) -> Result<(), String> {
 
 /// Whether launchd currently reports the agent loaded.
 /// `launchctl print gui/<uid>/<label>` exits 0 iff the service exists.
-fn is_loaded() -> bool {
+fn is_loaded(launchctl: Launchctl) -> bool {
     launchctl(&["print", &format!("{}/{LABEL}", gui_domain())]).is_ok()
+}
+
+/// [`launchctl`], or a test's stand-in.
+type Launchctl<'a> = &'a mut dyn FnMut(&[&str]) -> Result<(), String>;
+
+/// The program that the installed plist starts, as macOS's own `plutil` reads
+/// it. `None` with no plist, or with one that names none.
+fn plist_program(plist: &Path) -> Option<PathBuf> {
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-extract", "ProgramArguments.0", "raw", "-o", "-"])
+        .arg(plist)
+        .output()
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let program = text.strip_suffix('\n').unwrap_or(&text);
+    (out.status.success() && !program.is_empty()).then(|| PathBuf::from(program))
+}
+
+/// Whether `proxd` is on a read-only volume: the app was opened from its disk
+/// image, or macOS runs a downloaded copy from a temporary place. Both paths
+/// go away, so the switch refuses to make such a copy the login item.
+fn is_temporary(proxd: &Path) -> bool {
+    rustix::fs::statvfs(proxd)
+        .is_ok_and(|v| v.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY))
 }
 
 /// Write a default `config.toml` (endpoint on) into the DEFAULT state
@@ -170,14 +207,53 @@ fn enable() -> Result<(), AppError> {
             "launch at login is available only in the packaged app (no bundled proxd found)",
         )
     })?;
-    ensure_default_config()?;
+    enable_at(
+        &proxd,
+        &plist_path()?,
+        &log_path(&home()?),
+        &DAEMON_OPS,
+        &mut ensure_default_config,
+        &mut launchctl,
+    )
+}
 
-    let plist = plist_path()?;
+/// [`enable`] past its path resolution, under `ops` ([`DAEMON_OPS`]). A copy
+/// of the app in a temporary place refuses before it writes anything: the
+/// login item would name a path that goes away.
+fn enable_at(
+    proxd: &Path,
+    plist: &Path,
+    log: &Path,
+    ops: &Mutex<()>,
+    default_config: &mut dyn FnMut() -> Result<(), AppError>,
+    launchctl: Launchctl,
+) -> Result<(), AppError> {
+    let one = one_at_a_time(ops)?;
+    if is_temporary(proxd) {
+        return Err(AppError::local("unavailable", TEMPORARY_COPY));
+    }
+    default_config()?;
+    install_login_item(proxd, plist, log, &one, launchctl)
+}
+
+/// Write the plist for `proxd` and start the job from it, in place of the one
+/// that runs: the toggle's and a refresh's last step. A `kickstart` would
+/// restart the job launchd has loaded, without what a newer app's plist adds.
+fn install_login_item(
+    proxd: &Path,
+    plist: &Path,
+    log: &Path,
+    _one: &MutexGuard<'_, ()>,
+    launchctl: Launchctl,
+) -> Result<(), AppError> {
     if let Some(parent) = plist.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| AppError::local("io", format!("create LaunchAgents dir: {e}")))?;
     }
-    std::fs::write(&plist, plist_contents(&proxd, &log_path(&home()?)))
+    // Written beside it and renamed, so a write cut short leaves the old one.
+    let tmp = plist.with_extension("tmp");
+    std::fs::write(&tmp, plist_contents(proxd, log))
+        .and_then(|()| std::fs::rename(&tmp, plist))
         .map_err(|e| AppError::local("io", format!("write plist: {e}")))?;
 
     // Idempotent (re-)bootstrap: bootout any stale instance first (ignore
@@ -190,12 +266,23 @@ fn enable() -> Result<(), AppError> {
     let domain = gui_domain();
     let plist_str = plist.display().to_string();
     let _ = launchctl(&["bootout", &domain, &plist_str]);
-    launchctl(&["bootstrap", &domain, &plist_str])
-        .map_err(|e| AppError::local("io", format!("launchctl bootstrap: {e}")))
+    launchctl(&["bootstrap", &domain, &plist_str]).map_err(|e| {
+        let down = if is_loaded(launchctl) {
+            ""
+        } else {
+            "; the daemon is not running now"
+        };
+        AppError::local("io", format!("launchctl bootstrap: {e}{down}"))
+    })
 }
 
 fn disable() -> Result<(), AppError> {
-    let plist = plist_path()?;
+    disable_at(&plist_path()?, &DAEMON_OPS, &mut launchctl)
+}
+
+/// [`disable`] past its path resolution, under `ops` ([`DAEMON_OPS`]).
+fn disable_at(plist: &Path, ops: &Mutex<()>, launchctl: Launchctl) -> Result<(), AppError> {
+    let _one = one_at_a_time(ops)?;
     let domain = gui_domain();
     // Bootout by path if the plist is present, else by service target in
     // case the file is gone but the agent is still loaded. Either way a
@@ -204,7 +291,7 @@ fn disable() -> Result<(), AppError> {
     // path-form bootout still waits out a job that is mid-exit.
     if plist.exists() {
         let _ = launchctl(&["bootout", &domain, &plist.display().to_string()]);
-        std::fs::remove_file(&plist)
+        std::fs::remove_file(plist)
             .map_err(|e| AppError::local("io", format!("remove plist: {e}")))?;
     } else {
         let _ = launchctl(&["bootout", &format!("{domain}/{LABEL}")]);
@@ -212,16 +299,22 @@ fn disable() -> Result<(), AppError> {
     Ok(())
 }
 
-/// The launch-at-login state for the Settings toggle.
-#[tauri::command]
+/// The launch-at-login state for the Settings toggle. `async`: it starts
+/// programs, and a slow one must not stop the window.
+#[tauri::command(async)]
 pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     let proxd = bundled_proxd_path();
+    let plist = plist_path()?;
+    let notice = proxd.as_deref().and_then(|own| {
+        let item = login_item(plist_program(&plist), Some(own));
+        login_item_notice(&item, is_temporary(own))
+    });
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
-        registered: plist_path()?.exists(),
-        running: is_loaded(),
+        registered: plist.exists(),
+        running: is_loaded(&mut launchctl),
         proxd_path: proxd.map(|p| p.display().to_string()),
-        notice: None,
+        notice,
     })
 }
 
@@ -243,35 +336,75 @@ pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppErr
     .map_err(|e| AppError::local("io", format!("launch-at-login task: {e}")))?
 }
 
-/// Decision-4 (macOS): the daemon updates atomically with the app bundle —
-/// `proxd` lives in `Contents/MacOS` and is replaced wholesale on app update —
-/// so there is no separate service-refresh step. These commands exist for
-/// handler-list + `ipc.ts` symmetry with the Linux systemd lifecycle and always
-/// report no-refresh-needed (running == resolved). The Linux realization
-/// (`systemd.rs`) does the real version-check-and-redeploy.
-#[tauri::command]
-pub fn proxd_refresh_status(
-    running_version: Option<String>,
-) -> Result<ProxdRefreshState, AppError> {
-    Ok(ProxdRefreshState {
-        resolved_version: running_version.clone(),
-        running_version,
-        external: false,
-        refresh_available: false,
-    })
+/// Whether a refresh here replaces the daemon the app is connected to:
+/// launchd runs the login item, the item starts this app's own `proxd`, and
+/// the connected daemon is the one of the default state dir, which the login
+/// item's bare `proxd` uses. Another state dir's daemon would stay as it is
+/// while the login item's sandboxes end. A daemon started by hand on the
+/// DEFAULT state dir is not told apart: the login item's cannot run beside it,
+/// and launchd still has the job (linux-packaging.md, "known limits").
+fn refresh_reaches_it(loaded: bool, item: &LoginItem, default_daemon: bool) -> bool {
+    loaded && *item == LoginItem::Own && default_daemon
 }
 
-/// No-op on macOS (atomic bundle update); reports the current launch status.
+/// [`refresh_reaches_it`] on this Mac, for the daemon connected `at`.
+/// The `bool` beside the bundled `proxd` is [`refresh_at`]'s: whether the
+/// refresh may replace the daemon with it.
+fn resolve_refresh(at: Option<&ConnectedAt>) -> Option<(PathBuf, bool)> {
+    let own = bundled_proxd_path()?;
+    let item = login_item(plist_program(&plist_path().ok()?), Some(&own));
+    let loaded = is_loaded(&mut launchctl);
+    let reaches = refresh_reaches_it(loaded, &item, is_default_daemon(at));
+    Some((own, reaches))
+}
+
+/// Compare the running daemon's version (from the connected session) with the
+/// bundled `proxd`'s, and say whether a refresh is offered: only for a
+/// strictly newer bundle, and only when [`refresh_reaches_it`]. On a blocking
+/// thread: it starts programs, one of them perhaps for the first time.
 #[tauri::command]
-pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
-    launch_agent_status()
+pub async fn proxd_refresh_status(
+    state: tauri::State<'_, DaemonState>,
+    running_version: Option<String>,
+) -> Result<ProxdRefreshState, AppError> {
+    let at = crate::daemon::connected_at(&state).await;
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_state(resolve_refresh(at.as_ref()), running_version)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("refresh status task: {e}")))
+}
+
+/// Start the bundled `proxd` in place of the running one, on the user's word.
+/// The rule of the offer is checked again under the operation lock, against
+/// the daemon's own answer. Booting the old job out waits for its drain (up
+/// to `EXIT_TIMEOUT_SECS`), so the work runs on a blocking thread.
+#[tauri::command]
+pub async fn proxd_refresh(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<LaunchAgentStatus, AppError> {
+    let (one, running) = start_refresh(&DAEMON_OPS, &state).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let plist = plist_path()?;
+        let log = log_path(&home()?);
+        refresh_at(
+            &one,
+            resolve_refresh(running.at.as_ref()),
+            &running.version,
+            &proxd_version,
+            &mut |proxd: &Path| install_login_item(proxd, &plist, &log, &one, &mut launchctl),
+        )?;
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("refresh task: {e}")))?
 }
 
 /// byzantion/6.3: bounce the login-item daemon so a staged
 /// `relay_selection` (or any config.toml launch default) applies.
 /// `launchctl kickstart -k` kills-and-restarts the service in place —
-/// distinct from `proxd_refresh`, which on macOS is the no-op
-/// version-refresh (the atomic bundle swap). Refuses when launchd
+/// distinct from `proxd_refresh`, which also writes the plist again. Refuses
+/// while another daemon operation runs, and when launchd
 /// doesn't manage the daemon here (a dev run / not registered); the UI
 /// degrades to a "restart manually" hint. `kickstart -k` can block beyond
 /// the exit grace (10.049 s at ExitTimeOut 4 in the M6.5 probe), so the
@@ -280,23 +413,30 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
 #[tauri::command]
 pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
-        if !is_loaded() {
-            return Err(AppError::local(
-                "unavailable",
-                "the daemon isn't running as the login item — restart it manually",
-            ));
-        }
-        launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", gui_domain())])
-            .map_err(|e| AppError::local("io", format!("launchctl kickstart: {e}")))?;
+        restart_at(&DAEMON_OPS, &mut launchctl)?;
         launch_agent_status()
     })
     .await
     .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
 }
 
+/// [`proxd_restart`] under `ops` ([`DAEMON_OPS`]).
+fn restart_at(ops: &Mutex<()>, launchctl: Launchctl) -> Result<(), AppError> {
+    let _one = one_at_a_time(ops)?;
+    if !is_loaded(launchctl) {
+        return Err(AppError::local(
+            "unavailable",
+            "the daemon isn't running as the login item — restart it manually",
+        ));
+    }
+    launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", gui_domain())])
+        .map_err(|e| AppError::local("io", format!("launchctl kickstart: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxd_refresh::refresh_offered;
 
     #[test]
     fn xml_escape_handles_specials() {
@@ -567,6 +707,211 @@ mod tests {
             String::from_utf8_lossy(&out.stdout).trim(),
             "/home-of/a&b/Library/Logs/Proxenos/proxd.log"
         );
+    }
+
+    /// The program is read back from the very plist `enable` writes, whatever
+    /// the path holds, and judged against this app's own.
+    #[test]
+    fn the_login_items_program_is_judged_against_this_apps_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("p.plist");
+        let copy = |name: &str| {
+            let bin = dir.path().join(name).join("Contents/MacOS");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("proxd"), b"").unwrap();
+            bin.join("proxd")
+        };
+        let own = copy("A & B <1>.app");
+        let other = copy("Other.app");
+        std::os::unix::fs::symlink(own.parent().unwrap(), dir.path().join("link")).unwrap();
+        let linked = dir.path().join("link/proxd");
+        let gone = dir.path().join("Gone.app/Contents/MacOS/proxd");
+        let judged = |program: &Path| {
+            std::fs::write(&plist, plist_contents(program, Path::new("/l"))).unwrap();
+            login_item(plist_program(&plist), Some(&own))
+        };
+        assert_eq!(judged(&own), LoginItem::Own);
+        assert_eq!(judged(&linked), LoginItem::Own, "one file, two spellings");
+        assert_eq!(judged(&other), LoginItem::Other(other.clone()));
+        assert_eq!(judged(&gone), LoginItem::Gone(gone.clone()));
+        std::fs::write(&plist, "not a plist").unwrap();
+        assert_eq!(
+            login_item(plist_program(&plist), Some(&own)),
+            LoginItem::Unknown
+        );
+        std::fs::remove_file(&plist).unwrap();
+        assert_eq!(
+            login_item(plist_program(&plist), Some(&own)),
+            LoginItem::Unknown
+        );
+    }
+
+    /// An app update leaves the old daemon running, so a newer bundled `proxd`
+    /// is offered; and only where the refresh would replace the daemon the app
+    /// is connected to.
+    #[test]
+    fn a_newer_bundle_is_offered_where_the_refresh_reaches_the_daemon() {
+        let other = LoginItem::Other("/Other.app/Contents/MacOS/proxd".into());
+        let gone = LoginItem::Gone("/Gone.app/Contents/MacOS/proxd".into());
+        let own = LoginItem::Own;
+        // (row, launchd runs it, the item, the default state dir's daemon,
+        // the bundle's version, offered) against a running 0.31.1
+        let rows = [
+            ("newer", true, &own, true, Some("0.31.2"), true),
+            ("equal", true, &own, true, Some("0.31.1"), false),
+            ("older", true, &own, true, Some("0.31.0"), false),
+            ("no version", true, &own, true, None, false),
+            ("not loaded", false, &own, true, Some("0.31.2"), false),
+            ("another copy's", true, &other, true, Some("0.31.2"), false),
+            ("gone", true, &gone, true, Some("0.31.2"), false),
+            (
+                "unknown",
+                true,
+                &LoginItem::Unknown,
+                true,
+                Some("0.31.2"),
+                false,
+            ),
+            ("another daemon", true, &own, false, Some("0.31.2"), false),
+        ];
+        for (row, loaded, item, default_daemon, bundled, want) in rows {
+            let reaches = refresh_reaches_it(loaded, item, default_daemon);
+            assert_eq!(
+                refresh_offered(!reaches, Some("0.31.1"), bundled),
+                want,
+                "{row}"
+            );
+        }
+    }
+
+    /// Only a read-only volume is temporary: the system's own is one, and the
+    /// place a test may write to is not.
+    #[test]
+    fn a_read_only_volume_is_a_temporary_place() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_temporary(dir.path()));
+        assert!(is_temporary(Path::new("/usr/bin/true")));
+    }
+
+    /// The refresh writes this build's plist before it starts the job from it,
+    /// and boots the old job out first, by the plist's path.
+    #[test]
+    fn a_refresh_writes_the_plist_and_starts_the_job_from_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("LaunchAgents/p.plist");
+        let proxd = Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd");
+        let ops = Mutex::new(());
+        let one = one_at_a_time(&ops).unwrap();
+        let mut calls: Vec<Vec<String>> = Vec::new();
+        refresh_at(
+            &one,
+            Some((proxd.to_path_buf(), true)),
+            "0.31.1",
+            &|_| Some("0.31.2".to_string()),
+            &mut |proxd| {
+                install_login_item(proxd, &plist, Path::new("/new.log"), &one, &mut |args| {
+                    let written = std::fs::read_to_string(&plist).unwrap();
+                    assert!(written.contains("<string>/new.log</string>"));
+                    calls.push(args.iter().map(ToString::to_string).collect());
+                    Ok(())
+                })
+            },
+        )
+        .unwrap();
+        assert!(!plist.with_extension("tmp").exists());
+        let (domain, plist_s) = (gui_domain(), plist.display().to_string());
+        assert_eq!(
+            calls,
+            [
+                ["bootout", &domain, &plist_s],
+                ["bootstrap", &domain, &plist_s]
+            ]
+        );
+    }
+
+    /// When the new job cannot be started, the error says that no daemon runs,
+    /// unless launchd still has the old one.
+    #[test]
+    fn a_failed_start_says_whether_a_daemon_still_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("p.plist");
+        let ops = Mutex::new(());
+        for (loaded, want) in [
+            (false, "error; the daemon is not running now"),
+            (true, "error"),
+        ] {
+            let failed = install_login_item(
+                Path::new("/p/proxd"),
+                &plist,
+                Path::new("/l"),
+                &one_at_a_time(&ops).unwrap(),
+                &mut |args| match args[0] {
+                    "bootstrap" => Err("5: Input/output error".to_string()),
+                    "print" if !loaded => Err("no such service".to_string()),
+                    _ => Ok(()),
+                },
+            );
+            let said = failed.unwrap_err().message;
+            assert!(said.ends_with(want), "loaded {loaded}: {said}");
+        }
+    }
+
+    /// Turned on in a copy of the app on a read-only volume, as an opened disk
+    /// image is, the toggle refuses and leaves everything as it was. The same
+    /// call in a lasting place writes the login item.
+    #[test]
+    fn a_copy_in_a_temporary_place_is_never_made_the_login_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let lasting = dir.path().join("proxd");
+        std::fs::write(&lasting, b"").unwrap();
+        let ops = Mutex::new(());
+        for (proxd, want) in [(Path::new("/usr/bin/true"), 0), (&*lasting, 1)] {
+            let plist = dir.path().join(format!("{want}.plist"));
+            let (mut configs, mut calls) = (0, 0);
+            let done = enable_at(
+                proxd,
+                &plist,
+                Path::new("/l"),
+                &ops,
+                &mut || {
+                    configs += 1;
+                    Ok(())
+                },
+                &mut |_| {
+                    calls += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!((configs, calls), (want, 2 * want), "{proxd:?}: {done:?}");
+            assert_eq!(plist.exists(), want == 1, "{proxd:?}");
+            if want == 0 {
+                assert_eq!(done.unwrap_err().message, TEMPORARY_COPY);
+            } else {
+                done.unwrap();
+            }
+        }
+    }
+
+    /// While a refresh holds the lock, turning the toggle on or off and
+    /// Restart refuse before any step.
+    #[test]
+    fn a_toggle_or_restart_during_a_refresh_refuses_before_any_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("p.plist");
+        std::fs::write(&plist, "kept").unwrap();
+        let ops = Mutex::new(());
+        let _held = one_at_a_time(&ops).unwrap();
+        let mut none = |args: &[&str]| -> Result<(), String> { panic!("ran {args:?}") };
+        let mut no_config = || -> Result<(), AppError> { panic!("wrote the config") };
+        let log = Path::new("/l");
+        for refused in [
+            enable_at(&plist, &plist, log, &ops, &mut no_config, &mut none),
+            disable_at(&plist, &ops, &mut none),
+            restart_at(&ops, &mut none),
+        ] {
+            assert!(refused.unwrap_err().message.contains("in progress"));
+        }
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), "kept");
     }
 
     #[test]

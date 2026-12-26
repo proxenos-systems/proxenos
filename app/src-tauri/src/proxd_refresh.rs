@@ -5,15 +5,20 @@
 //! which `proxd` the login service runs, when a newer one is offered, and the
 //! one lock that every operation on the service holds. `systemd.rs` and
 //! `launchd.rs` bring the steps.
+//!
+//! An update of the app replaces `proxd`'s FILE; the daemon that runs stays
+//! the old one. On macOS its next start runs the new file; on Linux the unit
+//! starts a separate copy, which only a refresh replaces. So both platforms
+//! compare versions and OFFER the refresh.
 
-use crate::daemon::{DaemonState, StatusWaitExpired};
-use crate::types::AppError;
+use crate::daemon::{ConnectedAt, DaemonState, StatusWaitExpired};
+use crate::types::{AppError, ProxdRefreshState};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, MutexGuard};
 
-/// The one lock every operation on the unit or its files holds: a refresh,
+/// The one lock every operation on the login service or its files holds: a refresh,
 /// the launch-at-login toggle (either way) and a restart each run on their
 /// own blocking thread, and the UI disables only the clicked button — so
 /// without it a toggle or Restart during a refresh's stop→copy window started
@@ -83,14 +88,104 @@ pub(crate) fn exec_path_for(source: &Path, is_bundled: bool, stable: &Path) -> P
 }
 
 /// The version a `proxd` binary reports (`proxd --version` → `proxd X.Y.Z`),
-/// the last whitespace token. `None` if the binary can't be run.
+/// the last whitespace token. `None` if the binary can't be run or gives no
+/// answer within [`VERSION_DEADLINE`].
 pub(crate) fn proxd_version(path: &Path) -> Option<String> {
-    let out = Command::new(path).arg("--version").output().ok()?;
+    proxd_version_within(path, VERSION_DEADLINE)
+}
+
+/// How long `proxd --version` may take. A refresh asks while it holds
+/// [`DAEMON_OPS`], so without an end one that hangs would also refuse the
+/// toggle and Restart until the app restarts. Long, because the system may
+/// check a freshly installed program before its first start.
+const VERSION_DEADLINE: Duration = Duration::from_secs(30);
+
+fn proxd_version_within(path: &Path, deadline: Duration) -> Option<String> {
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let end = Instant::now() + deadline;
+    // One short line: it fits the pipe, so the program can end before it is read.
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
     text.split_whitespace().last().map(|v| v.to_string())
+}
+
+/// What the login service starts, seen from this copy of the app.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq)]
+pub(crate) enum LoginItem {
+    /// There is none, or its program could not be read.
+    Unknown,
+    /// The `proxd` this app would give it.
+    Own,
+    /// A program that is no longer there: the app was moved, renamed or removed.
+    Gone(PathBuf),
+    /// Another program that is there, as a rule another copy of the app's.
+    Other(PathBuf),
+}
+
+/// Judge the service's `program` against `own`, the `proxd` this app would
+/// give it. Both are resolved first: one file can have two spellings.
+#[cfg(target_os = "macos")]
+pub(crate) fn login_item(program: Option<PathBuf>, own: Option<&Path>) -> LoginItem {
+    let Some(program) = program else {
+        return LoginItem::Unknown;
+    };
+    let Ok(real) = std::fs::canonicalize(&program) else {
+        return LoginItem::Gone(program);
+    };
+    if own.is_some_and(|own| std::fs::canonicalize(own).is_ok_and(|own| own == real)) {
+        LoginItem::Own
+    } else {
+        LoginItem::Other(program)
+    }
+}
+
+/// Said by a copy of the app that must not be made the login item, in the
+/// notice and as the refusal of the switch.
+#[cfg(target_os = "macos")]
+pub(crate) const TEMPORARY_COPY: &str = "This copy of the app runs from a disk image or a \
+    temporary place. Open the one in your Applications folder to manage the daemon.";
+
+/// What the Settings pane says about a login item that does not start this
+/// app's `proxd`, and the way out. A copy of the app in a place that goes away
+/// (`temporary`) never asks to be made the login item.
+#[cfg(target_os = "macos")]
+pub(crate) fn login_item_notice(item: &LoginItem, temporary: bool) -> Option<String> {
+    let said = match item {
+        LoginItem::Unknown | LoginItem::Own => return None,
+        _ if temporary => TEMPORARY_COPY.to_string(),
+        LoginItem::Gone(p) => format!(
+            "The login item starts a daemon that is no longer there ({}). Turn this off and on \
+             again to repair it.",
+            p.display()
+        ),
+        LoginItem::Other(p) => format!(
+            "The login item starts the daemon of another copy of the app ({}). Turn this off and \
+             on again to use this one's.",
+            p.display()
+        ),
+    };
+    Some(said)
 }
 
 /// Parse a `MAJOR.MINOR.PATCH` version (the workspace's `proxd --version` form)
@@ -130,6 +225,54 @@ pub(crate) fn refresh_offered(
         }
 }
 
+/// The answer to the Settings pane: whether a refresh is offered. `resolved` is
+/// the `proxd` a refresh would start, and whether the connected daemon is this
+/// app's to refresh with it. It starts that `proxd` for its version, perhaps for
+/// the first time: call it on a blocking thread.
+pub(crate) fn refresh_state(
+    resolved: Option<(PathBuf, bool)>,
+    running_version: Option<String>,
+) -> ProxdRefreshState {
+    let (resolved_version, external) = match resolved {
+        Some((proxd, true)) => (proxd_version(&proxd), false),
+        Some((_, false)) => (None, true),
+        None => (None, false),
+    };
+    let refresh_available = refresh_offered(
+        external,
+        running_version.as_deref(),
+        resolved_version.as_deref(),
+    );
+    ProxdRefreshState {
+        running_version,
+        resolved_version,
+        external,
+        refresh_available,
+    }
+}
+
+/// Whether the connected daemon is the one of the default state dir, which the
+/// login service's bare `proxd` uses.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_default_daemon(at: Option<&ConnectedAt>) -> bool {
+    proxenos_store::default_state_dir().is_ok_and(|dir| is_daemon_of(&dir, at))
+}
+
+/// Both must agree: the state dir the session was opened through, since
+/// another state dir's daemon listens on the same default socket path, and the
+/// socket that `state_dir` names now.
+#[cfg(any(target_os = "macos", test))]
+fn is_daemon_of(state_dir: &Path, at: Option<&ConnectedAt>) -> bool {
+    let Some(at) = at else {
+        return false;
+    };
+    let same_dir = std::fs::canonicalize(&at.state_dir)
+        .is_ok_and(|dir| std::fs::canonicalize(state_dir).is_ok_and(|own| own == dir));
+    same_dir
+        && crate::daemon::resolve_state_and_socket(Some(state_dir.display().to_string()))
+            .is_ok_and(|(_, own)| own == at.socket)
+}
+
 /// How long a refresh waits in all, holding [`DAEMON_OPS`], to read the
 /// connected daemon's version: the session slot, then a ping. Unbounded, a
 /// daemon that kept its connection open but never answered held the lock
@@ -147,6 +290,15 @@ const REFRESH_STATUS_DEADLINE: Duration = Duration::from_secs(2);
 /// relation).
 const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 
+/// The daemon a refresh found connected.
+#[derive(Debug)]
+pub(crate) struct Connected {
+    pub(crate) version: String,
+    /// Which daemon answered: `launchd.rs` asks whose it is.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) at: Option<ConnectedAt>,
+}
+
 /// Acquire before reading the connected version. Ping through the existing
 /// session guard so a completed refresh's dead connection cannot supply its
 /// cached old version to a second call. The returned Send guard follows the
@@ -155,9 +307,9 @@ const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 pub(crate) async fn start_refresh<'a>(
     ops: &'a Mutex<()>,
     state: &DaemonState,
-) -> Result<(MutexGuard<'a, ()>, String), AppError> {
+) -> Result<(MutexGuard<'a, ()>, Connected), AppError> {
     let one = one_at_a_time(ops)?;
-    let running = crate::daemon::status_within(state, REFRESH_SLOT_WAIT, REFRESH_STATUS_DEADLINE)
+    let found = crate::daemon::status_within(state, REFRESH_SLOT_WAIT, REFRESH_STATUS_DEADLINE)
         .await
         .map_err(|expired| {
             AppError::local(
@@ -180,8 +332,8 @@ pub(crate) async fn start_refresh<'a>(
                     }
                 },
             )
-        })?
-        .daemon_version;
+        })?;
+    let (status, at) = found;
     // No session, or a dead one the ping just dropped: there is no version
     // for the upgrade-only rule to compare, so refuse here, before the
     // command's thread hop and the bundled `proxd --version`, rather than
@@ -190,14 +342,14 @@ pub(crate) async fn start_refresh<'a>(
     // refusal: [`refresh_at`] takes the version, not an `Option`. Like the
     // NoAnswer text, it names the step, not a button the Settings pane does
     // not have.
-    let running = running.ok_or_else(|| {
+    let version = status.daemon_version.ok_or_else(|| {
         AppError::local(
             "unavailable",
             "refresh skipped: no connected daemon to compare this app's bundled daemon with \
              (none connected); connect to the daemon first",
         )
     })?;
-    Ok((one, running))
+    Ok((one, Connected { version, at }))
 }
 
 /// `proxd_refresh` past reading the connected version, with the version
@@ -219,7 +371,7 @@ pub(crate) fn refresh_at(
     if !is_bundled {
         return Err(AppError::local(
             "unavailable",
-            "proxd is externally managed; refresh skipped (the app defers to it)",
+            "refresh skipped: this daemon is not this app's to refresh (the app defers to it)",
         ));
     }
     let resolved_version = version_of(&proxd);
@@ -345,7 +497,7 @@ mod tests {
                 refresh_at(
                     &one,
                     bundled.clone(),
-                    &running,
+                    &running.version,
                     &|_| {
                         lookups.set(lookups.get() + 1);
                         Some("0.29.1".to_string())
@@ -707,7 +859,7 @@ mod tests {
             "a slot freed before its bound must not cost the session its life"
         );
         let (one, running) = read.expect("a healthy daemon's answer reads the version");
-        assert_eq!(running, "0.0.0-stub");
+        assert_eq!(running.version, "0.0.0-stub");
         drop(one);
         peer.abort();
     }
@@ -782,6 +934,53 @@ mod tests {
         assert_eq!(proxd_version(&stub).as_deref(), Some("1.2.3"));
     }
 
+    /// A `proxd` that never answers `--version` is ended at the deadline, so
+    /// the refresh that asks cannot hold the operation lock for good.
+    #[test]
+    fn a_proxd_that_never_answers_its_version_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("proxd");
+        std::fs::write(&stub, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&stub, mode).unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            proxd_version_within(&stub, Duration::from_millis(200)),
+            None
+        );
+        assert!(start.elapsed() < Duration::from_secs(30));
+    }
+
+    /// Which daemon is connected is told by the state dir it was found through
+    /// and by its socket, as that dir's own discovery file names it. Two state
+    /// dirs' daemons share the default socket path, so the socket alone would
+    /// take the other one for this one.
+    #[test]
+    fn a_daemon_is_a_state_dirs_by_its_dir_and_its_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let at = |state_dir: &Path, socket: &str| ConnectedAt {
+            state_dir: state_dir.to_path_buf(),
+            socket: socket.into(),
+        };
+        let own = at(dir.path(), "/run/a.sock");
+        assert!(!is_daemon_of(dir.path(), Some(&own)), "none there");
+        for d in [&dir, &other] {
+            std::fs::write(d.path().join("socket-path"), "/run/a.sock\n").unwrap();
+        }
+        assert!(is_daemon_of(dir.path(), Some(&own)));
+        let link = other.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(is_daemon_of(dir.path(), Some(&at(&link, "/run/a.sock"))));
+        let elsewhere = at(other.path(), "/run/a.sock");
+        assert!(!is_daemon_of(dir.path(), Some(&elsewhere)), "same socket");
+        assert!(!is_daemon_of(
+            dir.path(),
+            Some(&at(dir.path(), "/run/b.sock"))
+        ));
+        assert!(!is_daemon_of(dir.path(), None), "none connected");
+    }
+
     #[test]
     fn refresh_offer_is_upgrade_only() {
         // PR #41 review: the refresh offer must fire ONLY when the bundled proxd
@@ -813,5 +1012,28 @@ mod tests {
             !refresh_offered(false, None, Some("0.10.7")),
             "no daemon connected must NOT offer"
         );
+    }
+
+    /// A login item this app cannot refresh says so with the way out, except
+    /// that a copy on a disk image never asks to be made the login item.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_login_item_that_is_not_this_apps_says_so() {
+        let own = |t| login_item_notice(&LoginItem::Own, t);
+        assert_eq!((own(false), own(true)), (None, None));
+        assert_eq!(login_item_notice(&LoginItem::Unknown, false), None);
+        for item in [
+            LoginItem::Gone("/x/proxd".into()),
+            LoginItem::Other("/x/proxd".into()),
+        ] {
+            let said = login_item_notice(&item, false).unwrap();
+            assert!(
+                said.contains("(/x/proxd). Turn this off and on again"),
+                "{said}"
+            );
+            let said = login_item_notice(&item, true).unwrap();
+            assert!(said.contains("Applications folder"), "{said}");
+            assert!(!said.contains("off and on"), "{said}");
+        }
     }
 }

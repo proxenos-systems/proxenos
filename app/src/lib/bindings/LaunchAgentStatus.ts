@@ -30,9 +30,10 @@ running: boolean,
  */
 proxd_path: string | null, 
 /**
- * What turning the toggle on did that `registered`/`running` cannot
- * show: on Linux, that it kept a daemon already installed (or running)
- * and did NOT install this app's bundled one (#665 round 1). `None`
- * from a plain status read, from turning it off, and always on macOS.
+ * What the switch and the state word cannot say. On Linux: that turning
+ * the toggle on kept an installed (or running) daemon instead of the
+ * app's bundled one (#665 round 1); `None` from a plain status read. On
+ * macOS: that the login item starts another daemon than this app's, or
+ * one that is gone, and the way out.
  */
 notice: string | null, };

@@ -204,11 +204,14 @@ minisign pubkey from phase-8, with Linux (`linux-x86_64`) artifacts added.
 Tauri swaps the AppImage from its `.tar.gz` artifact. One signed path, one
 vehicle; no Flatpak read-only-`/app` fork.
 
-The **"daemon-updates-with-the-app" invariant is macOS-specific** (the daemon
-lived in the bundle and updated atomically). The honest Linux realization:
+**An app update replaces `proxd`'s file, not the daemon that runs.** So both
+platforms compare versions and offer a refresh:
 
-- On macOS the bundle swap is atomic; `proxd_refresh_status` always reports
-  no-refresh-needed.
+- On macOS the bundle swap brings the new file, and launchd keeps the old
+  process. The offer shows only for the login item that starts this app's own
+  `proxd` and is the connected daemon; the refresh writes the plist again and
+  starts the job from it (`launchd.rs`). Until the daemon is started again, by
+  that or by a new login, the old one runs beside the new files.
 - On Linux the GUI updates via the AppImage (carrying a fresh bundled `proxd`),
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
