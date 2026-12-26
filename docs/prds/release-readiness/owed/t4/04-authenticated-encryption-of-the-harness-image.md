@@ -2,9 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** after 1.0: An owner-authority raw create (or the owner's own symlink) can read or
-> tamper with another recipe's plaintext image, sign-ins included; `recipe_launch` refuses the
-> path, and the item's own trigger is a later one (rr-owed-bulk-1117-1).
+> **Blocking:** after 1.0: An owner-authority raw create (or a launch path spelled through
+> an alias that is no link, t13/07) can read or tamper with another recipe's plaintext image,
+> sign-ins included; `recipe_launch` refuses the path, and the item's own trigger is a later
+> one (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap
@@ -14,15 +15,16 @@ is stored in plaintext, protected by file mode 0600 in a 0700 owned directory, t
 refusal, and backup exclusion. The operator ruled no encryption in the first build (Q10 (a),
 2026-10-19). Two exposures remain:
 - **Read:** an owner-authority raw create may bind any host path (R-12's stated residual), and a
-  symlinked path passes the lexical test; such a sandbox reads another recipe's whole home
-  (sign-ins included). Backups or sync that are not excluded read it too.
+  path spelled through an alias that is no link (t13/07) passes the lexical test of a launch;
+  such a sandbox reads another recipe's whole home (sign-ins included). Backups or sync that
+  are not excluded read it too.
 - **Tamper:** a writer of another recipe's image can craft ext4 metadata that the OTHER recipe's
   guest kernel parses at mount — a lateral path to that recipe's sign-in.
 
 ## Bounds
 
-- Owner authority (raw create) or the owner's own symlink is needed today; `recipe_launch`
-  refuses every path inside or containing the collection.
+- Owner authority (raw create) reaches the image, and so does such an alias; `recipe_launch`
+  refuses every other path inside or containing the collection.
 - Encryption would not help against the recipe's own guest (it holds the key) or host malware
   with keychain access; whole-image rollback passes unless a host-side counter is kept.
 

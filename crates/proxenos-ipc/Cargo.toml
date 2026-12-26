@@ -122,8 +122,13 @@ noq = { version = "1.7.0", default-features = false, features = ["rustls"] }
 # dev-dependency.
 [target.'cfg(windows)'.dev-dependencies]
 proxenos-hcs = { workspace = true }
-# SetErrorMode, for the test of `load_dlls_from_system_dir_only`.
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
+# SetErrorMode, for the test of `load_dlls_from_system_dir_only`; DeviceIoControl
+# and its control codes, for `shared_path_table.rs`, which makes a placeholder.
+windows-sys = { workspace = true, features = [
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+] }
 
 [lints]
 workspace = true

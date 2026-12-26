@@ -1671,7 +1671,9 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     );
     let m = &created.mounts[0];
     assert_eq!(m.guest_path, "/workspace");
-    assert_eq!(m.host_path, workspace.path().to_string_lossy().into_owned());
+    // The path without links: the scratch folder may lie behind one of the system.
+    let resolved = std::fs::canonicalize(workspace.path()).unwrap();
+    assert_eq!(m.host_path, resolved.to_string_lossy());
     assert!(m.read_write, "the record must say read_write");
     assert_eq!(m.realization, "bind");
     assert!(m.role.is_empty(), "backend records carry no role");

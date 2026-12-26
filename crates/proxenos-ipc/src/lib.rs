@@ -76,6 +76,10 @@ mod pipe_security;
 // name, for the join's first install record.
 #[cfg(windows)]
 mod rename_new;
+// The host path of a folder that a sandbox is given: no link in it but the
+// system's own.
+#[cfg(any(unix, windows))]
+mod shared_path;
 // Windows-only (owed release-readiness/t9/156 and t9/168): the system folder,
 // here and not in `proxenos-hcs`, which the doctor must not depend on.
 #[cfg(windows)]
@@ -172,6 +176,8 @@ pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(windows)]
 pub use rename_new::rename_new;
+#[cfg(any(unix, windows))]
+pub use shared_path::{SharedPathError, resolve_shared_path};
 #[cfg(windows)]
 pub use system_dir::system_dir;
 pub use tcp_table::TcpRow;

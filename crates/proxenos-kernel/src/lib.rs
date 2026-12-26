@@ -215,10 +215,9 @@ pub struct Kernel {
     /// A LIST, because the overlap rule is lexical: the daemon's own spelling
     /// and, when it differs, the canonical one (`/var/folders/…` is
     /// `/private/var/folders/…` on macOS; `/var/run` is `/run` on Linux). That
-    /// closes the alias in the DAEMON's string only. A bind that reaches the
-    /// directory through an alias of its OWN (`/var/run/user/<uid>`) is still
-    /// not detected — resolving it would be a filesystem probe per create,
-    /// which this advisory deliberately is not.
+    /// closes the alias in the DAEMON's string; one in the BIND's own
+    /// (`/var/run/user/<uid>`) is caught too, since the create core resolves
+    /// each bind and the warn tests both its spellings.
     pub runtime_dir: std::sync::OnceLock<Vec<std::path::PathBuf>>,
     /// The IPC socket's FILE NAME inside [`Self::runtime_dir`] (gortyn/4.6
     /// review F-35), set ONCE by the daemon beside it from the same listener
@@ -241,9 +240,19 @@ pub struct Kernel {
     /// [`Self::harness_collection`]'s (release-readiness T13, Q5): the
     /// collection refusal tests both, so a collection-side alias (`/home` ↔
     /// `/var/home`) is caught. Set once by the daemon at startup
-    /// ([`harness_folder::canonical_spelling`]); unset means the configured
+    /// ([`harness_folder::record_collection`]); unset means the configured
     /// spelling alone.
     pub harness_collection_canonical: std::sync::OnceLock<std::path::PathBuf>,
+    /// The collection as the managed folder and, except on Windows, the harness
+    /// image are bound by, when it differs from
+    /// [`Self::harness_collection`]'s: the folders above it resolved, its own name
+    /// kept, so that a link in the collection's place is not followed. Set once by
+    /// the daemon at startup ([`harness_folder::record_collection`]).
+    pub harness_collection_bound: std::sync::OnceLock<std::path::PathBuf>,
+    /// The places for looks at host paths to share. A look keeps its place until
+    /// the system has answered it, so paths that never answer cannot take the
+    /// threads that the rest of the daemon needs.
+    pub shared_path_looks: Arc<tokio::sync::Semaphore>,
     /// The container-tier opt-in (release-readiness T7f, ADR 0038), the same
     /// value the sandbox registry gates on, so `recipe_launch` can refuse a
     /// container-tier recipe before it mints anything: on Linux without the
@@ -308,6 +317,10 @@ impl Kernel {
             ipc_socket_name: std::sync::OnceLock::new(),
             harness_collection: std::sync::OnceLock::new(),
             harness_collection_canonical: std::sync::OnceLock::new(),
+            harness_collection_bound: std::sync::OnceLock::new(),
+            shared_path_looks: Arc::new(tokio::sync::Semaphore::new(
+                sandbox_create::SHARED_PATH_LOOKS,
+            )),
             container_opt_in: std::sync::OnceLock::new(),
             harness_folders: Arc::default(),
         }

@@ -18,6 +18,8 @@ use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_kernel::harness_folder::HarnessFolderError;
+#[cfg(unix)]
+use proxenos_kernel::harness_folder::record_collection;
 use proxenos_kernel::{
     EnforcePosture, GrantPlane, Kernel, RecipeLaunchError, recipe_launch, recipe_launch_until,
 };
@@ -713,7 +715,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
 /// absolute on Windows.
 pub(crate) fn host_proj() -> PathBuf {
     #[cfg(unix)]
-    return PathBuf::from("/home/op/proj");
+    return PathBuf::from("/nowhere/op/proj");
     #[cfg(windows)]
     return PathBuf::from(r"C:\Users\op\proj");
 }
@@ -730,7 +732,7 @@ fn params() -> LaunchParams {
 /// image on both kinds and takes no host path.
 #[cfg(not(windows))]
 fn host_harness() -> PathBuf {
-    PathBuf::from("/home/op/harness")
+    PathBuf::from("/nowhere/op/harness")
 }
 
 async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
@@ -2333,7 +2335,11 @@ fn with_harness(path: PathBuf) -> LaunchParams {
 async fn managed_rig(fake: Arc<FakeSandboxRegistry>) -> (Harness, TempDir, PathBuf) {
     let h = harness(Some(fake)).await;
     let home = TempDir::new().unwrap();
-    let collection = home.path().join(".proxenos").join("recipes");
+    // Resolved, as a bind is: the scratch folder lies behind `/var` on macOS.
+    let collection = std::fs::canonicalize(home.path())
+        .unwrap()
+        .join(".proxenos")
+        .join("recipes");
     h.kernel
         .harness_collection
         .set(Ok(collection.clone()))
@@ -2777,6 +2783,580 @@ async fn the_canonical_collection_spelling_is_tested_too() {
     assert!(fake.creates.lock().unwrap().is_empty());
 }
 
+/// A `~/.proxenos` that the operator made a link still launches: proxd resolved
+/// it when it started, and binds the folder behind it, whether the harness path
+/// is omitted or names the own folder by the configured spelling.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_managed_folder_is_bound_behind_the_operators_own_link() {
+    for supplied in [false, true] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir(home.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", home.join(".proxenos")).unwrap();
+        let collection = home.join(".proxenos/recipes");
+        let behind = home.join("elsewhere/recipes");
+        record_collection(&h.kernel, Ok(collection.clone()));
+        let id = h
+            .recipes
+            .register_recipe(two_roles("linked-home"), h.session)
+            .await
+            .unwrap();
+        let launch = if supplied {
+            with_harness(own_folder(&collection, id))
+        } else {
+            params()
+        };
+        let again = launch.clone();
+        recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .unwrap();
+        assert_eq!(bound_harness(&fake, 0), own_folder(&behind, id));
+        assert!(own_folder(&behind, id).is_dir());
+        // It is the managed folder: held, so a second launch is refused.
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, again)
+            .await
+            .expect_err("the first sandbox runs");
+        assert!(matches!(err, RecipeLaunchError::HarnessFolder(_)), "{err}");
+    }
+}
+
+/// Only what stands above the collection is the operator's to link. The
+/// collection itself is proxd's: a link in its place is not adopted, whether it
+/// was there when proxd started or not, and nothing is made behind it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_collection_that_is_a_link_is_not_adopted() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    for (supplied, before_the_start) in [(false, true), (true, true), (false, false), (true, false)]
+    {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        let behind = home.join("elsewhere");
+        // Private, so only the link speaks against it.
+        std::fs::create_dir(&behind).unwrap();
+        std::fs::set_permissions(&behind, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir(home.join(".proxenos")).unwrap();
+        let collection = home.join(".proxenos/recipes");
+        if before_the_start {
+            symlink(&behind, &collection).unwrap();
+            record_collection(&h.kernel, Ok(collection.clone()));
+        } else {
+            record_collection(&h.kernel, Ok(collection.clone()));
+            symlink(&behind, &collection).unwrap();
+        }
+        let id = h
+            .recipes
+            .register_recipe(two_roles("linked-collection"), h.session)
+            .await
+            .unwrap();
+        let launch = if supplied {
+            with_harness(own_folder(&collection, id))
+        } else {
+            params()
+        };
+        let issued = count_kind(&h.audit, "capability.issued").await;
+        let refusal = recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .expect_err("a link in the collection's place")
+            .to_string();
+        assert!(
+            refusal.contains(&collection.display().to_string()) && refusal.contains("a link"),
+            "{refusal}"
+        );
+        assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+        assert_eq!(std::fs::read_dir(&behind).unwrap().count(), 0);
+        assert!(fake.creates.lock().unwrap().is_empty());
+    }
+}
+
+/// A link that takes the place of `~/.proxenos` after proxd started is refused
+/// before anything is minted or made behind it, whether the harness path is
+/// omitted or supplied.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_put_above_the_collection_after_the_start_is_refused() {
+    for supplied in [false, true] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        let behind = home.join("elsewhere");
+        std::fs::create_dir(&behind).unwrap();
+        let collection = home.join(".proxenos/recipes");
+        record_collection(&h.kernel, Ok(collection.clone()));
+        std::os::unix::fs::symlink(&behind, home.join(".proxenos")).unwrap();
+        let id = h
+            .recipes
+            .register_recipe(two_roles("linked-late"), h.session)
+            .await
+            .unwrap();
+        let launch = if supplied {
+            with_harness(own_folder(&collection, id))
+        } else {
+            params()
+        };
+        let issued = count_kind(&h.audit, "capability.issued").await;
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .expect_err("a link that was not there at the start");
+        assert!(matches!(err, RecipeLaunchError::SharedPath(_)), "{err}");
+        assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+        assert_eq!(std::fs::read_dir(&behind).unwrap().count(), 0);
+        assert!(fake.creates.lock().unwrap().is_empty());
+    }
+}
+
+/// The placement check sees the folder that is bound: a state directory behind
+/// the operator's link is refused though the configured spelling is beside it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_state_dir_behind_the_operators_link_is_not_shared_with_the_collection() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let tmp = TempDir::new().unwrap();
+    let home = std::fs::canonicalize(tmp.path()).unwrap();
+    std::fs::create_dir(home.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", home.join(".proxenos")).unwrap();
+    record_collection(&h.kernel, Ok(home.join(".proxenos/recipes")));
+    h.kernel.state_dir.set(home.join("elsewhere")).unwrap();
+    let id = h
+        .recipes
+        .register_recipe(two_roles("state-behind"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the collection is in the state directory");
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::Placement { .. })
+        ),
+        "{err}"
+    );
+    assert!(!home.join("elsewhere/recipes").exists());
+}
+
+/// Where proxd's home is no absolute path, its harness folder is refused and not
+/// made in proxd's working folder.
+#[cfg(not(windows))] // Windows HCS takes the harness image on every kind
+#[tokio::test]
+async fn a_collection_below_a_relative_home_is_refused() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let home = format!("relative-home-{}", Uuid::new_v4());
+    let collection = PathBuf::from(&home).join(".proxenos/recipes");
+    record_collection(&h.kernel, Ok(collection.clone()));
+    let id = h
+        .recipes
+        .register_recipe(two_roles("homeless"), h.session)
+        .await
+        .unwrap();
+    let issued = count_kind(&h.audit, "capability.issued").await;
+    for launch in [params(), with_harness(own_folder(&collection, id))] {
+        let launched = recipe_launch(&h.kernel, h.user, h.session, id, launch).await;
+        let made = std::fs::remove_dir_all(&home).is_ok();
+        let err = launched.expect_err("no absolute path");
+        assert!(err.to_string().contains("not absolute"), "{err}");
+        assert!(!made, "nothing is made in the working folder");
+    }
+    assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
+/// A home that is reached through a link (`/home` for `/var/home`), with the
+/// state directory at its default place below it: both launch, and what proxd
+/// keeps for the recipe is bound behind the link.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_home_behind_a_link_launches_with_the_default_folders() {
+    for kind in [None, Some(SandboxKindRequest::NativeVm)] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir(base.join("var-home")).unwrap();
+        std::os::unix::fs::symlink("var-home", base.join("home")).unwrap();
+        let home = base.join("home");
+        let state = if cfg!(target_os = "macos") {
+            "Library/Application Support/proxenos"
+        } else {
+            ".local/share/proxenos"
+        };
+        std::fs::create_dir_all(home.join(state)).unwrap();
+        h.kernel.state_dir.set(home.join(state)).unwrap();
+        record_collection(&h.kernel, Ok(home.join(".proxenos/recipes")));
+        let mut recipe = two_roles("linked-home");
+        if let Some(kind) = kind {
+            recipe.kind_requested = kind;
+        }
+        let id = h.recipes.register_recipe(recipe, h.session).await.unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .unwrap();
+        let kept = kept_harness(&fake);
+        assert!(
+            kept.starts_with(base.join("var-home/.proxenos/recipes")),
+            "{kept:?}"
+        );
+    }
+}
+
+/// The host path of the harness folder or image in the last create.
+#[cfg(unix)]
+fn kept_harness(fake: &FakeSandboxRegistry) -> PathBuf {
+    let creates = fake.creates.lock().unwrap();
+    let harness = |m: &Mount| match m {
+        Mount::Bind { host, guest, .. } if guest == &PathBuf::from("/harness") => {
+            Some(host.clone())
+        }
+        Mount::HarnessImage { image, .. } => Some(image.clone()),
+        _ => None,
+    };
+    let last = creates.last().expect("a create");
+    last.spec_mounts
+        .iter()
+        .find_map(harness)
+        .expect("a harness mount")
+}
+
+/// The operator moves what `~/.proxenos` is while proxd runs. Pointed elsewhere,
+/// the link is refused, and nothing is made at its old or its new target; back
+/// where it was, it is followed again. The folder itself in the link's place is
+/// used, and it is still the one that a running sandbox holds.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_above_the_collection_is_followed_only_where_it_led_at_the_start() {
+    use std::os::unix::fs::symlink;
+    for (kind, supplied) in [
+        (SandboxKindRequest::Native, false),
+        (SandboxKindRequest::Native, true),
+        (SandboxKindRequest::NativeVm, false),
+    ] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        let (old, new) = (home.join("old"), home.join("new"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        let link = home.join(".proxenos");
+        symlink(&old, &link).unwrap();
+        let collection = link.join("recipes");
+        record_collection(&h.kernel, Ok(collection.clone()));
+        let mut recipe = two_roles("moved");
+        recipe.kind_requested = kind;
+        let id = h.recipes.register_recipe(recipe, h.session).await.unwrap();
+        let launch = || {
+            let launch = if supplied {
+                with_harness(own_folder(&collection, id))
+            } else {
+                params()
+            };
+            recipe_launch(&h.kernel, h.user, h.session, id, launch)
+        };
+
+        std::fs::remove_file(&link).unwrap();
+        symlink(&new, &link).unwrap();
+        let issued = count_kind(&h.audit, "capability.issued").await;
+        let err = launch().await.expect_err("it leads elsewhere now");
+        assert!(matches!(err, RecipeLaunchError::SharedPath(_)), "{err}");
+        assert!(
+            err.to_string().contains(&new.display().to_string()),
+            "{err}"
+        );
+        assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+        for target in [&old, &new] {
+            assert_eq!(std::fs::read_dir(target).unwrap().count(), 0);
+        }
+
+        std::fs::remove_file(&link).unwrap();
+        symlink(&old, &link).unwrap();
+        let launched = launch().await.expect("it leads where it led");
+        assert!(kept_harness(&fake).starts_with(old.join("recipes")));
+
+        std::fs::remove_file(&link).unwrap();
+        std::fs::rename(&old, &link).unwrap();
+        let err = launch().await.expect_err("the first sandbox has it open");
+        assert!(
+            matches!(
+                &err,
+                RecipeLaunchError::HarnessFolder(
+                    HarnessFolderError::InUse { holder, .. }
+                        | HarnessFolderError::ImageInUse { holder, .. }
+                ) if *holder == launched.sandbox.id
+            ),
+            "{err}"
+        );
+        assert_eq!(fake.creates.lock().unwrap().len(), 1);
+        fake.terminate(launched.sandbox.id);
+        launch().await.expect("nobody holds it now");
+        assert!(kept_harness(&fake).starts_with(&collection));
+    }
+}
+
+/// t13/22, with a look that takes its time: a caller that is gone when the look
+/// at its workspace is over gets no sandbox, and the pre-issues are revoked.
+#[tokio::test]
+async fn a_caller_gone_during_the_look_gets_no_sandbox() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("slow-look"), h.session)
+        .await
+        .unwrap();
+    let stop = proxenos_sandbox::ExecStop::new();
+    let looks = &h.kernel.shared_path_looks;
+    let every_place = u32::try_from(looks.available_permits()).unwrap();
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let mut places = looks.acquire_many(every_place).await.unwrap();
+    let launch = recipe_launch_until(&h.kernel, h.user, h.session, id, params(), stop.clone());
+    let caller = async {
+        // One place, given back, stays free until the first look waits for it: then
+        // it is that look's at once.
+        loop {
+            drop(places.split(1).unwrap());
+            if looks.available_permits() == 0 {
+                break;
+            }
+            places.merge(looks.try_acquire().unwrap());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The queue is fair, so the place comes back here before a second look
+        // gets one.
+        places.merge(looks.acquire().await.unwrap());
+        while count_kind(&h.audit, "capability.issued").await < before + 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Time for a launch that asks for its caller before the look to do so.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(fake.creates.lock().unwrap().is_empty());
+        stop.stop(proxenos_sandbox::ExecStopCause::ClientDisconnected);
+        drop(places);
+    };
+    let both = async { tokio::join!(launch, caller) };
+    let (launched, ()) = tokio::time::timeout(Duration::from_secs(60), both)
+        .await
+        .expect("the launch gets its looks and ends");
+    let err = launched.expect_err("its caller is gone");
+    assert!(matches!(err, RecipeLaunchError::Stopped), "{err}");
+    assert!(stop.ended(), "the stop ended the launch");
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+    let issued = count_kind(&h.audit, "capability.issued").await - before;
+    assert_eq!(count_kind(&h.audit, "capability.revoked").await, issued);
+}
+
+/// Where the collection is a link and stands behind a link of the operator's, a
+/// workspace that holds it by none of its other names is refused as well.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_path_that_contains_the_collection_behind_two_links_is_refused() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let tmp = TempDir::new().unwrap();
+    let home = std::fs::canonicalize(tmp.path()).unwrap();
+    for folder in ["dot", "data"] {
+        std::fs::create_dir(home.join(folder)).unwrap();
+    }
+    std::os::unix::fs::symlink("dot", home.join(".proxenos")).unwrap();
+    std::os::unix::fs::symlink("../data", home.join("dot/recipes")).unwrap();
+    record_collection(&h.kernel, Ok(home.join(".proxenos/recipes")));
+    let id = h
+        .recipes
+        .register_recipe(recipe("around"), h.session)
+        .await
+        .unwrap();
+    for folder in ["dot", "data"] {
+        let launch = LaunchParams {
+            host_paths: vec![(MountRole::Workspace, home.join(folder))],
+            harness_image: None,
+        };
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .expect_err("the collection's folder, or the one that holds its link");
+        assert!(
+            matches!(err, RecipeLaunchError::HarnessFolder(_)),
+            "{folder}: {err}"
+        );
+    }
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
+/// A launch warns (threat-model N12) by the path that the caller gave as well as
+/// by the resolved one: the daemon's own folders are spelled as its environment
+/// spells them, here through a link of the system. The registry and the records
+/// get the resolved path.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_launch_warns_by_the_path_as_given_and_records_the_resolved_one() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    // Through `/var` on macOS, a link itself on most Linux systems.
+    let given = PathBuf::from("/var/run");
+    let resolved = std::fs::canonicalize(&given).unwrap_or_default();
+    // Where proxd is root it follows no link, so there is nothing to show.
+    if rustix::process::geteuid().is_root() || resolved == given || !resolved.is_absolute() {
+        eprintln!("SKIP a_launch_warns_by_the_path_as_given: root, or no link at /var/run");
+        return;
+    }
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    h.kernel.state_dir.set(given.clone()).unwrap();
+    let id = h
+        .recipes
+        .register_recipe(recipe("spelled"), h.session)
+        .await
+        .unwrap();
+    let launch = LaunchParams {
+        host_paths: vec![(MountRole::Workspace, given)],
+        harness_image: None,
+    };
+    let log = Log::default();
+    let writer = log.clone();
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    recipe_launch(&h.kernel, h.user, h.session, id, launch)
+        .await
+        .unwrap();
+    drop(guard);
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let warns = log.lines().filter(|l| l.contains("[\"state_dir\"]"));
+    assert_eq!(warns.count(), 1, "one warning for the bind: {log}");
+    assert!(
+        matches!(
+            &fake.creates.lock().unwrap()[0].spec_mounts[0],
+            Mount::Bind { host, .. } if *host == resolved
+        ),
+        "the registry gets the resolved path"
+    );
+    let rows = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let launched = audit_proto::RecipeLaunchedPayload::decode(&rows[0].payload[..]).unwrap();
+    assert_eq!(PathBuf::from(&launched.mounts[0].host_path), resolved);
+
+    // A relative path is refused as before, not completed by proxd's own folder.
+    let relative = LaunchParams {
+        host_paths: vec![(MountRole::Workspace, "somewhere".into())],
+        harness_image: None,
+    };
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, relative)
+        .await
+        .expect_err("relative");
+    assert!(err.to_string().contains("not absolute"), "{err}");
+}
+
+/// The collection refusal holds for what a path resolves to as well: `/var` is
+/// a link of the system on macOS, and the scratch folder lies behind it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_path_into_the_collection_through_a_system_link_is_refused() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, home, _collection) = managed_rig(fake.clone()).await;
+    if home
+        .path()
+        .starts_with(std::fs::canonicalize(home.path()).unwrap())
+    {
+        eprintln!("SKIP a_path_into_the_collection_through_a_system_link: TMPDIR holds no link");
+        return;
+    }
+    let id = h
+        .recipes
+        .register_recipe(recipe("ws"), h.session)
+        .await
+        .unwrap();
+    for path in [
+        home.path().join(".proxenos/recipes/x"),
+        home.path().to_path_buf(),
+    ] {
+        let launch = LaunchParams {
+            host_paths: vec![(MountRole::Workspace, path.clone())],
+            harness_image: None,
+        };
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, launch)
+            .await
+            .expect_err("in or above the collection");
+        assert!(
+            matches!(err, RecipeLaunchError::HarnessFolder(_)),
+            "{}: {err}",
+            path.display()
+        );
+    }
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
+/// The same recipe with the same workspace path, launched twice, and in
+/// between the folder makes way for a link: the second launch is refused with
+/// the link and its target, before anything is minted.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_workspace_that_became_a_link_is_not_launched_into() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("again"), h.session)
+        .await
+        .unwrap();
+    let tmp = TempDir::new().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let app = base.join("parent/app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir(base.join("beside")).unwrap();
+    let launch = || {
+        recipe_launch(
+            &h.kernel,
+            h.user,
+            h.session,
+            id,
+            LaunchParams {
+                host_paths: vec![(MountRole::Workspace, app.clone())],
+                harness_image: None,
+            },
+        )
+    };
+    launch().await.expect("the folder itself");
+    let issued = count_kind(&h.audit, "capability.issued").await;
+
+    std::fs::rename(&app, base.join("parent/app.old")).unwrap();
+    std::os::unix::fs::symlink("../beside", &app).unwrap();
+    let refusal = launch().await.expect_err("a link").to_string();
+    for named in [&app, &base.join("beside")] {
+        let named = format!("\"{}\"", named.display());
+        assert!(refusal.contains(&named), "{named}: {refusal}");
+    }
+    assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+    assert_eq!(
+        fake.creates.lock().unwrap().len(),
+        1,
+        "one create, the first"
+    );
+}
+
 #[tokio::test]
 async fn without_a_collection_an_omitted_path_keeps_the_missing_path_refusal() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
@@ -3053,6 +3633,49 @@ async fn an_image_tier_launch_mounts_the_recipes_image_and_claims_no_axis() {
         .expect("{mounts:?}");
     assert_eq!(harness.realization, "image");
     assert_eq!(harness.host_path, image.to_string_lossy());
+}
+
+/// The image goes the managed folder's way: a link of the operator's that stood
+/// above the collection when proxd started is resolved, one that came later is
+/// refused before anything is minted or made behind it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_link_above_the_collection_is_judged_for_the_image_too() {
+    for before_the_start in [true, false] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let tmp = TempDir::new().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap();
+        let behind = home.join("elsewhere");
+        std::fs::create_dir(&behind).unwrap();
+        let link = || std::os::unix::fs::symlink(&behind, home.join(".proxenos")).unwrap();
+        if before_the_start {
+            link();
+        }
+        record_collection(&h.kernel, Ok(home.join(".proxenos/recipes")));
+        if !before_the_start {
+            link();
+        }
+        let mut vm = two_roles("vm-linked");
+        vm.kind_requested = SandboxKindRequest::NativeVm;
+        let id = h.recipes.register_recipe(vm, h.session).await.unwrap();
+        let issued = count_kind(&h.audit, "capability.issued").await;
+        let launched =
+            recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default()).await;
+        if before_the_start {
+            launched.unwrap();
+            assert_eq!(
+                image_mount(&fake, 0).0,
+                own_image(&behind.join("recipes"), id)
+            );
+            continue;
+        }
+        let err = launched.expect_err("a link that was not there at the start");
+        assert!(matches!(err, RecipeLaunchError::SharedPath(_)), "{err}");
+        assert_eq!(count_kind(&h.audit, "capability.issued").await, issued);
+        assert_eq!(std::fs::read_dir(&behind).unwrap().count(), 0);
+        assert!(fake.creates.lock().unwrap().is_empty());
+    }
 }
 
 /// H1 on an image tier: a second launch of the same recipe on this daemon

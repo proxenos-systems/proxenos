@@ -240,25 +240,28 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   way first, and the report says how many bytes were left out.
 - Writable ssh-hook binds, any `~/.ssh` or state-dir bind, and runtime-dir binds
   that reach its listeners (the dir, an ancestor, or a listener socket;
-  read-only included) WARN at create (N12), never refuse; lexical, no symlink
-  resolution. Owner-authority listeners live in the runtime dir only.
+  read-only included) WARN at create (N12), never refuse; lexical, on the path as
+  given and as resolved. Owner-authority listeners live in the runtime dir only.
 - A container starts only when its init is in the sandbox's own cgroup, read
   between create and start; another or an unreadable one: killed, and the create
   refused (`unavailable`).
-- A container sandbox's bind source is a directory or a regular file (links
-  followed); a socket, pipe or device node, or a path proxd cannot check, is
-  refused at create. That is the tier's own rule: N12 still only warns, so a
-  single listener socket is warned about and then refused there.
+- A bind's host path holds no link: the create core follows root's own links in
+  root's folders and refuses any other, its target named (every link on Windows);
+  looked at only at create.
+- A container sandbox's bind source is a directory or a regular file; a socket,
+  pipe or device node, or a path proxd cannot check, is refused at create. That
+  is the tier's own rule: N12 still only warns, so a single listener socket is
+  warned about and then refused there.
 - Every guest mount path is validated at create (registry + each backend door;
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
 - `NetworkingMode::Host` is refused at the create door on every platform and
   tier (`bad_request`).
-- A recipe launch refuses any role's host path inside or containing the
-  managed harness collection, unless it is the HARNESS role's path to the
-  recipe's own folder (lexical; configured + canonical collection spelling).
-  Stricter than N12's warn on purpose; raw create is unchecked (not a boundary).
+- A recipe launch refuses any role's host path inside or containing the managed
+  harness collection, unless it is the HARNESS role's path to the recipe's own folder
+  (lexical; configured, bound and canonical collection spellings). Stricter than
+  N12's warn on purpose; raw create is unchecked (not a boundary).
 - A harness image (`<collection>/<recipe id>/harness_image`, `.vhdx` on HCS) is
   created, locked, attached and deleted by proxd alone: no host component mounts
   or interprets its FILESYSTEM (antivirus still reads the bytes); raw create
