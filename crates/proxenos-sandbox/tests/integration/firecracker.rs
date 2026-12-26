@@ -4389,7 +4389,8 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
 }
 
 /// A file name or link target that is not UTF-8 is an error for the guest program
-/// that uses it, and the share goes on working. Skips unless
+/// that uses it, and the share goes on working. A file that the host has given
+/// such a name is missing from a listing, which gives the others. Skips unless
 /// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
@@ -4397,6 +4398,9 @@ async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
         return;
     };
     let host_share = TempDir::new().unwrap();
+    let unreadable = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"h\xff");
+    std::fs::write(host_share.path().join(unreadable), b"x").unwrap();
+    std::fs::write(host_share.path().join("listed.txt"), b"x").unwrap();
     let spec = SandboxSpec {
         mounts: vec![Mount::Bind {
             host: host_share.path().to_path_buf(),
@@ -4421,6 +4425,7 @@ async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
         .expect("create a Firecracker sandbox with a 9p share");
     let script = r#"
 cd /workspace
+ls; echo "LS rc=$?"
 bad="$(printf '\377\376')"
 ln -s "$bad" link; echo "LINK rc=$?"
 echo x > "$bad"; echo "FILE rc=$?"
@@ -4450,6 +4455,8 @@ echo "READ $(cat after.txt)"
     let (stdout, stderr) = (out(&report), err(&report));
     eprintln!("FC-LIVE-9P-NAMES:\n{stdout}{stderr}");
     for (line, there) in [
+        ("listed.txt", true),
+        ("LS rc=0", true),
         ("LINK rc=0", false),
         ("FILE rc=0", false),
         ("WRITE rc=0", true),

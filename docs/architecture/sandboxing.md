@@ -78,9 +78,11 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   a read-only `Bind` is refused typed (rw-only on this tier). Each serving
   connection runs on a dedicated landlocked `std::thread`, which confines every
   open, create, remove, rename and link; fail-closed on landlock-less kernels.
-  One connection per share for the VM's life. The guest mounts via the
-  `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
-  CREATION is admitted under the ADR 0027 target-containment policy.
+  One connection per share for the VM's life. A listing leaves out a name that
+  is not valid UTF-8 (one WARN per share) and a file that vanishes meanwhile.
+  The guest mounts via the `proxenos.mount9p.<i>` cmdline branch (`trans=fd`,
+  `cache=mmap`); symlink CREATION is admitted under the ADR 0027
+  target-containment policy.
   `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before
   `InstanceStart` iff the directive (an unrequested channel has no listener)
   and served by the container tier's own accept loop; `/run/proxenos` is a

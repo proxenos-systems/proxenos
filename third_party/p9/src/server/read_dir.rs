@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use std::ffi::CStr;
+use std::io::Error;
 use std::io::Result;
 use std::os::unix::io::AsRawFd;
 
@@ -27,14 +29,31 @@ impl Drop for ReadDir {
     }
 }
 
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): the name of an entry that the C library
+// gives, read up to its NUL: it can be longer than the 256 bytes that the type declares. Public
+// for its test, which lives with the others in fc_shares.rs.
+/// # Safety
+///
+/// `entry` must point to an entry whose name ends with a NUL in the same piece of memory.
+pub unsafe fn dirent_name(entry: *const libc::dirent64) -> Result<P9String> {
+    // SAFETY: the caller's promise. The name is reached by its address, not as the declared array.
+    let name = unsafe { CStr::from_ptr(std::ptr::addr_of!((*entry).d_name).cast()) };
+    P9String::new(name.to_bytes())
+}
+
 impl ReadDir {
     /// Return the next directory entry. This is implemented as a separate method rather than via
     /// the `Iterator` trait because rust doesn't currently support generic associated types.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Result<DirEntry>> {
+        // PROXENOS PATCH (third_party/p9-server-hardening.patch): readdir64 gives NULL at the end
+        // and at an error, and only errno tells the two apart.
+        // SAFETY: errno is this thread's own.
+        unsafe { *libc::__errno_location() = 0 };
         let dirent64 = unsafe { libc::readdir64(self.dir) };
         if dirent64.is_null() {
-            return None;
+            let error = Error::last_os_error();
+            return (error.raw_os_error() != Some(0)).then_some(Err(error));
         }
 
         // SAFETY: `dirent64` is a non-NULL pointer, as checked above.
@@ -42,8 +61,8 @@ impl ReadDir {
         let (d_ino, d_off, d_type) =
             unsafe { ((*dirent64).d_ino, (*dirent64).d_off, (*dirent64).d_type) };
 
-        let d_name: &[u8] = unsafe { std::mem::transmute((*dirent64).d_name.as_ref()) };
-        let name = match P9String::new(strip_padding(d_name)) {
+        // SAFETY: as above; the C library ends every name with a NUL.
+        let name = match unsafe { dirent_name(dirent64) } {
             Ok(name) => name,
             Err(e) => return Some(Err(e)),
         };
@@ -73,35 +92,4 @@ pub fn read_dir<D: AsRawFd>(dir: &mut D, offset: libc::c_long) -> Result<ReadDir
     unsafe { libc::seekdir(read_dir.dir, offset) };
 
     Ok(read_dir)
-}
-
-// Trims any trailing '\0' bytes. Panics if `b` doesn't contain any '\0' bytes.
-fn strip_padding(b: &[u8]) -> &[u8] {
-    // It would be nice if we could use memchr here but that's locked behind an unstable gate.
-    let pos = b
-        .iter()
-        .position(|&c| c == 0)
-        .expect("`b` doesn't contain any nul bytes");
-
-    &b[..pos]
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn padded_cstrings() {
-        assert_eq!(strip_padding(b".\0\0\0\0\0\0\0"), b".");
-        assert_eq!(strip_padding(b"..\0\0\0\0\0\0"), b"..");
-        assert_eq!(strip_padding(b"normal cstring\0"), b"normal cstring");
-        assert_eq!(strip_padding(b"\0\0\0\0"), b"");
-        assert_eq!(strip_padding(b"interior\0nul bytes\0\0\0"), b"interior");
-    }
-
-    #[test]
-    #[should_panic(expected = "`b` doesn't contain any nul bytes")]
-    fn no_nul_byte() {
-        strip_padding(b"no nul bytes in string");
-    }
 }
