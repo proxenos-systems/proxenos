@@ -33,6 +33,87 @@ enum CeremonyEngine {
         /// The seq the grant set was signed at (the engine's
         /// `lastSignedSeq + 1`, never a composer value).
         let grantSetSeq: UInt64?
+
+        /// What the export holds, by file name.
+        var files: [String: Data] {
+            var files = [
+                "root-pub.sec1": rootPublicKeyX963,
+                "snapshot-\(epoch).bin": snapshot,
+            ]
+            if let grantSet, let grantSetSeq {
+                files["grant-set-\(grantSetSeq).bin"] = grantSet
+            }
+            return files
+        }
+    }
+
+    /// What this phone's store held at one moment: the review shows it, and
+    /// `sign` works from it only while the store still holds the same.
+    struct StoredRecords: Equatable {
+        enum Record: Equatable {
+            case absent, unreadable
+            case present(Baseline)
+        }
+
+        let record: Record
+        let anchor: BaselineAnchor?
+        let witnessPresent: Bool
+
+        /// A REGRESSED record and a keychain error throw: neither is loss.
+        init(in store: BaselineStore) throws {
+            do {
+                record = try store.load().map(Record.present) ?? .absent
+            } catch BaselineStoreError.corrupt {
+                record = .unreadable
+            }
+            anchor = store.recoveryAnchor()
+            witnessPresent = store.restoreWitnessPresent()
+        }
+
+        var baseline: Baseline? {
+            if case .present(let baseline) = record { return baseline }
+            return nil
+        }
+    }
+
+    /// The listed epoch that bars `root` from signing `epoch`, or `nil`: the
+    /// newest one from `epoch` on whose files this root signed, or do not say
+    /// which root did. The list may have gaps, so a later epoch's files also
+    /// tell that `epoch` is past.
+    static func barringEpoch(
+        _ epoch: UInt64, root: Data, listed: [(epoch: UInt64, root: Data?)]
+    ) -> UInt64? {
+        listed.filter { $0.epoch >= epoch && ($0.root == nil || $0.root == root) }
+            .map(\.epoch).max()
+    }
+
+    /// What becomes of a signing's files that were written but not yet moved
+    /// to the export list, because the app stopped in between.
+    enum WaitingFiles: Equatable {
+        case place, remove, leave
+    }
+
+    /// Only the records say whether a signing counts: `sign` writes the files
+    /// first and saves the record second. Files the record names go to the
+    /// list; files it does not name were never recorded, their epoch is
+    /// signed anew, and they are removed. Beside a lost record the anchor
+    /// counts: it only grows, so at that epoch or later it names every
+    /// signing up to it. Where neither can tell, or `nil` records could not
+    /// be read now, nothing is decided and the files wait.
+    static func waitingFiles(
+        epoch: UInt64, requestDigest: String, records: StoredRecords?
+    ) -> WaitingFiles {
+        guard let records else { return .leave }
+        if let baseline = records.baseline {
+            // 0 is the recovery rebuild's sentinel: this request was signed,
+            // and which epoch it made is lost.
+            let signedAs = baseline.signedRequestDigests[requestDigest]
+            return signedAs == epoch || signedAs == 0 ? .place : .remove
+        }
+        guard let anchor = records.anchor, anchor.lastSignedEpoch >= epoch else {
+            return .leave
+        }
+        return anchor.signedRequestDigestKeys.contains(requestDigest) ? .place : .remove
     }
 
     /// The refusals a baseline-bearing import can already see, computed
@@ -207,6 +288,10 @@ enum CeremonyEngine {
     /// only the all-`new` identity-reset shape signs from a confirmed
     /// (or anchor-recovered) epoch.
     ///
+    /// `reviewed` is what the review was made from. When the store holds
+    /// anything else now, the review shows another ceremony than the one
+    /// that would be signed: refused first, before any key prompt.
+    ///
     /// The guard order is load-bearing: the restore-reconciliation gate
     /// (prior records + an absent witness + no human floor → refuse
     /// before consulting records that may be rolled back) → replay ledger
@@ -216,7 +301,9 @@ enum CeremonyEngine {
     /// quietly bumped epoch; the MAX matters both ways: the composer's
     /// claim keeps refusing upward, and in the witness-absent state the
     /// human's number restores the downward guarantee the
-    /// composer-controlled integer cannot provide) → the GRANT-seq floor
+    /// composer-controlled integer cannot provide) → the export list
+    /// (refuse when it holds files of this epoch or a later one that this
+    /// root signed, or that do not say which root did) → the GRANT-seq floor
     /// (the same rule on the grant plane's counter: refuse when
     /// `lastSignedSeq + 1 <= max(request installed_seq,
     /// confirmedInstalledGrantSeq)`, never skip ahead) →
@@ -225,18 +312,22 @@ enum CeremonyEngine {
     /// tombstoned and leaving seats refuse by name) → the
     /// revoke-everything acknowledgment (an empty record set against a
     /// non-empty baseline is fleet-wide revocation by omission — it needs
-    /// the explicit flag, engine-enforced, never UI-only) → UUID
+    /// the explicit flag, engine-enforced, never UI-only) → an earlier
+    /// signing's waiting files settled (refuse while they cannot be) → UUID
     /// allocation (this phone's, `SecRandomCopyBytes`; a collision with
     /// baseline ∪ tombstones refuses — the allocator-bug backstop) →
     /// mint/sign certs → snapshot → the grant records + set (sorted by
     /// grant id; `seq = lastSignedSeq + 1`, `issued_at` = this phone's
     /// clock — one contiguous signing batch, so a single `.userPresence`
-    /// evaluation covers certs + snapshot + records + set) → persist the
+    /// evaluation covers certs + snapshot + records + set) → write every
+    /// file where the export list does not look → persist the
     /// advanced baseline (petname map + tombstones + the grant plane's
-    /// semantic inventory included; the save re-arms the witness) → only
-    /// then return. A failed persist drops the artifacts — the grant set
-    /// rides the same return (a signed set never leaves the device
-    /// unrecorded); a cancelled presence evaluation fails before the
+    /// semantic inventory included; the save re-arms the witness) → move
+    /// the files to the list in one step → only
+    /// then return. A stop of the app between two of these steps is settled
+    /// by `waitingFiles`, and so is a failed persist: files the record does
+    /// not name are dropped, the grant set with them (a signed set never
+    /// leaves the device unrecorded); a cancelled presence evaluation fails before the
     /// baseline moves.
     ///
     /// `confirmedInstalledEpoch` and `confirmedInstalledGrantSeq` are the
@@ -258,6 +349,8 @@ enum CeremonyEngine {
         request: CeremonyRequest,
         signer: RootSigner,
         store: BaselineStore,
+        reviewed: StoredRecords,
+        files: SignedFiles,
         confirmedLastSignedEpoch: UInt64? = nil,
         confirmedLastSignedGrantSeq: UInt64? = nil,
         confirmedInstalledEpoch: UInt64? = nil,
@@ -268,6 +361,8 @@ enum CeremonyEngine {
         now: Date = Date(),
         validitySeconds: UInt64 = defaultValiditySeconds
     ) throws -> Artifacts {
+        let records = try StoredRecords(in: store)
+        guard records == reviewed else { throw CeremonyError.recordsChangedSinceReview }
         // A corrupt baseline IS baseline loss (the UI has already warned with
         // the corruption named): mapping it to absent here lets the recovery
         // rebuild engage, and the post-sign save overwrites the undecodable
@@ -278,16 +373,8 @@ enum CeremonyEngine {
         // baseline is NOT loss — it is present-but-backwards, an identity
         // event that propagates and refuses; keychain hard errors still
         // throw too.
-        let stored: Baseline?
-        var blobPresent = false
-        do {
-            stored = try store.load()
-            blobPresent = stored != nil
-        } catch BaselineStoreError.corrupt {
-            stored = nil
-            blobPresent = true
-        }
-        let anchor = store.recoveryAnchor()
+        let stored = records.baseline
+        let anchor = records.anchor
         // The restore-reconciliation gate: prior records (a decoded blob,
         // a corrupt blob, or a surviving anchor — each is evidence this
         // phone signed before) beside an ABSENT witness mean the records
@@ -298,7 +385,7 @@ enum CeremonyEngine {
         // human-confirmed value. Bare total loss is handled separately
         // below: both signer-owned counters must be reconstructed before
         // the save can re-arm the witness.
-        if (blobPresent || anchor != nil), !store.restoreWitnessPresent(),
+        if records.record != .absent || anchor != nil, !records.witnessPresent,
             confirmedInstalledEpoch == nil || confirmedInstalledGrantSeq == nil
         {
             throw CeremonyError.restoreUnreconciled
@@ -346,6 +433,19 @@ enum CeremonyEngine {
         guard epoch > effectiveInstalled else {
             throw CeremonyError.epochBehindFleet(
                 signing: epoch, installed: effectiveInstalled)
+        }
+
+        // Files of this epoch in the export list were signed by the root whose
+        // key lies beside them. By this root, or by one that cannot be told:
+        // the epoch is not signed a second time. Such files of a later epoch
+        // bar it too: the records are older than the files then as well.
+        // Another root's files (an earlier phone's, from a backup) are set
+        // aside when the new ones take their place.
+        let issuer = signer.publicKeyX963
+        if let held = barringEpoch(epoch, root: issuer, listed: try files.signers()) {
+            throw stored == nil && anchor == nil
+                ? CeremonyError.enteredEpochTooLow(epoch: held)
+                : CeremonyError.recordOlderThanFiles(epoch: held)
         }
 
         // The grant plane's twin floor (ADR 0029 — the anti-brick
@@ -428,6 +528,9 @@ enum CeremonyEngine {
             }
         }
 
+        // An earlier signing's files are settled before a new one makes its own.
+        try files.settle(records)
+
         // Allocate (or validate the UI's import-time allocation of) every
         // new member's identity. The backstop excludes baseline members,
         // tombstones, the request's existing uuids, and this ceremony's
@@ -482,7 +585,6 @@ enum CeremonyEngine {
         // or repeated across members. It does not run the shim's own
         // checks, which can still refuse a key here; the sign then fails
         // with the shim's error.
-        let issuer = signer.publicKeyX963
         let notAfter = UInt64(now.timeIntervalSince1970) + validitySeconds
         var encodedCerts: [Data] = []
         var signedMembers: [CeremonyRequest.Member] = []
@@ -635,9 +737,7 @@ enum CeremonyEngine {
             }
             next.knownUserIDs = known.isEmpty ? baseline.knownUserIDs : known
         }
-        try store.save(next)
-
-        return Artifacts(
+        let artifacts = Artifacts(
             epoch: epoch,
             rootPublicKeyX963: issuer,
             snapshot: snapshot,
@@ -645,6 +745,17 @@ enum CeremonyEngine {
             allocatedUUIDs: allocated,
             grantSet: grantSet,
             grantSetSeq: grantSetSeq)
+        do {
+            try files.write(artifacts.files, epoch: epoch, requestDigest: digest)
+            try store.save(next)
+        } catch {
+            // The record may be saved although the save failed: it decides,
+            // as after a stop of the app.
+            try? files.settle(try? StoredRecords(in: store))
+            throw error
+        }
+        try files.place(epoch: epoch, requestDigest: digest)
+        return artifacts
     }
 
     /// One record's SIGNING BYTES: the decoded value's fields marshaled
@@ -717,6 +828,10 @@ enum CeremonyError: Error, LocalizedError, Equatable {
     case grantSeatLeavingFleet(grantID: String, uuid: String)
     case revokeAllUnacknowledged(revoking: Int)
     case revokeAllUnacknowledgedUnknownInventory
+    case recordsChangedSinceReview
+    case enteredEpochTooLow(epoch: UInt64)
+    case recordOlderThanFiles(epoch: UInt64)
+    case noStoredRoot
 
     var errorDescription: String? {
         switch self {
@@ -814,6 +929,24 @@ enum CeremonyError: Error, LocalizedError, Equatable {
                 + "record cannot show how many are currently authorized — an empty "
                 + "record list is still fleet-wide revocation by omission. Confirm the "
                 + "revoke-everything acknowledgment to proceed; nothing was signed."
+        case .recordsChangedSinceReview:
+            return "Nothing was signed. This phone's records have changed since you opened "
+                + "this request, for example by a signing in another window. Import the "
+                + "request again and review it as it is now."
+        case .enteredEpochTooLow(let epoch):
+            return "Nothing was signed. This phone already holds signed files for epoch "
+                + "\(epoch), so the last-signed epoch you entered is too low. Enter the "
+                + "last epoch that this root signed: \(epoch) or higher."
+        case .recordOlderThanFiles(let epoch):
+            return "Nothing was signed. This phone already holds signed files for epoch "
+                + "\(epoch), but its record of what it signed is older than that. The app "
+                + "cannot put this right. Keep the phone as it is and get help first. Do "
+                + "not restore it from a backup: the root key may not survive that."
+        case .noStoredRoot:
+            return "Nothing was signed, and no root was made: this phone's root key was "
+                + "not found. Close the app and open it again. If it then offers to create a "
+                + "root, do not: the mesh does not know a new root. Keep the phone as it is "
+                + "and get help first."
         }
     }
 }

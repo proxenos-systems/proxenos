@@ -321,9 +321,9 @@ protocol BaselineStore {
 /// IDENTITY EVENT surfaced loudly, never mapped to the loss path (a
 /// present-but-regressed baseline is not absence). `save()` writes the
 /// baseline first, then advances the anchor; an anchor-write failure after
-/// a successful baseline write throws (the engine drops its artifacts, and
-/// the retry is refused as already-signed — recovery is a fresh ceremony
-/// id at the NEXT epoch; annoying, never unsafe). The reverse order would
+/// a successful baseline write throws (the engine keeps the files of the
+/// epoch the baseline now records; the open review is refused as changed,
+/// a new import as already-signed). The reverse order would
 /// false-positive a regression whenever the baseline write failed.
 final class KeychainBaselineStore: BaselineStore {
     private static let service = "systems.proxenos.Root"
@@ -382,11 +382,10 @@ final class KeychainBaselineStore: BaselineStore {
             account: Self.anchorAccount,
             data: try JSONEncoder().encode(anchor.advanced(by: baseline)))
         // Arm the witness LAST: a failure here throws after the records
-        // moved, which drops the artifacts and refuses the retry as
-        // already-signed — the anchor-write posture (annoying, never
-        // unsafe). A device without a passcode cannot hold this class,
-        // but cannot evaluate `.userPresence` for the SE root either, so
-        // the failure is not a new constraint — just a loud one.
+        // moved, and the epoch counts, as after a failed anchor write. A
+        // device without a passcode cannot hold this class, but cannot
+        // evaluate `.userPresence` for the SE root either, so the failure is
+        // not a new constraint — just a loud one.
         try Self.saveItem(
             account: Self.witnessAccount, data: Self.witnessValue,
             accessibility: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)

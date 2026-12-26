@@ -97,6 +97,23 @@ pub enum CeremonyError {
     },
     /// An empty set against a rebuilt inventory, unacknowledged.
     RevokeAllUnacknowledgedUnknownInventory,
+    /// The phone's records are no longer the ones the review was made from.
+    RecordsChangedSinceReview,
+    /// No record: the phone holds files of the epoch that the entered
+    /// last-signed epoch would sign, or of a later one, and this root signed
+    /// them or they do not say which root did.
+    EnteredEpochTooLow {
+        /// The epoch of the files.
+        epoch: u64,
+    },
+    /// The phone holds files of an epoch its record has not signed, and this
+    /// root signed them or they do not say which root did.
+    RecordOlderThanFiles {
+        /// The epoch of the files.
+        epoch: u64,
+    },
+    /// No root key is stored; a signing never makes one.
+    NoStoredRoot,
 }
 
 impl fmt::Display for CeremonyError {
@@ -220,6 +237,31 @@ impl fmt::Display for CeremonyError {
                  cannot show how many are currently authorized — an empty record list is still \
                  fleet-wide revocation by omission. Confirm the revoke-everything \
                  acknowledgment to proceed; nothing was signed."
+            ),
+            Self::RecordsChangedSinceReview => write!(
+                f,
+                "Nothing was signed. This phone's records have changed since you opened this \
+                 request, for example by a signing in another window. Import the request again \
+                 and review it as it is now."
+            ),
+            Self::EnteredEpochTooLow { epoch } => write!(
+                f,
+                "Nothing was signed. This phone already holds signed files for epoch {epoch}, \
+                 so the last-signed epoch you entered is too low. Enter the last epoch that this \
+                 root signed: {epoch} or higher."
+            ),
+            Self::RecordOlderThanFiles { epoch } => write!(
+                f,
+                "Nothing was signed. This phone already holds signed files for epoch {epoch}, \
+                 but its record of what it signed is older than that. The app cannot put this \
+                 right. Keep the phone as it is and get help first. Do not restore it from a \
+                 backup: the root key may not survive that."
+            ),
+            Self::NoStoredRoot => write!(
+                f,
+                "Nothing was signed, and no root was made: this phone's root key was not found. \
+                 Close the app and open it again. If it then offers to create a root, do not: \
+                 the mesh does not know a new root. Keep the phone as it is and get help first."
             ),
         }
     }

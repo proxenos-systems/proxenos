@@ -8,10 +8,10 @@
 //! (`CeremonyRequest.swift` and `CeremonyEngine.swift` at
 //! origin/main f69999aa) with the arguments shown, on 2026-12-16, and pasted
 //! here unedited: the approver reads these words, so a transcription slip
-//! in the port fails this table. The rows for wrong installed numbers and
-//! for existing members without a baseline are newer:
-//! `SigningStateTests.swift` and `SigningStateRules.swift` hold the same
-//! words against the app.
+//! in the port fails this table. The rows for wrong installed numbers, for
+//! existing members without a baseline, and from `RecordsChangedSinceReview`
+//! on are newer: `SigningStateTests.swift` and `SigningStateRules.swift`
+//! hold the same words against the app.
 
 use proxenos_root_ceremony::{CeremonyError, MalformedKind, RequestError};
 
@@ -341,6 +341,22 @@ fn every_signing_refusal_reads_as_ios_writes_it() {
         (
             CeremonyError::RevokeAllUnacknowledgedUnknownInventory,
             r#"This request revokes EVERY standing grant, but this phone's rebuilt record cannot show how many are currently authorized — an empty record list is still fleet-wide revocation by omission. Confirm the revoke-everything acknowledgment to proceed; nothing was signed."#,
+        ),
+        (
+            CeremonyError::RecordsChangedSinceReview,
+            r#"Nothing was signed. This phone's records have changed since you opened this request, for example by a signing in another window. Import the request again and review it as it is now."#,
+        ),
+        (
+            CeremonyError::EnteredEpochTooLow { epoch: 4 },
+            r#"Nothing was signed. This phone already holds signed files for epoch 4, so the last-signed epoch you entered is too low. Enter the last epoch that this root signed: 4 or higher."#,
+        ),
+        (
+            CeremonyError::RecordOlderThanFiles { epoch: 4 },
+            r#"Nothing was signed. This phone already holds signed files for epoch 4, but its record of what it signed is older than that. The app cannot put this right. Keep the phone as it is and get help first. Do not restore it from a backup: the root key may not survive that."#,
+        ),
+        (
+            CeremonyError::NoStoredRoot,
+            r#"Nothing was signed, and no root was made: this phone's root key was not found. Close the app and open it again. If it then offers to create a root, do not: the mesh does not know a new root. Keep the phone as it is and get help first."#,
         ),
     ];
     for (error, expected) in rows {

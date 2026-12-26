@@ -397,48 +397,15 @@ struct BaselineDetailsSheet: View {
     }
 }
 
-/// One signed epoch's persisted, always-exportable artifacts (the
-/// `future/0044` fix): PUBLIC material only (root pub + signed snapshot).
-struct SignedExport: Identifiable, Equatable {
-    let epoch: UInt64
-    let urls: [URL]
-    var id: UInt64 { epoch }
+/// How the model reaches the root key: a test passes a software key.
+struct RootKey {
+    /// The stored root, or `nil`; never makes one.
+    let stored: (LAContext) throws -> RootSigner?
+    let loadOrCreate: (LAContext) throws -> RootSigner
 
-    /// `Documents/SignedArtifacts/epoch-<N>/` — durable app storage; the
-    /// pre-5.2 tmp-dir export was purgeable AND its UI affordance died on
-    /// the next import (the epoch-7 phantom's mechanism).
-    static var root: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SignedArtifacts", isDirectory: true)
-    }
-
-    static func directory(forEpoch epoch: UInt64) -> URL {
-        root.appendingPathComponent("epoch-\(epoch)", isDirectory: true)
-    }
-
-    /// Every persisted export, newest first — rebuilt by scanning the
-    /// directory, so the list survives restarts and needs no second ledger.
-    static func loadAll() -> [SignedExport] {
-        let fm = FileManager.default
-        guard
-            let entries = try? fm.contentsOfDirectory(
-                at: root, includingPropertiesForKeys: nil)
-        else { return [] }
-        return
-            entries
-            .compactMap { dir -> SignedExport? in
-                guard dir.lastPathComponent.hasPrefix("epoch-"),
-                    let epoch = UInt64(dir.lastPathComponent.dropFirst("epoch-".count)),
-                    let files = try? fm.contentsOfDirectory(
-                        at: dir, includingPropertiesForKeys: nil),
-                    !files.isEmpty
-                else { return nil }
-                return SignedExport(
-                    epoch: epoch,
-                    urls: files.sorted { $0.lastPathComponent < $1.lastPathComponent })
-            }
-            .sorted { $0.epoch > $1.epoch }
-    }
+    static let secureEnclave = RootKey(
+        stored: { try SecureEnclaveSigner.load(context: $0) },
+        loadOrCreate: { try SecureEnclaveSigner.loadOrCreate(context: $0) })
 }
 
 @Observable
@@ -453,6 +420,9 @@ final class CeremonyModel {
     /// corrupt or missing — DISPLAY-ONLY: sign re-derives the same seed
     /// from the store itself, so no UI state reaches the engine.
     var recoveredBaseline: Baseline?
+    /// What the review was made from; sign refuses when the store holds
+    /// anything else by then.
+    private var reviewed: CeremonyEngine.StoredRecords?
     var diff: MembershipDiff?
     /// The manually reconstructed baseline on bare total loss. BOTH
     /// signer-owned counters come from independently verified records; the
@@ -518,7 +488,7 @@ final class CeremonyModel {
     /// the witness-absent state.
     var confirmedGrantSeqText = ""
     var restoreConfirmed = false
-    var signedExports: [SignedExport] = SignedExport.loadAll()
+    var signedExports: [SignedExport]
     var status: String?
     var lastError: PresentedError?
     var busy = false
@@ -530,7 +500,28 @@ final class CeremonyModel {
         if lastError?.id == id { lastError = nil }
     }
 
-    private let store: BaselineStore = KeychainBaselineStore()
+    private let store: BaselineStore
+    private let files: SignedFiles
+    private let root: RootKey
+
+    init(
+        store: BaselineStore = KeychainBaselineStore(), files: SignedFiles = .onThisPhone,
+        root: RootKey = .secureEnclave
+    ) {
+        self.store = store
+        self.files = files
+        self.root = root
+        signedExports = []
+        settleFiles(try? CeremonyEngine.StoredRecords(in: store))
+    }
+
+    /// Finishes or removes what a stop of the app left of a signing. A file
+    /// that cannot be moved or removed now is tried again: at the next
+    /// start, import or signing, and the signing refuses until it is done.
+    private func settleFiles(_ records: CeremonyEngine.StoredRecords?) {
+        try? files.settle(records)
+        signedExports = files.exports()
+    }
 
     /// The epoch the sign button will produce: stored baseline + 1, the
     /// anchor-recovered last-signed + 1, or the manually confirmed
@@ -581,8 +572,7 @@ final class CeremonyModel {
         do {
             let context = LAContext()
             context.localizedReason = "Create the Secure Enclave mesh root"
-            let signer = try SecureEnclaveSigner.loadOrCreate(context: context)
-            let hex = signer.publicKeyX963.hexString
+            let hex = try root.loadOrCreate(context).publicKeyX963.hexString
             UserDefaults.standard.set(hex, forKey: "root-public-key-hex")
             rootPublicKeyHex = hex
             rootExists = true
@@ -608,74 +598,77 @@ final class CeremonyModel {
                 throw CeremonyRequestError.unreadable
             }
             defer { url.stopAccessingSecurityScopedResource() }
-            let loaded = try CeremonyRequest.load(from: url)
-
-            baselineCorrupt = false
-            do {
-                baseline = try store.load()
-            } catch BaselineStoreError.corrupt {
-                baseline = nil
-                baselineCorrupt = true
-            }
-            // A REGRESSED baseline propagates out of the do/catch below —
-            // it is present-but-backwards, an identity event that blocks
-            // the import entirely, never a loss path.
-            // With the blob lost but the anchor surviving, the same seed
-            // sign will use drives the diff and the preflight — the
-            // recovered tombstones and replay ledger stay visible at
-            // import instead of going dark with the blob.
-            recoveredBaseline =
-                baseline == nil
-                ? CeremonyEngine.recoveryBaseline(
-                    anchor: store.recoveryAnchor(), confirmedLastSignedEpoch: nil)
-                : nil
-            let effective = baseline ?? recoveredBaseline
-            request = loaded
-            diff = MembershipDiff.compute(
-                baseline: effective?.members ?? [],
-                baselinePetnames: effective?.petnames,
-                baselineTombstones: effective?.tombstones,
-                baselineRelays: effective?.relays,
-                existing: loaded.existing,
-                new: loaded.new,
-                requestedRelays: loaded.relays)
-            revokeAllAcknowledged = false
-            // Allocate every new member's identity NOW so the diff shows
-            // the exact uuids approval will bind (ADR 0030: the phone
-            // allocates; a re-import re-allocates — nothing persists
-            // until sign).
-            let taken = Set((effective?.members ?? []).map(\.name))
-                .union((effective?.tombstones ?? []).map(\.uuid))
-                .union(loaded.existing.map(\.uuid))
-            var allocated: [String] = []
-            for _ in loaded.new {
-                allocated.append(
-                    try DeviceIdentity.allocateDeviceUUID(
-                        excluding: taken.union(allocated)))
-            }
-            allocatedNewUUIDs = allocated
-            editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
-            witnessIntact = store.restoreWitnessPresent()
-            confirmedInstalledText = ""
-            confirmedGrantSeqText = ""
-            restoreConfirmed = false
-            confirmedEpochText = ""
-            confirmedLastGrantSeqText = ""
-            lossConfirmed = false
-            // Deliberately NOT touching signedExports (future/0044): an
-            // import — including a refused replay — never takes an
-            // already-signed snapshot's export away.
-            status = nil
+            try review(CeremonyRequest.load(from: url))
         } catch {
             request = nil
+            reviewed = nil
             diff = nil
             recoveredBaseline = nil
             lastError = PresentedError(error)
         }
     }
 
+    /// Opens the review of a decoded request: this phone's records, the
+    /// diffs against them and the new members' identities.
+    func review(_ loaded: CeremonyRequest) throws {
+        // One read for everything the review shows. A REGRESSED baseline
+        // propagates to the caller — it is present-but-backwards, an identity
+        // event that blocks the import entirely, never a loss path.
+        let records = try CeremonyEngine.StoredRecords(in: store)
+        settleFiles(records)
+        reviewed = records
+        baseline = records.baseline
+        baselineCorrupt = records.record == .unreadable
+        // With the blob lost but the anchor surviving, the same seed
+        // sign will use drives the diff and the preflight — the
+        // recovered tombstones and replay ledger stay visible at
+        // import instead of going dark with the blob.
+        recoveredBaseline =
+            baseline == nil
+            ? CeremonyEngine.recoveryBaseline(
+                anchor: records.anchor, confirmedLastSignedEpoch: nil)
+            : nil
+        let effective = baseline ?? recoveredBaseline
+        request = loaded
+        diff = MembershipDiff.compute(
+            baseline: effective?.members ?? [],
+            baselinePetnames: effective?.petnames,
+            baselineTombstones: effective?.tombstones,
+            baselineRelays: effective?.relays,
+            existing: loaded.existing,
+            new: loaded.new,
+            requestedRelays: loaded.relays)
+        revokeAllAcknowledged = false
+        // Allocate every new member's identity NOW so the diff shows
+        // the exact uuids approval will bind (ADR 0030: the phone
+        // allocates; a re-import re-allocates — nothing persists
+        // until sign).
+        let taken = Set((effective?.members ?? []).map(\.name))
+            .union((effective?.tombstones ?? []).map(\.uuid))
+            .union(loaded.existing.map(\.uuid))
+        var allocated: [String] = []
+        for _ in loaded.new {
+            allocated.append(
+                try DeviceIdentity.allocateDeviceUUID(
+                    excluding: taken.union(allocated)))
+        }
+        allocatedNewUUIDs = allocated
+        editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
+        witnessIntact = records.witnessPresent
+        confirmedInstalledText = ""
+        confirmedGrantSeqText = ""
+        restoreConfirmed = false
+        confirmedEpochText = ""
+        confirmedLastGrantSeqText = ""
+        lossConfirmed = false
+        // Deliberately NOT touching signedExports (future/0044): an
+        // import — including a refused replay — never takes an
+        // already-signed snapshot's export away.
+        status = nil
+    }
+
     func approveAndSign() {
-        guard let request else { return }
+        guard let request, let reviewed else { return }
         busy = true
         defer { busy = false }
         let started = Date()
@@ -684,7 +677,11 @@ final class CeremonyModel {
             // authorizes the whole batch re-mint.
             let context = LAContext()
             context.localizedReason = "Sign the device certs and snapshot"
-            let signer = try SecureEnclaveSigner.loadOrCreate(context: context)
+            // Never made here: a new root would sign for a mesh that does not
+            // know it.
+            guard let signer = try root.stored(context) else {
+                throw CeremonyError.noStoredRoot
+            }
             let confirmed: UInt64? =
                 baseline == nil ? UInt64(confirmedEpochText) : nil
             // Bind EXACTLY the identities and petnames the diff showed:
@@ -694,6 +691,8 @@ final class CeremonyModel {
                 request: request,
                 signer: signer,
                 store: store,
+                reviewed: reviewed,
+                files: files,
                 confirmedLastSignedEpoch: confirmed,
                 confirmedLastSignedGrantSeq:
                     baseline == nil && recoveredBaseline == nil
@@ -709,22 +708,7 @@ final class CeremonyModel {
                     return trimmed.isEmpty ? nil : name
                 })
 
-            // Persist under Documents (future/0044): a durable export per
-            // epoch, never the purgeable tmp dir, never import-clobbered.
-            // The grant set — public authorization metadata, never secrets
-            // (ADR 0029 d9) — exports beside the snapshot.
-            let dir = SignedExport.directory(forEpoch: artifacts.epoch)
-            try FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: true)
-            try artifacts.rootPublicKeyX963.write(
-                to: dir.appendingPathComponent("root-pub.sec1"))
-            try artifacts.snapshot.write(
-                to: dir.appendingPathComponent("snapshot-\(artifacts.epoch).bin"))
-            if let grantSet = artifacts.grantSet, let seq = artifacts.grantSetSeq {
-                try grantSet.write(
-                    to: dir.appendingPathComponent("grant-set-\(seq).bin"))
-            }
-            signedExports = SignedExport.loadAll()
+            signedExports = files.exports()
             let elapsed = Date().timeIntervalSince(started)
             let grantSuffix = artifacts.grantSetSeq.map { " + grant set sequence \($0)" } ?? ""
             status = String(
@@ -746,6 +730,7 @@ final class CeremonyModel {
             // request visible, so a refusal stays inspectable beside the
             // rows that provoked it.
             self.request = nil  // `guard let request` shadows the property
+            self.reviewed = nil
             diff = nil
             revokeAllAcknowledged = false
             allocatedNewUUIDs = []
@@ -759,6 +744,8 @@ final class CeremonyModel {
             confirmedGrantSeqText = ""
             restoreConfirmed = false
         } catch {
+            // An error of the save can come after the record: the epoch counts.
+            signedExports = files.exports()
             lastError = PresentedError(error)
         }
     }
