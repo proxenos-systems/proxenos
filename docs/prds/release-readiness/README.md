@@ -1080,7 +1080,7 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **R5 cutover** | the `selfhost:112` signing default; docs; CHANGELOG fragments | Merges after W3 |
 | **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
 
-R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
+R2 owns `PrivacyInfo.xcprivacy`,
 brand-color AppIcon/AppIconBeta placeholders until operator art arrives
 (*2026-11-04: the operator's art is the symbolon mark, blue and purple,
 drawn by `ios/tools/make-app-icons.py`*),

@@ -79,6 +79,12 @@ struct ChangeDetail: Equatable {
     static let relayExplanation =
         "A relay address controls which infrastructure may see connection metadata."
     static let removedExplanation = "This member is left out of the signed list."
+    static let endpointExplanation =
+        "This member keeps its ID. After this ceremony, every standing grant for that "
+        + "ID works for the new keys and no longer for the old ones."
+    static let capabilityKeyAddedExplanation =
+        "Without a capability key this member could only use the coordinator. After this "
+        + "ceremony, other machines also accept its connections."
 
     init?(_ change: ApprovalChange, model: CeremonyModel) {
         switch change {
@@ -123,6 +129,7 @@ struct ChangeDetail: Equatable {
                 + Self.words(words.old)
             after = [Fact(label: "Endpoint", value: change.newEndpointIDHex)]
                 + Self.words(words.new)
+            explanations = [Self.endpointExplanation]
         case .capabilityKey(let change):
             let words = model.keyBindingWords(change.uuid)
             action = ApprovalShortCopy.action(
@@ -136,6 +143,7 @@ struct ChangeDetail: Equatable {
             ] + Self.words(words.old)
             after = [Fact(label: "Capability key", value: change.newCapabilityPubkeyHex)]
                 + Self.words(words.new)
+            if change.isAddition { explanations = [Self.capabilityKeyAddedExplanation] }
         case .relayAdded(let relay):
             action = ApprovalShortCopy.action(relay.name, ApprovalShortCopy.relayAuthorized)
             facts = Self.relay(relay)

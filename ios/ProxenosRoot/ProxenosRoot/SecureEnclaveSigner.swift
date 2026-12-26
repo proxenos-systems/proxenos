@@ -34,14 +34,19 @@ final class SecureEnclaveSigner: RootSigner {
     /// Whether a persisted root blob exists in the keychain.
     static var rootExists: Bool { ((try? loadBlob()) ?? nil) != nil }
 
-    /// Load the persisted root, or create it on first use. `context` is the
-    /// batch's shared `LAContext` — one presence evaluation per batch.
+    /// Load the persisted root, or `nil` when there is none; never makes one.
+    /// `context` is the batch's shared `LAContext` — one presence evaluation
+    /// per batch.
+    static func load(context: LAContext) throws -> SecureEnclaveSigner? {
+        guard let blob = try loadBlob() else { return nil }
+        return SecureEnclaveSigner(
+            key: try SecureEnclave.P256.Signing.PrivateKey(
+                dataRepresentation: blob, authenticationContext: context))
+    }
+
+    /// Load the persisted root, or create it on first use.
     static func loadOrCreate(context: LAContext) throws -> SecureEnclaveSigner {
-        if let blob = try loadBlob() {
-            let key = try SecureEnclave.P256.Signing.PrivateKey(
-                dataRepresentation: blob, authenticationContext: context)
-            return SecureEnclaveSigner(key: key)
-        }
+        if let stored = try load(context: context) { return stored }
         var accessError: Unmanaged<CFError>?
         guard
             let access = SecAccessControlCreateWithFlags(
