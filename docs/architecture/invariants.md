@@ -130,7 +130,7 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   one row per delivered artifact rather than one per tick (an unread file,
   which has no bytes, to one row per refused file: the failure plus the
   file's modification time and length);
-  `source ∈ {file, coordinator, publish}` append-only, the
+  `source ∈ {file, coordinator, publish, kept}` append-only, the
   `mesh.snapshot_*` vocabulary) → **57** (+3
   `grant.allowed`/`grant.denied`/`grant.set_aging`, gortyn/1.1 — the grant
   plane's VERDICT kinds, all-`None` actors with attribution IN-PAYLOAD (the
@@ -287,9 +287,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     Under the file rule, the owner is the account, SYSTEM or Administrators,
     and allow entries name only the account and SYSTEM.
   - `config.toml`, the mesh root, the snapshot, the kept member list, the
-    grant set and `ssh\host-pins` are judged on the handle they are read
-    through. The five mesh and ssh files' containing directory takes the file
-    rule too (the kept list's is always the state directory's `mesh` folder),
+    grant set, the kept grant set and `ssh\host-pins` are judged on the handle
+    they are read through. The six mesh and ssh files' containing directory
+    takes the file rule too (the kept list's and the kept set's is always the
+    state directory's `mesh` folder),
     and for an absent one so does its first existing ancestor; `config.toml`'s
     directory is the state directory, which `Store::open` then judges by the
     directory rule.
@@ -315,8 +316,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     tables), `file_acl` (the Windows readers), `proxenos-store`
     `Store::open`, `proxenos-daemon` `entitlement` (the voucher's cache,
     tests `windows_custody`), and their Windows rigs.
-- **A mesh snapshot, kept member list or grant set that exists but cannot be
-  read refuses startup on every OS** (the Astra round's pre-check). Only an
+- **A mesh snapshot, kept member list, grant set or kept grant set that exists
+  but cannot be read refuses startup on every OS** (the Astra round's
+  pre-check). Only an
   absent file means "none yet". On Windows a sharing violation at boot is retried,
   boundedly (~1 s), first. At a later poll such a grant set is not
   installed: it WARNs and appends `grant.set_rejected` (reason
@@ -334,6 +336,45 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   is used: the seat starts with no members. That number is a floor for the
   whole run: a list below it is refused as a rollback, whatever source it comes
   from.
+- **A start never goes back behind the newest grant set the seat had
+  installed.** The seat keeps the newest set it installed, byte for byte, in
+  `<state_dir>/mesh/grant-set.kept.bin`, and a start reads it and the
+  operator's file at `[grants] set_path`. Of the sets that the pinned root
+  signed for this seat (a file's set with a number outside the range the gate
+  accepts does not count), only the one with the higher number is offered to
+  the install gate; at an equal number the kept one, unless both files hold the
+  same bytes; a file that holds the kept set's number with other content is
+  then refused at the gate, unless the gate refused the kept set. That number
+  is a floor for the whole run, also while no set is in force: a set below it
+  is refused as a rollback, whatever source it comes from, and if the gate
+  refuses the newest set, no older one comes in. Nothing is judged before a
+  member list names the seat, and a start makes no choice while the file at
+  that path is there but cannot be read. A kept set of another root (its
+  signature verifies under the key it names), or one signed for another seat,
+  is ignored with a WARN, and the next install replaces it. A kept set whose
+  signature does not verify under the key it names refuses startup and names
+  the remedy: unlike a damaged kept member list it is not skipped, since a set
+  that is skipped quietly puts a revoked grant back in force. The rule does not
+  hold across a state folder restored as a whole, a proxd that ends before an
+  installed set is written, a kept file removed by hand, a leave followed by a
+  new join, a root switched away and back, or a downgrade to a build before it:
+  the start then knows only of the sets that it finds, and these can be older.
+  Nor does it hold for a seat to which the root gave a new name, if it starts
+  on an older member list that still has the former name: a kept set signed for
+  the new name is then ignored as another seat's, and once the newer list
+  arrives, an older set for the new name can install. Pinned in the daemon by
+  `a_restart_does_not_go_back_behind_the_set_it_had_installed`,
+  `the_kept_set_stays_when_the_file_holds_its_number_with_other_content`,
+  `a_newer_file_at_a_start_installs_alone_and_is_saved`,
+  `the_newest_set_waits_until_a_list_names_the_seat`,
+  `a_kept_set_of_another_root_is_ignored_and_replaced`,
+  `a_set_for_another_seat_holds_back_nothing`,
+  `a_newest_set_that_the_gate_refuses_lets_no_older_one_in`,
+  `a_number_the_gate_can_never_accept_is_no_floor_table`,
+  `a_start_makes_no_choice_while_the_file_is_there_but_unread_table` and
+  `only_an_absent_or_verifying_kept_set_starts_table`, and in the kernel by
+  `nothing_below_the_floor_installs_table` and the property test
+  `the_gate_never_installs_below_the_floor_and_never_goes_down`.
 - **proxd's wait for its blocking jobs after the drain is bounded** by
   `RUNTIME_SHUTDOWN_BOUND`, W52's dial bound of 2.025 s. The bound holds on
   a normal return and on an unwind, and stays under launchd's 5 s grace. A
@@ -3640,12 +3681,13 @@ Capabilities above; this section covers the app + the distribution build.)
   lifetime without a gap at store open. Join and leave hold it from their
   checks through their mutations. A busy refusal precedes every mutation; the
   person stops the daemon before either command. The base join refuses ANY
-  installed root, including the same root, and a kept member list, and writes
-  no config keys. The commands refuse relative or non-default root or snapshot
-  paths, and the grant set's when the join places one. Leave removes only files
-  proven installed by the join, config keys the join wrote, and the kept member
-  list, whose name is proxd's own (regular files only; a link or folder there
-  refuses the whole leave); absent or ambiguous ownership evidence refuses
+  installed root, including the same root, a kept member list and a kept grant
+  set, and writes no config keys. The commands refuse relative or non-default
+  root or snapshot paths, and the grant set's when the join places one. Leave
+  removes only files proven installed by the join, config keys the join wrote,
+  and the kept member list and the kept grant set, whose names are proxd's own
+  (regular files only; a link or folder at either refuses the whole leave);
+  absent or ambiguous ownership evidence refuses
   before deletion. A snapshot or grant set replaced at its recorded destination
   stays the join's while it verifies under the recorded root; the root stays
   the join's only while its bytes are the recorded root's. A pre-existing
@@ -6563,7 +6605,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `mesh.peer_removed` obligation discharged as a field — one signed statement
   stays one row). Install audits FIRE-AND-FORGET after the swap: refusing an
   install because the audit write failed would keep the OLDER set, which means
-  keeping strictly MORE authority.
+  keeping strictly MORE authority. `source` has the value `kept` for a set that
+  a start installs from the seat's own kept file; and on `rollback_refused`,
+  `current_seq` is the installed sequence, or the run's floor while no set is
+  installed.
 - **The installed-grants read (IPC tag 99) is a LOCAL read that adds no new
   authority.**
   `SystemMetadata`-gated behind a single `require_grant_read` wrapper, RAM-only,

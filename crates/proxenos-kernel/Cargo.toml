@@ -54,6 +54,8 @@ zeroize.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+# tests/grant_floor_proptest.rs: the install gate's floor.
+proptest.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
