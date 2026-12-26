@@ -23,14 +23,19 @@ use crate::Kernel;
 use proxenos_capabilities::{
     CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
 };
+use proxenos_ipc::{SHARED_PATH_LIMIT, SharedPathError};
 use proxenos_sandbox::{
     EgressCapabilities, Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest,
     SandboxSpec,
 };
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// Map a requested sandbox kind to the isolation tier a `SandboxLifecycle`
@@ -77,6 +82,11 @@ pub enum CreateRefusal {
     /// No sandbox backend on this host.
     #[error("sandbox backend not available on this host")]
     Unavailable,
+
+    /// The host path of a folder or file to share is a link, goes through one,
+    /// or could not be looked at.
+    #[error(transparent)]
+    SharedPath(SharedPathError),
 
     /// The registry accepted the request but creation failed.
     #[error("sandbox error: {0}")]
@@ -185,12 +195,12 @@ pub(crate) const SSH_HOOK_STATE_DIR: &str = "state_dir";
 pub(crate) const SSH_HOOK_RUNTIME_DIR: &str = "runtime_dir";
 
 /// Lexical, component-wise overlap: after collapsing `.` and `..`, either
-/// path is a prefix of the other. No symlink resolution or filesystem
-/// canonicalization — this feeds an ADVISORY warn, and resolving would turn
-/// a log line into a filesystem probe on every create.
+/// path is a prefix of the other. It looks at no file: a caller that wants a
+/// bind's real place tested resolves the path first ([`resolve_shared_path`]) and
+/// asks for both spellings, as the create core and `recipe_launch` do.
 ///
-/// Collapsing `..` without resolving symlinks is unsound in BOTH
-/// directions, and knowingly so: it can MISS a real overlap (`~/.ssh/../x`
+/// On a path as given, collapsing `..` without resolving symlinks is unsound
+/// in BOTH directions, and knowingly so: it can MISS a real overlap (`~/.ssh/../x`
 /// collapses to `~/x`, but if `~/.ssh` is a symlink the kernel walks the
 /// LINK's parent, so the real path may sit under a hook after all), and it
 /// can REPORT one that does not exist (`~/link/../.ssh` collapses to
@@ -288,8 +298,9 @@ fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&
 /// the daemon's uid). The door lives here precisely so that this one hook
 /// names every directory whose bind reaches it. Unlike the other three, this
 /// hook is one-way: a bind BELOW the runtime dir reaches neither socket unless
-/// it names one ([`covers_runtime_dir`]). A bind
-/// reached through a symlink is not detected (lexical rule above). `None`
+/// it names one ([`covers_runtime_dir`]). The rule is
+/// lexical (above), so [`warn_on_ssh_hook_binds`] asks for each bind's two
+/// spellings; a hook whose own path holds a link is tested by its name. `None`
 /// for a path the daemon cannot resolve means that hook is simply not
 /// checked.
 pub(crate) fn ssh_hook_overlaps(
@@ -340,10 +351,13 @@ pub(crate) fn ssh_hook_overlaps(
 /// `IdentityAgent` silently overrides `$SSH_AUTH_SOCK`). All advisory by decision — the bind is an explicit
 /// operator grant (the `allow_writable_binds` axis already authorized a
 /// writable one) and the PRD's mitigation is visibility, never a refusal.
-/// Tmpfs and socket mounts open no host surface and are skipped. Returns
+/// Tmpfs and socket mounts open no host surface and are skipped. Each bind is
+/// tested by both its spellings, since the test is lexical: `mounts` holds the
+/// resolved paths, `given` the same mounts as the caller named them. Returns
 /// the number of warns emitted (the test seam).
 pub(crate) fn warn_on_ssh_hook_binds(
     mounts: &[Mount],
+    given: &[Mount],
     home: Option<&Path>,
     exe_dir: Option<&Path>,
     state_dir: Option<&Path>,
@@ -354,7 +368,7 @@ pub(crate) fn warn_on_ssh_hook_binds(
         .iter()
         .any(|m| matches!(m, Mount::AgentSocket { .. }));
     let mut emitted = 0;
-    for mount in mounts {
+    for (mount, given) in mounts.iter().zip(given) {
         let Mount::Bind {
             host,
             guest,
@@ -363,14 +377,26 @@ pub(crate) fn warn_on_ssh_hook_binds(
         else {
             continue;
         };
-        let covers = ssh_hook_overlaps(
-            host,
-            home,
-            exe_dir,
-            state_dir,
-            runtime_dirs,
-            ipc_socket_name,
-        );
+        let overlaps = |host: &Path| {
+            ssh_hook_overlaps(
+                host,
+                home,
+                exe_dir,
+                state_dir,
+                runtime_dirs,
+                ipc_socket_name,
+            )
+        };
+        let mut covers = overlaps(host);
+        if let Mount::Bind { host: given, .. } = given
+            && given != host
+        {
+            for hook in overlaps(given) {
+                if !covers.contains(&hook) {
+                    covers.push(hook);
+                }
+            }
+        }
         if !*readonly && !covers.is_empty() {
             tracing::warn!(
                 host = %host.display(),
@@ -438,6 +464,95 @@ pub(crate) fn warn_on_ssh_hook_binds(
     emitted
 }
 
+/// [`proxenos_ipc::resolve_shared_path`], refused after
+/// [`SHARED_PATH_LIMIT`]: a network folder may never answer.
+pub(crate) async fn resolve_shared_path(
+    kernel: &Kernel,
+    path: PathBuf,
+) -> Result<PathBuf, SharedPathError> {
+    look_at(kernel, path, proxenos_ipc::resolve_shared_path).await
+}
+
+/// `look` at `path` under this daemon's limits.
+pub(crate) async fn look_at(
+    kernel: &Kernel,
+    path: PathBuf,
+    look: impl FnOnce(&Path) -> Result<PathBuf, SharedPathError> + Send + 'static,
+) -> Result<PathBuf, SharedPathError> {
+    look_within(SHARED_PATH_LIMIT, &kernel.shared_path_looks, path, look).await
+}
+
+/// `look` at `path` on the blocking pool, in one of `places`, waited for at most
+/// `limit`, the wait for a place included. A look that is given up keeps its
+/// thread and its place until the system answers it; nothing else waits for it.
+async fn look_within(
+    limit: Duration,
+    places: &Arc<Semaphore>,
+    path: PathBuf,
+    look: impl FnOnce(&Path) -> Result<PathBuf, SharedPathError> + Send + 'static,
+) -> Result<PathBuf, SharedPathError> {
+    let looked_at = path.clone();
+    let looking = async {
+        let place = Arc::clone(places)
+            .acquire_owned()
+            .await
+            .map_err(io::Error::other)?;
+        tokio::task::spawn_blocking(move || {
+            let _place = place;
+            look(&looked_at)
+        })
+        .await
+        .map_err(|join| io::Error::other(format!("the look did not finish: {join}")))
+    };
+    let source = match tokio::time::timeout(limit, looking).await {
+        Ok(Ok(result)) => return result,
+        Ok(Err(e)) => e,
+        Err(_) => io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("no answer within {} seconds", limit.as_secs()),
+        ),
+    };
+    Err(SharedPathError::Unreadable {
+        part: path.clone(),
+        path,
+        source,
+    })
+}
+
+/// A spec whose host paths to share have been looked at. The create core takes no
+/// other, and the look, which may take its time, is over before the core asks
+/// whether the caller may create.
+pub(crate) struct LookedAtSpec {
+    /// With the resolved paths, unless `refused`.
+    spec: SandboxSpec,
+    /// Its mounts as the caller named them.
+    given: Vec<Mount>,
+    /// Why a path is not shared. Told only to a caller that may create.
+    refused: Option<SharedPathError>,
+}
+
+/// Resolve every host path that `spec` shares ([`resolve_shared_path`]).
+pub(crate) async fn look_at_shares(kernel: &Kernel, mut spec: SandboxSpec) -> LookedAtSpec {
+    let given = spec.mounts.clone();
+    let mut refused = None;
+    for mount in &mut spec.mounts {
+        if let Mount::Bind { host, .. } = mount {
+            match resolve_shared_path(kernel, host.clone()).await {
+                Ok(resolved) => *host = resolved,
+                Err(e) => {
+                    refused = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+    LookedAtSpec {
+        spec,
+        given,
+        refused,
+    }
+}
+
 /// The operator's home directory as the daemon sees it (`HOME` on Unix,
 /// `USERPROFILE` on Windows — the `proxenos_store::default_state_dir`
 /// precedent; no `dirs` crate). The daemon runs as the operator, so this is
@@ -466,19 +581,26 @@ fn home_dir() -> Option<PathBuf> {
 ///    gortyn/5.1 P5-12: inside the same arm, a `.mesh` row refuses a RAW
 ///    create outright, and on the recipe path the pre-issued `SshDial` is
 ///    value-checked against exactly the declared seats.
-/// 3. The backend-availability guard.
-/// 4. `registry.create`.
+/// 3. A host path to share that was refused when it was looked at
+///    ([`look_at_shares`], before all of this) refuses the create.
+/// 4. The backend-availability guard.
+/// 5. `registry.create`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_sandbox_in_process(
     kernel: &Kernel,
     user_id: UserId,
     session_id: SessionId,
-    spec: SandboxSpec,
+    looked_at: LookedAtSpec,
     owning_task: Option<TaskId>,
     lifecycle_capability_id: &str,
     network_policy_capability_id: &str,
     origin: CreateOrigin,
 ) -> Result<Result<Sandbox, CreateRefusal>, CapabilityError> {
+    let LookedAtSpec {
+        spec,
+        given,
+        refused,
+    } = looked_at;
     // Authorize BEFORE the backend-availability guard: an unauthorized
     // caller gets `permission_denied` on every host, never a leak of
     // whether this host has a sandbox backend.
@@ -719,6 +841,11 @@ pub(crate) async fn create_sandbox_in_process(
             }
         }
     }
+    // AFTER both capability gates: an unauthorized caller learns nothing about
+    // the files here.
+    if let Some(e) = refused {
+        return Ok(Err(CreateRefusal::SharedPath(e)));
+    }
     // gortyn/2.2 P2-12 (threat-model N12): the advisory hook-path warn.
     // AFTER both capability gates — an unauthorized caller leaves no log
     // line — and in this shared core so `recipe_launch` is covered too.
@@ -727,6 +854,7 @@ pub(crate) async fn create_sandbox_in_process(
         .and_then(|p| p.parent().map(Path::to_path_buf));
     warn_on_ssh_hook_binds(
         &spec.mounts,
+        &given,
         home_dir().as_deref(),
         exe_dir.as_deref(),
         kernel.state_dir.get().map(PathBuf::as_path),
@@ -751,6 +879,132 @@ mod tests {
 
     /// The IPC socket file name the daemon records beside the runtime dir.
     const IPC_SOCKET_NAME: &str = "proxenos-1000.sock";
+
+    /// The warn over binds whose resolved path is the one given.
+    fn warn_on_ssh_hook_binds(
+        mounts: &[Mount],
+        home: Option<&Path>,
+        exe_dir: Option<&Path>,
+        state_dir: Option<&Path>,
+        runtime_dirs: &[PathBuf],
+        ipc_socket_name: Option<&OsStr>,
+    ) -> usize {
+        super::warn_on_ssh_hook_binds(
+            mounts,
+            mounts,
+            home,
+            exe_dir,
+            state_dir,
+            runtime_dirs,
+            ipc_socket_name,
+        )
+    }
+
+    /// A look that gets no answer keeps its place until the answer comes. Until
+    /// then one that finds no place is refused at the limit, without a look.
+    #[tokio::test]
+    async fn a_look_without_an_answer_keeps_its_place() {
+        let one = Arc::new(Semaphore::new(1));
+        assert_eq!(proxenos_ipc::SHARED_PATH_PLACES, 64);
+        let limit = Duration::from_millis(50);
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let hangs = look_within(limit, &one, "/net/x".into(), move |path| {
+            let _ = answered.recv();
+            Ok(path.to_owned())
+        });
+        hangs.await.expect_err("no answer");
+        let (looked, look) = std::sync::mpsc::channel::<()>();
+        let next = look_within(limit, &one, "/y".into(), move |path| {
+            let _ = looked.send(());
+            Ok(path.to_owned())
+        });
+        let err = tokio::time::timeout(Duration::from_secs(3), next)
+            .await
+            .expect("the wait for a place ends at the limit")
+            .expect_err("no place")
+            .to_string();
+        assert!(
+            err.contains("\"/y\" cannot be checked: no answer within "),
+            "{err}"
+        );
+        assert!(look.recv().is_err(), "no look was made");
+
+        drop(answer);
+        let _place = tokio::time::timeout(Duration::from_secs(10), one.acquire())
+            .await
+            .expect("the answer gives the place back")
+            .unwrap();
+    }
+
+    /// A look that gets no answer is refused after the limit, and its thread ends
+    /// when the answer comes. One that answers in time is not touched.
+    #[tokio::test]
+    async fn a_look_that_gets_no_answer_is_refused_after_the_limit() {
+        let places = Arc::new(Semaphore::new(2));
+        assert_eq!(SHARED_PATH_LIMIT, Duration::from_secs(30));
+        let (answer, answered) = std::sync::mpsc::channel::<()>();
+        let (ended, end) = tokio::sync::oneshot::channel();
+        let look = look_within(
+            Duration::from_millis(50),
+            &places,
+            "/net/x".into(),
+            move |path| {
+                let _ = answered.recv();
+                let _ = ended.send(());
+                Ok(path.to_owned())
+            },
+        );
+        let err = tokio::time::timeout(Duration::from_secs(3), look)
+            .await
+            .expect("given up at the limit")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("cannot share \"/net/x\" with the sandbox: \"/net/x\" cannot be checked: no answer within "),
+            "{err}"
+        );
+        drop(answer);
+        tokio::time::timeout(Duration::from_secs(10), end)
+            .await
+            .expect("the look's thread ends with the answer")
+            .unwrap();
+
+        let seen = look_within(SHARED_PATH_LIMIT, &places, "/x".into(), |_| Ok("/y".into())).await;
+        assert_eq!(seen.unwrap(), Path::new("/y"));
+    }
+
+    /// The hooks are spelled as the environment gives them, so a bind warns by
+    /// the path the caller gave as well as by the resolved one, and once for both.
+    #[test]
+    fn a_bind_warns_by_either_of_its_spellings_once() {
+        let bind = |host: &str| {
+            [Mount::Bind {
+                host: PathBuf::from(host),
+                guest: PathBuf::from("/mnt"),
+                readonly: false,
+            }]
+        };
+        for (home, resolved, given, warns) in [
+            ("/h/u", "/var/h/u/.ssh", "/h/u/.ssh", 1),
+            ("/var/h/u", "/var/h/u/.ssh", "/h/u/.ssh", 1),
+            ("/h/u", "/h/u/.ssh", "/h/u/.ssh", 1),
+            ("/h/u", "/var/h/u/code", "/h/u/code", 0),
+        ] {
+            assert_eq!(
+                super::warn_on_ssh_hook_binds(
+                    &bind(resolved),
+                    &bind(given),
+                    Some(Path::new(home)),
+                    None,
+                    None,
+                    &[],
+                    None,
+                ),
+                warns,
+                "home {home}, {resolved}, {given}"
+            );
+        }
+    }
 
     /// byzantion/8.3: the wire→tier bridge. `NativeVm` is the one
     /// separate-kernel cell; everything else — `Native`, `Wasm`, and any
@@ -916,9 +1170,9 @@ mod tests {
             // A relative bind never overlaps an absolute hook — and the
             // leading `./` is the ONLY way a `CurDir` component survives
             // (`Path::components` drops interior `.`), so that arm of the
-            // normalizer cannot change an answer here. Nothing at the wire
-            // door requires a bind `host` to be absolute: a relative one is
-            // simply not checked (pre-existing residual).
+            // normalizer cannot change an answer here. The wire door takes a
+            // relative bind `host`; the warn also tests it as resolved, which
+            // is absolute.
             full(".ssh", &[]),
             full("./.ssh", &[]),
         ];
@@ -979,8 +1233,8 @@ mod tests {
                 "host {host}"
             );
         }
-        // The residual, frozen: an alias in the BIND's own spelling is not
-        // resolved — that would be a filesystem probe on every create.
+        // An alias in the BIND's own spelling is not resolved here: the warn
+        // asks again with the resolved path.
         assert_eq!(
             ssh_hook_overlaps(
                 Path::new("/var/run/user/1000"),

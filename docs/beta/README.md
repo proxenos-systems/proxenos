@@ -32,7 +32,7 @@ renew.
 | The web proxy's error log | your IP address, only if a request fails at the proxy (for example during the few seconds of the weekly restart) | the entitlement host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the entitlement host restarts |
 | Who you are ↔ your root's fingerprint | your name or email beside your fingerprint | the operator's private notes, never the repository | deleted within 30 days of the beta's end |
 | Your first member list and your root's public key | the two files your phone shares when you sign: the list (for each machine its two ids, its public key, two fixed labels that are the same for every tester, and the date its certificate ends; and the relay) and your root's public key. Nothing secret is in them, and the names you typed on the phone are not in the list | the operator's computer, for the check before your machines join | deleted at the end of the setup session |
-| The relay's memory | which meshes and machines are connected, the IP address and port each machine connects from, and the newest member list that one of your machines has handed to it, with every machine in it, connected or not (what a list holds: the row above) | memory only | while the relay runs |
+| The relay's memory | which meshes and machines are connected, your root's public key and its fingerprint, the IP address and port each machine connects from, and the newest member list that one of your machines has handed to it, with every machine in it, connected or not (what a list holds: the row above), and that list's number | memory only | while the relay runs |
 | The relay's system log | the relay's own status messages, and notes of connections it failed to set up. Your machines' IP addresses, their mesh ids and your root's fingerprint are not written there, though an error message is not filtered and could include an IP address or a mesh id | the relay host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the relay host restarts |
 | TestFlight | your Apple identity as a tester, crash reports, and any feedback or screenshots you send | Apple; the crash reports and feedback Apple passes on to us are kept in App Store Connect | Apple's policy |
 
@@ -43,7 +43,7 @@ anyone.
 
 ## The desktop app
 
-- **It doesn't update itself during the beta.** Its updater looks for
+- **It doesn't update itself for now.** Its updater looks for
   a published release, and there is none yet, so it finds nothing.
   When a new build is ready, the operator sends it to you and you install
   it by hand.
@@ -91,9 +91,10 @@ a new grant, and maybe a new ceremony.
 ---
 
 **For the operator:** don't send this page to a tester until
-[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks prove
-the retention rows above are true on the live hosts; if one fails, edit
-the row first. This directory also holds the ring's kit.
+[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks cover
+the retention rows above that a command on the live hosts can show; the
+runbook names the others. If one fails, edit the row first. This directory
+also holds the ring's kit.
 [`operator-runbook.md`](operator-runbook.md) is the ordered stand-up and
 decommission. [`agora-beta.toml`](agora-beta.toml) and
 [`proxenos-agora-beta.service`](proxenos-agora-beta.service) are the relay's

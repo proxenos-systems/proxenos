@@ -8,7 +8,10 @@
 //! (`CeremonyRequest.swift` and `CeremonyEngine.swift` at
 //! origin/main f69999aa) with the arguments shown, on 2026-12-16, and pasted
 //! here unedited: the approver reads these words, so a transcription slip
-//! in the port fails this table.
+//! in the port fails this table. The rows for wrong installed numbers, for
+//! existing members without a baseline, and from `RecordsChangedSinceReview`
+//! on are newer: `SigningStateTests.swift` and `SigningStateRules.swift`
+//! hold the same words against the app.
 
 use proxenos_root_ceremony::{CeremonyError, MalformedKind, RequestError};
 
@@ -263,14 +266,14 @@ fn every_signing_refusal_reads_as_ios_writes_it() {
         ),
         (
             CeremonyError::ExistingMembersWithoutBaseline,
-            r#"The request carries existing members but this phone has no baseline to validate them against. There is no trust-the-composer recovery: restore this phone's records, or run an identity reset (every member new — new identities, every grant re-issued)."#,
+            r#"The request carries existing members but this phone has no baseline to validate them against. There is no trust-the-composer recovery: only an identity reset can sign (every member new — new identities, every grant re-issued). Do not restore this phone from a backup: the root key may not survive that."#,
         ),
         (
             CeremonyError::EpochBehindFleet {
                 signing: 5,
                 installed: 9,
             },
-            r#"This phone would sign epoch 5 but the fleet already runs installed epoch 9 — this phone's records are BEHIND the fleet. That means a restored or rolled-back baseline, and signing is refused rather than skipped ahead (a stale record also means stale tombstones). Resolve the records: restore a backup taken at the current epoch, or run an identity reset."#,
+            r#"Nothing was signed. The mesh's installed epoch was given as 9, but this phone would sign epoch 5 next. The number may be wrong, or the request may be meant for another mesh. If you entered a number on this screen yourself, check that one first. Compare it with the Fleet pane of a machine you trust in this phone's mesh. If that shows a lower number, ask for a new request. If it shows 9 or a higher number, this phone's records are older than the mesh: keep the phone as it is and get help first. Do not restore it from a backup: the root key may not survive that."#,
         ),
         (
             CeremonyError::ExistingNotInBaseline(s("U")),
@@ -308,7 +311,7 @@ fn every_signing_refusal_reads_as_ios_writes_it() {
                 signing: 3,
                 installed: 4,
             },
-            r#"This phone would sign grant set seq 3 but the fleet already runs installed grant seq 4 — this phone's grant records are BEHIND the fleet. That means a restored or rolled-back baseline, and signing is refused rather than skipped ahead (a stale record also means a stale grant inventory, so the diff would mislead). Resolve the records: restore a backup taken at the current seq, or run an identity reset."#,
+            r#"Nothing was signed. The mesh's installed grant-set sequence was given as 4, but this phone would sign grant set 3 next. The number may be wrong, or the request may be meant for another mesh. If you entered a number on this screen yourself, check that one first. Compare it with the Grants pane of a machine you trust in this phone's mesh. If that shows a lower number, ask for a new request. If it shows 4 or a higher number, this phone's records are older than the mesh: keep the phone as it is and get help first. Do not restore it from a backup: the root key may not survive that."#,
         ),
         (
             CeremonyError::GrantSeatNotInCeremony {
@@ -338,6 +341,22 @@ fn every_signing_refusal_reads_as_ios_writes_it() {
         (
             CeremonyError::RevokeAllUnacknowledgedUnknownInventory,
             r#"This request revokes EVERY standing grant, but this phone's rebuilt record cannot show how many are currently authorized — an empty record list is still fleet-wide revocation by omission. Confirm the revoke-everything acknowledgment to proceed; nothing was signed."#,
+        ),
+        (
+            CeremonyError::RecordsChangedSinceReview,
+            r#"Nothing was signed. This phone's records have changed since you opened this request, for example by a signing in another window. Import the request again and review it as it is now."#,
+        ),
+        (
+            CeremonyError::EnteredEpochTooLow { epoch: 4 },
+            r#"Nothing was signed. This phone already holds signed files for epoch 4, so the last-signed epoch you entered is too low. Enter the last epoch that this root signed: 4 or higher."#,
+        ),
+        (
+            CeremonyError::RecordOlderThanFiles { epoch: 4 },
+            r#"Nothing was signed. This phone already holds signed files for epoch 4, but its record of what it signed is older than that. The app cannot put this right. Keep the phone as it is and get help first. Do not restore it from a backup: the root key may not survive that."#,
+        ),
+        (
+            CeremonyError::NoStoredRoot,
+            r#"Nothing was signed, and no root was made: this phone's root key was not found. Close the app and open it again. If it then offers to create a root, do not: the mesh does not know a new root. Keep the phone as it is and get help first."#,
         ),
     ];
     for (error, expected) in rows {

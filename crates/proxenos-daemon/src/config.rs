@@ -720,7 +720,7 @@ pub fn refuse_door_path_if_too_long(path: &Path, sun_path_len: usize) -> anyhow:
 ///
 /// This is a lexical, component-wise check, like N12: make relative spellings
 /// absolute and fold dot components, without resolving symlinks. An alias that
-/// reaches the same directory remains the residual named in N12's invariant.
+/// reaches the same directory is not seen.
 /// It verifies placement, not the protected-ancestor precondition.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn refuse_runtime_dir_if_in_state_dir(
