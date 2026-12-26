@@ -328,6 +328,7 @@ struct SignedFilesAcrossAStop {
         #expect(Set(signed.keys) == Set(threeFiles))
 
         let model = rig.model()
+        #expect(model.lastError == nil)
         #expect(rig.waitingCount == 0)
         if stop.recorded {
             #expect(model.signedExports.map(\.epoch) == [4])
@@ -406,7 +407,8 @@ struct SignedFilesAcrossAStop {
         #expect(rig.model().signedExports.map(\.epoch) == [4])
     }
 
-    /// The waiting folder cannot be changed, or not even listed.
+    /// The waiting folder cannot be changed, or not even listed. The start and
+    /// the import say so too, and the import still opens its review.
     @Test(arguments: [0o555, 0o300])
     func nothingIsSignedWhileEarlierFilesCannotBeRemoved(permissions: Int) throws {
         let fm = FileManager.default
@@ -420,16 +422,24 @@ struct SignedFilesAcrossAStop {
                 [.posixPermissions: 0o755], ofItemAtPath: rig.files.waiting.path)
         }
         let model = rig.model()
+        #expect(model.lastError?.code == "SignedFilesError.waitingFilesLeft", "at the start")
+
+        model.lastError = nil
         try model.review(Rig.request())
+        #expect(model.lastError?.code == "SignedFilesError.waitingFilesLeft", "at the import")
+        #expect(model.request != nil)
+
+        model.lastError = nil
         model.approveAndSign()
-        #expect(model.lastError?.code == "SignedFilesError.waitingFilesLeft")
+        #expect(model.lastError?.code == "SignedFilesError.waitingFilesLeft", "at the signing")
         #expect(rig.signer.asked == 0)
         #expect(rig.files.exports().isEmpty)
         #expect(try rig.store.load()?.lastSignedEpoch == 3)
     }
 
     /// A recorded epoch's files that cannot reach the list stop the next
-    /// signing too, and it says that it signed nothing.
+    /// signing too, and it says that it signed nothing. The start and the
+    /// import name the epoch before that.
     @Test func nothingIsSignedWhileEarlierFilesCannotBeListed() throws {
         let fm = FileManager.default
         let (rig, _) = try stopped(.afterTheSave)
@@ -440,16 +450,50 @@ struct SignedFilesAcrossAStop {
         defer {
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: listed.path)
         }
+        let told = presentableDescription(SignedFilesError.earlierNotListed(epoch: 4))
         let model = rig.model()
+        #expect(model.lastError?.message == told, "at the start")
+
+        model.lastError = nil
         try model.review(Rig.request(id: "the next one"))
+        #expect(model.lastError?.message == told, "at the import")
+        #expect(model.request != nil)
+
+        model.lastError = nil
         model.approveAndSign()
-        #expect(model.lastError?.code == "SignedFilesError.earlierNotListed")
+        #expect(model.lastError?.message == told, "at the signing")
         #expect(rig.signer.asked == asked)
         #expect(try rig.store.load()?.lastSignedEpoch == 4)
         #expect(rig.waitingCount == 1)
 
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: listed.path)
         #expect(rig.model().signedExports.map(\.epoch) == [4])
+    }
+
+    /// The error of the start is still up when an import fails: the import's
+    /// own error is the one shown.
+    @Test func aFailedImportShowsItsOwnError() throws {
+        let fm = FileManager.default
+        let (rig, _) = try stopped(.afterTheSave)
+        let listed = rig.files.listed
+        try fm.createDirectory(at: listed, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: listed.path)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: listed.path)
+        }
+        let model = rig.model()
+        try #require(model.lastError?.code == "SignedFilesError.earlierNotListed")
+        model.importRequest(.failure(CeremonyRequestError.unreadable))
+        #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
+    }
+
+    /// Files that settle without an error say nothing about another one.
+    @Test func aSettlingThatSucceedsClearsNoError() throws {
+        let rig = Rig()
+        let model = rig.model()
+        model.lastError = PresentedError(message: "another error")
+        try model.review(Rig.request())
+        #expect(model.lastError?.message == "another error")
     }
 
     /// The signing counts once its record is saved: files that cannot reach

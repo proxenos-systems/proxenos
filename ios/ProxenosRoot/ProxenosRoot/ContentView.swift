@@ -522,10 +522,16 @@ final class CeremonyModel {
     }
 
     /// Finishes or removes what a stop of the app left of a signing. A file
-    /// that cannot be moved or removed now is tried again: at the next
-    /// start, import or signing, and the signing refuses until it is done.
+    /// that cannot be moved or removed now is told, and tried again: at the
+    /// next start, import or signing, and the signing refuses until it is
+    /// done. The import goes on, so an error of its own comes later and is
+    /// the one shown.
     private func settleFiles(_ records: CeremonyEngine.StoredRecords?) {
-        try? files.settle(records)
+        do {
+            try files.settle(records)
+        } catch {
+            lastError = PresentedError(error)
+        }
         signedExports = files.exports()
     }
 
