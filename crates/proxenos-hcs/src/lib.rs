@@ -13,7 +13,8 @@
 //! # What lives here
 //!
 //! - `ComputeSystem` (Windows only) — the HCS lifecycle: `create` / `start` /
-//!   `shutdown` / `close`, porting the spike harness's async-operation handling
+//!   `shutdown` / `close`, and `add_plan9_share` on a running VM, porting the spike
+//!   harness's async-operation handling
 //!   (`HcsCreateOperation` / `HcsWaitForOperationResult`). The `id` GUID passed to
 //!   `create` **is** the HvSocket `VmId` (empirically confirmed by the spike).
 //! - `HvSocketListener` / `OwnedHvSocket` (Windows only) — host accept over
@@ -29,6 +30,9 @@
 //!   (`52000 -> 0000cb20-facb-11e6-bd58-64006a7986d3`).
 //! - `program_files_dir` (Windows only) — the Program Files folder, where the
 //!   helper service is installed.
+//! - `UserToken` (Windows only) — the connected user's rights without admin rights,
+//!   for the folders that a sandbox shares (owed release-readiness/t6/03);
+//!   [`UserTokenError`] says why a token was refused.
 //! - [`HcsError`] — the crate error type (HRESULT + result document).
 //! - The recipe's harness image (release-readiness harness image): the pure
 //!   [`vm_account_sid`], [`image_sddl`], [`image_sweep_candidates`] and
@@ -47,10 +51,13 @@ mod document;
 mod error;
 mod image;
 mod service;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod token_rule;
 
 pub use document::{
     ComputeSystemDocument, DiskAttachment, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
-    check_document_keys, check_no_ram_disk, document_disk_attachments, scoped_dacl,
+    check_document_keys, check_no_plan9_share, check_no_ram_disk, document_boot_files,
+    document_disk_attachments, scoped_dacl,
 };
 pub use error::HcsError;
 pub use image::{
@@ -58,6 +65,7 @@ pub use image::{
     vm_account_sid,
 };
 pub use service::service_guid_for_port;
+pub use token_rule::UserTokenError;
 
 #[cfg(target_os = "windows")]
 mod compute_system;
@@ -67,6 +75,8 @@ mod hvsocket;
 mod identity;
 #[cfg(target_os = "windows")]
 mod program_files;
+#[cfg(target_os = "windows")]
+mod user_token;
 #[cfg(target_os = "windows")]
 mod virtual_disk;
 
@@ -78,5 +88,7 @@ pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept
 pub use identity::current_user_sid;
 #[cfg(target_os = "windows")]
 pub use program_files::program_files_dir;
+#[cfg(target_os = "windows")]
+pub use user_token::UserToken;
 #[cfg(target_os = "windows")]
 pub use virtual_disk::{ImageLock, create_virtual_disk, file_owner_sid};

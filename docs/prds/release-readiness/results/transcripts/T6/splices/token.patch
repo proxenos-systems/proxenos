@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-hcs/src/compute_system.rs b/crates/proxenos-hcs/src/compute_system.rs
+index 055d99196..882176165 100644
+--- a/crates/proxenos-hcs/src/compute_system.rs
++++ b/crates/proxenos-hcs/src/compute_system.rs
+@@ -242,8 +242,10 @@ impl ComputeSystem {
+         let request = wide(&add_plan9_share_request(aname, host_path, readonly));
+         // SAFETY: system is a live compute-system handle; op is valid; request is a
+         // NUL-terminated UTF-16 buffer and user a live token, both outliving the call.
+-        let hr =
+-            unsafe { HcsModifyComputeSystem(system, op.handle(), request.as_ptr(), user.raw()) };
++        let _ = user;
++        let hr = unsafe {
++            HcsModifyComputeSystem(system, op.handle(), request.as_ptr(), ptr::null_mut())
++        };
+         if hr < 0 {
+             return Err(HcsError::Hcs {
+                 context: "HcsModifyComputeSystem",

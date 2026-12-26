@@ -101,6 +101,8 @@ mod transport;
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
 mod user_lookup;
+// The spelling of a path that Windows gave back (owed release-readiness/t6/03).
+mod verbatim_path;
 // Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
@@ -167,6 +169,8 @@ pub use owner_only::check_unix;
 pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
 #[cfg(any(unix, windows))]
 pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
+#[cfg(windows)]
+pub use peer::PipeClientProcess;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
@@ -198,5 +202,6 @@ pub use transport::{
     mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
+pub use verbatim_path::without_verbatim_drive_prefix;
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

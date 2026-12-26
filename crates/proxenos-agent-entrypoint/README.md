@@ -32,8 +32,11 @@ This README is the per-crate quickstart.
 - `linux.rs` — the Linux runtime:
   - `run()` — the startup pipeline, in order:
     `mount_shares_from_cmdline()` → `apply_landlock_from_env()` →
-    dispatch. Any setup failure aborts with exit 64 (never run a workload
-    half-confined).
+    dispatch. The exception is an HCS guest with shared folders
+    (`proxenos.mounts=after-ready` on its command line): it mounts in
+    `--daemon`, after proxd's answer to its hello and before it serves
+    anything (owed release-readiness/t6/03). Any setup failure aborts with
+    exit 64 (never run a workload half-confined).
   - **Dispatch / run modes:** `--daemon` (connect + serve), a one-shot
     `<cmd> [args…]` (replace the process image), and a no-argv default
     that selects `--daemon` when `/proc/cmdline` carries
@@ -75,7 +78,8 @@ This README is the per-crate quickstart.
     binds + tmpfs scratch from `proxenos.mount.<i>` / `proxenos.tmpfs.<i>`
     cmdline tokens, as PID 1, before any exec. Gated on
     `transport=vsock`, so it is a strict no-op on the Linux container
-    path (libcontainer sets up that backend's mounts).
+    path (libcontainer sets up that backend's mounts). In an HCS guest
+    with shared folders it runs after the hello (see `run()`).
 
 The binary is built **static-musl PIE** (`{x86_64,aarch64}-unknown-linux-musl`
 + `+crt-static`): no dynamic linker, runnable inside any kernel-3.2+ guest

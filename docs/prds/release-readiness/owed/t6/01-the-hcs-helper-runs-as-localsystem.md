@@ -37,6 +37,9 @@ What F-7 found on 2026-10-20 (mjolnir):
   and HCS's access check is not configurable (`assumed`, from memory).
 - The helper is small: Rust, three operations (create, start, shutdown), on a pipe scoped to
   SYSTEM and the daemon's SID.
+- Since PR #1092 (2026-12-25) the helper also adds a VM's shared folders with the connecting user's
+  token (`owed/release-readiness/t6/03`). A narrower account has to be able to do that too; this was
+  not measured.
 
 ## Candidate fixes (unverified)
 
