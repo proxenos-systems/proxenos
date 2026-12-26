@@ -75,6 +75,15 @@ appear in the conversation, or leave them out. Never rebuild or shorten one \
 from memory.
 5. The flush itself is finished. Do not list it as a pending task or a next \
 step.
+6. If the block or the kickoff names a log of the user's words, name that \
+file, and leave out only those of the user's messages that the conversation \
+shows to be logged there. Quote every other one word for word, also one that \
+the block restates, all that they typed after the block was written \
+included. Quote every limit they set that still holds, also one that the \
+block states, unless the conversation shows that this limit is in a file \
+that the block or the kickoff names for the limits: then name that file and \
+say that it is to be read before acting on anything. A log of their words is \
+not such a file. If neither names such a log, list the messages.
 
 If no such block was written, write a full summary and keep: the active \
 kickoff path, the commit table state, the modified files, the gate commands, \
@@ -86,7 +95,9 @@ This session was just compacted. Before acting on anything, including \
 messages that arrived during the compaction:
 
 1. If the summary names a pre-compact state block, re-read that block from \
-disk by line range (never the whole state file), then every entry after it.
+disk by line range (never the whole state file), then every entry after it. \
+Read as well, before acting, any file that the summary names as holding the \
+user's limits. Never read a log of their words whole.
 2. Treat every sha, hash and line number in the summary as unverified until \
 it is re-read from disk.
 3. Any /flush-state instruction is over. Handle new messages as your kickoff \
@@ -169,6 +180,22 @@ def run_tests():
     report("PreCompact text keeps the old preserve list for a session with no block",
            all(s in PRE_COMPACT for s in ("kickoff path", "commit table", "modified files",
                                           "gate commands")))
+    cut = "If no such block was written"
+    with_block = PRE_COMPACT.split(cut)[0]
+    report("PreCompact text, for a session with a block: names the log and the limits file, quotes what is not there",
+           PRE_COMPACT.count(cut) == 1 and all(s in with_block for s in (
+               "names a log of the user's words, name that file",
+               "only those of the user's messages that the conversation shows to be logged there",
+               "Quote every other one word for word, also one that the block restates, all that they typed after the "
+               "block was written included",
+               "Quote every limit they set that still holds, also one that the block states, unless the "
+               "conversation shows that this limit is in a file that the block or the kickoff names for the "
+               "limits: then name that file and say that it is to be read before acting on anything. "
+               "A log of their words is not such a file.",
+               "If neither names such a log, list the messages")))
+    report("the text after a compaction has the file of the user's limits read before acting, never the log whole",
+           "Read as well, before acting, any file that the summary names as holding the user's limits. "
+           "Never read a log of their words whole." in AFTER_COMPACT)
     report("both texts fit under the hook output cap",
            len(PRE_COMPACT) < OUTPUT_CAP and len(AFTER_COMPACT) < OUTPUT_CAP)
 
