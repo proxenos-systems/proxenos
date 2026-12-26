@@ -250,6 +250,15 @@ Troubleshooting (the phantom class, operator-ratified as a runbook line):
 a keychain/anchor error at sign → the retry refuses as ALREADY-SIGNED →
 compose a FRESH ceremony id (delete the request file first — §5's
 `rm`) and sign at the next epoch; the skipped number is normal.
+*Amended 2026-12-26: since #1093 the app keeps the files of an epoch that it
+recorded. After such an error, close the app, open it again and look at its
+list of signed artifacts: an epoch that it shows is signed, so export it. If
+it is missing, import the same request again: where nothing was recorded, it
+signs. If it is refused as ALREADY-SIGNED, look at the list again, since an
+import lists files too. Compose a fresh ceremony id only if the epoch is still
+missing and the app does not say that its files could not be moved. The same
+steps stand in the [grant ceremony runbook](phase-1-grant-ceremony-runbook.md),
+§4.*
 
 **Back up the phone only AFTER the ceremony (§11), never between sign
 and fleet convergence.**
@@ -421,6 +430,10 @@ here only because the binary changed.
       *restore only from a phone backup taken at your current epoch;
       anything older is an identity reset, not a rollback — back up
       AFTER each ceremony.*
+      *Added 2026-12-26: a backup saves the phone's records, not the root
+      itself. In the drill of 2026-09-30 (`results/restore-drill-0069.md`) a
+      restored root could not sign, so a restore is no way back for the root,
+      from a backup at the current epoch either.*
 - [ ] **D+1 follow-up (deferred criterion in the evidence file):**
       tomorrow's tag-98 shows `tier_expiry` advanced ~86,400 s on every
       seat — the two-sample proof the entitlement rail never noticed the
