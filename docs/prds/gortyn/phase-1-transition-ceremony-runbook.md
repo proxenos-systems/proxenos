@@ -462,6 +462,10 @@ here only because the binary changed.
   re-supplying names from tag 98 — it is a full fleet re-enrollment
   (all-`new`, fresh UUIDs, every future grant re-issued). "Rare, loud"
   is now also expensive; the §11 backup sentence is the mitigation.
+  *Added 2026-12-26: a restore is not. In the drill of 2026-09-30
+  (`results/restore-drill-0069.md`) Finder's Restore Backup erased the
+  device, and the restored root could not sign. While the root still
+  works, do not restore the phone: sign the full re-enrollment instead.*
 
 ## 13. Historical notes (so nobody "fixes" them)
 
