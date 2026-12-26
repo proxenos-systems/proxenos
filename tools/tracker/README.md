@@ -7,7 +7,8 @@ This directory is the whole mechanism: one zero-dep ESM script (runs under
 header grammar** the lint enforces.
 
 ```
-node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
+node tools/tracker/tracker.mjs lint [--no-fixtures]
+                                        # schemas + index freshness + citations + shape + changelog (CI: docs-tracker, without the option)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs rulings <base> [<head>]   # each `Ruling:` trailer in base..head is one id with a ledger row at head (CI: docs-tracker)
 node tools/tracker/tracker.mjs ruling-message <file>     # one message file: no `Ruling:` line outside git's trailer block, each value one id (the commit-msg hook's rule 6)
@@ -398,6 +399,11 @@ LF and CRLF are equivalent. It checks shape, never a byte budget.
 `node --test tools/tracker/index.test.mjs` (the slot-stable index, below),
 `node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
 `node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs tools/release/rulings-fold.test.mjs` (the rulings ledger's trailer check and privacy scan, below, and its fragments' lint and fold) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+
+`lint --no-fixtures` skips these suites and prints `tracker fixtures: SKIPPED`
+in place of their OK line. It is for a quick local read of the documents. A
+change under `tools/tracker`, `tools/release` or `tools/context-footprint` runs
+the plain `lint`, as CI always does.
 
 ## Files many PRs add to
 

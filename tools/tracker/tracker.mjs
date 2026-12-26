@@ -1925,7 +1925,13 @@ export function lintCloseLines(owed, findings, cwd = REPO_ROOT) {
   }
 }
 
-async function cmdLint() {
+async function cmdLint(options) {
+  const unknown = options.find((o) => o !== '--no-fixtures');
+  if (unknown !== undefined) {
+    console.error(`tracker lint: unknown option ${unknown} (usage: lint [--no-fixtures])`);
+    process.exit(1);
+  }
+  const fixtures = options.length === 0;
   const findings = [];
   const { total, owed } = await lintCorpora(findings);
   lintFiledDates(owed, findings);
@@ -1938,8 +1944,9 @@ async function cmdLint() {
   lintRulingsFragments(REPO_ROOT, findings);
   // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
-  // one fails.
-  for (const [cmd, args] of [
+  // one fails. `--no-fixtures` skips them, and the output says so.
+  if (!fixtures) console.log('tracker fixtures: SKIPPED (--no-fixtures): not a full lint; CI runs them');
+  for (const [cmd, args] of !fixtures ? [] : [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
@@ -1965,7 +1972,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, rulings-fold.test.mjs, tools/context-footprint/test_*.py)');
+  if (fixtures) console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, rulings-fold.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
@@ -2378,7 +2385,9 @@ function cmdRulings(base, head = 'HEAD') {
 const USAGE = `tracker — docs-as-source-of-truth tracker (see tools/tracker/README.md)
 
 USAGE
-  node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness + citations (CI: docs-tracker)
+  node tools/tracker/tracker.mjs lint [--no-fixtures]
+                                          validate doc schemas + index freshness + citations (CI: docs-tracker);
+                                          --no-fixtures skips this tool's own test suites
   node tools/tracker/tracker.mjs cite     citation/containment/constant checks alone (runs inside lint)
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
   node tools/tracker/tracker.mjs rulings <base> [<head>]
@@ -2410,7 +2419,7 @@ const cmd = process.argv[2];
 const flags = process.argv.slice(3);
 if (!isMain) {
   // imported
-} else if (cmd === 'lint') await cmdLint();
+} else if (cmd === 'lint') await cmdLint(flags);
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);

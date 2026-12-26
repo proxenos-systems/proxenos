@@ -1184,3 +1184,28 @@ test('the own-repository check: on a file system with no inode numbers, it compa
   assert.throws(() => mod.ownRepository(() => `${dir}\n`, sub, noInodes), /git reads the repository at .*, not this tree's own/);
   assert.doesNotThrow(() => mod.ownRepository(() => `${dir}\n`, dir, noInodes));
 });
+
+// The throwaway repo holds none of the fixture suites, so each suite that lint starts is a finding.
+test('lint --no-fixtures skips the fixture suites and says so; another option is refused', async (t) => {
+  const { dir } = await lint(t);
+  for (const rel of ['CLAUDE.md', 'CHANGELOG.md', 'docs/decisions/rulings.md', 'changelog.d/README.md']) write(dir, rel, '# A file lint reads\n');
+  gitIn(dir)(['init', '-q', '-b', 'main']);
+  const cli = (...args) => {
+    // Without NODE_TEST_CONTEXT, which could make the suites' own `node --test` run nothing and pass.
+    const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+    const r = spawnSync('node', ['tools/tracker/tracker.mjs', 'lint', ...args], { cwd: dir, encoding: 'utf8', env });
+    return { ...r, failed: r.stderr.match(/fixtures failed/g)?.length ?? 0 };
+  };
+  const full = cli();
+  assert.equal(full.failed, 7);
+  assert.doesNotMatch(full.stdout, /SKIPPED/);
+  const quick = cli('--no-fixtures');
+  assert.equal(quick.failed, 0);
+  assert.match(quick.stderr, /tracker lint: \d+ finding/); // the documents were read
+  assert.match(quick.stdout, /^tracker fixtures: SKIPPED \(--no-fixtures\)/m);
+  assert.doesNotMatch(quick.stdout, /fixtures: OK/);
+  const typo = cli('--no-fixture');
+  assert.equal(typo.status, 1);
+  assert.equal(typo.stdout, '');
+  assert.equal(typo.stderr, 'tracker lint: unknown option --no-fixture (usage: lint [--no-fixtures])\n');
+});
