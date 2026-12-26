@@ -97,6 +97,9 @@ only cross-cutting rules.
   `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
   by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
   accepts v5 ONLY.
+- The phone signs only from the records its review showed, with the stored root,
+  and never an epoch at or below one whose files its export list holds from this
+  root; a signing's files reach that list in one step, after its record is saved.
 - The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
   never widens; out-of-ceiling dial hints STRIP, never refuse; a relay URL from
   LAN discovery is dropped, always.

@@ -30,7 +30,14 @@
 //!   sandbox on it whose row is not terminated. In memory only, by the
 //!   operator's 2026-10-13 ruling: a second daemon on the same account and
 //!   sandboxes surviving a restart are NOT covered (`future/0250`).
+//! - **Name and place.** The operator may link what stands above the
+//!   collection, so a folder has a NAME, its configured path, which stays the
+//!   same for proxd's life, and a PLACE, where it lies at this launch
+//!   (`look_at_own`). The name decides whose a folder is and who holds it. The
+//!   place is made, checked, bound and recorded. The overlap checks use both.
 
+use crate::Kernel;
+use proxenos_ipc::SharedPathError;
 use proxenos_recipes::MountRole;
 use proxenos_recipes::harness_folder::{self as pure, CollectionUnavailable};
 use proxenos_sandbox::SandboxRegistry;
@@ -361,14 +368,16 @@ pub(crate) fn remove_created_recipe_dir(image: &Path, created: CreatedLevels) ->
 /// The collection refusal (release-readiness T13, R-12 with Q2, Q3 and Q5):
 /// every supplied `(role, path)` of a recipe launch, read-only included, is
 /// refused when it is inside the collection or CONTAINS it, under any of the
-/// collection's `spellings` (the configured one first, then the canonical
-/// one when it differs) — unless it is the HARNESS role's path to this
-/// recipe's own folder, `own` (mutual [`inside`], configured spelling only:
-/// the path the launch plans and reserves).
+/// collection's `spellings` (the configured one first, then what
+/// [`record_collection`] recorded beside it) — unless it is the HARNESS role's
+/// path to this recipe's own folder, `own` (mutual [`inside`], one spelling
+/// only: the configured one for paths as given, for resolved paths the place
+/// found at this launch, else the bound one).
 ///
 /// Lexical, like [`inside`] (whose fold it keeps): a collection-side alias is
-/// caught by the second spelling, a caller-side one (a symlink, a Windows
-/// short name, …) is not. Stricter than N12's WARN on purpose: these paths
+/// caught by the second spelling. The launch asks twice, with the paths as given
+/// and as resolved, so a caller-side link is caught too; an alias that is no
+/// link (a Windows short name, …) is not. Stricter than N12's WARN on purpose: these paths
 /// are the daemon's own and the operator's, and the message names the way
 /// out. Not a boundary against the owner session, which can raw-create the
 /// same bind.
@@ -378,7 +387,7 @@ pub(crate) fn check_supplied_paths(
     host_paths: &[(MountRole, PathBuf)],
 ) -> Result<(), HarnessFolderError> {
     for (role, path) in host_paths {
-        // The one exemption, by the configured spelling of the own folder;
+        // The one exemption, by the one spelling of the own folder that `own` is;
         // the same folder named through another spelling is refused below.
         if *role == MountRole::Harness && inside(path, own) && inside(own, path) {
             continue;
@@ -410,13 +419,62 @@ pub(crate) fn check_supplied_paths(
     Ok(())
 }
 
+/// Record where the collection is, ONCE at daemon startup, never a probe per
+/// launch: the configured spelling, and beside it the bound and the canonical one
+/// where they differ. What cannot be resolved records nothing (the configured
+/// spelling alone).
+pub fn record_collection(kernel: &Kernel, collection: Result<PathBuf, CollectionUnavailable>) {
+    if let Ok(collection) = &collection {
+        if let Some(bound) = bound_spelling(collection) {
+            let _ = kernel.harness_collection_bound.set(bound);
+        }
+        if let Some(canonical) = canonical_spelling(collection) {
+            let _ = kernel.harness_collection_canonical.set(canonical);
+        }
+    }
+    let _ = kernel.harness_collection.set(collection);
+}
+
+/// The collection as the managed folder is prepared and bound by: what stands
+/// above it is the operator's to link, so that is resolved. The collection keeps
+/// its own name, so a link in its place is still seen, and not adopted.
+fn bound_spelling(collection: &Path) -> Option<PathBuf> {
+    Some(canonical_spelling(collection.parent()?)?.join(collection.file_name()?))
+}
+
+/// Where `own`, a path of the daemon's in `collection`, lies today. With no link
+/// of the operator's on it that is the path itself. A link above the collection
+/// is followed only while it leads where it led when proxd started, which is
+/// `at_start` ([`bound_spelling`]); one that came or changed since is refused.
+pub(crate) fn look_at_own(
+    collection: &Path,
+    at_start: &Path,
+    own: &Path,
+) -> Result<PathBuf, SharedPathError> {
+    // Below a home that is no absolute path: handed back as it is, not completed
+    // from proxd's working folder, so a folder to bind is refused by the launch.
+    if !own.is_absolute() {
+        return Ok(own.to_owned());
+    }
+    let refusal = match proxenos_ipc::resolve_shared_path(own) {
+        Err(e @ SharedPathError::Link { .. }) => e,
+        looked => return looked,
+    };
+    let today = bound_spelling(collection);
+    match own.strip_prefix(collection) {
+        Ok(below) if today.as_deref().unwrap_or(collection) == at_start => {
+            proxenos_ipc::resolve_shared_path(&at_start.join(below))
+        }
+        _ => Err(refusal),
+    }
+}
+
 /// The collection's other spelling, if it has one: its canonical form, which
 /// `check_supplied_paths` tests beside the configured one (the runtime-dir
 /// precedent). The collection may not exist yet (it is made on first
 /// launch), so this canonicalizes its deepest existing ancestor and appends
-/// the rest. Recorded ONCE at daemon startup, never a probe per launch; a
-/// failure records nothing (the configured spelling alone).
-pub fn canonical_spelling(collection: &Path) -> Option<PathBuf> {
+/// the rest.
+fn canonical_spelling(collection: &Path) -> Option<PathBuf> {
     let mut existing = collection;
     let mut rest = Vec::new();
     let canonical = loop {
@@ -655,7 +713,7 @@ enum Hold {
     Sandbox(SandboxId),
 }
 
-/// The per-daemon exclusivity map: payload path → its holder. Entries are
+/// The per-daemon exclusivity map: a payload's name (module docs) → its holder. Entries are
 /// replaced, never removed once a sandbox holds them, so the map is bounded
 /// by the folders launched since daemon start; the only per-launch resource
 /// is the `Reservation`, released by drop on every exit path.

@@ -61,6 +61,12 @@ enum BaselineHealth: Equatable {
     }
 }
 
+/// The root section's line when a root is stored and its key cannot be read.
+enum RootCopy {
+    static let unreadableKey =
+        "The root's public key could not be read. Close the app and open it again."
+}
+
 /// The restore-reconciliation badge (W2): above the baseline block and
 /// orthogonal to it — an intact-looking baseline is exactly what a
 /// same-device restore leaves behind.

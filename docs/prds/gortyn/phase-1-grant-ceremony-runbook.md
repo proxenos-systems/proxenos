@@ -265,10 +265,15 @@ revoke-everything toggle with the prior count named as unknown. The rebuilt
 banner does not substitute for that acknowledgment.
 
 Face ID → sign → export **both** artifacts (`snapshot-$NEW_EPOCH.bin` +
-`grant-set-$SEQ.bin` share the epoch's row) → AirDrop back. A signing
-retry after a keychain error refuses as ALREADY-SIGNED: compose a fresh
-ceremony id (the §3 `rm` first) — the skipped epoch/seq numbers are the
-tolerated signed-but-unpublished class.
+`grant-set-$SEQ.bin` share the epoch's row) → AirDrop back. After a
+keychain error at sign, close the app, open it again and look at the list
+of signed artifacts: an epoch that it shows is signed, so export it. If it
+is missing, import the same request again. Where nothing was recorded, it
+signs. If it is refused as ALREADY-SIGNED, look at the list again, since an
+import lists files too. Only if the epoch is still missing, and the app
+does not say that its files could not be moved, compose a fresh ceremony
+id (the §3 `rm` first) — the skipped epoch/seq numbers are the tolerated
+signed-but-unpublished class.
 
 ## 5. Offline artifact check (before ANY install)
 
@@ -372,7 +377,9 @@ failure.
       the engine will refuse loudly* (both floors now demand the
       operator's typed reconciliation values — epoch from the Fleet
       pane, grant seq from the Grants pane — when the restore witness is
-      missing).
+      missing). A backup does not save the root itself: in the drill of
+      2026-09-30 (`results/restore-drill-0069.md`) a restored root could
+      not sign.
 
 ## 8. Rollback is a NEW set
 

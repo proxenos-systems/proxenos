@@ -286,8 +286,11 @@ Per proxd seat:
    "Will enroll as" uuid fragment and words (photo is fine). Edit the
    petnames to the names you use (they are phone-local).
 4. **Sign** (Touch ID / Face ID), **Share** the epoch-1 files back.
-   B4 §6's phantom class applies (a sign failure, then the retry refusing
-   as already signed → a fresh `--out`, the next epoch); set `$G` to the
+   After a sign failure, close the app, open it again and look at its list:
+   an epoch that it shows is signed, so export it. If it is missing, import
+   the same request again: where nothing was recorded, it signs. If it is
+   refused as already signed and the epoch is still not in the list, B4 §6's
+   phantom class applies (a fresh `--out`, the next epoch); set `$G` to the
    epoch the phone signed (1 unless that happened).
 5. **On the entitlement box, after the first export and BEFORE any seat
    moves** (§8; W3: production; W2: beta). `NEW_HASH` is §4 step 2's hash of
@@ -766,7 +769,10 @@ relay-connection WARN lines at the restart itself). Expected once per seat.
   scheduled renewal fires. A seat whose figure did not move is read for a
   refusal or an unreachable service first.
 - **Phone backup NOW**, on the new app's baseline at `$E2` (B4 §11: restore
-  only from a backup at the current epoch).
+  only from a backup at the current epoch). A backup does not save the root
+  itself: in the drill of 2026-09-30
+  (`docs/prds/gortyn/results/restore-drill-0069.md`) a restored root could
+  not sign.
 
 ## 12. W3's mint cutoff, then W4's measured retirement
 

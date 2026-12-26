@@ -1696,15 +1696,10 @@ async fn daemon_main() -> anyhow::Result<()> {
             .map(std::path::PathBuf::from)
             .as_deref(),
     );
-    // release-readiness T13 (Q5): the collection's canonical spelling too,
-    // once, so the launch's collection refusal catches a collection-side
-    // alias (`/home` -> `/var/home`) — the runtime-dir precedent below.
-    if let Ok(collection) = &collection
-        && let Some(canonical) = proxenos_kernel::harness_folder::canonical_spelling(collection)
-    {
-        let _ = kernel.harness_collection_canonical.set(canonical);
-    }
-    let _ = kernel.harness_collection.set(collection);
+    // release-readiness T13 (Q5): its other spellings too, once, so the
+    // launch's collection refusal catches a collection-side alias (`/home` ->
+    // `/var/home`) — the runtime-dir precedent below.
+    proxenos_kernel::harness_folder::record_collection(&kernel, collection);
     // release-readiness T7f: the launch's pre-mint copy of the registry's
     // container-tier gate, the same value.
     let _ = kernel.container_opt_in.set(container_opt_in);

@@ -960,7 +960,7 @@ impl FirecrackerBackend {
         // handle.
         let mut p9_roots = Vec::with_capacity(p9_shares.len());
         for (index, host) in p9_shares {
-            let limit = super::fc_shares::SHARE_ROOT_LIMIT;
+            let limit = proxenos_ipc::SHARED_PATH_LIMIT;
             let root = super::fc_shares::open_share_root_within(host, limit).await?;
             p9_roots.push((index, root));
         }
