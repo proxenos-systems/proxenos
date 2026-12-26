@@ -19,8 +19,8 @@
 >   the ADR 0020 amendment, with C's brackets open. The operator also accepted the close
 >   reason's two renderings on 2026-11-15 (`rr-coord-p1-reason-render-1`); C was chosen
 >   (`rr-coord-roles-c-1`), and the stage table's phone lines stay **PROPOSED** until their final
->   wording is approved (`rr-coord-p1-phone-lines-1`). Milestones 1 and 2 are built (#864); the rest
->   is owed to a second PR (see "Part 1 as built").
+>   wording is approved (`rr-coord-p1-phone-lines-1`). All of part 1 is built: milestones 1 and 2
+>   in #864 (see "Part 1 as built"), the rest in #1087 (see "The rest of part 1 as built").
 > - **Part 2, the coordinator on by default:** not yet written. It goes for approval with the
 >   results of a host spike this session writes and does not run.
 > **Track name:** open; the operator may rename it and this directory.
@@ -1608,7 +1608,7 @@ and pins are numbered as above.
 **Changed above since, on 2026-12-17** (`rr-ledger-marks-table-2`): the unfilled reference marks
 were filled, and two sentences were reworded: the one that named those marks, and the first one on
 where a name comes from, in option set 3. **And on 2026-12-25:** the header's account of part 1 was
-brought up to date (C was chosen, and milestones 1 and 2 are built).
+brought up to date (C was chosen, and all of part 1 is built).
 
 **Built, in #864:** milestones 1 and 2, with choices A1-default, B1, C (coordination only,
 `rr-coord-roles-c-1`), D1, H1 and I1. The normative texts above entered their files cut to what
