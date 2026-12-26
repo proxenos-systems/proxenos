@@ -926,7 +926,11 @@ impl NativeWindowsVmBackend {
 
         // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
         //    the host is already accepting when the guest dials.
-        let (gate, shares_ready) = SharesGate::new(shares.is_empty());
+        let (gate, shares_ready) = SharesGate::new(if shares.is_empty() {
+            Shares::None
+        } else {
+            Shares::Coming
+        });
         let control_accept_task = tokio::spawn(run_hvsocket_control_loop(
             listener,
             Arc::clone(self),
@@ -1919,12 +1923,12 @@ const HVSOCKET_ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_m
 /// the socket and releases the parked `accept`.
 ///
 /// Each connection has a task of its own, which ending this loop does not end. One that
-/// waits for the UVM's shares ends with `shares_ready` (see [`SharesGate`]).
+/// waits for the UVM's shares ends with `shares` (see [`SharesGate`]).
 async fn run_hvsocket_control_loop(
     listener: HvSocketListener,
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
-    shares_ready: tokio::sync::watch::Receiver<bool>,
+    shares: tokio::sync::watch::Receiver<Shares>,
 ) {
     loop {
         let owned = match listener.accept().await {
@@ -1952,9 +1956,9 @@ async fn run_hvsocket_control_loop(
             },
         };
         let backend = Arc::clone(&backend);
-        let shares_ready = shares_ready.clone();
+        let shares = shares.clone();
         tokio::spawn(async move {
-            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned, shares_ready).await {
+            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned, shares).await {
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
@@ -2161,40 +2165,67 @@ async fn handshake_one_conn(
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
     owned: OwnedHvSocket,
-    shares_ready: tokio::sync::watch::Receiver<bool>,
+    shares: tokio::sync::watch::Receiver<Shares>,
 ) -> Result<(), SandboxError> {
     let (sock, peer_vm_id) = owned.into_parts();
     let conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
         .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
-    handshake_once_shared(&backend, sandbox_id, conn, shares_ready).await
+    handshake_once_shared(&backend, sandbox_id, conn, shares).await
 }
 
 /// The handshake on `conn`, answered only once the UVM's shares are there: the guest
-/// mounts them on the answer. If they never come, the connection closes unanswered.
+/// mounts them on the answer, and takes commands only then. If they never come, the
+/// connection closes unanswered.
 async fn handshake_once_shared(
     backend: &Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
     mut conn: Connection,
-    mut shares_ready: tokio::sync::watch::Receiver<bool>,
+    mut shares: tokio::sync::watch::Receiver<Shares>,
 ) -> Result<(), SandboxError> {
     let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's UVM").await?;
-    shares_ready.wait_for(|ready| *ready).await.map_err(|_| {
-        SandboxError::Backend("the UVM did not start with its shared folders".into())
-    })?;
-    backend.accept_control_handshake(conn, hello).await
+    let shares = *shares
+        .wait_for(|shares| *shares != Shares::Coming)
+        .await
+        .map_err(|_| {
+            SandboxError::Backend("the UVM did not start with its shared folders".into())
+        })?;
+    let after_ready = shares == Shares::Added;
+    backend
+        .control
+        .accept_control_handshake_of(&**backend, conn, hello, after_ready)
+        .await
+}
+
+/// The shared folders of a UVM that starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shares {
+    /// It has none.
+    None,
+    /// The helper has not said yet that it added them.
+    Coming,
+    Added,
 }
 
 /// Holds a guest's hello back while the helper starts its UVM and adds the shares (owed
 /// release-readiness/t6/03). Every connection of that guest waits on it. It goes with
 /// the start: opened when the shares are there, and dropped when they are not or the
 /// create itself is dropped, which ends each wait.
-struct SharesGate(tokio::sync::watch::Sender<bool>);
+struct SharesGate(tokio::sync::watch::Sender<Shares>);
 
 impl SharesGate {
-    /// The gate and what waits on it. Without shares it is `open` from the beginning.
-    fn new(open: bool) -> (Self, tokio::sync::watch::Receiver<bool>) {
-        let (gate, ready) = tokio::sync::watch::channel(open);
-        (Self(gate), ready)
+    /// The gate and what waits on it. Without shares it is open from the beginning.
+    fn new(shares: Shares) -> (Self, tokio::sync::watch::Receiver<Shares>) {
+        let (gate, shares) = tokio::sync::watch::channel(shares);
+        (Self(gate), shares)
+    }
+
+    /// The UVM runs, with every share it was to get.
+    fn open(&self) {
+        self.0.send_modify(|shares| {
+            if *shares == Shares::Coming {
+                *shares = Shares::Added;
+            }
+        });
     }
 }
 
@@ -2210,7 +2241,7 @@ async fn start_with_shares(
     // `{e:#}`: the reason is the chain's inner context, as at the create.
     let started = helper.start_uvm(vm_id, shares).await;
     started.map_err(|e| format!("{e:#}"))?;
-    gate.0.send_replace(true);
+    gate.open();
     Ok(())
 }
 
@@ -2769,6 +2800,32 @@ mod tests {
         assert!(!env.backend.has_live_control_channel(sandbox_id).await);
     }
 
+    /// What a guest says first.
+    fn control_hello(sandbox_id: SandboxId, nonce: [u8; 32]) -> proxenos_proto::ipc::ClientFrame {
+        use proxenos_proto::ipc::{ClientFrame, SandboxControlHello, client_frame};
+        ClientFrame {
+            request_id: 42,
+            body: Some(client_frame::Body::SandboxControlHello(
+                SandboxControlHello {
+                    sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                    nonce: nonce.to_vec(),
+                },
+            )),
+        }
+    }
+
+    /// What a guest sends once it has mounted its folders.
+    fn entrypoint_hello() -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::{
+            EntrypointHello, SandboxControlFrame, sandbox_control_frame,
+        };
+        SandboxControlFrame {
+            body: Some(sandbox_control_frame::Body::EntrypointHello(
+                EntrypointHello::default(),
+            )),
+        }
+    }
+
     /// How a start with one shared folder ends, for the guest that waits for it.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum StartEnds {
@@ -2781,14 +2838,14 @@ mod tests {
 
     /// Owed release-readiness/t6/03: no hello is answered while the helper still starts
     /// the UVM and adds its shares. Two connections of the guest wait here. After a good
-    /// start the first to come is let in, and the other finds the nonce used. After any
-    /// other end both are closed unanswered, and nothing waits on.
+    /// start the first to come is let in, and the other finds the nonce used; the one let
+    /// in takes commands only once it says that it has mounted. After any other end both
+    /// are closed unanswered, and nothing waits on.
     #[tokio::test]
     async fn a_guest_waits_for_its_shares_and_is_let_go_without_them() {
         use proxenos_proto::hcs_helper::{
             HelperRequest, HelperResponse, SharedFolder, helper_request,
         };
-        use proxenos_proto::ipc::{ClientFrame, client_frame};
 
         const PATIENCE: Duration = Duration::from_secs(10);
         for ends in [
@@ -2814,7 +2871,7 @@ mod tests {
             let attribution = &env.backend.vm_attribution;
             attribution.write().await.insert(vm_id, sandbox_id);
 
-            let (gate, shares_ready) = SharesGate::new(false);
+            let (gate, shares_ready) = SharesGate::new(Shares::Coming);
             let folder = SharedFolder {
                 name: "proxenos_mount_0".into(),
                 host_path: r"D:\ws".into(),
@@ -2837,16 +2894,7 @@ mod tests {
             let mut guests = Vec::new();
             for _ in 0..2 {
                 let (daemon, mut guest) = loopback_conn_pair(vm_id);
-                let hello = ClientFrame {
-                    request_id: 42,
-                    body: Some(client_frame::Body::SandboxControlHello(
-                        proxenos_proto::ipc::SandboxControlHello {
-                            sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
-                            nonce: nonce.to_vec(),
-                        },
-                    )),
-                };
-                guest.send(&hello).await.unwrap();
+                guest.send(&control_hello(sandbox_id, nonce)).await.unwrap();
                 let (backend, ready) = (Arc::clone(&env.backend), shares_ready.clone());
                 let served = tokio::spawn(async move {
                     handshake_once_shared(&backend, sandbox_id, daemon, ready).await
@@ -2876,24 +2924,31 @@ mod tests {
             }
 
             let mut let_in = 0;
-            for (mut guest, served) in guests {
-                let served = tokio::time::timeout(PATIENCE, served)
-                    .await
-                    .unwrap_or_else(|_| panic!("{ends:?}: a guest still waits"))
-                    .unwrap();
+            for (mut guest, mut served) in guests {
                 let answer = tokio::time::timeout(PATIENCE, guest.recv::<ServerFrame>())
                     .await
                     .unwrap_or_else(|_| panic!("{ends:?}: the connection stays open"));
-                if served.is_ok() {
-                    let answer = answer.unwrap().unwrap();
-                    assert!(matches!(
-                        answer.body,
-                        Some(server_frame::Body::SandboxControlReady(_))
-                    ));
+                let ready = matches!(
+                    &answer,
+                    Ok(Some(ServerFrame {
+                        body: Some(server_frame::Body::SandboxControlReady(_)),
+                        ..
+                    }))
+                );
+                if ready {
+                    let early = tokio::time::timeout(Duration::from_millis(200), &mut served);
+                    assert!(early.await.is_err(), "{ends:?}: ready before its mounts");
+                    assert!(!env.backend.has_live_control_channel(sandbox_id).await);
+                    guest.send(&entrypoint_hello()).await.unwrap();
                     let_in += 1;
                 } else if ends != StartEnds::Shared {
                     assert!(!matches!(answer, Ok(Some(_))), "{ends:?}: {answer:?}");
                 }
+                let served = tokio::time::timeout(PATIENCE, served)
+                    .await
+                    .unwrap_or_else(|_| panic!("{ends:?}: a guest still waits"))
+                    .unwrap();
+                assert_eq!(served.is_ok(), ready, "{ends:?}: {served:?}");
             }
             let shared = ends == StartEnds::Shared;
             assert_eq!(let_in, usize::from(shared), "{ends:?}");
@@ -2905,12 +2960,34 @@ mod tests {
     }
 
     /// Without shares nothing waits: the guest may say hello while the start is still
-    /// open, as it always could.
+    /// open, as it always could, and it has mounted by then.
     #[tokio::test]
     async fn a_guest_without_shares_does_not_wait() {
-        let (_gate, mut ready) = SharesGate::new(true);
-        let ready = tokio::time::timeout(Duration::from_secs(5), ready.wait_for(|ready| *ready));
-        ready.await.expect("at once").expect("open");
+        for started in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let env = test_env_with_helper(&tmp, HelperClient::new(scripted_helper_pipe("none")));
+            let env = env.await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+            let nonce = [7u8; 32];
+            let nonces = &env.backend.control.pending_nonces;
+            nonces.write().await.insert(sandbox_id, nonce);
+            let attribution = &env.backend.vm_attribution;
+            attribution.write().await.insert(vm_id, sandbox_id);
+            let (gate, shares) = SharesGate::new(Shares::None);
+            if started {
+                gate.open();
+            }
+
+            let (daemon, mut guest) = loopback_conn_pair(vm_id);
+            guest.send(&control_hello(sandbox_id, nonce)).await.unwrap();
+            let served = handshake_once_shared(&env.backend, sandbox_id, daemon, shares);
+            tokio::time::timeout(Duration::from_secs(10), served)
+                .await
+                .unwrap_or_else(|_| panic!("started {started}: it waits"))
+                .unwrap();
+            assert!(env.backend.has_live_control_channel(sandbox_id).await);
+        }
     }
 
     /// The path that goes into the document is the file's own, without the prefix, also
