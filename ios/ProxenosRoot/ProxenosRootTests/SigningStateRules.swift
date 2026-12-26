@@ -78,6 +78,9 @@ struct SigningRefusalCopy {
         #expect(
             presentableDescription(CeremonyError.noStoredRoot)
                 == "Nothing was signed, and no root was made: this phone's root key was not found. Close the app and open it again. If it then offers to create a root, do not: the mesh does not know a new root. Keep the phone as it is and get help first.")
+        #expect(
+            RootCopy.unreadableKey
+                == "The root's public key could not be read. Close the app and open it again.")
         let regressed = presentableDescription(BaselineStoreError.regressed("R"))
         #expect(regressed.hasSuffix("get help first. " + Self.noRestore))
         #expect(

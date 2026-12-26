@@ -71,6 +71,10 @@ struct ContentView: View {
                             } label: {
                                 Label("Show root key QR + fingerprint", systemImage: "qrcode")
                             }
+                        } else {
+                            Text(verbatim: RootCopy.unreadableKey)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
                         }
                     } else {
                         Button {
@@ -411,8 +415,9 @@ struct RootKey {
 @Observable
 final class CeremonyModel {
     var rootExists = SecureEnclaveSigner.rootExists
-    var rootPublicKeyHex: String? =
-        UserDefaults.standard.string(forKey: "root-public-key-hex")
+    /// Read from the stored key itself, so the screen shows the key that
+    /// signs. `nil` beside a root: its key could not be read.
+    var rootPublicKeyHex: String?
     var request: CeremonyRequest?
     var baseline: Baseline?
     var baselineCorrupt = false
@@ -513,6 +518,7 @@ final class CeremonyModel {
         self.root = root
         signedExports = []
         settleFiles(try? CeremonyEngine.StoredRecords(in: store))
+        readRootKey()
     }
 
     /// Finishes or removes what a stop of the app left of a signing. A file
@@ -521,6 +527,10 @@ final class CeremonyModel {
     private func settleFiles(_ records: CeremonyEngine.StoredRecords?) {
         try? files.settle(records)
         signedExports = files.exports()
+    }
+
+    private func readRootKey() {
+        rootPublicKeyHex = (try? root.stored(LAContext()))??.publicKeyX963.hexString
     }
 
     /// The epoch the sign button will produce: stored baseline + 1, the
@@ -572,9 +582,7 @@ final class CeremonyModel {
         do {
             let context = LAContext()
             context.localizedReason = "Create the Secure Enclave mesh root"
-            let hex = try root.loadOrCreate(context).publicKeyX963.hexString
-            UserDefaults.standard.set(hex, forKey: "root-public-key-hex")
-            rootPublicKeyHex = hex
+            rootPublicKeyHex = try root.loadOrCreate(context).publicKeyX963.hexString
             rootExists = true
             // A fresh root has signed nothing: seed the baseline so the
             // first ceremony signs epoch 1 without the loss path. Never
@@ -592,6 +600,7 @@ final class CeremonyModel {
         do {
             // Only ever raised here: a read that fails is not a missing root.
             if SecureEnclaveSigner.rootExists { rootExists = true }
+            if rootPublicKeyHex == nil { readRootKey() }
 
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {
@@ -715,6 +724,7 @@ final class CeremonyModel {
                 format: "Signed epoch %llu: %d certs + the snapshot%@ in %.1f s",
                 artifacts.epoch, artifacts.certCount, grantSuffix, elapsed)
             rootExists = true
+            rootPublicKeyHex = signer.publicKeyX963.hexString
             baseline = try? store.load()
             baselineCorrupt = false
             recoveredBaseline = nil

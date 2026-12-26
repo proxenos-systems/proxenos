@@ -2,8 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // What a signing does with the state around it: the records its review was
-// made from, and the files it writes. The model runs on a software key, a
-// store and folders of the test's own.
+// made from, the files it writes, and the root key the screen shows. The
+// model runs on a software key, a store and folders of the test's own.
 
 import CryptoKit
 import Foundation
@@ -769,6 +769,42 @@ struct AnEpochFolderThatExists {
         #expect(model.lastError == nil)
         #expect(rig.names(epoch: 4) == threeFiles)
         #expect(model.signedExports.map(\.epoch) == [6, 4])
+    }
+}
+
+@MainActor
+struct TheRootKeyOnTheScreen {
+    /// The name under which builds before this one kept a copy of the key.
+    private static let copy = "root-public-key-hex"
+
+    @Test(arguments: [nil, "04beef"] as [String?])
+    func itIsTheStoredKeysOwn(inPreferences: String?) {
+        let kept = UserDefaults.standard.string(forKey: Self.copy)
+        UserDefaults.standard.set(inPreferences, forKey: Self.copy)
+        defer { UserDefaults.standard.set(kept, forKey: Self.copy) }
+        let rig = Rig()
+        #expect(rig.model().rootPublicKeyHex == rig.signer.publicKeyX963.hexString)
+        #expect(rig.made == 0)
+        #expect(rig.signer.asked == 0)
+    }
+
+    @Test func aKeyThatCannotBeReadIsNotShownAndIsReadAgainAtAnImport() throws {
+        struct Unreadable: Error {}
+        let rig = Rig()
+        var readable = false
+        let model = CeremonyModel(
+            store: rig.store, files: rig.files,
+            root: RootKey(
+                stored: { _ in
+                    if !readable { throw Unreadable() }
+                    return rig.signer
+                },
+                loadOrCreate: { _ in rig.signer }))
+        #expect(model.rootPublicKeyHex == nil)
+        readable = true
+        model.importRequest(.failure(Unreadable()))
+        #expect(model.lastError != nil)
+        #expect(model.rootPublicKeyHex == rig.signer.publicKeyX963.hexString)
     }
 }
 
