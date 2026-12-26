@@ -19807,17 +19807,17 @@ mod tests {
             .dial_for_test(id_a, &hints_a, PRESENCE_ALPN)
             .await
             .expect("a member is let in");
+        // Either can come first, and a wait throws away what it does not look for.
+        let mut missing = HashSet::from([id_b, id_c]);
         await_tap(
             &mut tap,
-            "the member is registered",
-            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_c),
-        )
-        .await;
-
-        await_tap(
-            &mut tap,
-            "the peer is dialed",
-            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_b),
+            "the member is registered and the peer is dialed",
+            |e| {
+                if let TapEvent::Registered { peer, .. } = e {
+                    missing.remove(peer);
+                }
+                missing.is_empty()
+            },
         )
         .await;
         // Some more ticks (50 ms each).
