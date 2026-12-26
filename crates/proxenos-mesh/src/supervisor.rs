@@ -996,6 +996,15 @@ pub(crate) enum ConnKind {
     SshAgent,
 }
 
+/// How many stoa connections of one member this seat serves at a time. One call is one
+/// connection.
+const MEMBER_STOA_CONNECTION_LIMIT: usize = 16;
+
+/// The same for SSH, for presence and for the coordinator, each on its own. An honest
+/// member has one; the rest is room for connections whose path died and that have not
+/// timed out yet.
+const MEMBER_SINGLE_CONNECTION_LIMIT: usize = 4;
+
 /// What a registry entry holds of its connection.
 enum Held {
     /// Not yet approved by registration's check: it can be read and closed,
@@ -3549,20 +3558,25 @@ impl SupervisorCore {
         // the peer's existing connections and their streams are untouched.
         //
         // Serving direction only. `WeDialed` is this seat's own dial leg: for the
-        // agent the registry caches it at exactly one entry per peer by
-        // construction, and an inference request of ours is the peer's to count.
-        let bound: Option<(usize, &'static [u8])> = match (kind, direction) {
-            (ConnKind::SshAgent, Direction::TheyDialed) => Some((
-                crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT,
-                b"agent-connection-limit",
-            )),
-            (ConnKind::Inference, Direction::TheyDialed) => Some((
-                inference::MEMBER_CONNECTION_LIMIT,
-                b"inference-connection-limit",
-            )),
-            _ => None,
-        };
-        if let Some((cap, reason)) = bound {
+        // agent and for ssh the registry caches it at exactly one entry per peer
+        // by construction, and what else we dial is the peer's to count.
+        if direction == Direction::TheyDialed {
+            let (cap, reason): (usize, &'static [u8]) = match kind {
+                ConnKind::SshAgent => (
+                    crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT,
+                    b"agent-connection-limit",
+                ),
+                ConnKind::Inference => (
+                    inference::MEMBER_CONNECTION_LIMIT,
+                    b"inference-connection-limit",
+                ),
+                ConnKind::Stoa => (MEMBER_STOA_CONNECTION_LIMIT, b"stoa-connection-limit"),
+                ConnKind::Ssh => (MEMBER_SINGLE_CONNECTION_LIMIT, b"ssh-connection-limit"),
+                ConnKind::Presence => {
+                    (MEMBER_SINGLE_CONNECTION_LIMIT, b"presence-connection-limit")
+                }
+                ConnKind::Coord => (MEMBER_SINGLE_CONNECTION_LIMIT, b"coord-connection-limit"),
+            };
             let serving = self
                 .registry
                 .get(&conn.peer_id())
@@ -8401,7 +8415,8 @@ mod tests {
             &unknown,
             &mixed_bad,
         ] {
-            core.register_stub(Arc::new(stub.clone()), Direction::TheyDialed);
+            // Ours: a member may have only four of its own dial.
+            core.register_stub(Arc::new(stub.clone()), Direction::WeDialed);
         }
 
         // The unchanged file dedups the install; the EVERY-TICK sweep runs
@@ -21450,6 +21465,58 @@ mod tests {
                 core.installed.clone(),
             )));
             (core, root, id_self, id_peer)
+        }
+
+        /// A member may have 16 stoa connections here that it dialed, and 4 each for
+        /// ssh, presence and the coordinator. One more is closed with the reason of its
+        /// protocol and never registered. The others stand, those of another member, of
+        /// another protocol and our own are not counted, and one that goes makes room.
+        #[tokio::test]
+        async fn a_member_s_connections_are_counted_per_protocol() {
+            let (mut core, root, id_self, member) = serving_core().await;
+            let other = *random_secret().public().as_bytes();
+            let members = [
+                (id_self, SELF_UUID),
+                (member, TARGET_UUID),
+                (other, "00000000-0000-4000-8000-0000000000ee"),
+            ];
+            let snap = snapshot_bytes(&root, 2, &members, &[]);
+            assert!(
+                core.try_install(&snap, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            let kinds: [(&[u8], usize, &[u8]); 4] = [
+                (STOA_ALPN, 16, b"stoa-connection-limit"),
+                (SSH_ALPN, 4, b"ssh-connection-limit"),
+                (PRESENCE_ALPN, 4, b"presence-connection-limit"),
+                (COORD_ALPN, 4, b"coord-connection-limit"),
+            ];
+            for (alpn, limit, reason) in kinds {
+                let at = String::from_utf8_lossy(reason);
+                let connect = |core: &mut SupervisorCore, peer, direction| {
+                    let conn = StubConn::with_alpn(peer, alpn);
+                    let registered = core.register_stub(Arc::new(conn.clone()), direction);
+                    (registered, conn)
+                };
+                assert!(connect(&mut core, member, Direction::WeDialed).0, "{at}");
+                let held: Vec<_> = (0..limit)
+                    .map(|_| connect(&mut core, member, Direction::TheyDialed))
+                    .collect();
+                assert!(held.iter().all(|(registered, _)| *registered), "{at}");
+                let before = core.registry[&member].len();
+                let (registered, over) = connect(&mut core, member, Direction::TheyDialed);
+                assert!(!registered, "{at}: one more is not registered");
+                assert_eq!(over.closes(), [(CLOSE_PROTOCOL_ERROR, reason.to_vec())]);
+                assert_eq!(core.registry[&member].len(), before, "{at}");
+                assert!(held.iter().all(|(_, c)| c.closes().is_empty()), "{at}");
+                assert!(connect(&mut core, member, Direction::WeDialed).0, "{at}");
+                assert!(connect(&mut core, other, Direction::TheyDialed).0, "{at}");
+
+                let id = core.registry[&member][before - 1].id;
+                let gone = Input::TransportError("gone".into());
+                core.terminate(ConnKey { peer: member, id }, gone, None);
+                assert!(connect(&mut core, member, Direction::TheyDialed).0, "{at}");
+            }
         }
 
         /// Insert, check, start: a connection whose peer is not in the current
