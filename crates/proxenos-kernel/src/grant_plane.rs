@@ -813,7 +813,8 @@ impl GrantPlane {
     /// count is not a withdrawal of authorization, and asking `verify` here
     /// would tear down the very stream a count-of-1 grant just admitted (and
     /// spend a use per sweep tick doing it). The teardown triggers are
-    /// revocation-by-omission, TTL expiry, and membership loss.
+    /// revocation-by-omission, TTL expiry, membership loss, and a lost
+    /// capability key.
     ///
     /// The two pre-context denials collapse to `false`, which is the same
     /// fail-closed answer they produce on the verdict path: a seat with no
@@ -895,7 +896,8 @@ impl GrantPlane {
     /// context — one membership snapshot and one installed set — so the two
     /// halves never describe different installs. The live handle, like
     /// [`Self::covered_signing_keys`]; no spend, no budget, no staleness.
-    /// The seat's own faults (no subject, no sole seat) cover nothing.
+    /// The seat's own faults (no subject, no sole seat, no longer a member, no
+    /// capability key) cover nothing.
     pub fn signing_key_coverage(
         &self,
         requester: proxenos_grants::Requester<'_>,
@@ -1089,6 +1091,11 @@ mod tests {
     /// lines duplicated from `proxenos-grants`' fixtures rather than shared, per
     /// the repo's duplicate-over-cross-crate-test-deps convention.
     fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
+        snapshot_keyless(root, members, &[])
+    }
+
+    /// The same, with the capability slot of each member in `keyless` empty.
+    fn snapshot_keyless(root: &MeshRoot, members: &[&str], keyless: &[&str]) -> AuthorizedSet {
         let certs: Vec<_> = members
             .iter()
             .enumerate()
@@ -1101,7 +1108,13 @@ mod tests {
                     allowed_routes: vec![],
                     chain_depth: 1,
                     not_after_unix: NOW + 86_400,
-                    capability_pubkey: vec![],
+                    capability_pubkey: if keyless.contains(dev) {
+                        vec![]
+                    } else {
+                        proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec()
+                    },
                     transport_key_kind: 0,
                     not_before_unix: NOW - 86_400,
                     key_provenance: 0,
@@ -1612,6 +1625,67 @@ mod tests {
             plane.verify(&egress_op(), NOW).await,
             Verdict::Deny(DenyReason::SubjectSeatNotMember)
         );
+    }
+
+    /// Coordinator-roles part 1, pin 7: the member list and the grant set
+    /// install apart, so a key can go before or after the grants arrive. Each
+    /// verdict, retention read and signing read asks the list installed then,
+    /// for this seat and for the peer an operation names.
+    #[tokio::test]
+    async fn a_lost_key_denies_whichever_of_the_two_lists_came_first() {
+        let root = MeshRoot::generate();
+        let members = [SEAT, PEER];
+        let admission = ClassOperation::SshAdmission {
+            dialer: PEER,
+            target_service: "ssh",
+        };
+        let no_key = Verdict::Deny(DenyReason::NoCapabilityKey);
+        for keyless in [SEAT, PEER] {
+            for grants_first in [true, false] {
+                let at = format!("{keyless}, the grants first: {grants_first}");
+                let plane = armed_plane(&root, Arc::new(NeverSpends), 90 * 24 * 3600);
+                let install = || {
+                    let set = set_with(&root, 1, &["g-1"]);
+                    assert!(matches!(
+                        plane.install_if_greater(set),
+                        GrantSetDisposition::Installed { .. }
+                    ));
+                };
+                let drop_key = || {
+                    *plane.authorized.write().unwrap() =
+                        snapshot_keyless(&root, &members, &[keyless]);
+                };
+                if grants_first {
+                    install();
+                    assert!(
+                        matches!(plane.verify(&admission, NOW).await, Verdict::Allow { .. }),
+                        "{at}: the control"
+                    );
+                    drop_key();
+                } else {
+                    drop_key();
+                    install();
+                }
+                assert_eq!(plane.verify(&admission, NOW).await, no_key, "{at}");
+                let list = plane.authorized.read().unwrap().clone();
+                assert!(!plane.covered_against(&admission, &list, NOW), "{at}");
+                assert_eq!(
+                    plane.signing_records_naming_against(
+                        proxenos_grants::Requester::Peer(PEER),
+                        &list,
+                        NOW
+                    ),
+                    Err(DenyReason::NoCapabilityKey),
+                    "{at}"
+                );
+
+                *plane.authorized.write().unwrap() = snapshot_with(&root, &members);
+                assert!(
+                    matches!(plane.verify(&admission, NOW).await, Verdict::Allow { .. }),
+                    "{at}: with the key back, on the same grants"
+                );
+            }
+        }
     }
 
     #[tokio::test]

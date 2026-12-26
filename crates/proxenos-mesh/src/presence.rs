@@ -20,15 +20,19 @@ use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_RELAY_DEAUTHORIZED, CLOSE_REVOKED, CL
 pub enum KeylessEnd {
     /// The remote endpoint is a keyless member.
     Peer,
-    /// This seat is itself a keyless member, on a connection it dialed.
-    Local,
+    /// This seat is itself a keyless member.
+    Local {
+        /// Whether this seat dialed the connection. It decides what the peer
+        /// reads, and is not in the rendered reason: our log names the end.
+        dialed: bool,
+    },
 }
 
 impl std::fmt::Display for KeylessEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Peer => write!(f, "peer"),
-            Self::Local => write!(f, "local"),
+            Self::Local { .. } => write!(f, "local"),
         }
     }
 }
@@ -45,6 +49,10 @@ pub enum GoneReason {
     /// One end is a member with no capability key, which may only coordinate
     /// (coordinator-roles part 1). Distinct from [`Self::Revoked`], which is
     /// false of it: the membership stands, and the key's removal was signed.
+    /// Three closes carry it: a keyless peer's connections; what this seat
+    /// dialed, once it has no key itself; and then also what it serves under a
+    /// grant, since no grant covers anything on a seat with no key (ssh: not at
+    /// posture `audit`, where the handler retains every stream).
     Keyless {
         /// The end that has no key.
         end: KeylessEnd,
@@ -229,14 +237,15 @@ impl ConnMachine {
                 close = Some((CLOSE_REVOKED, b"revoked" as &[u8]));
             }
             // CLOSE_REVOKED again. A keyless peer reads `revoked`: it is told
-            // that it is out, not why. A peer this seat dialed before losing
-            // its own key is keyed and still a member, so it reads which end
-            // has no key.
+            // that it is out, not why. So does a keyed peer whose own dial this
+            // seat served before it lost its key. A peer this seat dialed is
+            // told which end has no key: those bytes name the dialer, so no
+            // other close may send them.
             Input::Keyless { end } => {
                 self.health = ConnHealth::Gone(GoneReason::Keyless { end });
                 let reason: &[u8] = match end {
-                    KeylessEnd::Peer => b"revoked",
-                    KeylessEnd::Local => b"dialer-has-no-capability-key",
+                    KeylessEnd::Peer | KeylessEnd::Local { dialed: false } => b"revoked",
+                    KeylessEnd::Local { dialed: true } => b"dialer-has-no-capability-key",
                 };
                 close = Some((CLOSE_REVOKED, reason));
             }
@@ -247,9 +256,10 @@ impl ConnMachine {
             // Shares CLOSE_REVOKED with membership revocation; the reason bytes
             // stay distinguishable, so a peer reading its close reason can tell
             // a membership loss (`revoked`: its own, or the closing seat's)
-            // from a grant omission (`grant-revoked`). Whose cert lapsed is in
-            // each side's lapse report, not in the reason; a removal is in no
-            // lapse report.
+            // from a grant omission (`grant-revoked`). A lost capability key,
+            // its own or the closing seat's, reads `revoked` too. Whose cert
+            // lapsed is in each side's lapse report, not in the reason; a
+            // removal is in no lapse report.
             Input::GrantRevoked => {
                 self.health = ConnHealth::Gone(GoneReason::GrantRevoked);
                 close = Some((CLOSE_REVOKED, b"grant-revoked" as &[u8]));

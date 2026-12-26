@@ -223,8 +223,9 @@ pub struct SshStreamClosed {
     /// W33; the ssh e2e baselines record it and never require it). So `clean`
     /// cannot tell a grant sweep's kill from a normal end. A sweep kill is
     /// distinguishable only in the daemon log (the mesh supervisor's
-    /// `grant_revoked` reason, or `revoked` when this seat itself is no
-    /// longer a member), not in this row.
+    /// `grant_revoked` reason, `revoked` when this seat itself is no longer a
+    /// member, or `keyless(local)` when it has lost its capability key), not
+    /// in this row.
     pub clean: bool,
 }
 
@@ -281,8 +282,8 @@ pub trait SshHandler: Send + Sync {
     /// are skipped by design. Budgets gate NEW operations, so an exhausted
     /// count is not a withdrawal of authorization, and consulting it here
     /// would tear down the very stream a count-of-1 grant just admitted. The
-    /// teardown triggers are revocation-by-omission, TTL expiry, and
-    /// membership loss.
+    /// teardown triggers are revocation-by-omission, TTL expiry, membership
+    /// loss, and a lost capability key at either end.
     ///
     /// `now` is the sweep's instant, the one its other clauses and its close
     /// labels read; the implementor judges at it and reads no clock of its

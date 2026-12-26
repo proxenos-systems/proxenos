@@ -1056,9 +1056,10 @@ pub(crate) fn membership_close(set: &AuthorizedSet, peer: &MeshId, now: u64) -> 
 /// coordination only, and no registered connection is that, so everything it
 /// dialed goes, the cached ssh and ssh-agent connections with it: a cache hit
 /// opens a stream on a connection the admission hook never sees again.
-/// What a keyed peer dialed in stays. The peer is asked first, so a connection
-/// with a keyless member at both ends names the peer. A `local` outside the set
-/// is not a keyless member.
+/// What a keyed peer dialed in is not this function's to close: the sweep's two
+/// coverage clauses close what rests on a grant ([`uncovered_close`]), and the
+/// rest stays. The peer is asked first, so a connection with a keyless member at
+/// both ends names the peer. A `local` outside the set is not a keyless member.
 fn connection_close(
     set: &AuthorizedSet,
     local: &MeshId,
@@ -1068,7 +1069,7 @@ fn connection_close(
 ) -> Option<Input> {
     membership_close(set, peer, now).or_else(|| {
         (direction == Direction::WeDialed && set.is_keyless(local)).then_some(Input::Keyless {
-            end: KeylessEnd::Local,
+            end: KeylessEnd::Local { dialed: true },
         })
     })
 }
@@ -2706,8 +2707,10 @@ impl SupervisorCore {
     ///
     /// Clause order is load-bearing: membership runs FIRST, so by the time the
     /// grant clause runs it only ever sees peers that are still members, and
-    /// its kills are coverage loss (`grant-revoked`) unless this seat is itself
-    /// not a member at `now`, a membership loss on this side (`revoked`).
+    /// its kills are coverage loss (`grant-revoked`) unless the loss is on this
+    /// side: this seat is itself not a member at `now` (`revoked`), or has no
+    /// capability key (`keyless(local)`). [`uncovered_close`] is that choice,
+    /// for this clause and the agent's.
     ///
     /// `now` is the caller's instant: the tick's one clock on a tick, the
     /// instant a waking snapshot install read (a coordinator's or a
@@ -2784,8 +2787,8 @@ impl SupervisorCore {
         // false); the conjunct makes the invariant stated rather than
         // emergent. The dialer still observes revocation ≤ the gate: the
         // TARGET's sweep closes the connection (`grant-revoked`, or `revoked`
-        // when the target is itself not a member) and the dialer's side sees
-        // the close. Membership and ceiling clauses stay kind- and
+        // when the target is itself not a member or has no capability key) and
+        // the dialer's side sees the close. Membership and ceiling clauses stay kind- and
         // direction-agnostic and cover the outbound entry.
         //
         // A connection with ZERO recorded admissions survives: nothing has
@@ -2795,12 +2798,12 @@ impl SupervisorCore {
         // either loses coverage, because there is no per-stream teardown
         // primitive here and keeping the connection up would keep the
         // uncovered stream up with it.
-        let (grant_kill, own): (Vec<ConnKey>, bool) = match &self.ssh_handler {
+        let (grant_kill, why): (Vec<ConnKey>, Input) = match &self.ssh_handler {
             // No handler means no ALPN means no SERVING `ConnKind::Ssh` entry
             // can exist (an outbound dial-leg entry can — and is exactly what
             // the direction conjunct excludes), so on a dialer-only seat this
             // arm is the honest empty rather than a judgment.
-            None => (Vec::new(), false),
+            None => (Vec::new(), Input::GrantRevoked),
             Some(h) => {
                 let set = self
                     .authorized
@@ -2815,10 +2818,12 @@ impl SupervisorCore {
                 // retains nothing, and that is a membership loss: the closes
                 // it makes read `revoked`, never `grant-revoked`, which is
                 // omission's (threat-model rulings 2 and 3;
-                // rr-k1-lapse-handling-1). Only the label depends on it; what
-                // closes is the handler's answer, at the same `now`, so the
-                // answer and the label cannot straddle the expiry second.
-                let own = !set.contains_at(&self.local_id, now);
+                // rr-k1-lapse-handling-1). A member seat with no capability key
+                // retains nothing either, and its closes read `keyless(local)`.
+                // Only the label depends on it; what closes is the handler's
+                // answer, at the same `now`, so the answer and the label
+                // cannot straddle the expiry second.
+                let why = uncovered_close(&set, &self.local_id, now);
                 let kill = self
                     .registry
                     .iter()
@@ -2838,18 +2843,13 @@ impl SupervisorCore {
                             })
                     })
                     .collect();
-                (kill, own)
+                (kill, why)
             }
         };
         // At posture `audit` the ssh handler retains everything, so nothing
-        // closes here, whatever `own` says.
-        let input = if own {
-            Input::Revoked
-        } else {
-            Input::GrantRevoked
-        };
+        // closes here, whatever `why` says.
         for key in grant_kill {
-            self.terminate(key, input.clone(), None);
+            self.terminate(key, why.clone(), None);
         }
         // The agent key-coverage clause (gortyn/4.1), SCOPED to
         // `ConnKind::SshAgent` AND `Direction::TheyDialed` — target-side by
@@ -2893,8 +2893,9 @@ impl SupervisorCore {
         // is membership loss (threat-model ruling 3), and `grant-revoked` is
         // reserved for grant omission (ruling 2). This seat's OWN loss of
         // membership (its seat proof fails, so the handler retains nothing
-        // for any peer) is attributed `revoked` for the same reason, as the
-        // grant clause does, judged from the guard handed to the handler.
+        // for any peer) is attributed `revoked` for the same reason, and its
+        // own lost capability key `keyless(local)`, as the grant clause does,
+        // judged from the guard handed to the handler.
         // The expiry test is here rather than inside `retains_key`, so that
         // seam keeps its one question (is this key still covered?).
         let agent_kill: Vec<(ConnKey, Input)> = match &self.ssh_agent_handler {
@@ -4333,7 +4334,7 @@ impl SupervisorCore {
     /// coverage. (The ssh grant clause is scoped to `ConnKind::Ssh` and never
     /// applies here.) The predicates are the sweep's own (`membership_close`,
     /// `relay_deauthorized`, `agent_coverage_close`), so the two cannot
-    /// disagree; this seat's own membership is derived inside
+    /// disagree; this seat's own membership and key are derived inside
     /// `agent_coverage_close`, from the same set and instant the handler is
     /// given. Every term is judged at the `now` it is given, as the sweep's
     /// are, so a test can drive it at an instant the wall clock has not reached.
@@ -5268,10 +5269,9 @@ fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
 /// The agent key-coverage clause's verdict, for one connection: `None`
 /// spares it; otherwise the input it closes with — `Revoked` for a
 /// requester whose cert has lapsed (membership, not grant omission; F-15),
-/// `GrantRevoked` for every other coverage loss — and `Revoked` too when
-/// this seat (`local`) is itself not a member of `set` at `now` (its cert
-/// lapsed, or the set no longer binds it: a membership loss on this side).
-/// That term is derived here, from the set and the instant the handler is
+/// and [`uncovered_close`]'s answer for every other coverage loss: this
+/// seat's (`local`) own membership, its own key, or else the grant.
+/// Those terms are derived here, from the set and the instant the handler is
 /// given, so no caller can judge it at another instant or from another set.
 /// The label is all it changes: whether the connection closes is the
 /// handler's answer alone. See `sweep()`.
@@ -5299,12 +5299,29 @@ fn agent_coverage_close(
         .sole_device_uuid_of(&peer)
         .and_then(|uuid| set.not_after_of(uuid))
         .is_some_and(|not_after| not_after < now);
-    let own = !set.contains_at(&local, now);
-    Some(if lapsed || own {
+    Some(if lapsed {
         Input::Revoked
     } else {
-        Input::GrantRevoked
+        uncovered_close(set, &local, now)
     })
+}
+
+/// What a connection that this seat (`local`) serves closes with, once its
+/// handler no longer retains what was admitted on it. This seat's own state is
+/// asked before the grant, in the verifier's order (`proxenos_grants`): not a
+/// member of `set` at `now`, then a member with no capability key. Only what is
+/// left is a grant that went away. The label only: whether anything closes is
+/// the handler's answer.
+fn uncovered_close(set: &AuthorizedSet, local: &MeshId, now: u64) -> Input {
+    if !set.contains_at(local, now) {
+        Input::Revoked
+    } else if set.is_keyless(local) {
+        Input::Keyless {
+            end: KeylessEnd::Local { dialed: false },
+        }
+    } else {
+        Input::GrantRevoked
+    }
 }
 
 /// See [`SupervisorCore::lapse_reported`].
@@ -18169,7 +18186,7 @@ mod tests {
             ),
             (
                 GoneReason::Keyless {
-                    end: KeylessEnd::Local,
+                    end: KeylessEnd::Local { dialed: true },
                 },
                 "keyless(local)",
             ),
@@ -21037,7 +21054,7 @@ mod tests {
                     keyless,
                     keyed,
                     WeDialed,
-                    no_key(KeylessEnd::Local),
+                    no_key(KeylessEnd::Local { dialed: true }),
                 ),
                 ("own key gone, accepted", keyless, keyed, TheyDialed, None),
                 (
@@ -21427,6 +21444,138 @@ mod tests {
                     "{at}: with the key back"
                 );
                 assert!(again.closes().is_empty(), "{at}: with the key back");
+            }
+        }
+
+        /// What this seat serves under a grant goes too once it has no key, since
+        /// no grant covers anything on it (choice G1). The label says why: this
+        /// seat's membership first, then its key, and only then the grant. The
+        /// peer that dialed in reads `revoked`; the bytes that name the dialer
+        /// are for what this seat dialed. The sweep and the check at the moment
+        /// a key is recorded say the same. An omitted grant, with the key kept,
+        /// is the control.
+        #[tokio::test]
+        async fn what_a_seat_without_a_key_served_closes_with_the_reason_of_its_own_end() {
+            /// Retains every admitted service until told otherwise.
+            struct Switch(std::sync::atomic::AtomicBool);
+            #[async_trait::async_trait]
+            impl crate::ssh::SshHandler for Switch {
+                async fn admit(
+                    &self,
+                    _: MeshId,
+                    _: AuthorizedSet,
+                    _: crate::ssh::SshOpen,
+                ) -> crate::ssh::SshAdmission {
+                    crate::ssh::SshAdmission::Refused {
+                        reason: "stub".into(),
+                    }
+                }
+                fn retains(&self, _: MeshId, _: &AuthorizedSet, _: &str, _: u64) -> bool {
+                    self.0.load(SeqCst)
+                }
+                async fn destination_confirmed(
+                    &self,
+                    _: MeshId,
+                    _: SocketAddr,
+                    _: SocketAddr,
+                ) -> bool {
+                    true
+                }
+                fn stream_closed(&self, _: MeshId, _: crate::ssh::SshStreamClosed) {}
+            }
+            const KEY: &str = "SHA256:kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk";
+
+            for (row, own_key, own_cert_lapsed, label, wire) in [
+                (
+                    "a grant omitted",
+                    true,
+                    false,
+                    "grant_revoked",
+                    &b"grant-revoked"[..],
+                ),
+                ("no key", false, false, "keyless(local)", b"revoked"),
+                ("no member, and no key", false, true, "revoked", b"revoked"),
+            ] {
+                let peer = *random_secret().public().as_bytes();
+                let mut rig = Rig::new(peer).await;
+                let ssh = Arc::new(Switch(true.into()));
+                rig.core.ssh_handler = serve(ssh.clone());
+                let agent = StubAgent::retaining(&[KEY]);
+                rig.core.ssh_agent_handler = serve(agent.clone());
+                let served = |core: &mut SupervisorCore, alpn: &[u8]| {
+                    let conn = StubConn::with_alpn(peer, alpn);
+                    assert!(core.register_stub(Arc::new(conn.clone()), Direction::TheyDialed));
+                    let id = core.registry[&peer].last().unwrap().id;
+                    (conn, ConnKey { peer, id })
+                };
+                let (ssh_conn, key) = served(&mut rig.core, SSH_ALPN);
+                rig.core.on_event(Event::SshAdmitted {
+                    key,
+                    target_service: "ssh".into(),
+                });
+                let (agent_conn, key) = served(&mut rig.core, crate::SSH_AGENT_ALPN);
+                assert_eq!(rig.core.record_served_key(key, KEY.into()), Ok(()));
+                let dialed = StubConn::with_alpn(peer, SSH_ALPN);
+                assert!(
+                    rig.core
+                        .register_stub(Arc::new(dialed.clone()), Direction::WeDialed)
+                );
+                while rig.tapped.try_recv().is_ok() {}
+
+                // The set as it stands, an hour after it was built.
+                let now = now_unix();
+                let certs = [(rig.id_self, SELF_UUID), (peer, TARGET_UUID)].map(|(id, uuid)| {
+                    let mut payload = member_payload(id, uuid);
+                    if id == rig.id_self && !own_key {
+                        payload.capability_pubkey = vec![];
+                    }
+                    if id == rig.id_self && own_cert_lapsed {
+                        payload.not_after_unix = now - 60;
+                    }
+                    rig.root.mint(payload).unwrap()
+                });
+                *rig.core.authorized.write().unwrap() = AuthorizedSet::from_snapshot(
+                    &rig.root.sign_snapshot(9, &certs, &[]).unwrap(),
+                    &rig.root.root_public_sec1(),
+                    now - 3600,
+                    VerifierPolicy::AllowDevSoftware,
+                )
+                .unwrap();
+                ssh.0.store(false, SeqCst);
+                agent.revoke(KEY);
+
+                rig.core.sweep(now);
+
+                let expected = vec![(CLOSE_REVOKED, wire.to_vec())];
+                assert_eq!(ssh_conn.closes(), expected, "{row}: ssh");
+                assert_eq!(agent_conn.closes(), expected, "{row}: ssh-agent");
+                let (late, key) = served(&mut rig.core, crate::SSH_AGENT_ALPN);
+                assert_eq!(
+                    rig.core.record_served_key(key, KEY.into()),
+                    Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone)
+                );
+                assert_eq!(late.closes(), expected, "{row}: when the key is recorded");
+
+                // What this seat dialed follows its own rule, and reads its own
+                // bytes.
+                let of_dialed = if own_key {
+                    vec![]
+                } else {
+                    vec![(CLOSE_REVOKED, NO_KEY_HERE.to_vec())]
+                };
+                assert_eq!(dialed.closes(), of_dialed, "{row}: dialed");
+                let mut labels = vec![];
+                while let Ok(ev) = rig.tapped.try_recv() {
+                    if let TapEvent::Closed { reason, .. } = ev {
+                        labels.push(reason);
+                    }
+                }
+                let mut wanted = vec![label; 3];
+                if !own_key {
+                    // The sweep's first clause closes it, before the grants'.
+                    wanted.insert(0, "keyless(local)");
+                }
+                assert_eq!(labels, wanted, "{row}");
             }
         }
 

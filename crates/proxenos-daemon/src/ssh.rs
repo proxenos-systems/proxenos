@@ -1319,6 +1319,46 @@ mod tests {
         }
     }
 
+    /// The rig's two members. The dialer has a capability key; `seat_keyed`
+    /// says whether this seat has one.
+    fn membership(root: &MeshRoot, seat_keyed: bool) -> AuthorizedSet {
+        let certs: Vec<_> = [(SEAT, seat_keyed), (DIALER, true)]
+            .iter()
+            .enumerate()
+            .map(|(i, (dev, keyed))| {
+                root.mint(CertPayload {
+                    format_version: 0,
+                    endpoint_id: endpoint((i + 1) as u8).to_vec(),
+                    device_uuid: (*dev).to_owned(),
+                    role: String::new(),
+                    allowed_routes: vec![],
+                    chain_depth: 1,
+                    not_after_unix: now_unix() + 86_400,
+                    capability_pubkey: if *keyed {
+                        proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec()
+                    } else {
+                        vec![]
+                    },
+                    transport_key_kind: 0,
+                    not_before_unix: now_unix() - 86_400,
+                    key_provenance: 0,
+                    issuer_key_sec1: vec![],
+                    user_id: String::new(),
+                })
+                .expect("mint cert")
+            })
+            .collect();
+        AuthorizedSet::from_snapshot(
+            &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
+            &root.root_public_sec1(),
+            now_unix(),
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .expect("snapshot")
+    }
+
     impl Rig {
         fn new(posture: EnforcePosture) -> Self {
             Self::with_ledger(posture, Arc::new(BudgetLedger::default()))
@@ -1326,35 +1366,7 @@ mod tests {
 
         fn with_ledger(posture: EnforcePosture, ledger: Arc<dyn GrantLedger>) -> Self {
             let root = MeshRoot::generate();
-            let certs: Vec<_> = [SEAT, DIALER]
-                .iter()
-                .enumerate()
-                .map(|(i, dev)| {
-                    root.mint(CertPayload {
-                        format_version: 0,
-                        endpoint_id: endpoint((i + 1) as u8).to_vec(),
-                        device_uuid: (*dev).to_owned(),
-                        role: String::new(),
-                        allowed_routes: vec![],
-                        chain_depth: 1,
-                        not_after_unix: now_unix() + 86_400,
-                        capability_pubkey: vec![],
-                        transport_key_kind: 0,
-                        not_before_unix: now_unix() - 86_400,
-                        key_provenance: 0,
-                        issuer_key_sec1: vec![],
-                        user_id: String::new(),
-                    })
-                    .expect("mint cert")
-                })
-                .collect();
-            let set = AuthorizedSet::from_snapshot(
-                &root.sign_snapshot(1, &certs, &[]).expect("sign snapshot"),
-                &root.root_public_sec1(),
-                now_unix(),
-                VerifierPolicy::AllowDevSoftware,
-            )
-            .expect("snapshot");
+            let set = membership(&root, true);
             let plane = Arc::new(GrantPlane::new(
                 ledger,
                 Arc::new(RwLock::new(set.clone())),
@@ -2195,6 +2207,24 @@ mod tests {
             "audit observes and never enforces, the sweep included — what it \
              admitted advisory it must not tear down a tick later"
         );
+    }
+
+    /// This seat's own lost capability key ends retention, with the grant still
+    /// installed and the dialer keyed (coordinator-roles part 1). At `audit`
+    /// no ssh stream is closed for want of coverage, this cause included.
+    #[tokio::test]
+    async fn a_seat_that_lost_its_own_key_retains_no_stream_but_at_audit() {
+        for (posture, retained) in [
+            (EnforcePosture::Off, false),
+            (EnforcePosture::Audit, true),
+            (EnforcePosture::On, false),
+        ] {
+            let mut rig = Rig::new(posture);
+            rig.grant(None);
+            assert!(rig.retains(), "{posture:?}: with its key");
+            rig.set = membership(&rig.root, false);
+            assert_eq!(rig.retains(), retained, "{posture:?}: without its key");
+        }
     }
 
     /// G1's third call site, on the same shared verify path as the other two.
