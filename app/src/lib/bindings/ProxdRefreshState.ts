@@ -19,12 +19,12 @@ running_version: string | null,
  */
 resolved_version: string | null, 
 /**
- * Whether the daemon is not this app's to refresh. On Linux: the resolved
- * `proxd` is externally provided (on `PATH` / a known install location /
- * `PROXENOS_PROXD`) rather than the AppImage-bundled copy. On macOS: the
- * connected daemon is not the login item's, or the login item starts
- * another program than this app's bundled `proxd`. When true the app
- * never offers a refresh.
+ * Whether the daemon is not this app's to refresh: the connected daemon is
+ * not the login service's, or that service starts another program than this
+ * app's `proxd`. On Linux also: the resolved `proxd` is externally
+ * provided (on `PATH` / a known install location / `PROXENOS_PROXD`)
+ * rather than the AppImage-bundled copy. When true the app never offers a
+ * refresh.
  */
 external: boolean, 
 /**

@@ -879,9 +879,9 @@ pub struct LaunchAgentStatus {
     pub proxd_path: Option<String>,
     /// What the switch and the state word cannot say. On Linux: that turning
     /// the toggle on kept an installed (or running) daemon instead of the
-    /// app's bundled one (#665 round 1); `None` from a plain status read. On
-    /// macOS: that the login item starts another daemon than this app's, or
-    /// one that is gone, and the way out.
+    /// app's bundled one (#665 round 1). On both platforms: that the login
+    /// item starts a daemon that is gone, and the way out; on macOS also that
+    /// it starts another copy's.
     pub notice: Option<String>,
 }
 
@@ -899,12 +899,12 @@ pub struct ProxdRefreshState {
     /// The version of the `proxd` the app would (re)deploy — the resolved
     /// binary's `--version` — or `None` when none resolved, or when `external`.
     pub resolved_version: Option<String>,
-    /// Whether the daemon is not this app's to refresh. On Linux: the resolved
-    /// `proxd` is externally provided (on `PATH` / a known install location /
-    /// `PROXENOS_PROXD`) rather than the AppImage-bundled copy. On macOS: the
-    /// connected daemon is not the login item's, or the login item starts
-    /// another program than this app's bundled `proxd`. When true the app
-    /// never offers a refresh.
+    /// Whether the daemon is not this app's to refresh: the connected daemon is
+    /// not the login service's, or that service starts another program than this
+    /// app's `proxd`. On Linux also: the resolved `proxd` is externally
+    /// provided (on `PATH` / a known install location / `PROXENOS_PROXD`)
+    /// rather than the AppImage-bundled copy. When true the app never offers a
+    /// refresh.
     pub external: bool,
     /// Whether a refresh is offered: the app's bundled `proxd` is strictly
     /// newer than the running daemon, and not `external`.

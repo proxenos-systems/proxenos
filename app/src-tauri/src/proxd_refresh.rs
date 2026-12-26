@@ -74,6 +74,60 @@ pub(crate) fn resolve_proxd_with(
     bundled.map(|p| (p, true))
 }
 
+/// [`resolve_proxd_with`] for what the environment holds: `env_override` is
+/// `PROXENOS_PROXD`, `path` is `PATH`. A `proxd` of an AppImage is never an
+/// external one, whichever of the two leads to it ([`in_an_appimage`]).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn resolve_proxd_from(
+    env_override: Option<PathBuf>,
+    path: Option<&std::ffi::OsStr>,
+    appdir: Option<&Path>,
+    known: &[&str],
+    bundled: Option<PathBuf>,
+) -> Option<(PathBuf, bool)> {
+    let own = |proxd: &Path| in_an_appimage(proxd, appdir, bundled.as_deref());
+    resolve_proxd_with(
+        env_override.filter(|proxd| !own(proxd)),
+        path.and_then(|path| {
+            std::env::split_paths(path)
+                .map(|dir| dir.join("proxd"))
+                .find(|proxd| proxd.exists() && !own(proxd))
+        }),
+        known,
+        bundled.clone(),
+    )
+}
+
+/// Whether `proxd` is an AppImage's: `bundled` itself, one under `appdir`, or
+/// one in another AppImage's folder. AppRun puts its `usr/bin` first on
+/// `PATH`, and the app that an update starts again inherits the `PATH` of the
+/// one before, whose mount can still be there. Such a mount ends with its app,
+/// so its `proxd` is not an installed one. The folder is known by its form: an
+/// `AppRun` at the root, the programs in `usr/bin`. All are resolved first:
+/// AppRun and the runtime may spell the same folder differently.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn in_an_appimage(proxd: &Path, appdir: Option<&Path>, bundled: Option<&Path>) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    real(proxd).is_some_and(|proxd| {
+        let root = proxd.ancestors().nth(3);
+        bundled.and_then(real).is_some_and(|own| own == proxd)
+            || appdir
+                .and_then(real)
+                .is_some_and(|dir| proxd.starts_with(dir))
+            || proxd.ends_with("usr/bin/proxd")
+                && root.is_some_and(|root| root.join("AppRun").exists())
+    })
+}
+
+/// The program of a unit's first `ExecStart`, from `busctl --json=short`'s
+/// answer for that property. `None` for a unit without one, or an answer of
+/// another shape.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn exec_start_program(json: &str) -> Option<PathBuf> {
+    let answer: serde_json::Value = serde_json::from_str(json).ok()?;
+    answer["data"][0][0].as_str().map(PathBuf::from)
+}
+
 /// The path the unit `ExecStart`s: the stable copy for a *bundled* proxd, the
 /// external binary in place otherwise. (The copy itself happens in
 /// `deploy_unit`; this is the pure path choice, split out for testing like
@@ -130,7 +184,6 @@ fn proxd_version_within(path: &Path, deadline: Duration) -> Option<String> {
 }
 
 /// What the login service starts, seen from this copy of the app.
-#[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq)]
 pub(crate) enum LoginItem {
     /// There is none, or its program could not be read.
@@ -145,7 +198,6 @@ pub(crate) enum LoginItem {
 
 /// Judge the service's `program` against `own`, the `proxd` this app would
 /// give it. Both are resolved first: one file can have two spellings.
-#[cfg(target_os = "macos")]
 pub(crate) fn login_item(program: Option<PathBuf>, own: Option<&Path>) -> LoginItem {
     let Some(program) = program else {
         return LoginItem::Unknown;
@@ -162,14 +214,12 @@ pub(crate) fn login_item(program: Option<PathBuf>, own: Option<&Path>) -> LoginI
 
 /// Said by a copy of the app that must not be made the login item, in the
 /// notice and as the refusal of the switch.
-#[cfg(target_os = "macos")]
 pub(crate) const TEMPORARY_COPY: &str = "This copy of the app runs from a disk image or a \
     temporary place. Open the one in your Applications folder to manage the daemon.";
 
 /// What the Settings pane says about a login item that does not start this
 /// app's `proxd`, and the way out. A copy of the app in a place that goes away
 /// (`temporary`) never asks to be made the login item.
-#[cfg(target_os = "macos")]
 pub(crate) fn login_item_notice(item: &LoginItem, temporary: bool) -> Option<String> {
     let said = match item {
         LoginItem::Unknown | LoginItem::Own => return None,
@@ -211,8 +261,10 @@ fn version_is_newer(candidate: &str, baseline: &str) -> bool {
 /// Decision-4's upgrade-only rule, one comparison for the offer AND the
 /// command: a bundled (not external) `proxd` whose version is strictly newer
 /// than the CONNECTED daemon's. It compares what is connected, not what is
-/// installed — a hand-run older daemon on the socket makes an older bundle
-/// look newer.
+/// installed, so `external` must also be true where the connected daemon is
+/// not the one that the refresh replaces (each platform's
+/// `refresh_reaches_it`): a hand-run older daemon on the socket makes an older
+/// bundle look newer.
 pub(crate) fn refresh_offered(
     external: bool,
     running: Option<&str>,
@@ -253,7 +305,6 @@ pub(crate) fn refresh_state(
 
 /// Whether the connected daemon is the one of the default state dir, which the
 /// login service's bare `proxd` uses.
-#[cfg(target_os = "macos")]
 pub(crate) fn is_default_daemon(at: Option<&ConnectedAt>) -> bool {
     proxenos_store::default_state_dir().is_ok_and(|dir| is_daemon_of(&dir, at))
 }
@@ -261,7 +312,6 @@ pub(crate) fn is_default_daemon(at: Option<&ConnectedAt>) -> bool {
 /// Both must agree: the state dir the session was opened through, since
 /// another state dir's daemon listens on the same default socket path, and the
 /// socket that `state_dir` names now.
-#[cfg(any(target_os = "macos", test))]
 fn is_daemon_of(state_dir: &Path, at: Option<&ConnectedAt>) -> bool {
     let Some(at) = at else {
         return false;
@@ -294,8 +344,7 @@ const REFRESH_SLOT_WAIT: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub(crate) struct Connected {
     pub(crate) version: String,
-    /// Which daemon answered: `launchd.rs` asks whose it is.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    /// Which daemon answered, for [`is_default_daemon`].
     pub(crate) at: Option<ConnectedAt>,
 }
 
@@ -1014,9 +1063,120 @@ mod tests {
         );
     }
 
+    /// The bundled `proxd` that AppRun puts on `PATH` is never an installed
+    /// one: it ends as the bundled copy, which the unit runs from its stable
+    /// path. A real installed one behind it still wins.
+    #[test]
+    fn the_appimages_own_proxd_on_the_path_is_not_an_installed_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = |name: &str| {
+            let bin = dir.path().join(name);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("proxd"), b"").unwrap();
+            bin
+        };
+        let mount = dir.path().join("mount_a");
+        let own = bin("mount_a/usr/bin");
+        // The version before an update: its mount is still there.
+        let old = bin("mount_old/usr/bin");
+        std::fs::write(dir.path().join("mount_old/AppRun"), b"").unwrap();
+        let installed = bin("installed");
+        // Its name only begins like the mount's.
+        let near = bin("mount_ab/usr/bin");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&mount, &link).unwrap();
+        let empty = dir.path().join("empty");
+        let bundled = own.join("proxd");
+        // (row, PATH, APPDIR, the installed proxd)
+        let rows = [
+            ("its own alone", vec![&own], Some(&mount), None),
+            (
+                "an installed one behind it",
+                vec![&own, &empty, &installed],
+                Some(&mount),
+                Some(&installed),
+            ),
+            (
+                "an installed one before it",
+                vec![&installed, &own],
+                Some(&mount),
+                Some(&installed),
+            ),
+            ("APPDIR through a link", vec![&own], Some(&link), None),
+            ("no APPDIR", vec![&own], None, None),
+            (
+                "a name that begins alike",
+                vec![&own, &near],
+                Some(&mount),
+                Some(&near),
+            ),
+            ("nothing on PATH", vec![&empty], Some(&mount), None),
+            (
+                "started again by an update",
+                vec![&own, &old],
+                Some(&mount),
+                None,
+            ),
+            (
+                "the same with an installed one",
+                vec![&own, &old, &installed],
+                Some(&mount),
+                Some(&installed),
+            ),
+        ];
+        let stable = Path::new("/state/bin/proxd");
+        for (row, path, appdir, want) in rows {
+            let path = std::env::join_paths(path).unwrap();
+            let resolve = |env: Option<PathBuf>, path: &std::ffi::OsStr| {
+                let appdir = appdir.map(PathBuf::as_path);
+                resolve_proxd_from(env, Some(path), appdir, &[], Some(bundled.clone())).unwrap()
+            };
+            let (source, is_bundled) = resolve(None, &path);
+            let want = want.map(|dir| dir.join("proxd"));
+            assert_eq!(is_bundled, want.is_none(), "{row}");
+            assert_eq!(
+                exec_path_for(&source, is_bundled, stable),
+                want.unwrap_or_else(|| stable.to_path_buf()),
+                "{row}: what the unit runs"
+            );
+            // `PROXENOS_PROXD` goes through the same question.
+            for (dir, external) in [(&own, false), (&old, false), (&installed, true)] {
+                let named = dir.join("proxd");
+                let (got, is_bundled) = resolve(Some(named.clone()), empty.as_os_str());
+                assert_eq!(
+                    (got == named, !is_bundled),
+                    (external || dir == &own, external)
+                );
+            }
+        }
+        // Another file of the mount, whatever the bundled path says.
+        assert!(in_an_appimage(&bundled, Some(&mount), None));
+    }
+
+    /// `busctl`'s answers: a unit's program, a unit without one, and an answer
+    /// that is none.
+    #[test]
+    fn the_units_program_is_read_from_busctls_answer() {
+        // As systemd 262 answered for a service of its own (Fedora 45).
+        let measured = r#"{"type":"a(sasbttttuii)","data":[["/usr/bin/dbus-broker-launch",["/usr/bin/dbus-broker-launch","--scope","user"],false,0,0,0,0,0,0,0]]}"#;
+        assert_eq!(
+            exec_start_program(measured),
+            Some("/usr/bin/dbus-broker-launch".into())
+        );
+        let spaced = r#"{"type":"a(sasbttttuii)","data":[["/a b/proxd",["/a b/proxd"],false,1,2,3,4,5,0,0]]}"#;
+        assert_eq!(exec_start_program(spaced), Some("/a b/proxd".into()));
+        for none in [
+            r#"{"type":"a(sasbttttuii)","data":[]}"#,
+            "",
+            "[]",
+            r#"{"data":[[7]]}"#,
+        ] {
+            assert_eq!(exec_start_program(none), None, "{none}");
+        }
+    }
+
     /// A login item this app cannot refresh says so with the way out, except
     /// that a copy on a disk image never asks to be made the login item.
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_login_item_that_is_not_this_apps_says_so() {
         let own = |t| login_item_notice(&LoginItem::Own, t);

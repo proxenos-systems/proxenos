@@ -3725,6 +3725,10 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   `proxd` wins, is marked non-bundled, and works identically — bundling is a
   convenience, not a dependency. This is the standalone-`proxd` split-out seam
   (`docs/future/0028`); an externally-managed `proxd` is never force-refreshed.
+  A `proxd` inside an AppImage's folder is never an external one, whichever
+  variable leads to it: this app's own is the bundled one, and an earlier
+  version's, whose mount can outlive an update, is passed over (test
+  `the_appimages_own_proxd_on_the_path_is_not_an_installed_one`).
 - **A bundled `proxd` is copied to a stable path; the unit never `ExecStart`s the
   `$APPDIR` FUSE mount.** That mount exists only while the GUI runs, so
   `deploy_unit` copies a *bundled* `proxd` to `<state_dir>/bin/proxd`
@@ -3794,10 +3798,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   (`proxd_refresh_status` / `proxd_refresh`): an OFFER (a restart drops live
   sessions, so never automatic) that rewrites the login service's file +
   restarts, for a strictly newer bundle only, and **no-ops for a daemon that is
-  not the app's to refresh**: an externally-managed `proxd` on Linux; on macOS
-  one that is not the login item's, or a login item that starts another program.
-  Tests: `a_newer_bundle_is_offered_where_the_refresh_reaches_the_daemon` (the
-  offer on macOS), `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`
+  not the app's to refresh**: an externally-managed `proxd` on Linux; on both
+  platforms one that the login service does not run, or a login service that
+  starts another program. Tests:
+  `a_newer_bundle_is_offered_where_the_refresh_reaches_the_daemon` (the offer on
+  macOS), `a_newer_bundle_is_offered_where_the_unit_is_the_connected_daemon`
+  (on Linux), `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`
   (the command, both platforms).
 - **The lifecycle is a systemd *user* service.** `~/.config/systemd/user/
   proxd.service` via `systemctl --user` — no root, no system service, no

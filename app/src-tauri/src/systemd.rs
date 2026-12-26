@@ -16,7 +16,8 @@
 //!
 //! **`proxd` resolution is installed-then-bundled** (decision 2/3): an
 //! externally-installed `proxd` (`PROXENOS_PROXD`, then `PATH`, then a known
-//! location) wins over the AppImage-bundled copy, so a future standalone `proxd`
+//! location) wins over the AppImage-bundled copy, which AppRun also puts on
+//! `PATH` and which is never taken for an installed one there, so a future standalone `proxd`
 //! distribution is picked up with no app change. The app is a pure client of
 //! `proxd`; bundling is a convenience, not a dependency.
 //!
@@ -46,22 +47,24 @@
 //! `<state_dir>/config.toml`, so enabling the service also writes a default
 //! config (endpoint on) when none exists. An existing file is left untouched.
 //!
-//! **Daemon refresh (decision 4):** macOS updates `proxd` atomically inside the
-//! app bundle; on Linux the GUI updates via the AppImage (carrying a fresh
-//! bundled `proxd`) while the *running* user-service `proxd` is the separate
-//! stable copy. So on connect the app compares the running version to the
-//! resolved one and OFFERS to refresh (stop the running unit, re-copy the
-//! bundled `proxd` + rewrite the unit, start it again) — `proxd_refresh_status`
-//! / `proxd_refresh`. An
-//! externally-managed `proxd` is never force-refreshed. The refresh is the ONLY
+//! **Daemon refresh (decision 4):** the GUI updates via the AppImage (carrying
+//! a fresh bundled `proxd`) while the user service runs the separate stable
+//! copy, the old one also after a restart. So on connect the app compares the
+//! running version to the resolved one and OFFERS to refresh (stop the
+//! running unit, re-copy the bundled `proxd` + rewrite the unit, start it
+//! again) — `proxd_refresh_status` / `proxd_refresh`. An
+//! externally-managed `proxd` is never force-refreshed, and neither is a
+//! connected daemon that the unit does not run (`refresh_reaches_it`). The
+//! refresh is the ONLY
 //! path that replaces an installed `proxd`: the launch-at-login toggle copies
 //! the bundle only on a first install and never changes what a running unit
 //! runs (`deploy_unit_at_guarded`).
 
-use crate::daemon::DaemonState;
+use crate::daemon::{ConnectedAt, DaemonState};
 use crate::proxd_refresh::{
-    DAEMON_OPS, exec_path_for, one_at_a_time, proxd_version, refresh_at, refresh_state,
-    resolve_proxd_with, start_refresh,
+    DAEMON_OPS, LoginItem, exec_path_for, exec_start_program, in_an_appimage, is_default_daemon,
+    login_item, login_item_notice, one_at_a_time, proxd_version, refresh_at, refresh_state,
+    resolve_proxd_from, start_refresh,
 };
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
@@ -82,21 +85,17 @@ const KNOWN_PROXD_LOCATIONS: [&str; 2] = ["/usr/local/bin/proxd", "/usr/bin/prox
 /// `is_bundled` is false for an externally provided binary (`PROXENOS_PROXD`,
 /// `PATH`, a known location) and true only for the AppImage-bundled copy. The
 /// app defers to an external `proxd` (never force-refreshes it; decision 3).
+///
+/// An AppImage's own is never taken for an external one, whichever of the two
+/// variables leads to it ([`in_an_appimage`]).
 fn resolve_proxd() -> Option<(PathBuf, bool)> {
-    resolve_proxd_with(
+    resolve_proxd_from(
         std::env::var_os("PROXENOS_PROXD").map(PathBuf::from),
-        which_proxd(),
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
         &KNOWN_PROXD_LOCATIONS,
         bundled_proxd_path(),
     )
-}
-
-/// First `proxd` found on `PATH`, if any.
-fn which_proxd() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join("proxd"))
-        .find(|p| p.exists())
 }
 
 /// Resolve the bundled `proxd`. Under an AppImage the runtime exports `$APPDIR`
@@ -583,6 +582,33 @@ fn is_enabled() -> bool {
     systemctl(&["is-enabled", "--quiet", UNIT_NAME]).is_ok()
 }
 
+/// The program the unit starts, as systemd has it: `busctl` prints the
+/// property as JSON. `None` when it cannot be asked or says nothing.
+fn unit_program() -> Option<PathBuf> {
+    let out = Command::new("busctl")
+        .args(["--user", "--json=short", "get-property"])
+        .args([
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1/unit/proxd_2eservice",
+            "org.freedesktop.systemd1.Service",
+            "ExecStart",
+        ])
+        .output()
+        .ok()?;
+    exec_start_program(std::str::from_utf8(&out.stdout).ok()?)
+}
+
+/// The Settings notice for an enabled unit whose program is gone: a stable
+/// copy that was removed, or a path in an AppImage's mount that an earlier
+/// build wrote. Another program that is there is the operator's business
+/// (decision 3), so it says nothing of it.
+fn unit_notice(program: Option<PathBuf>) -> Option<String> {
+    match login_item(program, None) {
+        item @ LoginItem::Gone(_) => login_item_notice(&item, false),
+        _ => None,
+    }
+}
+
 /// Write a default `config.toml` (endpoint on) into the DEFAULT state dir if
 /// absent — the unit runs a bare proxd, which reads the default state dir, so
 /// that's where the launch defaults belong. An existing file is left untouched.
@@ -647,10 +673,60 @@ fn deploy_unit_guarded(
 /// safe direction is a stop the refresh did not need, or `enable()` leaving
 /// the files alone.
 fn unit_running(systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>) -> bool {
-    match systemctl(&["show", "--property=ActiveState", "--value", UNIT_NAME]) {
+    match active_state(systemctl) {
         Ok(state) => !matches!(state.trim(), "inactive" | "failed"),
         Err(_) => true,
     }
+}
+
+/// systemd's `ActiveState` of the unit.
+fn active_state(
+    systemctl: &mut dyn FnMut(&[&str]) -> Result<String, String>,
+) -> Result<String, String> {
+    systemctl(&["show", "--property=ActiveState", "--value", UNIT_NAME])
+}
+
+/// Whether a refresh here replaces the daemon the app is connected to
+/// (launchd.rs's twin): the unit runs, the connected daemon is the one of the
+/// default state dir, which the unit's bare `proxd` uses, and the unit starts
+/// no other program that is there. Another state dir's daemon would stay as it
+/// is while the unit's sandboxes end. One started by hand on the DEFAULT state
+/// dir is not told apart while the unit, which cannot run beside it, keeps
+/// restarting (linux-packaging.md, "known limits").
+///
+/// A state that cannot be read counts as NOT running here, unlike in
+/// [`unit_running`]: the safe direction is no offer. The same holds for a
+/// program that systemd does not tell: it may be the operator's own. One that
+/// is gone, or in an AppImage's folder (an earlier build wrote such units),
+/// does not count against the refresh, which repairs it.
+fn refresh_reaches_it(
+    state: Result<String, String>,
+    program: Option<PathBuf>,
+    stable: &Path,
+    default_daemon: bool,
+) -> bool {
+    let runs = state.is_ok_and(|s| !matches!(s.trim(), "" | "inactive" | "failed"));
+    let own = match login_item(program, Some(stable)) {
+        LoginItem::Own | LoginItem::Gone(_) => true,
+        LoginItem::Other(program) => in_an_appimage(&program, None, None),
+        LoginItem::Unknown => false,
+    };
+    runs && default_daemon && own
+}
+
+/// The resolved `proxd`, and whether a refresh may replace the daemon
+/// connected `at` with it: only the bundled one, and only where
+/// [`refresh_reaches_it`].
+fn resolve_refresh(at: Option<&ConnectedAt>) -> Option<(PathBuf, bool)> {
+    let (proxd, is_bundled) = resolve_proxd()?;
+    let reaches = is_bundled
+        && refresh_reaches_it(
+            active_state(&mut systemctl),
+            unit_program(),
+            &stable_proxd_path().ok()?,
+            is_default_daemon(at),
+        );
+    Some((proxd, reaches))
 }
 
 /// Write the unit file `ExecStart`-ing `exec_path` and reload systemd.
@@ -859,12 +935,13 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
             src.display().to_string()
         }
     });
+    let registered = is_enabled();
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
-        registered: is_enabled(),
+        registered,
         running: is_active(),
         proxd_path,
-        notice: None,
+        notice: unit_notice(registered.then(unit_program).flatten()),
     })
 }
 
@@ -881,9 +958,10 @@ pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppErr
             disable()?;
             None
         };
+        let status = launch_agent_status()?;
         Ok(LaunchAgentStatus {
-            notice,
-            ..launch_agent_status()?
+            notice: notice.or(status.notice),
+            ..status
         })
     })
     .await
@@ -893,25 +971,34 @@ pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppErr
 /// Decision-4: compare the running daemon's version (passed from the connected
 /// session) to the version the app would (re)deploy, and report whether a refresh
 /// is offered. Offered ONLY when the app's bundled `proxd` is STRICTLY NEWER than
-/// the running one — never for an externally-managed `proxd`, and never as a
+/// the running one — never for an externally-managed `proxd`, never for a daemon
+/// that the unit does not run ([`refresh_reaches_it`]), and never as a
 /// DOWNGRADE (PR #41 review: the old plain `!=` would offer to revert a *newer*
 /// running daemon — e.g. an external/dogfood proxd ahead of the app's bundle — to
 /// the older bundled copy, dropping live sessions, and the banner's "older than"
 /// copy was backwards in that case).
 ///
-/// `async` for the same reason as [`launch_agent_status`].
-#[tauri::command(async)]
-pub fn proxd_refresh_status(
+/// On a blocking thread: it starts programs, and a slow one must not stop the
+/// window.
+#[tauri::command]
+pub async fn proxd_refresh_status(
+    state: tauri::State<'_, DaemonState>,
     running_version: Option<String>,
 ) -> Result<ProxdRefreshState, AppError> {
-    Ok(refresh_state(resolve_proxd(), running_version))
+    let at = crate::daemon::connected_at(&state).await;
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_state(resolve_refresh(at.as_ref()), running_version)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("refresh status task: {e}")))
 }
 
 /// Decision-4: refresh the service to the app's bundled `proxd` (rewrite the
 /// unit at the resolved path + restart). Refuses for an externally-managed
 /// `proxd` — the app never overrides an operator-provided binary (decision 3)
-/// — and unless the bundle is strictly newer than the connected daemon
-/// ([`refresh_at`]). A restart drops live sessions, so this is
+/// — for a connected daemon that the unit does not run, and unless the bundle is
+/// strictly newer than the connected daemon ([`refresh_at`]). A restart drops
+/// live sessions, so this is
 /// operator-initiated (an offer), not automatic. The restart waits out the old
 /// daemon's drain, so the work runs on a blocking thread, never the main one.
 #[tauri::command]
@@ -926,7 +1013,7 @@ pub async fn proxd_refresh(
     tauri::async_runtime::spawn_blocking(move || {
         refresh_at(
             &one,
-            resolve_proxd(),
+            resolve_refresh(running.at.as_ref()),
             &running.version,
             &proxd_version,
             &mut |proxd: &Path| deploy_unit_guarded(proxd, true, true, &one).map(drop),
@@ -975,6 +1062,7 @@ fn restart_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxd_refresh::refresh_offered;
 
     /// Acquire as `deploy_unit` does, with scratch paths and an isolated lock.
     #[allow(clippy::too_many_arguments)]
@@ -999,6 +1087,72 @@ mod tests {
             systemctl,
             rename,
         )
+    }
+
+    /// The refresh replaces the unit's daemon, so it is offered only where that
+    /// is the connected one.
+    #[test]
+    fn a_newer_bundle_is_offered_where_the_unit_is_the_connected_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let stable = dir.path().join("proxd");
+        let another = dir.path().join("another-proxd");
+        std::fs::write(&stable, b"").unwrap();
+        std::fs::write(&another, b"").unwrap();
+        let mounted = dir.path().join("mount_old/usr/bin/proxd");
+        std::fs::create_dir_all(mounted.parent().unwrap()).unwrap();
+        std::fs::write(&mounted, b"").unwrap();
+        std::fs::write(dir.path().join("mount_old/AppRun"), b"").unwrap();
+        let mounted = Some(mounted);
+        let own = Some(stable.clone());
+        let gone = Some(dir.path().join("mount/usr/bin/proxd"));
+        // (row, the unit's ActiveState, its program, the default state dir's
+        // daemon, the bundle's version, offered) against a running 0.31.1
+        let rows = [
+            ("newer", Ok("active"), &own, true, "0.31.2", true),
+            ("equal", Ok("active"), &own, true, "0.31.1", false),
+            ("restarts", Ok("activating"), &own, true, "0.31.2", true),
+            ("no unit", Ok("inactive"), &own, true, "0.31.2", false),
+            ("failed", Ok("failed"), &own, true, "0.31.2", false),
+            ("no state", Ok(""), &own, true, "0.31.2", false),
+            ("unreadable", Err("no bus"), &own, true, "0.31.2", false),
+            ("not its daemon", Ok("active"), &own, false, "0.31.2", false),
+            (
+                "another program",
+                Ok("active"),
+                &Some(another),
+                true,
+                "0.31.2",
+                false,
+            ),
+            ("gone", Ok("active"), &gone, true, "0.31.2", true),
+            ("in a mount", Ok("active"), &mounted, true, "0.31.2", true),
+            ("not told", Ok("active"), &None, true, "0.31.2", false),
+        ];
+        for (row, state, program, default_daemon, bundled, want) in rows {
+            let state = state
+                .map(|s: &str| format!("{s}\n"))
+                .map_err(str::to_string);
+            let reaches = refresh_reaches_it(state, program.clone(), &stable, default_daemon);
+            assert_eq!(
+                refresh_offered(!reaches, Some("0.31.1"), Some(bundled)),
+                want,
+                "{row}"
+            );
+        }
+    }
+
+    /// Only a unit whose program is gone gets the notice; one that starts
+    /// another `proxd` than the app's may be the operator's own.
+    #[test]
+    fn a_unit_whose_program_is_gone_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("proxd");
+        std::fs::write(&there, b"").unwrap();
+        assert_eq!(unit_notice(Some(there)), None);
+        assert_eq!(unit_notice(None), None);
+        let said = unit_notice(Some(dir.path().join("mount/usr/bin/proxd"))).unwrap();
+        assert!(said.contains("no longer there"), "{said}");
+        assert!(said.contains("off and on again"), "{said}");
     }
 
     #[test]

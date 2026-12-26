@@ -32,8 +32,8 @@ proxd_path: string | null,
 /**
  * What the switch and the state word cannot say. On Linux: that turning
  * the toggle on kept an installed (or running) daemon instead of the
- * app's bundled one (#665 round 1); `None` from a plain status read. On
- * macOS: that the login item starts another daemon than this app's, or
- * one that is gone, and the way out.
+ * app's bundled one (#665 round 1). On both platforms: that the login
+ * item starts a daemon that is gone, and the way out; on macOS also that
+ * it starts another copy's.
  */
 notice: string | null, };

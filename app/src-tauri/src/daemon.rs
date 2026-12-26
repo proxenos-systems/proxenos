@@ -441,14 +441,12 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
 /// Which daemon a session is on. The socket alone does not say: every daemon
 /// of one user listens on the same default path, whatever its state dir.
 #[derive(Debug)]
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(crate) struct ConnectedAt {
     pub(crate) state_dir: PathBuf,
     pub(crate) socket: PathBuf,
 }
 
 /// Which daemon the open session is on. No ping.
-#[cfg(target_os = "macos")]
 pub(crate) async fn connected_at(state: &DaemonState) -> Option<ConnectedAt> {
     state.lock().await.as_ref().map(DaemonSession::at)
 }
