@@ -1006,6 +1006,12 @@ impl NativeWindowsVmBackend {
         // 7. Supervisor (wall-clock + gate; the HCS spontaneous-exit arm is deferred
         //    to M12.4/M12.5).
         let gate = Arc::new(ExitGate::default());
+        // The gate is held from before the supervisor's start until the entry is
+        // in the map: the supervisor's clean-up, which removes the entry, waits
+        // for it. A `create` cancelled in between gives it back, and leaves the
+        // UVM with its supervisor.
+        let creating = Arc::clone(&gate);
+        let until_inserted = creating.cleanup_in_progress.lock().await;
         let supervisor = super::windows_uvm_supervisor_task::spawn(
             super::windows_uvm_supervisor_task::Context {
                 sandbox_id,
@@ -1038,6 +1044,8 @@ impl NativeWindowsVmBackend {
                 harness_image: image_hold.take(),
             },
         );
+        // Before the append below, whose rollback takes the gate.
+        drop(until_inserted);
 
         // Mount records are backend truth (byzantion/9.1): each writable/ro `Bind`
         // records `realization = "9p"` (the vp9fs Plan9 share wired at byzantion/9.7),

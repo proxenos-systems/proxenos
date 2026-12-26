@@ -1417,7 +1417,15 @@ impl FirecrackerBackend {
             return Err(insert_err);
         }
 
+        // The exit gate is held from before the supervisor's start until the
+        // entry is in the map. The supervisor takes it before it removes the
+        // entry, so a VMM that ends in between leaves nothing behind. The
+        // supervisor starts first all the same: the VMM is
+        // `kill_on_drop(false)`, and a `create` cancelled at an await below
+        // must not leave one that nobody observes. It gives the gate back then.
         let gate = Arc::new(ExitGate::default());
+        let creating = Arc::clone(&gate);
+        let until_inserted = creating.cleanup_in_progress.lock().await;
         let supervisor = super::fc_supervisor_task::spawn(super::fc_supervisor_task::Context {
             sandbox_id,
             child,
@@ -1556,6 +1564,8 @@ impl FirecrackerBackend {
                 harness_image: image_fd.is_some(),
             },
         );
+        // Before the append below, whose rollback takes the gate.
+        drop(until_inserted);
 
         // Mount records are backend truth (byzantion/9.1). byzantion/9.3
         // flipped the Bind arm: a writable Bind is served as a 9p share, so
@@ -4445,11 +4455,274 @@ mod tests {
         }
     }
 
+    /// The crate's fake VMM, beside this test binary (Cargo sets
+    /// `CARGO_BIN_EXE_*` for integration tests only).
+    fn fake_vmm() -> PathBuf {
+        let vmm = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .and_then(|deps| deps.parent())
+            .unwrap()
+            .join("fc-fake-vmm");
+        assert!(
+            vmm.is_file(),
+            "the fake VMM is not built at {}: run the crate's tests through a workspace \
+             nextest build, which builds it for the integration tests",
+            vmm.display()
+        );
+        vmm
+    }
+
+    fn fake_vmm_spec(name: &str, networking: NetworkingMode) -> SandboxSpec {
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: name.into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: name.into(),
+        }
+    }
+
     fn ssh_to_github() -> proxenos_capabilities::NetworkPolicy {
         use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
         let host = DnsHostPattern::parse("github.com").unwrap();
         let destination = AllowedDestination::new(host, vec![], vec![Protocol::Ssh]).unwrap();
         NetworkPolicy::new(vec![destination], false, false, None).unwrap()
+    }
+
+    /// A `create` over the fake VMM that waits for a lock the test holds: its row
+    /// is written, its supervisor runs, and its entry is not in the map yet.
+    struct WaitingCreate {
+        create: tokio::task::JoinHandle<Result<Sandbox, SandboxError>>,
+        id: SandboxId,
+        vmm: KillGroupOnDrop,
+        /// The places for shares before this `create` took one.
+        shares_free: usize,
+    }
+
+    impl WaitingCreate {
+        /// Call it while the test holds the rig's egress registry, or the map.
+        async fn start(rig: &BackendRig) -> Self {
+            use super::super::fc_cgroup::PlacementError;
+            let policy = ssh_to_github();
+            let mut spec = fake_vmm_spec("waiting-create", NetworkingMode::DnsAllowList(policy));
+            let share = rig.tmp.path().join("share");
+            std::fs::create_dir_all(&share).unwrap();
+            spec.mounts.push(Mount::Bind {
+                host: share,
+                guest: PathBuf::from("/work"),
+                readonly: false,
+            });
+            // The descriptor limit of a test process may leave room for none.
+            let shares = &rig.backend.p9_share_admission;
+            shares.add_permits(1);
+            let shares_free = shares.available_permits();
+            let (backend, pass) = (rig.backend.clone(), rig.pass.clone());
+            let (user, session) = (rig.user, rig.session);
+            let egress = crate::EgressCapabilities {
+                network_policy: Some(pass.capability_id()),
+                ssh_dial: None,
+            };
+            let idle = Arc::strong_count(&backend.active_vms);
+            let create = tokio::spawn(async move {
+                backend
+                    .create_with_placement(
+                        pass,
+                        spec,
+                        user,
+                        None,
+                        session,
+                        egress,
+                        |_, _, _| {
+                            Err(PlacementError::Unavailable(
+                                "not placed in this test".into(),
+                            ))
+                        },
+                        CONFIGURE_DEADLINE,
+                    )
+                    .await
+            });
+            // The supervisor's context holds a clone of the map.
+            let backend = &rig.backend;
+            let supervised = tokio::time::timeout(Duration::from_secs(10), async {
+                while Arc::strong_count(&backend.active_vms) == idle {
+                    assert!(!create.is_finished(), "create waits for the registry");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            supervised.await.expect("create starts the supervisor");
+            let rows = backend.store.list_active_native_linux_vm().await.unwrap();
+            let [row] = rows.as_slice() else {
+                panic!("one row, got {}", rows.len());
+            };
+            let handle = FcHandle::parse(row.backend_handle.as_deref().unwrap()).unwrap();
+            assert_eq!(shares.available_permits(), shares_free - 1);
+            Self {
+                shares_free,
+                create,
+                id: row.sandbox.id,
+                vmm: KillGroupOnDrop(Arc::new(std::sync::OnceLock::from(handle.pid))),
+            }
+        }
+    }
+
+    /// Wait for `id`'s row to close and return its reason.
+    async fn closed_row(backend: &FirecrackerBackend, id: SandboxId) -> TerminationReason {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+                if let Some(reason) = row.sandbox.termination_reason {
+                    return reason;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the supervisor closes the row")
+    }
+
+    /// A VMM that ends while `create` has written its row and not yet its
+    /// entry: the supervisor waits for the entry and removes it, with its
+    /// accept loops and its egress policy.
+    #[tokio::test]
+    async fn a_vmm_that_ends_before_its_entry_leaves_nothing_behind() {
+        let rig = backend_rig_with(true, Some(fake_vmm()), |audit| audit).await;
+        let egress = rig.backend.egress.clone().unwrap();
+        // The map and not the registry: a walk-back starts at the registry, and
+        // would queue there behind the `create`, whether or not it waited.
+        let map = rig.backend.active_vms.write().await;
+        let WaitingCreate {
+            create,
+            id,
+            vmm,
+            shares_free,
+        } = WaitingCreate::start(&rig).await;
+        assert!(map.is_empty(), "no entry");
+        let registered = tokio::time::timeout(Duration::from_secs(5), async {
+            while !egress.is_registered(id).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        registered.await.expect("create registers the policy");
+        // The control loop serves this silent dial until it ends itself.
+        let control = rig.backend.sandbox_dir(id).join("v.sock_52000");
+        let mut dial = UnixStream::connect(&control).await.unwrap();
+        drop(vmm);
+        // Time for a supervisor that does not wait to walk back: it takes the
+        // policy out first. One that waits leaves it, and this runs its bound.
+        let walked_back = tokio::time::timeout(Duration::from_secs(1), async {
+            while egress.is_registered(id).await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(
+            walked_back.await.is_err(),
+            "the supervisor waits for the entry"
+        );
+        drop(map);
+        create.await.unwrap().expect("the create itself succeeds");
+        let released = tokio::time::timeout(Duration::from_secs(5), async {
+            while rig.backend.active_vms.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        released.await.expect("the supervisor removes the entry");
+        assert!(matches!(
+            closed_row(&rig.backend, id).await,
+            TerminationReason::BackendError(_)
+        ));
+        assert!(!egress.is_registered(id).await, "egress released");
+        let shares = &rig.backend.p9_share_admission;
+        assert_eq!(shares.available_permits(), shares_free);
+        // The sockets' files are gone with the folder, so a new dial shows nothing.
+        let mut byte = [0u8; 1];
+        let end = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read(&mut dial, &mut byte),
+        );
+        let end = end.await.expect("the accept loops have ended");
+        assert_eq!(end.unwrap(), 0);
+    }
+
+    /// Wait until none of `id`'s muxes takes a dial: its accept loops, which own
+    /// the listeners, have ended.
+    async fn assert_muxes_close(backend: &FirecrackerBackend, id: SandboxId) {
+        let dir = backend.sandbox_dir(id);
+        for port in [52000, 52001, 52002] {
+            let mux = dir.join(format!("v.sock_{port}"));
+            let closed = tokio::time::timeout(Duration::from_secs(5), async {
+                while UnixStream::connect(&mux).await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            });
+            closed.await.unwrap_or_else(|_| panic!("{port} closes"));
+        }
+    }
+
+    /// A `create` cancelled between its supervisor's start and its entry, at the
+    /// egress registration and at the insert: its accept loops end, the VMM
+    /// keeps its supervisor, and that closes the row and takes the egress policy
+    /// out at the VMM's end.
+    #[tokio::test]
+    async fn a_create_cancelled_before_its_entry_keeps_its_supervisor() {
+        for at_the_insert in [false, true] {
+            let rig = backend_rig_with(true, Some(fake_vmm()), |audit| audit).await;
+            let egress = rig.backend.egress.clone().unwrap();
+            let (mut registry, mut map) = (None, None);
+            if at_the_insert {
+                map = Some(rig.backend.active_vms.write().await);
+            } else {
+                registry = Some(egress.registry_for_test().hold().await);
+            }
+            let waiting = WaitingCreate::start(&rig).await;
+            let id = waiting.id;
+            if at_the_insert {
+                let registered = tokio::time::timeout(Duration::from_secs(5), async {
+                    while !egress.is_registered(id).await {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                registered.await.expect("create registers the policy");
+            }
+            waiting.create.abort();
+            assert!(waiting.create.await.unwrap_err().is_cancelled());
+            drop((registry, map));
+            let backend = &rig.backend;
+            assert!(backend.active_vms.read().await.is_empty());
+            assert!(backend.sandbox_dir(id).join("v.sock_52000").exists());
+            assert_muxes_close(backend, id).await;
+            let shares = &backend.p9_share_admission;
+            assert_eq!(shares.available_permits(), waiting.shares_free);
+            let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+            assert!(row.sandbox.terminated_at.is_none(), "the VMM still runs");
+            assert_eq!(egress.is_registered(id).await, at_the_insert);
+            drop(waiting.vmm);
+            assert!(matches!(
+                closed_row(backend, id).await,
+                TerminationReason::BackendError(_)
+            ));
+            assert!(!egress.is_registered(id).await, "egress released");
+        }
     }
 
     /// owed/release-readiness/t11/09 through `create` itself: the test above
@@ -4474,20 +4747,8 @@ mod tests {
     async fn an_unconfirmed_created_append_forfeits_the_handshake_through_create() {
         use super::super::NativeSandboxBackend as _;
         use super::super::fc_cgroup::PlacementError;
-        use crate::spec::{ResourceLimits, WasiFeatures};
 
-        let vmm = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .and_then(|deps| deps.parent())
-            .unwrap()
-            .join("fc-fake-vmm");
-        assert!(
-            vmm.is_file(),
-            "the fake VMM is not built at {}: run the crate's tests through a workspace \
-             nextest build, which builds it for the integration tests",
-            vmm.display()
-        );
+        let vmm = fake_vmm();
         let scratch = tempfile::TempDir::new().unwrap();
         let vms = Arc::new(std::sync::OnceLock::new());
         let wrapper_vms = vms.clone();
@@ -4518,32 +4779,7 @@ mod tests {
         if nonces.set(backend.control.pending_nonces.clone()).is_err() {
             unreachable!("set once");
         }
-        let spec = SandboxSpec {
-            kind_requested: SandboxKindRequest::NativeVm,
-            limits: ResourceLimits {
-                memory_bytes: 64 * 1024 * 1024,
-                cpu_millicores: 500,
-                pids_max: Some(64),
-                wall_time: Duration::from_secs(60),
-                wasm_fuel: None,
-                wasm_epoch_deadline_ms: None,
-            },
-            mounts: vec![],
-            env: vec![],
-            networking: NetworkingMode::None,
-            wasm_module: None,
-            wasi_features: WasiFeatures {
-                preopened_dirs: vec![],
-                env_vars: vec![],
-                allow_wasi_threads: false,
-                allow_network: false,
-                daemon_host_functions: false,
-            },
-            label: "t11-09-through-create".into(),
-            recipe_id: String::new(),
-            recipe_content_hash: String::new(),
-            name_hint: "t11-09-through-create".into(),
-        };
+        let spec = fake_vmm_spec("t11-09-through-create", NetworkingMode::None);
 
         // Armed before the spawn: the pid is recorded at the refused append.
         let vmm_group = KillGroupOnDrop(vmm_pid.clone());
