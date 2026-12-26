@@ -908,20 +908,19 @@ which it was run, before step 7:
   prints anything else, the tester stops there: the switch stays off, the
   tester sends you everything it printed and waits for your answer;
 - turns the switch on again, once `proxd leave` has printed "Left the mesh"
-  or has said that this machine has no join record. If it also says that
-  `config.toml` still has a `[mesh]` table, the tester takes the rest of
-  that table out first.
+  or has said that this machine has no join record. Before that the tester
+  looks into `config.toml` once more: what is left of the `[mesh]` table
+  comes out first.
 
-What stays. On the machine: its own keys, its identity file, an entry in
-proxd's audit log if it had installed the list (the root's public key, the
-list's number and how many machines it held) and, if proxd had fetched one,
-the relay pass (`mesh/voucher.b64`); the pass opens nothing on the machine,
-and proxd removes it when it next starts under another root. On the relay, if
-a machine reached it: the member list it was handed stays in memory until the
-relay restarts, or until seven days after the mesh's last pass has run out (a
-pass runs at most seven days); a hash of the root's public key and the number
-of its newest list stay at most until the relay restarts. On the phone: the
-list it signed, and the way on from that is not written yet.
+What stays, besides what proxd has logged. On the machine: its own keys, its
+identity file and, if proxd had fetched one, the relay pass
+(`mesh/voucher.b64`); the pass opens nothing on the machine, and proxd
+removes it when it next starts under another root. On the relay, if a machine
+reached it: the member list it was handed stays in memory until the relay
+restarts, or until seven days after the mesh's last pass has run out (a pass
+runs at most seven days); a hash of the root's public key and the number of
+its newest list stay at most until the relay restarts. On the phone: the list
+it signed, and the way on from that is not written yet.
 
 7. **Clean up.** The tester deletes the request file, on the computer and on
    the phone, and the copies of the two files given to `proxd join` (proxd
