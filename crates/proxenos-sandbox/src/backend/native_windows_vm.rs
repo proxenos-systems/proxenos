@@ -2861,7 +2861,7 @@ mod tests {
             let env = test_env_with_helper(&tmp, helper.clone()).await;
             let sandbox_id = SandboxId(Uuid::new_v4());
             let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
-            let nonce = [7u8; 32];
+            let (_, nonce) = NativeWindowsVmBackend::fresh_nonce_pair().unwrap();
             let control = &env.backend.control;
             control
                 .pending_nonces
@@ -2969,7 +2969,7 @@ mod tests {
             let env = env.await;
             let sandbox_id = SandboxId(Uuid::new_v4());
             let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
-            let nonce = [7u8; 32];
+            let (_, nonce) = NativeWindowsVmBackend::fresh_nonce_pair().unwrap();
             let nonces = &env.backend.control.pending_nonces;
             nonces.write().await.insert(sandbox_id, nonce);
             let attribution = &env.backend.vm_attribution;

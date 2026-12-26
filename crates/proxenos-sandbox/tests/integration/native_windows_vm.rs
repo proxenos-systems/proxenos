@@ -654,6 +654,9 @@ async fn live_hcs_workspace_share_roundtrip() {
                 (Some(t), p)
             }
         };
+    // As proxd's create does it, before the backend sees the path: the helper is given
+    // what comes out here.
+    let host_dir = proxenos_ipc::resolve_shared_path(&host_dir).expect("a path without a link");
     // The picked folder PERSISTS across runs (the runner never cleans it), so a
     // rerun must not be satisfiable by a previous run's artifacts: remove the
     // probe files up front AND salt every content with a per-run nonce.

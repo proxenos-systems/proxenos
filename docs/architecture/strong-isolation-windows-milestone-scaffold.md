@@ -323,6 +323,9 @@ The per-UVM worker virtual account (**`NT VIRTUAL MACHINE\Virtual Machines`,
 `S-1-5-83-0`**) needs read+execute on the kernel + initrd and a traversable path
 — a packaging/ACL requirement, recorded here for the milestone.
 
+> **Update (2026-12-25, PR #1092):** the helper also adds a VM's shared folders,
+> with the connecting user's own rights, without admin rights.
+
 **Fill the two `proxenos-store` Windows stubs**
 ([`crates/proxenos-store/src/lib.rs`](../../crates/proxenos-store/src/lib.rs),
 both currently `unimplemented!()`):
