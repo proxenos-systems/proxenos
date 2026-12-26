@@ -34,7 +34,8 @@
 > daemon's file in the app. The harness's `verify` reads that file's version,
 > whether the launchd job is loaded and whether the endpoint answers, not the
 > version of the daemon that runs. By the code, that one stays the old one until
-> it is started again; since #1090 the app offers this as a refresh.
+> it is started again; since #1090 the app offers this as a refresh. So criterion 7
+> was met for the file alone; the re-run is `owed/release-readiness/t9/26`.
 > **Remaining to a tagged PUBLIC release** (the separate soft-public-
 > availability gate, NOT phase-8): CI signing secrets + an Actions-budgeted
 > `release.yml` run; the ADR-0009 go-public/licensing items; the

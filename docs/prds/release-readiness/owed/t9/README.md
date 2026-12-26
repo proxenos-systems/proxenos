@@ -356,7 +356,7 @@
 
 **[176](./176-the-advisory-scan-does-not-read-spikes-iroh-mesh-whose-ceremony-tools-are-in-use.md)** The advisory scan does not read spikes/iroh-mesh, whose ceremony tools are in use — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/177: unfiled -->
+**[177](./177-the-appimage-s-daemon-refresh-has-not-run-from-a-real-appimage.md)** The AppImage's daemon refresh has not run from a real AppImage — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/178: unfiled -->
 
