@@ -15,10 +15,10 @@
 //! ## Why Landlock is probed, not version-parsed
 //!
 //! [`probe_landlock_support`] answers a security question: may the
-//! Firecracker tier serve a writable host `Bind`, whose ONLY filesystem
-//! confinement is the 9p serving thread's per-thread Landlock ruleset
-//! (`backend::fc_shares`)? So it must observe the LSM itself rather than infer
-//! it. A `landlock_v2: bool` field, probed by parsing
+//! Firecracker tier serve a writable host `Bind`, whose opens, creates,
+//! removes, renames and links only the 9p serving thread's per-thread Landlock
+//! ruleset confines (`backend::fc_shares`)? So it must observe the LSM itself
+//! rather than infer it. A `landlock_v2: bool` field, probed by parsing
 //! `/proc/sys/kernel/osrelease`, used to sit here. It was written for the youki
 //! tier (where landlock is defence-in-depth beneath a mount namespace) and later
 //! reused as the 9p tier's gate, where a version parse is not a safety
@@ -46,11 +46,12 @@ pub enum LandlockSupport {
 
 /// Probe Landlock by building a ruleset, not by parsing a version.
 ///
-/// **ABI v1 (kernel 5.13) is the floor**, not v2. The 9p share server's
-/// confinement rests entirely on the v1 access bits: `Refer`'s absence
-/// is *more* restrictive (a v1 domain denies every cross-directory
+/// **ABI v1 (kernel 5.13) is the floor**, not v2. For what Landlock confines
+/// of the 9p share server (`backend::fc_shares`), the v1 access bits are
+/// enough: `Refer`'s absence is *more* restrictive (a v1 domain denies every cross-directory
 /// `rename`/`link` outright), `Truncate` is reachable only through an
-/// open the v1 bits already gate, and the server issues no `ioctl`. A
+/// open the v1 bits already gate (the server refuses the access mode that
+/// asks for neither read nor write), and the server issues no `ioctl`. A
 /// v1-only kernel therefore confines a share correctly, and the serving
 /// thread's `BestEffort` ruleset reports `PartiallyEnforced` there —
 /// enforced, not unenforced.

@@ -2235,10 +2235,12 @@ See also `docs/architecture/sandboxing.md`,
   Firecracker per-VM mux loops (control, egress, inference, drop, 9p share) and the
   shared Linux egress UDS loop adopt the same support (`future/0089` — before it the mux
   loops ENDED on any accept error at `debug!`, below the daemon's `info` default, and
-  the shared egress loop re-polled a sustained `EMFILE` with no reserve and no pause): a
-  transient fault or exhaustion never ends a loop, and a fatal fault ends it at WARN
-  (the shared egress loop at ERROR — nothing restarts it) — never below the daemon's
-  default level. The macOS per-VM loops accept on AVF's own listener, whose only error
+  the shared egress loop re-polled a sustained `EMFILE` with no reserve and no
+  pause): a transient fault or exhaustion never ends a loop, and a fatal fault
+  ends it at WARN (the shared egress loop at ERROR — nothing restarts it) —
+  never below the daemon's default level. The 9p share's loop also ends, by
+  design, with its share's one connection. The macOS per-VM loops accept on
+  AVF's own listener, whose only error
   is "listener closed" (the VM's delegate channel is gone), so they end on it — at WARN,
   nothing to classify; the Windows per-UVM loops classify `WSAGetLastError` through
   `proxenos_hcs::classify_accept_error` (`WSAEMFILE`/`WSAENOBUFS` back off,
@@ -2246,6 +2248,8 @@ See also `docs/architecture/sandboxing.md`,
   `inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers`,
   `drop_loop_survives_descriptor_exhaustion`,
   `p9_share_accept_loop_survives_descriptor_exhaustion`,
+  `p9_share_takes_one_connection_for_the_life_of_a_vm` (the share's loop ends
+  with its one connection),
   `inference_mux_ends_on_a_fatal_accept_fault_with_a_warn` (the level itself),
   `egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
   `egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning` and
@@ -4160,16 +4164,24 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   control frames (the egress/inference reasoning) — and the no-nonce
   attribution is *stronger* than egress: the per-(VM, share) listener is not
   merely sandbox-scoped, it IS the share binding — one listener, one
-  `(sandbox_id, host_root)` pair fixed at create. Audit coverage is the
+  `(sandbox_id, host_root)` pair fixed at create. Create opens the shared folder
+  once and refuses one that is missing, is no folder or is a link (a link's
+  refusal names its target), or that does not open within 30 seconds; the
+  landlock rule and the server are built from that handle, and the path is not
+  resolved again. Audit coverage is the
   create-time mount record (`realization = "9p"`, byzantion/9.1), never
   per-IO. A read-only `Bind` is a typed refusal naming the phase-9 PRD (the
   crate's server is rw-only); more than `MAX_P9_SHARES` is a typed create-time
-  error. **Confinement is the daemon's, not the crate's.** The `p9` server
-  does NOT clamp `..` and follows in-share symlinks out through
-  `/proc/self/fd` on open (it is written to run inside a minijail); so each
-  accepted connection runs on a dedicated `std::thread` that
-  **landlock-self-restricts to its share root before reading the first
-  frame** — the SOLE filesystem-confinement boundary on this tier, asserted by
+  error. **Confinement is the daemon's, not the crate's.** The `p9` server is
+  written to run inside a minijail and follows in-share symlinks out through
+  `/proc/self/fd` on open; so each accepted connection runs on a dedicated
+  `std::thread` that **landlock-self-restricts to its share root before reading
+  the first frame**. That confines every open, create, remove, rename and link
+  the server makes. Landlock has no right for a change of mode, owner or times,
+  nor for reading attributes; there the vendored server's own checks hold: a
+  name in a request is one component, never `..`, so a handle comes from beneath
+  the share root, and an attribute change checks that its file is still there.
+  Both are asserted by
   our own symlink/`..` escape tests against the REAL server on every Linux
   lane (verified, never trusted from the dep). **Symlink CREATION** is admitted
   (ADR 0027) under a vendored `p9` containment policy — the default-off
@@ -4179,12 +4191,14 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   installs in a shared workspace (`node_modules/.bin` links). The check is
   creation-time and lexical (a later `rename` can re-point a contained
   `..`-target — the recorded residual; a rename-TOCTOU test asserts the server
-  still follows nothing out of root), so landlock stays the boundary for every
-  server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
-  (a self-restricted pooled thread poisons the pool); serving threads are
-  bounded to one live connection per share listener (therefore ≤
-  `MAX_P9_SHARES` per sandbox); a reconnect is admitted after that serving
-  thread exits. **The fid table is bounded too**
+  still follows nothing out of root), and it is landlock that refuses such an
+  open; `mknod` stays refused. `spawn_blocking` is forbidden for serving (a
+  self-restricted pooled thread poisons the pool); a share takes ONE connection
+  for the life of its VM (therefore ≤ `MAX_P9_SHARES` serving threads per
+  sandbox): its listener closes once that connection has sent its first byte,
+  and a share whose connection has ended stays gone for as long as the sandbox
+  lives. A connection that ends before its first byte does not count, since the
+  guest retries a connect that timed out. **The fid table is bounded too**
   (`P9_MAX_FIDS_PER_CONNECTION = 4096`, the vendored crate's default-off
   `Config.max_fids`), on BOTH insert paths — `walk` AND `attach`. Each fid owns
   a rooted host `O_PATH` descriptor, and an opened fid can own a second
@@ -4194,8 +4208,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   a separate minijailed process, whereas ours is IN the daemon and takes
   SQLite, the IPC `accept`, and every other sandbox's control channel down
   with it. A same-fid walk replaces in place and is never refused (the
-  kernel v9fs client re-uses fids that way); `attach` checks before its
-  `openat`, so a refused attach costs no descriptor. **The ceiling and the
+  kernel v9fs client re-uses fids that way); `attach` checks before it makes its
+  descriptor, so a refused attach costs none. **The ceiling and the
   descriptor budget are ONE change.** Admission reserves 8196 descriptors per
   share (two per fid plus fixed listener/server overhead), up to 16 shares
   daemon-wide, only after preserving 65536 descriptors of non-share headroom.
@@ -4213,12 +4227,13 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `kernel_at_least(5, 19)` until the M1 correction, so a ≥ 5.19 kernel with
   the LSM compiled out, absent from the boot `lsm=` list, or blocked by an
   outer seccomp filter passed the gate and was then served unconfined — while
-  every confinement test self-skipped on exactly those hosts. **ABI v1 (5.13)
-  is the floor, not v2:** confinement rests entirely on the v1 access bits
-  (`Refer`'s absence denies ALL cross-directory rename/link — more
+  every confinement test self-skipped on exactly those hosts. **ABI v1 (5.13) is
+  the floor, not v2:** for what landlock confines here, the v1 access bits are
+  enough (`Refer`'s absence denies ALL cross-directory rename/link — more
   restrictive, not less; `Truncate` is reachable only through an open the v1
-  bits already gate; the server issues no `ioctl`). The probe is taken ONCE at
-  `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
+  bits already gate, since the server refuses the access mode that asks for
+  neither read nor write; the server issues no `ioctl`). The probe is taken ONCE
+  at `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
   the `#[doc(hidden)]` injection seam that makes the refusal testable, and it
   is a constructor rather than an env var ON PURPOSE — an env override on this
   gate would be a production-reachable bypass of the boundary it holds. The
@@ -4228,7 +4243,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   out-of-process landlocked sidecar per share root; the shipped serving half
   is a pure function of `(stream, share_root)`, so a future flip moves only
   *who* calls it. Guest realization: the `proxenos.mount9p.<i>` entrypoint
-  branch (byzantion/9.4).
+  branch (byzantion/9.4). Pinned by
+  `p9_share_takes_one_connection_for_the_life_of_a_vm` (one connection),
+  `create_refuses_a_writable_bind_that_is_no_folder` and
+  `p9_share_serves_the_directory_that_create_opened` (the folder that create
+  opened), `p9_share_names_are_single_components`,
+  `p9_share_attributes_outside_the_share_are_out_of_reach` and
+  `p9_share_attribute_change_is_refused_once_the_host_moved_the_file_out` (names
+  and attribute changes), and `p9_share_open_and_create_ask_for_read_or_write`
+  (the access mode).
 
 - **CID hygiene.** The guest-facing CID allocator is monotonic per daemon
   lifetime; listener teardown precedes any possible reuse. If CIDs ever
