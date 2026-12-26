@@ -245,8 +245,22 @@ impl ControlHost {
     pub(crate) async fn accept_control_handshake(
         &self,
         attribution: &dyn PeerAttribution,
+        conn: Connection,
+        hello: SandboxControlHello,
+    ) -> Result<(), SandboxError> {
+        self.accept_control_handshake_of(attribution, conn, hello, false)
+            .await
+    }
+
+    /// [`Self::accept_control_handshake`] of a guest that mounts its folders only
+    /// `after_ready`, the answer to its hello (an HCS guest with shares, owed
+    /// release-readiness/t6/03). Every other guest has mounted before it says hello.
+    pub(crate) async fn accept_control_handshake_of(
+        &self,
+        attribution: &dyn PeerAttribution,
         mut conn: Connection,
         hello: SandboxControlHello,
+        after_ready: bool,
     ) -> Result<(), SandboxError> {
         // 1. Nonce verification: pull the pending entry and
         //    bytewise-compare against the inbound hello. The pop is
@@ -341,8 +355,22 @@ impl ControlHost {
             .write()
             .await
             .remove(&hello.sandbox_id);
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn, notices, egress_notices);
+        let (channel, entrypoint_hello) =
+            LiveControlChannel::spawn_with_hello(hello.sandbox_id, conn, notices, egress_notices);
         let outgoing = channel.outgoing.clone();
+
+        // 4b. Such a guest is ready when it sends its `EntrypointHello`, after the
+        // mounts. Until then `exec_in` says `not_found`, so that no command's time
+        // limit runs during them. The wait ends with the connection too, at the latest
+        // when the VM is stopped. Before step 5, so that a guest whose mounts fail has
+        // used no credential handle.
+        if after_ready {
+            entrypoint_hello.await.map_err(|_| {
+                SandboxError::Backend(
+                    "the guest's connection ended before its folders were mounted".into(),
+                )
+            })?;
+        }
 
         // 5. H.3: deliver pending credentials. The control_channel
         // owner task scrubs the in-frame strings via
@@ -1299,16 +1327,40 @@ const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_se
 /// keep the 16 MiB limit of the wire.
 const CONTROL_HELLO_MAX_BYTES: usize = 4 * 1024;
 
-/// One VM tier's control listener, for [`serve_control_listener`].
+/// One VM tier's control listener, for [`serve_control_connections`].
 pub(crate) trait ControlListener: Send + 'static {
     /// How the binding-mismatch wire string names this listener
-    /// ([`read_bound_control_hello`]'s `listener_label`).
+    /// ([`read_bound_control_hello`]'s `listener_label`). Not on Windows, where the
+    /// handshake that waits for shares names its listener itself.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     const LABEL: &'static str;
 
     /// The next connection, adopted and not read from. `None` ends the loop: a
     /// fault that no retry repairs, which the implementation has logged. An
     /// `Err` item is a connection that could not be adopted.
     fn accept(&mut self) -> impl Future<Output = Option<Result<Connection, SandboxError>>> + Send;
+}
+
+/// [`serve_control_connections`] with the handshake of a guest that has mounted its
+/// folders before it says hello: Firecracker and macOS.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) async fn serve_control_listener<L: ControlListener>(
+    listener: L,
+    backend: Arc<impl crate::supervisor::SandboxSupervisor + 'static>,
+    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    sandbox_id: SandboxId,
+) {
+    let backend = &backend;
+    serve_control_connections(
+        listener,
+        pending_nonces,
+        sandbox_id,
+        |mut conn| async move {
+            let hello = read_bound_control_hello(&mut conn, sandbox_id, L::LABEL).await?;
+            backend.accept_control_handshake(conn, hello).await
+        },
+    )
+    .await;
 }
 
 /// The control-port loop of the three VM tiers. Until the sandbox's nonce is
@@ -1321,12 +1373,18 @@ pub(crate) trait ControlListener: Send + 'static {
 /// The handshake runs inside this task, so aborting the loop also closes the
 /// connection it serves. From the ready frame on, the channel's own task holds
 /// that connection: it sends what is queued and ends once its senders are gone.
-pub(crate) async fn serve_control_listener<L: ControlListener>(
+///
+/// `handshake` serves one connection: it reads the hello under
+/// [`read_bound_control_hello`]'s limits and takes the connection over or drops it.
+pub(crate) async fn serve_control_connections<L, F>(
     mut listener: L,
-    backend: Arc<impl crate::supervisor::SandboxSupervisor + 'static>,
     pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
     sandbox_id: SandboxId,
-) {
+    handshake: impl Fn(Connection) -> F,
+) where
+    L: ControlListener,
+    F: Future<Output = Result<(), SandboxError>>,
+{
     let mut warned = false;
     while let Some(accepted) = listener.accept().await {
         // Taking the lock costs the task some of its tokio budget, so a guest
@@ -1347,11 +1405,7 @@ pub(crate) async fn serve_control_listener<L: ControlListener>(
             }
             continue;
         }
-        let served = async {
-            let mut conn = accepted?;
-            let hello = read_bound_control_hello(&mut conn, sandbox_id, L::LABEL).await?;
-            backend.accept_control_handshake(conn, hello).await
-        };
+        let served = async { handshake(accepted?).await };
         if let Err(error) = served.await {
             tracing::warn!(sandbox_id = %sandbox_id, %error, "guest handshake failed");
         }
@@ -1361,7 +1415,7 @@ pub(crate) async fn serve_control_listener<L: ControlListener>(
 /// Read the first frame off an accepted control-channel connection,
 /// require a `SandboxControlHello` bound to THIS listener's
 /// `sandbox_id`, and decode it. The caller (the container tier's
-/// `handshake_one_uds`, or [`serve_control_listener`] on the VM tiers) hands
+/// `handshake_one_uds`, or what [`serve_control_connections`] runs on the VM tiers) hands
 /// the connection plus the decoded hello to
 /// `accept_control_handshake`, which re-checks the nonce + peer
 /// attribution and installs the `LiveControlChannel`.
@@ -2051,6 +2105,149 @@ mod tests {
                 .await
                 .contains_key(&sandbox_id)
         );
+    }
+
+    /// A handshake of a guest that mounts after the answer, and all it has queued.
+    struct MountingGuest {
+        th: Arc<TestHost>,
+        sandbox_id: SandboxId,
+        pass: CapabilityCheckPass,
+        guest: Connection,
+        served: tokio::task::JoinHandle<Result<(), SandboxError>>,
+        _tmp: TempDir,
+    }
+
+    /// With `mounted` its `EntrypointHello` lies there before proxd looks for it.
+    async fn mounting_guest(mounted: bool) -> MountingGuest {
+        let tmp = TempDir::new().unwrap();
+        let th = Arc::new(test_host(&tmp).await);
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+        let pass = exec_pass(&th, user_id, session_id).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [7u8; 32];
+        let host = &th.host;
+        host.pending_nonces.write().await.insert(sandbox_id, nonce);
+        host.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                owning_task: None,
+                entries: vec![],
+            },
+        );
+        let files = PendingClientFiles::bounded(plumbing("Host *\n", "")).unwrap();
+        let queued = &host.pending_client_files;
+        queued.write().await.insert(sandbox_id, files);
+
+        let (daemon, mut guest) = conn_pair();
+        if mounted {
+            guest.send(&entrypoint_hello()).await.unwrap();
+        }
+        let serving = Arc::clone(&th);
+        let served = tokio::spawn(async move {
+            let attribution = StubAttribution {
+                attributed: Some(sandbox_id),
+            };
+            let hello = SandboxControlHello {
+                sandbox_id,
+                nonce,
+                request_id: 42,
+            };
+            let host = &serving.host;
+            host.accept_control_handshake_of(&attribution, daemon, hello, true)
+                .await
+        });
+        let answer = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            answer.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        MountingGuest {
+            th,
+            sandbox_id,
+            pass,
+            guest,
+            served,
+            _tmp: tmp,
+        }
+    }
+
+    fn entrypoint_hello() -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::EntrypointHello(Default::default())),
+        }
+    }
+
+    impl MountingGuest {
+        /// Whether the credentials and the client files still wait for the guest.
+        async fn queued(&self) -> (bool, bool) {
+            let host = &self.th.host;
+            let credentials = host.pending_credentials.read().await;
+            let files = host.pending_client_files.read().await;
+            let id = &self.sandbox_id;
+            (credentials.contains_key(id), files.contains_key(id))
+        }
+
+        async fn served(&mut self) -> Result<(), SandboxError> {
+            let served = &mut self.served;
+            tokio::time::timeout(std::time::Duration::from_secs(10), served)
+                .await
+                .expect("the handshake still waits")
+                .unwrap()
+        }
+    }
+
+    /// Owed release-readiness/t6/03: a guest that mounts after the answer takes no
+    /// command before its `EntrypointHello`, so no command's time limit runs during the
+    /// mounts. What was queued for it is delivered then, ahead of any command.
+    #[tokio::test]
+    async fn a_guest_that_mounts_after_the_answer_takes_commands_only_then() {
+        let mut rig = mounting_guest(false).await;
+        let early = std::time::Duration::from_millis(200);
+        let early = tokio::time::timeout(early, &mut rig.served).await;
+        assert!(early.is_err(), "ready before its mounts: {early:?}");
+        assert!(!rig.th.host.has_live_control_channel(rig.sandbox_id).await);
+        assert_eq!(rig.queued().await, (true, true));
+        let command = sleep_exec(std::time::Duration::from_secs(1));
+        let host = &rig.th.host;
+        let refused = host
+            .exec_in(rig.pass.clone(), rig.sandbox_id, command, ExecStop::new())
+            .await;
+        assert!(
+            matches!(refused, Err(SandboxError::NotFound)),
+            "{refused:?}"
+        );
+
+        rig.guest.send(&entrypoint_hello()).await.unwrap();
+        rig.served().await.expect("it has mounted");
+        assert!(rig.th.host.has_live_control_channel(rig.sandbox_id).await);
+        assert_eq!(rig.queued().await, (false, false));
+        let first = recv_control_frame(&mut rig.guest).await;
+        assert!(matches!(first.body, Some(ScfBody::SshClientFiles(_))));
+    }
+
+    /// The other order: the guest has mounted before proxd looks.
+    #[tokio::test]
+    async fn a_guest_that_has_mounted_at_once_is_not_missed() {
+        let mut rig = mounting_guest(true).await;
+        rig.served().await.expect("it has mounted");
+        assert!(rig.th.host.has_live_control_channel(rig.sandbox_id).await);
+    }
+
+    /// A connection that ends during the mounts ends the wait: the handshake fails, no
+    /// command ever reaches the sandbox, and no credential handle was used.
+    #[tokio::test]
+    async fn a_guest_that_ends_during_its_mounts_is_never_ready() {
+        let mut rig = mounting_guest(false).await;
+        let (_, closed) = conn_pair();
+        drop(std::mem::replace(&mut rig.guest, closed));
+        let error = rig.served().await.expect_err("it has not mounted");
+        assert!(
+            error
+                .to_string()
+                .contains("before its folders were mounted")
+        );
+        assert!(!rig.th.host.has_live_control_channel(rig.sandbox_id).await);
+        assert_eq!(rig.queued().await, (true, true));
     }
 
     // ============================================================

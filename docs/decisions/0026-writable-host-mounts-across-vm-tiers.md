@@ -35,6 +35,12 @@
 > patch, default-off knob), closing the shared-workspace asterisk above.
 > The per-thread-landlock confinement model and the ro-Bind typed refusal
 > stand unchanged.
+> **Amended (decision 2, 2026-12-25):** the vendored `p9` now checks
+> names and attribute changes itself, because landlock has no right for
+> them; the per-thread landlock confines every open, create, remove,
+> rename and link. A share is the folder that create opened, and takes
+> one connection for its VM's life. Current rule: `invariants.md`,
+> "Writable host `Bind`s".
 > **Amended (decision 6, release-readiness 0141 B-lite, 2026-10-13; keyed by the recipe id, with the collection refusal, release-readiness T13 `future/0268`, 2026-10-19):** an omitted **harness** path no longer refuses the launch on a tier where that role binds (Linux container, macOS AVF, Windows `Native`). proxd realizes it as the recipe's managed harness folder, `<collection>/<recipe id>/harness` (`~/.proxenos/recipes` on Linux/macOS, `%LOCALAPPDATA%\proxenos-recipes` on Windows); the per-recipe directory `<collection>/<recipe id>/` holds the recipe's harness data (the `harness/` folder today). It is created on first launch and kept across launches and recipe removal, so the harness's installed tools and login persist without a second folder pick. One sandbox per daemon may use a folder at a time; a second launch is refused, naming the holder. Exclusivity across daemons and across a daemon restart is deferred ([`future/0250`](../future/0250-one-live-sandbox-per-harness-folder-across-daemons.md)). A supplied path overrides the default. A host path supplied on a recipe launch for any role that is inside the collection, or that contains it, is refused (`bad_request`) unless it is the HARNESS role's path to this recipe's own folder. So a recipe launch cannot name another recipe's harness data, sign-in or installed tools through the collection, nor bind the whole collection through an ancestor such as a home-directory workspace (`~`, `~/.proxenos`, `/`; on Windows `C:\Users\<you>`, `%LOCALAPPDATA%`); the refusal names the fix: choose a folder that does not contain the collection. This is stricter than N12, which only warns on a bind that contains the state directory. The test is lexical and runs against both the configured and the canonical spelling of the collection, so a collection-side alias (`/home` ↔ `/var/home`) is caught; a caller-side spelling of the collection or of an ancestor (a symlink, a Windows short name, trailing dot, admin share or junction, a non-ASCII case or normalization variant, a `/proc/self/root` path, the macOS `/System/Volumes/Data` firmlink spelling) is not. Raw create is not checked: the lifecycle capability already admits any host path, and the owner session holds both, so this guards a mistaken launch path and a future launch-only principal, not the session holder. Decision 6's all-or-nothing loudness now governs the **workspace** role only: it stays required on those tiers, because a forgotten picker is not consent to scratch. The `NativeVm` tiers (Linux Firecracker, Windows HCS) are unchanged: the harness is guest tmpfs and a supplied harness path is refused.
 > **Amended (decision 6, release-readiness harness image, 2026-10-20):** on Linux Firecracker and Windows HCS (both kinds), the harness role is the recipe's harness image, `<collection>/<recipe id>/harness_image` (`.vhdx` on HCS), attached as a writable block device and mounted ext4 by the guest entrypoint; the host never mounts or interprets its filesystem. A supplied harness path is refused on those tiers. A launch whose lifecycle lacks `allow_writable_binds` gets guest tmpfs instead. The Linux container tier keeps the managed folder (B-lite, above); the 2026-10-13 amendment's folder now applies to the Linux container and, until its own build, macOS AVF. Windows `Native`'s managed `harness/` folder is no longer used (kept, never deleted).
 > **Supersedes (partially):** [ADR 0023](0023-linux-microvm-firecracker-backend.md)
@@ -194,6 +200,12 @@ principal is the already-recorded `S-1-5-83-0`. (Detail + the deferred
 guest-mount half — the current Windows guest kernel still lacks 9p until
 9.8 — in the PRD risk table S1/S2.) RO is enforced host-side by the flag
 — stronger than any guest mount option.
+
+> **Amended (2026-12-25, PR #1092):** the helper adds the shares after the
+> start, with the connecting user's token, so it does more than the VM's
+> lifecycle. A share without that token is served past the access lists inside
+> the folder (measured 2026-12-23). The S2 finding above, `S-1-5-83-0`, says
+> which account opens the port, not whose rights hold the guest.
 
 ### 4. The new planes carry no identity claim; attribution stays structural
 

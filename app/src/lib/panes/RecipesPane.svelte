@@ -15,7 +15,7 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
-  import { unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
+  import { noWorkspaceLine, unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -557,20 +557,29 @@
     return p?.roles.find((r) => r.role === "harness") ?? null;
   });
   /** The reserved path line (D6): a refused harness home, else the empty
-   * binding-tier picker's prompt. Launch is disabled while it is set. */
+   * picker's line. */
   const pathLine = $derived.by(() => {
     const p: LaunchPlanView | null = plan;
     if (!p) return "";
     const unknown = unknownRoleRefusal(p.roles);
     if (unknown) return unknown;
-    if (workspaceRole?.required && !workspacePath) {
-      return p.remembered_missing
-        ? "The remembered workspace folder is gone. Choose a workspace folder."
-        : "Choose a workspace folder.";
-    }
-    return "";
+    if (!workspaceRole || workspacePath) return "";
+    return noWorkspaceLine(p, workspaceRole.required, workspaceCleared);
   });
-  const launchReady = $derived(plan !== null && pathLine === "");
+  /** A remembered folder that is not filled in can be cleared too, or its line
+   * would come back at every launch. */
+  const clearable = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (workspacePath) return true;
+    return !workspaceCleared && !!p && (p.remembered_missing || p.remembered_link);
+  });
+  /** Whether the launch has the folders it needs. An optional workspace that is
+   * not chosen has a line at most, and does not hold the launch. */
+  const launchReady = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p || unknownRoleRefusal(p.roles)) return false;
+    return !workspaceRole?.required || workspacePath !== null;
+  });
   /** A live sandbox of the same recipe (by its id, which keys the harness
    * folder), from the launch history and the sandbox list already loaded;
    * only where the home is shared. A missing observation is not a claim
@@ -1241,7 +1250,7 @@
           <button class="btn small" onclick={() => pickWorkspace()}>Choose…</button>
           <button
             class="btn small"
-            disabled={!workspacePath}
+            disabled={!clearable}
             onclick={() => {
               workspacePath = null;
               workspaceCleared = true;
@@ -1547,7 +1556,7 @@
 
     <h4 aria-labelledby="{uid}-h-mounts">
       <span id="{uid}-h-mounts">Mounts</span><Info
-        text="The only host folders the sandbox sees; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+        text="The host folders shared with the sandbox; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
       />
     </h4>
     {#each editing.mount_spec as m, i (i)}

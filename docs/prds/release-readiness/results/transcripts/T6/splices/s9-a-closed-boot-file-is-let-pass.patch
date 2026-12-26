@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-hcs-helper/src/shares.rs b/crates/proxenos-hcs-helper/src/shares.rs
+index 3a8137033..7ada7b72d 100644
+--- a/crates/proxenos-hcs-helper/src/shares.rs
++++ b/crates/proxenos-hcs-helper/src/shares.rs
+@@ -114,9 +114,11 @@ impl Client {
+ /// Open `path` as the user, if it is the file's own path (see
+ /// [`Client::open_boot_files`]).
+ fn open_in_place(token: &UserToken, path: &str) -> anyhow::Result<File> {
+-    let file = token
+-        .open_file(Path::new(path))
+-        .map_err(|e| anyhow::anyhow!("refusing a VM that boots from {path}: {}", why(&e)))?;
++    let file = match token.open_file(Path::new(path)) {
++        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(File::open("NUL")?),
++        opened => opened
++            .map_err(|e| anyhow::anyhow!("refusing a VM that boots from {path}: {}", why(&e)))?,
++    };
+     let own =
+         proxenos_ipc::opened_path(&file).with_context(|| format!("find where {path} lies"))?;
+     let own = proxenos_ipc::without_verbatim_drive_prefix(&own);

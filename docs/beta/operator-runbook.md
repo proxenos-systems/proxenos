@@ -489,6 +489,9 @@ R4's runbook lays it out:
    the relay reads it) and `agora-beta.endpoint-id` into
    `~/rr-beta-artifacts`. Record the endpoint
    id: it fills the seat snippet's `[[mesh.coordinators]] endpoint_id`.
+
+   This step is for our own test mesh. For a tester's mesh, agora-beta gets no
+   key of either kind here: see Part E.
 3. **Sign on the iPad.** The review shows one "Add machine" row
    (agora-beta), the relay set changing from empty to `usw1-1`, and the grant
    plane untouched. The relay's row also says "If you only expected a
@@ -740,7 +743,8 @@ ceremony names a relay set without it.
 `docs/beta/README.md` makes retention promises. They hold only if the
 steps that enforce them are live. **Don't send the notice to a tester until
 every check below passes.** If one fails and you can't fix it, edit the
-notice's matching row first, so it says what is actually true.
+notice's matching row first, so it says what is actually true. Some rows have
+no check here; the table says so.
 
 ```
 ! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; grep -c "^events_jsonl" /etc/proxenos-agora-beta/config.toml'
@@ -752,9 +756,175 @@ notice's matching row first, so it says what is actually true.
 |---|---|
 | The relay's system log: memory only, about 8 days | `Storage=volatile`, `MaxRetentionSec=7day` and `MaxFileSec=1day` are printed; the file count outside `/run` is `0` (on fsn1, only files that predate agora-beta); both syslog daemons are inactive |
 | (no relay event file) | the `events_jsonl` count is `0` |
+| The relay's memory: memory only, while the relay runs | no check here: agora-beta keeps its meshes, connections and member lists in memory and writes none of them to a file |
 | The web proxy's error log: memory only, about 8 days | on the entitlement host, the same three journald settings and a `0` count outside `/run` |
 | The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
+| Your first member list and your root's public key: deleted at the end of the setup session | no check here: this row is kept by hand, in Part E step 7 of each tester's session |
+| Your subscription or grant: until the beta ends, the database destroyed within 30 days after | no check here: A10, when the beta ends |
+| Who you are ↔ your root's fingerprint: deleted within 30 days of the beta's end | no check here: your notes, with A10 when the beta ends |
+| TestFlight: Apple's policy | no check here: Apple keeps it |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
 drop-in on fsn1 is the operator's decision (Q1); without it, change the
 notice's journal row to fsn1's retention before sending it.
+
+## Part E — a tester's first mesh (the session with the tester)
+
+A tester's mesh is new. It has no member list yet, so `mesh-root` has nothing
+to compose from, and no download holds a tool that can. Its first request is
+written by hand from public values, on the tester's own machine, from
+[`first-request.example.json`](first-request.example.json).
+
+In a tester's mesh agora-beta is a member with **no capability key**, from the
+first member list on. No key is made for it anywhere: never give it `--mint`
+or `--adopt`. B3's `--mint` is for our own test mesh only.
+
+The first tester's session is the first time that this request is signed on a
+real phone. If the phone or the relay refuses it, the session ends there: do
+step 7, and remove the comp grant (A9) if it was added. If `proxd join` has
+been run on a machine by then, undo the joins first (after step 6).
+
+**Before the session.** The tester's proxd and desktop app come from a build
+that holds coordinator roles part 1 whole (DIST-18), and every other line of
+the list "Before outside distribution" in
+`docs/prds/release-readiness/README.md` holds for what the tester gets,
+except what only this session can show (owed t13/85, point 4). Send the tester
+`first-request.example.json`, `seat-config.toml` and the relay's three
+values: the name `usw1-1`, the address
+`https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Build
+the two tools that step 5 runs:
+
+```
+! cd ~/workspace/proxenos/spikes/iroh-mesh && cargo build --examples
+```
+
+1. **The root.** The tester creates the root in LLM Root Beta, in a build
+   that has the shorter no-key line (owed t13/85, point 3). The phone writes
+   the root's public key, `root-pub.sec1`, only when it signs, so the comp
+   grant (A9) waits for step 5.
+
+**Where `proxd` is.** On a Mac it is inside the app:
+`/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux the app keeps a
+copy at `~/.local/share/proxenos/bin/proxd` once "Start the daemon at login"
+has been on in its Settings, and the copy stays when the switch is off. On
+both, the tester turns that switch on once first (it also writes the first
+`config.toml`), and types the full path wherever a step says `proxd`.
+`proxd identity` and `proxd join` need the daemon stopped: turn the switch
+off before step 2, and on again at the end of step 6.
+
+2. **Each machine's identity.** On each machine the tester runs
+   `proxd identity` ([`adding-a-machine.md`](../user/adding-a-machine.md),
+   step 1). It makes that machine's keys there and prints one line that holds
+   their public halves.
+3. **The request.** The tester copies the example and changes four things:
+   - `ceremony_id`: a new value;
+   - `new`: one entry for each machine, with the `endpoint_id` and the
+     `capability_pubkey` of its identity line, and a name;
+   - the entry named `relay-coordinator`: its `endpoint_id` is agora-beta's,
+     as the tester notice gives it. It has no `capability_pubkey` line. Do
+     not add one;
+   - `relays`: the beta relay, with the three values you sent.
+4. **Sign.** The tester puts the request file on the phone and imports it
+   with the app's file picker (it takes a `.json` file), then checks four
+   things before signing:
+   - the "Add machine" rows are the tester's machines plus one;
+   - each machine's row shows the first 16 characters of the `endpoint_id`
+     and of the `capability_pubkey` that machine printed;
+   - the remaining row reads "No capability key" and shows the first 16
+     characters of agora-beta's endpoint id;
+   - the relay's row reads `usw1-1 · Relay authorized` and
+     `https://usw1-1.relay.beta.proxenos.systems  (us-west)`.
+
+   If one of them is not so, the tester closes without signing, corrects the
+   request and imports it again: nothing is saved before signing. The relay's
+   row says "If you only expected a renewal, check with the sender first.",
+   and "Close without signing" is highlighted: both are expected here, since
+   this request adds a relay.
+5. **Your two checks and the grant, before any machine joins.** The tester
+   sends you the two files the phone shares, `root-pub.sec1` and
+   `snapshot-1.bin` (the member list). A number above 1 means that the phone
+   had already recorded an earlier list: stop. The files hold public values
+   only, and the relay gets the same list from the tester's machines.
+
+   First the root. The tester taps "Show root key QR + fingerprint" on the
+   phone and reads you the Fingerprint (four groups of four). It must equal
+   the first 16 characters that this prints:
+
+   ```
+   ! shasum -a 256 <full path of root-pub.sec1>
+   ```
+
+   Then verify the list under that root, and read the coordinator's slot:
+
+   ```
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <full path of snapshot-1.bin> <full path of root-pub.sec1> && target/debug/examples/dump_members <full path of snapshot-1.bin> | jq '.members[] | select(.endpoint_id == "7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b") | .capability_pubkey'
+   ```
+
+   Expect `"verified": true`, a `member_count` of the tester's machines plus
+   one, and as the last line `""` (an empty string). A "No such file" error
+   is a wrong path: fix the command and run it again. Anything else, or no
+   last line: stop. No machine joins with this member list, no grant is
+   added, and the session ends there (step 7). The phone has saved the list,
+   and the way on from that is not written yet.
+
+   If both checks pass, add the comp grant (A9, on the beta entitlement host)
+   for that `root-pub.sec1`.
+6. **Join.** On each machine the tester runs
+   `proxd join root-pub.sec1 snapshot-1.bin` with the phone's two files. It
+   asks for 16 characters: the tester types the Fingerprint from "Show root
+   key QR + fingerprint", not the "Public key" line of the phone's first
+   screen. With these two files `proxd join` prints no coordinator entry, and
+   says so. Add the `[mesh]` line it prints and the lines of
+   [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
+   with agora-beta's endpoint id in place of the zeros, then turn the switch
+   on again. The join code it shows at the end is not needed: the phone has
+   no place to type it yet. Then the tester opens the app's Fleet pane: under
+   Coordinator, the row that begins with the first 8 characters of
+   agora-beta's endpoint id must show Connected "yes". If it does not, the
+   machine has not reached the coordinator, and the session ends there:
+   undo the joins (below), then step 7, and remove the comp grant (A9).
+
+**Undoing the joins.** If the session ends after `proxd join` has been run on
+any machine, whatever the reason (a join that stopped part-way, a daemon that
+does not start with the new lines, a machine that does not reach the
+coordinator, a relay that refuses), the tester does this on each machine on
+which it was run, before step 7:
+
+- turns the "Start the daemon at login" switch off, as before step 2;
+- takes the whole `[mesh]` table out of `config.toml`, with everything under
+  it: the line that `proxd join` printed, a relay choice made in the app's
+  Fleet pane, and the `[mesh.entitlement]` and `[[mesh.coordinators]]`
+  tables. Where nothing was added yet, there is nothing to take out. This
+  comes first because `proxd leave` reads `config.toml` and stops at a
+  mistyped line;
+- runs `proxd leave` with the full path, on a Mac
+  `/Applications/Proxenos.app/Contents/MacOS/proxd leave`. It prints "Left
+  the mesh. Removed:" and the files it removed: after a finished join the
+  root key, the member list, its record of the join, and proxd's own copy
+  of the list if the daemon had started. Where the join installed nothing,
+  it says that this machine has no join record and removes nothing, which
+  is right there. If it says that this state directory is in use, proxd has
+  not stopped yet: wait until the switch shows off, and run it again. If it
+  prints anything else, the tester stops there: the switch stays off, the
+  tester sends you everything it printed and waits for your answer;
+- turns the switch on again, once `proxd leave` has printed "Left the mesh"
+  or has said that this machine has no join record. Before that the tester
+  looks into `config.toml` once more: what is left of the `[mesh]` table
+  comes out first.
+
+What stays, besides what proxd has logged. On the machine: its own keys, its
+identity file and, if proxd had fetched one, the relay pass
+(`mesh/voucher.b64`); the pass opens nothing on the machine, and proxd
+removes it when it next starts under another root. On the relay, if a machine
+reached it: the root's public key and a hash of it, and the member list the
+relay was handed, stay in memory until the relay restarts, or until seven
+days after the mesh's last pass has run out (a pass runs at most seven
+days); the hash and the number of the mesh's newest list stay at most until
+the relay restarts. On the phone: the list it signed, and the way on from
+that is not written yet.
+
+7. **Clean up.** The tester deletes the request file, on the computer and on
+   the phone, and the copies of the two files given to `proxd join` (proxd
+   installed its own). Delete your copies of `root-pub.sec1` and
+   `snapshot-1.bin`. Keep no copy of what step 5 printed. Do this step also
+   when the session ends early.

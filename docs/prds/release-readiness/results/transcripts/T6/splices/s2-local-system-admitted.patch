@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-hcs/src/token_rule.rs b/crates/proxenos-hcs/src/token_rule.rs
+index 81870e7d7..0c55ffbc7 100644
+--- a/crates/proxenos-hcs/src/token_rule.rs
++++ b/crates/proxenos-hcs/src/token_rule.rs
+@@ -49,9 +49,6 @@ pub(crate) fn check_user(process: &str, pipe: &str) -> Result<(), UserTokenError
+             pipe: pipe.to_owned(),
+         });
+     }
+-    if process == LOCAL_SYSTEM {
+-        return Err(UserTokenError::LocalSystem);
+-    }
+     Ok(())
+ }
+ 

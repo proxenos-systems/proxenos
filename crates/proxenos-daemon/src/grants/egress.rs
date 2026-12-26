@@ -456,7 +456,9 @@ mod tests {
                         allowed_routes: vec![],
                         chain_depth: 1,
                         not_after_unix: NOW + 86_400,
-                        capability_pubkey: vec![],
+                        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec(),
                         transport_key_kind: 0,
                         not_before_unix: NOW - 86_400,
                         key_provenance: 0,
@@ -1058,12 +1060,14 @@ mod tests {
         // and four in tests. A new call site changes this table on purpose:
         // gortyn/6.1's live-touch driver added two (`FactorPublicKey::verify`
         // on the touch's signature and on its control), needle matches that
-        // are no grant-plane call.
+        // are no grant-plane call. The installer's tests added one: their
+        // rig's verdict on what a set grants, before and after a restart.
         let expected: std::collections::BTreeMap<String, usize> = [
             ("agent/tests.rs", 1),
             ("approval/live_touch_tests.rs", 2),
             ("approval/runner_tests.rs", 2),
             ("grants/egress.rs", 1),
+            ("grants/install.rs", 1),
             ("grants/signing.rs", 3),
             ("grants/signing/ask.rs", 5),
             ("mesh_ssh_agent/tests.rs", 1),

@@ -23,23 +23,32 @@
 //! before reading the first frame**, and landlock applies per-thread —
 //! so a self-restricted thread from tokio's `spawn_blocking` pool would
 //! poison the pool for every later, unrelated user. `spawn_blocking` is
-//! therefore forbidden here. Threads are bounded at ≤ [`MAX_P9_SHARES`]
-//! per sandbox (the `trans=fd` client opens exactly one connection per
-//! mount); the VMM's death closes the UDS peers and the threads exit.
+//! therefore forbidden for serving. Threads are bounded at ≤ [`MAX_P9_SHARES`]
+//! per sandbox (a share takes one connection for the life of its VM); the
+//! VMM's death closes the UDS peers and the threads exit.
 //!
 //! ## Confinement is ours, not the crate's (the security-load-bearing note)
 //!
 //! We serve with the [`p9`] crate (google/rust-p9, crosvm's 9P2000.L
-//! server). Reading its 0.3 source: `lookup` opens components with
-//! `O_PATH|O_NOFOLLOW` but **does not clamp `..`** and **does not check
-//! attach-root identity**, and `open_fid` reopens a fid through
-//! `/proc/self/fd/N` with `O_NOFOLLOW` **cleared** — so an in-share
+//! server), which is written to run *inside* a mount-namespace/`pivot_root`
+//! minijail (the crosvm deployment). Its `open_fid` reopens a fid through
+//! `/proc/self/fd/N` with `O_NOFOLLOW` **cleared**, so an in-share
 //! symlink pointing outside the root is followed to its target on open.
-//! The crate is written to run *inside* a mount-namespace/`pivot_root`
-//! minijail (the crosvm deployment); it has **no path confinement of its
-//! own**. Our per-thread landlock IS the sole filesystem-confinement
-//! boundary on this tier — not defense-in-depth below a crate floor. The
-//! daemon process is not namespaced, so a serving thread that fails to
+//! Our per-thread landlock is what confines every open, create, remove,
+//! rename and link the server makes.
+//!
+//! Landlock has no right for a change of mode, owner or times, nor for
+//! reading attributes. There the vendored server's own checks hold
+//! (`p9-server-hardening.patch`): a name in a request is one component,
+//! never `..`, so a walk only leads down from the root, and an attribute
+//! change checks that its fid is still beneath it. What the host moves out
+//! while the guest holds a fid on it can still be looked at (names, attributes
+//! and link targets); its attributes cannot be changed, and landlock refuses a
+//! new open. A file that the guest already has open stays open to it, as for
+//! any process. The server also refuses an open that asks for neither read nor
+//! write, so each open asks landlock for something.
+//!
+//! The daemon process is not namespaced, so a serving thread that fails to
 //! arm landlock would have full daemon-euid filesystem reach from a
 //! hostile guest. The backend therefore **fails closed**: it refuses a
 //! writable `Bind` at create-time on a host where Landlock cannot be
@@ -73,30 +82,40 @@
 //! Policy, enforced in the patched server BEFORE the syscall: absolute
 //! targets refuse `EACCES`; relative targets are walked lexically from
 //! the link's parent and refuse `EACCES` on ascent past the share root;
-//! a parent fid outside the root (reachable via `..` walks — landlock
-//! does not restrict `O_PATH` opens) refuses `EACCES`; malformed names
-//! refuse `EINVAL`. `mknod` stays refused. The check is creation-time
-//! and lexical — a later `rename` can make a contained `..`-target
-//! escape on HOST-side resolution (the recorded ADR 0027 residual; the
-//! rename-TOCTOU test below makes it executable) — and the per-thread
-//! landlock remains the sole boundary for everything the SERVER does.
+//! a parent fid outside the root (a directory the host has moved out)
+//! refuses `EACCES`; malformed names refuse `EINVAL`. `mknod` stays
+//! refused. The check is creation-time and lexical — a later `rename` can
+//! make a contained `..`-target escape on HOST-side resolution (the
+//! recorded ADR 0027 residual; the rename-TOCTOU test below makes it
+//! executable) — and the server itself opens nothing out of root through
+//! such a link: that is landlock's part.
+//!
+//! ## The share root is a handle
+//!
+//! Create opens the shared directory once ([`open_share_root`]). The landlock
+//! rule and the 9p server are both built from that handle, and no path is
+//! resolved again, so whatever later stands at the path is not served.
 //!
 //! ## The sidecar-ready seam
 //!
-//! [`serve_p9_connection`] is a pure function of `(stream, share_root)`
-//! with zero daemon-state capture. A future out-of-process, landlocked
-//! sidecar per share root (ADR 0026's recorded hardening revisit — the
-//! remaining delta being address-space isolation) would move only *who*
-//! calls it; the listener, mux, and token grammar are unchanged. This is
-//! deliberate — keep it stateless.
+//! [`serve_p9_connection`] is a function of `(stream, share_root)` with zero
+//! daemon-state capture; that a listing has left out a name goes to its caller
+//! through a callback. A future out-of-process, landlocked sidecar per share
+//! root (ADR 0026's recorded hardening revisit — the remaining delta being
+//! address-space isolation) would move only *who* calls it; the listener, mux,
+//! and token grammar are unchanged. This is deliberate — keep it stateless.
 
+use crate::error::SandboxError;
 use landlock::RulesetStatus;
+use proxenos_ipc::{SHARED_PATH_PLACES, SharedPathError, resolve_shared_path};
 use proxenos_types::SandboxId;
+use std::fs::File;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tokio::io::Interest;
 use tokio::net::UnixListener;
+use tokio::sync::Semaphore;
 
 // The share ports and the share ceiling live beside the cmdline token that
 // names them (`super::cmdline`), which builds on every host.
@@ -128,6 +147,9 @@ pub(super) const P9_MAX_FIDS_PER_CONNECTION: usize = 4096;
 pub(super) const P9_FDS_PER_FID: u64 = 2;
 
 /// Listener/stream/server bookkeeping outside the fid table for one share.
+/// Before the mount: the listener, the accept loop's spare, the root handle and
+/// a stream not yet taken. After it: the stream, the root handle, and the
+/// server's `/proc` and its own clone of the root handle.
 pub(super) const P9_FIXED_FDS_PER_SHARE: u64 = 4;
 
 /// Descriptor reservation charged for one active share listener.
@@ -261,8 +283,68 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
     after
 }
 
-/// Serve one accepted 9p connection to completion, rooted at
-/// `share_root`, with a uid/gid map of `{daemon-euid → 0}` /
+/// Open the directory a writable `Bind` shares. Called once, at create: the
+/// handle, not the path, is what the landlock rule and the 9p server are built
+/// from, so the share stays the directory the caller named then.
+///
+/// Refuses a path that does not exist, is no directory, or has a link in any part.
+/// The daemon has resolved the path before ([`resolve_shared_path`]), but a folder on
+/// it can change between that look and this open, so no link is followed here, not
+/// even one of the system's: a resolved path has none.
+pub(super) fn open_share_root(host: &Path) -> Result<File, SandboxError> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+
+    // As messages name it: without a trailing slash or dot.
+    let host: PathBuf = host.components().collect();
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    openat2(CWD, &host, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS)
+        .map(File::from)
+        .map_err(|error| {
+            // A second look names the link, if it is still there.
+            if error == rustix::io::Errno::LOOP
+                && let Err(link @ SharedPathError::Link { .. }) = resolve_shared_path(&host)
+            {
+                return SandboxError::InvalidSpec(link.to_string());
+            }
+            let why = if error == rustix::io::Errno::NOTDIR {
+                "it is not a folder".to_string()
+            } else {
+                format!("it cannot be opened: {error}")
+            };
+            SandboxError::InvalidSpec(format!("cannot share {host:?} with the sandbox: {why}"))
+        })
+}
+
+/// The places of the opens, daemon-wide. The looks have their own.
+static OPENING: Semaphore = Semaphore::const_new(SHARED_PATH_PLACES);
+
+/// [`open_share_root`] off the async workers, for at most `limit`, the wait
+/// for a place in [`SHARED_PATH_PLACES`] included. An open that is still
+/// waiting then keeps its thread and its place until the system answers.
+pub(super) async fn open_share_root_within(
+    host: PathBuf,
+    limit: Duration,
+) -> Result<File, SandboxError> {
+    let named = host.clone();
+    let opening = async move {
+        let place = OPENING.acquire().await;
+        tokio::task::spawn_blocking(move || {
+            let _until_answered = place;
+            open_share_root(&host)
+        })
+        .await
+    };
+    match tokio::time::timeout(limit, opening).await {
+        Ok(opened) => opened.map_err(|e| SandboxError::Backend(format!("share root task: {e}")))?,
+        Err(_) => Err(SandboxError::InvalidSpec(format!(
+            "cannot share {named:?} with the sandbox: it cannot be opened: no answer within \
+             {limit:?}"
+        ))),
+    }
+}
+
+/// Serve one accepted 9p connection to completion, rooted at the directory
+/// `share_root` is open on, with a uid/gid map of `{daemon-euid → 0}` /
 /// `{daemon-egid → 0}` so the root-running guest sees the operator's
 /// files as root-owned (git's "dubious ownership" would otherwise break
 /// the primary `/workspace` use case; the map affects only `getattr`
@@ -273,37 +355,53 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
 /// **first** (it opens `/proc` with `O_PATH`, which must happen before
 /// the landlock restriction), then the thread self-restricts to
 /// `share_root`, then the serve loop runs.
-pub(super) fn serve_p9_connection(stream: StdUnixStream, share_root: &Path) {
+///
+/// `left_out` is called at most once, when a listing has left out a name that
+/// is not UTF-8.
+pub(super) fn serve_p9_connection(
+    stream: StdUnixStream,
+    share_root: &File,
+    left_out: impl FnOnce(),
+) {
     let uid = rustix::process::geteuid().as_raw();
     let gid = rustix::process::getegid().as_raw();
-    serve_p9_connection_with_ids(stream, share_root, uid, gid);
+    serve_p9_connection_with_ids(stream, share_root, uid, gid, left_out);
 }
 
 /// [`serve_p9_connection`] with explicit host uid/gid — split out so the
 /// escape tests can drive the real server as the unprivileged test user
 /// without depending on a specific euid.
-fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u32, gid: u32) {
+fn serve_p9_connection_with_ids(
+    stream: StdUnixStream,
+    share_root: &File,
+    uid: u32,
+    gid: u32,
+    left_out: impl FnOnce(),
+) {
     // Build the server FIRST — it opens /proc (O_PATH) at construction,
     // which the landlock restriction below would otherwise deny.
-    let mut server = match p9::Server::with_config(share_server_config(share_root, uid, gid)) {
+    let server = share_root
+        .try_clone()
+        .and_then(|root| p9::Server::with_root(share_server_config(uid, gid), root));
+    let mut server = match server {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!(
-                share_root = %share_root.display(),
+                share_root = ?share_root,
                 error = %e,
-                "p9 Server::new failed; closing share connection"
+                "p9 Server::with_root failed; closing share connection"
             );
             return;
         }
     };
     // Self-restrict THIS thread to the share root before reading the
-    // first frame (the sole fs-confinement boundary — see the module doc).
+    // first frame (what it confines, and what not: the module doc).
     // FAIL CLOSED: on any arm where the ruleset is not in force we drop the
     // stream instead of entering the serve loop, so the guest's mount fails
     // rather than being answered by an unconfined daemon-euid server.
     if let Err(e) = restrict_thread_to_share_root(share_root) {
         tracing::error!(
-            share_root = %share_root.display(),
+            share_root = ?share_root,
             error = %e,
             "9p share confinement could not be armed; CLOSING the connection \
              unserved (the create-time gate should have refused this sandbox)"
@@ -316,9 +414,16 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
     // (clean EOF) or a transport error ends the connection.
     let mut reader = &stream;
     let mut writer = &stream;
+    let mut left_out = Some(left_out);
     loop {
         match server.handle_message(&mut reader, &mut writer) {
-            Ok(()) => continue,
+            Ok(()) => {
+                if server.left_out_a_name()
+                    && let Some(left_out) = left_out.take()
+                {
+                    left_out();
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => {
                 tracing::debug!(error = %e, "p9 share connection ended");
@@ -338,9 +443,10 @@ fn serve_p9_connection_with_ids(stream: StdUnixStream, share_root: &Path, uid: u
 /// `max_fids` opts into a real per-connection fid ceiling (the crate's
 /// default is unbounded). Every other field keeps `Server::new`'s exact
 /// default.
-fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
+fn share_server_config(uid: u32, gid: u32) -> p9::Config {
     p9::Config {
-        root: share_root.into(),
+        // Not read by `Server::with_root`, and no directory by itself.
+        root: Path::new("").into(),
         uid_map: std::collections::BTreeMap::from([(uid, 0u32)]),
         gid_map: std::collections::BTreeMap::from([(gid, 0u32)]),
         allow_symlinks: true,
@@ -349,10 +455,10 @@ fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
     }
 }
 
-/// Restrict the calling thread to `share_root` via Landlock — the whole
-/// filesystem confinement for a 9p share (the p9 crate self-confines
-/// nothing; module doc). Best-effort ABI v5, matching the entrypoint's
-/// `apply_landlock_from_env` posture.
+/// Restrict the calling thread to `share_root` via Landlock, which confines
+/// every open, create, remove, rename and link of a 9p share (module doc).
+/// Best-effort ABI v5, matching the entrypoint's `apply_landlock_from_env`
+/// posture.
 ///
 /// `Err` means the ruleset is NOT in force and the caller must close the
 /// connection unserved. Every failure arm returns `Err`, including the two
@@ -361,9 +467,9 @@ fn share_server_config(share_root: &Path, uid: u32, gid: u32) -> p9::Config {
 /// means the create-time gate was bypassed — in production
 /// `probe_landlock_support` refuses the writable `Bind` before a listener
 /// is ever bound.
-fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, String> {
+fn restrict_thread_to_share_root(share_root: &File) -> Result<RulesetStatus, String> {
     use landlock::{
-        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, Ruleset, RulesetAttr,
         RulesetCreatedAttr,
     };
 
@@ -381,15 +487,13 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     // whose *resolved targets* landlock checks (in-root → allowed,
     // out-of-root → EACCES).
     let restrict = || -> Result<RulesetStatus, String> {
-        let root_fd =
-            PathFd::new(share_root).map_err(|e| format!("PathFd {}: {e}", share_root.display()))?;
         let status = Ruleset::default()
             .set_compatibility(CompatLevel::BestEffort)
             .handle_access(AccessFs::from_all(abi))
             .map_err(|e| format!("handle_access: {e}"))?
             .create()
             .map_err(|e| format!("create: {e}"))?
-            .add_rule(PathBeneath::new(root_fd, AccessFs::from_all(abi)))
+            .add_rule(PathBeneath::new(share_root, AccessFs::from_all(abi)))
             .map_err(|e| format!("add_rule: {e}"))?
             .restrict_self()
             .map_err(|e| format!("restrict_self: {e}"))?;
@@ -418,48 +522,44 @@ fn restrict_thread_to_share_root(share_root: &Path) -> Result<RulesetStatus, Str
     }
 }
 
-/// RAII ownership of one share listener's sole serving slot.
-struct ShareOccupancyPermit(Arc<AtomicBool>);
-
-impl Drop for ShareOccupancyPermit {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
+/// 9P2000.L has no way to send a name that is not UTF-8, and nothing in the
+/// guest says that one is missing. Once per share; the name itself stays out.
+fn warn_of_a_name_left_out(sandbox_id: SandboxId, share_index: usize) {
+    tracing::warn!(
+        sandbox_id = %sandbox_id,
+        share_index,
+        "a file in this shared folder has a name that is not valid UTF-8; the sandbox does \
+         not see it"
+    );
 }
 
-fn try_occupy_share(occupied: &Arc<AtomicBool>) -> Option<ShareOccupancyPermit> {
-    occupied
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .ok()
-        .map(|_| ShareOccupancyPermit(Arc::clone(occupied)))
-}
-
-/// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3),
-/// shaped like [`crate::backend::firecracker`]'s egress loop. Each
-/// accepted `UnixStream` is a guest `trans=fd` mount connection; it is
+/// Per-VM 9p-share-mux accept loop (`v.sock_5200{3+i}`, byzantion/9.3). The
+/// accepted `UnixStream` is the guest's `trans=fd` mount connection; it is
 /// handed to a dedicated `std::thread` running [`serve_p9_connection`]
 /// (never `spawn_blocking` — the thread self-restricts; module doc).
 ///
-/// Each share listener admits one live connection. A second connection to the
-/// same share is dropped synchronously, while other share listeners remain
-/// independently available; reconnect succeeds after the serving thread
-/// exits. Like egress/inference there is no per-connection
-/// attribution and no handshake — the per-(VM, share) listener is the
-/// identity, stronger than egress: one listener, one `(sandbox_id,
-/// host_root)` pair fixed at create.
+/// Each share takes ONE connection for the life of its VM: the guest mounts it
+/// once, at boot, and never dials again. The listener closes as soon as that
+/// connection has sent its first byte, so a share whose connection has ended
+/// stays gone for as long as the sandbox lives. A connection that ends before
+/// its first byte was never the mount's (the guest retries a connect that timed
+/// out), so the loop waits for the next.
+///
+/// Like egress/inference there is no per-connection attribution and no
+/// handshake — the per-(VM, share) listener is the identity, stronger than
+/// egress: one listener, one `(sandbox_id, share_root)` pair fixed at create.
 pub(super) async fn run_p9_share_accept_loop(
     listener: UnixListener,
-    share_root: PathBuf,
+    share_root: File,
     sandbox_id: SandboxId,
     share_index: usize,
 ) {
-    let occupied = Arc::new(AtomicBool::new(false));
     // future/0089: the shared IPC accept support (see the control loop in
     // `firecracker.rs`). The share plane is the one closest to the
     // daemon's descriptor ceiling (8196 reserved per share), so an EMFILE
     // here was the most likely way to lose a live VM's share for good.
     let accepting = proxenos_ipc::UnixAcceptSupport::new();
-    loop {
+    let stream = loop {
         let stream = match accepting.accept(&listener).await {
             Ok((s, _)) => s,
             Err(e) => {
@@ -469,49 +569,49 @@ pub(super) async fn run_p9_share_accept_loop(
                     error = %e,
                     "firecracker 9p share mux accept loop closed on a fatal accept fault"
                 );
-                break;
+                return;
             }
         };
-        let Some(occupancy) = try_occupy_share(&occupied) else {
-            tracing::warn!(
+        match stream.ready(Interest::READABLE).await {
+            Ok(ready) if !ready.is_read_closed() => break stream,
+            _ => tracing::debug!(
                 sandbox_id = %sandbox_id,
                 share_index,
-                "9p share serving-thread cap reached; dropping connection"
-            );
-            drop(stream);
-            continue;
-        };
-        // Hand the async stream to a blocking std stream for the dedicated
-        // serving thread. The permit releases this listener's occupancy on
-        // conversion failure, thread-spawn failure, normal exit, or panic.
-        let std_stream = match stream.into_std().and_then(|s| {
+                "9p share connection ended before its first byte; waiting for the next"
+            ),
+        }
+    };
+    drop((listener, accepting));
+
+    // Hand the async stream to a blocking std stream for the dedicated
+    // serving thread.
+    let served = stream
+        .into_std()
+        .and_then(|s| {
             s.set_nonblocking(false)?;
             Ok(s)
-        }) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "9p share: into_std failed; dropping connection"
-                );
-                continue;
-            }
-        };
-        let root = share_root.clone();
-        let spawned = std::thread::Builder::new()
-            .name(format!("p9-share-{share_index}"))
-            .spawn(move || {
-                let _occupancy = occupancy;
-                serve_p9_connection(std_stream, &root);
-            });
-        if let Err(e) = spawned {
-            tracing::warn!(
-                sandbox_id = %sandbox_id,
-                error = %e,
-                "9p share: serving thread spawn failed; dropping connection"
-            );
-        }
+        })
+        .and_then(|s| {
+            std::thread::Builder::new()
+                .name(format!("p9-share-{share_index}"))
+                .spawn(move || {
+                    serve_p9_connection(s, &share_root, || {
+                        warn_of_a_name_left_out(sandbox_id, share_index);
+                    });
+                    tracing::info!(
+                        sandbox_id = %sandbox_id,
+                        share_index,
+                        "9p share connection ended; this sandbox does not get the share back"
+                    );
+                })
+        });
+    if let Err(e) = served {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            share_index,
+            error = %e,
+            "9p share could not be served; this sandbox does not get the share back"
+        );
     }
 }
 
@@ -519,7 +619,7 @@ pub(super) async fn run_p9_share_accept_loop(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::time::Duration;
+    use std::sync::Arc;
 
     // 9P2000.L message type codes (see the Linux `net/9p` protocol).
     const TVERSION: u8 = 100;
@@ -530,6 +630,8 @@ mod tests {
     const RWALK: u8 = 111;
     const TLOPEN: u8 = 12;
     const RLOPEN: u8 = 13;
+    const TREADDIR: u8 = 40;
+    const RREADDIR: u8 = 41;
     const TREAD: u8 = 116;
     const RREAD: u8 = 117;
     const TSYMLINK: u8 = 16;
@@ -539,12 +641,24 @@ mod tests {
     const TRENAMEAT: u8 = 74;
     const RRENAMEAT: u8 = 75;
     const TSETATTR: u8 = 26;
+    const RSETATTR: u8 = 27;
+    const TGETATTR: u8 = 24;
+    const RGETATTR: u8 = 25;
+    const TSTATFS: u8 = 8;
+    const TLCREATE: u8 = 14;
+    const RLCREATE: u8 = 15;
+    const TLINK: u8 = 70;
+    const TMKDIR: u8 = 72;
+    const TUNLINKAT: u8 = 76;
     const RLERROR: u8 = 7;
 
     const NOTAG: u16 = u16::MAX;
     const NOFID: u32 = u32::MAX;
     const QTSYMLINK: u8 = 0x02;
+    const P9_SETATTR_MODE: u32 = 0x0000_0001;
     const P9_SETATTR_UID: u32 = 0x0000_0002;
+    const P9_SETATTR_MTIME: u32 = 0x0000_0020;
+    const P9_SETATTR_MTIME_SET: u32 = 0x0000_0100;
 
     /// A minimal hand-encoded 9P2000.L client — the p9 crate's wire types
     /// (`Tframe`/`Rframe`/`WireFormat`) are private in 0.3, so the escape
@@ -564,21 +678,26 @@ mod tests {
 
         /// Send a T-message, read the reply. Returns `(reply_type, body)`.
         fn rpc(&mut self, ty: u8, tag: u16, body: &[u8]) -> (u8, Vec<u8>) {
+            self.try_rpc(ty, tag, body).unwrap()
+        }
+
+        /// [`Client::rpc`] for a test that expects the connection to end.
+        fn try_rpc(&mut self, ty: u8, tag: u16, body: &[u8]) -> std::io::Result<(u8, Vec<u8>)> {
             let size = (7 + body.len()) as u32;
             let mut frame = Vec::with_capacity(size as usize);
             frame.extend_from_slice(&size.to_le_bytes());
             frame.push(ty);
             frame.extend_from_slice(&tag.to_le_bytes());
             frame.extend_from_slice(body);
-            self.stream.write_all(&frame).unwrap();
+            self.stream.write_all(&frame)?;
 
             let mut hdr = [0u8; 7];
-            self.stream.read_exact(&mut hdr).unwrap();
+            self.stream.read_exact(&mut hdr)?;
             let rsize = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
             let rty = hdr[4];
             let mut rest = vec![0u8; rsize as usize - 7];
-            self.stream.read_exact(&mut rest).unwrap();
-            (rty, rest)
+            self.stream.read_exact(&mut rest)?;
+            Ok((rty, rest))
         }
     }
 
@@ -619,8 +738,13 @@ mod tests {
     }
 
     fn put_str(b: &mut Vec<u8>, s: &str) {
+        put_bytes(b, s.as_bytes());
+    }
+
+    /// A string field whose bytes need not be UTF-8.
+    fn put_bytes(b: &mut Vec<u8>, s: &[u8]) {
         b.extend_from_slice(&(s.len() as u16).to_le_bytes());
-        b.extend_from_slice(s.as_bytes());
+        b.extend_from_slice(s);
     }
 
     fn le_u32(b: &[u8]) -> u32 {
@@ -702,6 +826,47 @@ mod tests {
         String::from_utf8(body[2..2 + len].to_vec()).unwrap()
     }
 
+    /// The names in the open folder `fid`, sorted, without `.` and `..`: Treaddir
+    /// of at most `count` bytes a time until a reply is empty. `Err` is the
+    /// server's error code.
+    fn list(c: &mut Client, fid: u32, count: u32) -> Result<Vec<String>, u32> {
+        let listed = list_with_qids(c, fid, count)?;
+        Ok(listed.into_iter().map(|(name, _, _)| name).collect())
+    }
+
+    /// [`list`] with the type and the path of each entry's qid.
+    fn list_with_qids(c: &mut Client, fid: u32, count: u32) -> Result<Vec<(String, u8, u64)>, u32> {
+        let mut names = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let mut b = Vec::new();
+            b.extend_from_slice(&fid.to_le_bytes());
+            b.extend_from_slice(&offset.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes());
+            let (ty, body) = c.rpc(TREADDIR, 0, &b);
+            if ty != RREADDIR {
+                return Err(le_u32(&body));
+            }
+            // count[4], then per entry: qid[13] offset[8] type[1] name[s].
+            let mut entries = &body[4..];
+            if entries.is_empty() {
+                names.sort();
+                return Ok(names);
+            }
+            while !entries.is_empty() {
+                offset = u64::from_le_bytes(entries[13..21].try_into().unwrap());
+                let name = get_str(&entries[22..]);
+                // qid: type[1] version[4] path[8].
+                let (kind, path) = (entries[0], &entries[5..13]);
+                let path = u64::from_le_bytes(path.try_into().unwrap());
+                entries = &entries[24 + name.len()..];
+                if name != "." && name != ".." {
+                    names.push((name, kind, path));
+                }
+            }
+        }
+    }
+
     /// Tlopen(fid, O_RDONLY). Returns `(reply_type, body)`.
     fn lopen_rdonly(c: &mut Client, fid: u32) -> (u8, Vec<u8>) {
         let mut b = Vec::new();
@@ -710,23 +875,106 @@ mod tests {
         c.rpc(TLOPEN, 0, &b)
     }
 
+    /// Tlopen(fid, flags). Returns `(reply_type, body)`.
+    fn lopen(c: &mut Client, fid: u32, flags: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&flags.to_le_bytes());
+        c.rpc(TLOPEN, 0, &b)
+    }
+
+    /// Tlcreate(dfid, name, flags, 0o644, gid=0). Returns `(reply_type, body)`.
+    fn lcreate(c: &mut Client, dfid: u32, name: &str, flags: u32) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&flags.to_le_bytes());
+        b.extend_from_slice(&0o644u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        c.rpc(TLCREATE, 0, &b)
+    }
+
+    /// Tlink(dfid, fid, name). Returns `(reply_type, body)`.
+    fn link(c: &mut Client, dfid: u32, fid: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        b.extend_from_slice(&fid.to_le_bytes());
+        put_str(&mut b, name);
+        c.rpc(TLINK, 0, &b)
+    }
+
+    /// Tmkdir(dfid, name, 0o755, gid=0). Returns `(reply_type, body)`.
+    fn mkdir(c: &mut Client, dfid: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dfid.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&0o755u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        c.rpc(TMKDIR, 0, &b)
+    }
+
+    /// Tunlinkat(dirfd, name, flags=0). Returns `(reply_type, body)`.
+    fn unlink_at(c: &mut Client, dirfd: u32, name: &str) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&dirfd.to_le_bytes());
+        put_str(&mut b, name);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        c.rpc(TUNLINKAT, 0, &b)
+    }
+
+    /// The body of a Tgetattr(fid) for the basic attributes.
+    fn getattr_body(fid: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&0x7ffu64.to_le_bytes()); // request_mask
+        b
+    }
+
+    /// Tsetattr(fid) with `valid` naming which of `mode` and `mtime_sec`
+    /// apply. Returns `(reply_type, body)`.
+    fn setattr(c: &mut Client, fid: u32, valid: u32, mode: u32, mtime_sec: u64) -> (u8, Vec<u8>) {
+        let mut b = Vec::new();
+        b.extend_from_slice(&fid.to_le_bytes());
+        b.extend_from_slice(&valid.to_le_bytes());
+        b.extend_from_slice(&mode.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // uid
+        b.extend_from_slice(&0u32.to_le_bytes()); // gid
+        b.extend_from_slice(&0u64.to_le_bytes()); // size
+        b.extend_from_slice(&0u64.to_le_bytes()); // atime_sec
+        b.extend_from_slice(&0u64.to_le_bytes()); // atime_nsec
+        b.extend_from_slice(&mtime_sec.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes()); // mtime_nsec
+        c.rpc(TSETATTR, 0, &b)
+    }
+
+    /// Permission bits of a host file.
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     /// Drive a full 9P2000.L session against the REAL `p9::Server` over a
     /// socketpair: prove it serves in-root reads, refuses privilege
     /// escalation (chown), does not follow symlinks at walk, and — with
-    /// landlock — refuses every escape (the crate confines nothing itself;
-    /// module doc). The confinement asserts are gated on the landlock ABI
-    /// probe (like the youki tests); the rest run on every Linux lane.
+    /// landlock — opens nothing out of root (module doc). Deferred on a host
+    /// without landlock, where the connection is closed unserved.
     #[test]
     fn p9_server_serves_in_root_and_confines_escapes() {
         if defer_without_landlock("p9_server_serves_in_root_and_confines_escapes") {
             return;
         }
-        // `base/share` is the attach root; `base/victim.txt` is its sibling
-        // (reached via `..`), both inside one tempdir so nothing leaks.
+        // `base/share` is the attach root; `base/victim.txt` is its sibling,
+        // both inside one tempdir so nothing leaks.
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("share");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("hello.txt"), b"hi").unwrap();
+        std::fs::write(root.join("moved.txt"), b"secret").unwrap();
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
         // A pre-created in-share symlink pointing OUTSIDE the root — the
         // realistic hostile artifact (created host-side so the test does not
@@ -734,8 +982,9 @@ mod tests {
         std::os::unix::fs::symlink("../victim.txt", root.join("escape")).unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -791,24 +1040,29 @@ mod tests {
             "walked 'escape' should be a symlink qid"
         );
 
-        // The confinement itself is landlock's (the crate confines nothing),
-        // so gate on the ABI probe. Opening the symlink follows it out of
-        // root (open_fid clears O_NOFOLLOW); walking `..` climbs above the
-        // attach root. Either the walk or the open is refused EACCES — never
-        // a successful out-of-root read.
+        // Opening the symlink would follow it out of root (open_fid clears
+        // O_NOFOLLOW).
         assert_out_of_root_read_refused(&mut c, 0, 3, &["escape"]);
-        assert_out_of_root_read_refused(&mut c, 0, 4, &["..", "victim.txt"]);
+
+        // Landlock's own proof: a fid on a file that the host has moved out
+        // of the share since. No link and no name is involved, so the open
+        // reaches the file and landlock alone refuses it.
+        let (ty, _) = walk(&mut c, 0, 4, &["moved.txt"]);
+        assert_eq!(ty, RWALK, "in-root walk failed");
+        std::fs::rename(root.join("moved.txt"), base.path().join("moved.txt")).unwrap();
+        let (ty, rest) = lopen_rdonly(&mut c, 4);
+        assert_eq!(ty, RLERROR, "an out-of-root open must be refused");
+        assert_eq!(le_u32(&rest), libc::EACCES as u32);
 
         drop(c); // EOF → the server thread exits.
         server.join().unwrap();
     }
 
-    /// Assert that reading `names` (which resolve OUTSIDE the share root) is
-    /// refused with EACCES — at the walk (if landlock gates the O_PATH
-    /// lookup) OR at the open (the reopen through `/proc/self/fd`) — never a
-    /// successful `Rlopen`. The refusal is EACCES when landlock denies the
-    /// resolved out-of-root target (the pure-`..` traversal proof), or ELOOP
-    /// when a hostile client `Tlopen`s a symlink fid directly through
+    /// Assert that reading `names` (a link that resolves OUTSIDE the share
+    /// root) is refused — at the walk OR at the open (the reopen through
+    /// `/proc/self/fd`) — never a successful `Rlopen`. The refusal is EACCES
+    /// when landlock denies the resolved out-of-root target, or ELOOP when a
+    /// hostile client `Tlopen`s a symlink fid directly through
     /// `/proc/self/fd` (the kernel's magic-symlink handling — a path the real
     /// v9fs client never takes, since it resolves symlinks client-side).
     /// Both block the out-of-root read; a successful `Rlopen` is the failure.
@@ -844,14 +1098,691 @@ mod tests {
     /// every Linux lane rather than deferring on the host's LSM. Anything
     /// asserting CONFINEMENT must go through [`serve_p9_connection`], which
     /// is the landlocked path; that is the whole point of this file.
-    fn serve_server_layer_only(stream: StdUnixStream, share_root: &Path) {
+    fn serve_server_layer_only(stream: StdUnixStream, share_root: &File) {
         let uid = rustix::process::geteuid().as_raw();
         let gid = rustix::process::getegid().as_raw();
-        let mut server = p9::Server::with_config(share_server_config(share_root, uid, gid))
-            .expect("p9 Server::with_config");
+        let root = share_root.try_clone().unwrap();
+        let mut server = p9::Server::with_root(share_server_config(uid, gid), root)
+            .expect("p9 Server::with_root");
         let mut reader = &stream;
         let mut writer = &stream;
         while server.handle_message(&mut reader, &mut writer).is_ok() {}
+    }
+
+    /// Every request is read to its stated end, so the one after it is answered
+    /// whatever the first one held.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_answers_the_request_after_one_it_cannot_read() {
+        // A symlink whose target is not UTF-8; the gid comes after it.
+        let mut bad_target = Vec::new();
+        bad_target.extend_from_slice(&0u32.to_le_bytes());
+        put_str(&mut bad_target, "ln");
+        put_bytes(&mut bad_target, &[0xff, 0xfe]);
+        bad_target.extend_from_slice(&0u32.to_le_bytes());
+
+        // A walk whose first of two names is not UTF-8.
+        let mut bad_name = Vec::new();
+        bad_name.extend_from_slice(&0u32.to_le_bytes());
+        bad_name.extend_from_slice(&7u32.to_le_bytes());
+        bad_name.extend_from_slice(&2u16.to_le_bytes());
+        put_bytes(&mut bad_name, &[0xff, 0xfe]);
+        put_str(&mut bad_name, "next");
+
+        let mut too_long = getattr_body(0);
+        too_long.extend_from_slice(&[0u8; 5]);
+        let too_short = 0u32.to_le_bytes().to_vec();
+
+        let cases = [
+            (
+                "a link target that is not UTF-8",
+                TSYMLINK,
+                bad_target,
+                RLERROR,
+            ),
+            ("a file name that is not UTF-8", TWALK, bad_name, RLERROR),
+            ("an unknown request type", 200, vec![0u8; 8], RLERROR),
+            ("bytes after the last field", TGETATTR, too_long, RGETATTR),
+            ("a missing last field", TGETATTR, too_short, RLERROR),
+        ];
+        let mut failures = Vec::new();
+        for (what, ty, body, want) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (client_end, server_end) = StdUnixStream::pair().unwrap();
+            let share_root = open_share_root(root.path()).unwrap();
+            let server =
+                std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+            let mut c = Client::new(client_end);
+            handshake(&mut c);
+
+            let first = c.try_rpc(ty, 1, &body).map(|(ty, _)| ty);
+            if !matches!(first, Ok(got) if got == want) {
+                failures.push(format!("{what}: want reply type {want}, got {first:?}"));
+            }
+            let next = c.try_rpc(TGETATTR, 2, &getattr_body(0)).map(|(ty, _)| ty);
+            if !matches!(next, Ok(RGETATTR)) {
+                failures.push(format!("{what}: the next request got {next:?}"));
+            }
+            drop(c);
+            server.join().unwrap();
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A listing leaves out a name that is not UTF-8 and gives the others, in one
+    /// reply or in many. The caller hears of it once, however often it happens.
+    #[test]
+    fn p9_share_listing_leaves_out_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if defer_without_landlock("p9_share_listing_leaves_out_a_name_that_is_not_utf8") {
+            return;
+        }
+        let mut failures = Vec::new();
+        for (good, bad, want_told) in [
+            (&["a", "b", "c", "m", "w", "x", "y", "z"][..], 8u8, 1),
+            (&[][..], 3, 1),
+            (&["a.txt"][..], 0, 0),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            // The first of the others is made before the good ones and the rest after
+            // them: a folder can list by age, in either direction. For one that lists by
+            // hash they are many: hardly all of the others come last.
+            let mut names: Vec<Vec<u8>> = (0..bad).map(|i| vec![b'n', 0xff, b'0' + i]).collect();
+            let at = names.len().min(1);
+            names.splice(at..at, good.iter().map(|name| name.as_bytes().to_vec()));
+            for name in names {
+                std::fs::write(root.path().join(std::ffi::OsStr::from_bytes(&name)), b"x").unwrap();
+            }
+            let told = Arc::new(AtomicUsize::new(0));
+            let (client_end, server_end) = StdUnixStream::pair().unwrap();
+            let share_root = open_share_root(root.path()).unwrap();
+            let server = std::thread::spawn({
+                let told = Arc::clone(&told);
+                move || {
+                    serve_p9_connection(server_end, &share_root, || {
+                        told.fetch_add(1, Ordering::SeqCst);
+                    })
+                }
+            });
+            let mut c = Client::new(client_end);
+            handshake(&mut c);
+            assert_eq!(walk(&mut c, 0, 1, &[]).0, RWALK);
+            assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+            let want: Vec<String> = good.iter().map(|name| name.to_string()).collect();
+            // 64 bytes hold one or two entries, so a reply can end between a
+            // name that is given and one that is not.
+            for count in [8192, 64] {
+                let got = list(&mut c, 1, count);
+                if got.as_ref() != Ok(&want) {
+                    failures.push(format!("{good:?} and {bad} others, {count} bytes: {got:?}"));
+                }
+            }
+            drop(c);
+            server.join().unwrap();
+            let told = told.load(Ordering::SeqCst);
+            if told != want_told {
+                failures.push(format!("{good:?} and {bad} others: told {told} times"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The warning names the sandbox and the share, and says what is missing.
+    #[test]
+    fn p9_share_warns_of_a_name_left_out() {
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let sandbox_id = SandboxId(uuid::Uuid::new_v4());
+        tracing::subscriber::with_default(Arc::clone(&events), || {
+            warn_of_a_name_left_out(sandbox_id, 2);
+        });
+        let warned = events.fields_for(tracing::Level::WARN, &sandbox_id.to_string());
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert_eq!(warned[0]["share_index"], "2");
+        assert_eq!(
+            warned[0]["message"],
+            "a file in this shared folder has a name that is not valid UTF-8; the sandbox does \
+             not see it"
+        );
+    }
+
+    /// A file that is gone by the time a listing looks at it is left out; a link
+    /// that leads nowhere is still there. `stat_listed` gives any other failure as an
+    /// error.
+    #[test]
+    fn p9_share_listing_leaves_out_a_file_that_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("there"), b"x").unwrap();
+        std::os::unix::fs::symlink("nowhere", root.path().join("link")).unwrap();
+        let dir = File::open(root.path()).unwrap();
+        assert!(p9::stat_listed(&dir, c"there").unwrap().is_some());
+        assert!(p9::stat_listed(&dir, c"link").unwrap().is_some());
+        assert!(p9::stat_listed(&dir, c"gone").unwrap().is_none());
+
+        let no_folder = File::open(root.path().join("there")).unwrap();
+        let error = p9::stat_listed(&no_folder, c"gone")
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+
+    /// An error in reading the folder, here EINVAL, is the reply and is not taken for
+    /// the end of the listing: the `net` folder of a process gives it once the process
+    /// is gone. An error of an earlier request is not taken for one of the folder.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_listing_gives_the_error_of_the_folder() {
+        // `cat` ends with its input, also when this test fails.
+        let mut process = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let folder = PathBuf::from(format!("/proc/{}/net", process.id()));
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&folder).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        assert_eq!(walk(&mut c, 0, 1, &[]).0, RWALK);
+        assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+
+        assert_eq!(walk(&mut c, 0, 2, &["absent"]).0, RLERROR);
+        let names = list(&mut c, 1, 8192).unwrap();
+        assert!(names.iter().any(|name| name == "dev"), "{names:?}");
+        process.kill().unwrap();
+        process.wait().unwrap();
+        assert_eq!(list(&mut c, 1, 8192), Err(libc::EINVAL as u32));
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// An entry whose attributes the host does not give is listed all the same, with
+    /// the number and the kind that the folder has for it.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_listing_gives_an_entry_without_its_attributes() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        const QTFILE: u8 = 0;
+        const QTDIR: u8 = 0x80;
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("closed");
+        std::fs::create_dir_all(closed.join("folder")).unwrap();
+        std::fs::write(closed.join("file.txt"), b"x").unwrap();
+        let want: Vec<(String, u8, u64)> = [("file.txt", QTFILE), ("folder", QTDIR)]
+            .map(|(name, kind)| {
+                let number = std::fs::metadata(closed.join(name)).unwrap().ino();
+                (name.to_string(), kind, number)
+            })
+            .into();
+        let allow = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        assert_eq!(walk(&mut c, 0, 1, &["closed"]).0, RWALK);
+        assert_eq!(lopen_rdonly(&mut c, 1).0, RLOPEN);
+        // Its owner may read it and not enter it, so no attribute of an entry is given.
+        allow(0o400);
+        let got = list_with_qids(&mut c, 1, 8192);
+        allow(0o700);
+        assert_eq!(got, Ok(want));
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// What was read before an error of the folder is the reply. Without such entries
+    /// the error is, so the next request meets it.
+    #[test]
+    fn p9_share_listing_gives_what_it_read_before_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        // One below, so that `..` is this test's own: its time is in the reply too.
+        let folder = root.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("file.txt"), b"x").unwrap();
+        let dir = File::open(&folder).unwrap();
+        let listing = |entries: bool, fails: bool| {
+            let mut folder = p9::read_dir(&mut File::open(&folder).unwrap(), 0).unwrap();
+            let mut error = fails.then(|| std::io::Error::from_raw_os_error(libc::EIO));
+            p9::listing(&dir, 8192, &mut false, || {
+                let entry = if entries { folder.next() } else { None };
+                entry.or_else(|| error.take().map(Err))
+            })
+            .map_err(|error| error.raw_os_error())
+        };
+
+        let whole = listing(true, false).unwrap();
+        assert!(!whole.is_empty());
+        assert_eq!(listing(true, true), Ok(whole));
+        assert_eq!(listing(false, true), Err(Some(libc::EIO)));
+        assert_eq!(listing(false, false), Ok(Vec::new()));
+    }
+
+    /// A name is read up to its end, also one that is longer than the C library's
+    /// type declares.
+    #[test]
+    fn p9_share_listing_reads_a_long_name_to_its_end() {
+        let name = "n".repeat(300);
+        let start = std::mem::offset_of!(libc::dirent64, d_name);
+        let mut bytes = vec![0u8; 328];
+        bytes[start..start + name.len()].copy_from_slice(name.as_bytes());
+        let entry: Vec<u64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|word| u64::from_ne_bytes(*word))
+            .collect();
+        // SAFETY: `entry` is aligned for the type and larger than it, and the name in
+        // it ends with a NUL.
+        let read = unsafe { p9::dirent_name(entry.as_ptr().cast()) }.unwrap();
+        assert_eq!(read.as_bytes(), name.as_bytes());
+    }
+
+    /// A request larger than the agreed message size ends the connection: the
+    /// server does not read past that size, so it cannot find the next request.
+    #[test]
+    fn p9_share_request_above_the_agreed_size_ends_the_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c); // agrees on 65536
+
+        let mut body = getattr_body(0);
+        body.resize(65536 - 7, 0);
+        let (ty, _) = c.rpc(TGETATTR, 1, &body);
+        assert_eq!(ty, RGETATTR, "a request of exactly the agreed size");
+
+        body.push(0);
+        let got = c.try_rpc(TGETATTR, 2, &body);
+        assert!(got.is_err(), "one byte more must not be answered: {got:?}");
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// A name in a request is one component. Every request that carries one
+    /// refuses the others with EINVAL, and nothing on disk changes.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_names_are_single_components() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("file.txt"), b"in").unwrap();
+        std::fs::write(root.join("sub").join("there.txt"), b"in").unwrap();
+        std::fs::write(base.path().join("beside.txt"), b"out").unwrap();
+        let tree = || {
+            let mut names = Vec::new();
+            for dir in [base.path().to_path_buf(), root.clone(), root.join("sub")] {
+                for entry in std::fs::read_dir(&dir).unwrap() {
+                    names.push(entry.unwrap().path());
+                }
+            }
+            names.sort();
+            names
+        };
+        let before = tree();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        let (ty, _) = walk(&mut c, 0, 1, &["file.txt"]);
+        assert_eq!(ty, RWALK, "walk to file.txt failed");
+
+        let absolute = base.path().join("beside.txt");
+        let absolute = absolute.to_str().unwrap();
+        let mut failures = Vec::new();
+        let mut newfid = 100;
+        for name in [
+            "",
+            ".",
+            "..",
+            "sub/there.txt",
+            "sub/new",
+            "../beside.txt",
+            absolute,
+        ] {
+            newfid += 1;
+            let replies = [
+                ("walk", walk(&mut c, 0, newfid, &[name])),
+                ("symlink", symlink(&mut c, 0, name, "file.txt")),
+                ("mkdir", mkdir(&mut c, 0, name)),
+                ("link", link(&mut c, 0, 1, name)),
+                ("rename from", rename_at(&mut c, 0, name, 0, "renamed")),
+                ("rename to", rename_at(&mut c, 0, "file.txt", 0, name)),
+                ("unlink", unlink_at(&mut c, 0, name)),
+            ];
+            for (what, (ty, rest)) in replies {
+                if ty != RLERROR || le_u32(&rest) != libc::EINVAL as u32 {
+                    failures.push(format!("{what} {name:?}: type {ty}, body {rest:02x?}"));
+                }
+            }
+            // A create turns its fid into the new file, so it gets its own.
+            newfid += 1;
+            let (ty, _) = walk(&mut c, 0, newfid, &[]);
+            assert_eq!(ty, RWALK, "clone of the root fid failed");
+            let (ty, rest) = lcreate(&mut c, newfid, name, 1);
+            if ty != RLERROR || le_u32(&rest) != libc::EINVAL as u32 {
+                failures.push(format!("create {name:?}: type {ty}, body {rest:02x?}"));
+            }
+        }
+        let after = tree();
+        drop(c);
+        server.join().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
+        assert_eq!(before, after, "a refused name must change nothing on disk");
+    }
+
+    /// Open and create take read, write or both. The fourth value of the access
+    /// mode asks for neither, and is refused with EINVAL.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_open_and_create_ask_for_read_or_write() {
+        const TRUNC: u32 = 0o1000;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("file.txt"), b"kept").unwrap();
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        let mut failures = Vec::new();
+        for (flags, allowed) in [
+            (0, true),
+            (1, true),
+            (2, true),
+            (3, false),
+            (3 | TRUNC, false),
+        ] {
+            let (ty, _) = walk(&mut c, 0, 10 + flags, &["file.txt"]);
+            assert_eq!(ty, RWALK, "walk to file.txt failed");
+            let (ty, _) = walk(&mut c, 0, 2000 + flags, &[]);
+            assert_eq!(ty, RWALK, "clone of the root fid failed");
+            let created = format!("created-{flags}");
+            let replies = [
+                ("open", RLOPEN, lopen(&mut c, 10 + flags, flags)),
+                (
+                    "create",
+                    RLCREATE,
+                    lcreate(&mut c, 2000 + flags, &created, flags),
+                ),
+            ];
+            for (what, ok, (ty, rest)) in replies {
+                let refused = ty == RLERROR && le_u32(&rest) == libc::EINVAL as u32;
+                if (allowed && ty != ok) || (!allowed && !refused) {
+                    failures.push(format!("{what} with flags {flags:#o}: type {ty}"));
+                }
+            }
+            if root.path().join(&created).exists() != allowed {
+                failures.push(format!("{created}: exists is not {allowed}"));
+            }
+        }
+        drop(c);
+        server.join().unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
+        assert_eq!(
+            std::fs::read(root.path().join("file.txt")).unwrap(),
+            b"kept",
+            "a refused open must not truncate"
+        );
+    }
+
+    /// An open does not wait for the other end of a named pipe, so the serving
+    /// thread comes back to its connection and ends with it. A file and a folder
+    /// are opened without O_NONBLOCK.
+    ///
+    /// A server-layer property (see [`serve_server_layer_only`]).
+    #[test]
+    fn p9_share_open_does_not_wait_for_the_other_end_of_a_pipe() {
+        use rustix::fs::{CWD, FileType, Mode, OFlags, fcntl_getfl, mknodat};
+        use std::os::fd::BorrowedFd;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap();
+        std::fs::write(root.join("file"), b"").unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        let pipe = root.join("pipe");
+        mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        // The server runs in this process, so its descriptors are ours to look at.
+        let opened = |path: &Path| -> Vec<OFlags> {
+            std::fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == path))
+                .map(|entry| {
+                    let fd = entry.file_name().to_str().unwrap().parse().unwrap();
+                    // SAFETY: the server keeps this descriptor until the client hangs up below.
+                    fcntl_getfl(unsafe { BorrowedFd::borrow_raw(fd) }).unwrap()
+                })
+                .filter(|flags| !flags.contains(OFlags::PATH))
+                .collect()
+        };
+        for (fid, name) in [(1, "file"), (2, "folder")] {
+            assert_eq!(walk(&mut c, 0, fid, &[name]).0, RWALK, "walk to {name}");
+            assert_eq!(lopen_rdonly(&mut c, fid).0, RLOPEN, "open of {name}");
+            let flags = opened(&root.join(name));
+            assert_eq!(flags.len(), 1, "{name}: {flags:?}");
+            assert!(!flags[0].contains(OFlags::NONBLOCK), "{name}: {flags:?}");
+        }
+
+        assert_eq!(walk(&mut c, 0, 3, &["pipe"]).0, RWALK, "walk to pipe");
+        let mut open = 3u32.to_le_bytes().to_vec();
+        open.extend_from_slice(&0u32.to_le_bytes()); // O_RDONLY
+        let answer = c.try_rpc(TLOPEN, 0, &open);
+        drop(c);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !server.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = server.is_finished();
+        if !ended {
+            // Let an open that waits go before any assert.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pipe)
+                .unwrap();
+        }
+        server.join().unwrap();
+        assert!(ended, "the serving thread ends with its connection");
+        assert_eq!(answer.unwrap().0, RLOPEN, "open of the pipe");
+    }
+
+    /// No request reaches the attributes of a file outside the share: they are
+    /// neither changed nor read, by whatever name the file is asked for.
+    #[test]
+    fn p9_share_attributes_outside_the_share_are_out_of_reach() {
+        if defer_without_landlock("p9_share_attributes_outside_the_share_are_out_of_reach") {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        let outside = base.path().join("outside.txt");
+        std::fs::write(&outside, b"out").unwrap();
+        set_mode(&outside, 0o644);
+        let mtime = std::fs::metadata(&outside).unwrap().modified().unwrap();
+        let outside_link = base.path().join("outside.link");
+        std::os::unix::fs::symlink("outside.txt", &outside_link).unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+
+        let mut failures = Vec::new();
+        let file_names: [&[&str]; 3] = [
+            &["..", "outside.txt"],
+            &["../outside.txt"],
+            &[outside.to_str().unwrap()],
+        ];
+        for (i, names) in file_names.into_iter().enumerate() {
+            let fid = 30 + i as u32;
+            let replies = [
+                ("walk", walk(&mut c, 0, fid, names)),
+                ("mode", setattr(&mut c, fid, P9_SETATTR_MODE, 0o600, 0)),
+                (
+                    "mtime",
+                    setattr(&mut c, fid, P9_SETATTR_MTIME | P9_SETATTR_MTIME_SET, 0, 1),
+                ),
+                ("getattr", c.rpc(TGETATTR, 0, &getattr_body(fid))),
+                ("statfs", c.rpc(TSTATFS, 0, &fid.to_le_bytes())),
+            ];
+            for (what, (ty, _)) in replies {
+                if ty != RLERROR {
+                    failures.push(format!("{what} by {names:?}: type {ty}"));
+                }
+            }
+        }
+        let _ = walk(&mut c, 0, 40, &["..", "outside.link"]);
+        let (ty, _) = readlink(&mut c, 40);
+        if ty != RLERROR {
+            failures.push(format!("readlink: type {ty}"));
+        }
+        drop(c);
+        server.join().unwrap();
+
+        if mode_of(&outside) != 0o644 {
+            failures.push(format!("the mode is now {:o}", mode_of(&outside)));
+        }
+        if std::fs::metadata(&outside).unwrap().modified().unwrap() != mtime {
+            failures.push("the modification time changed".to_string());
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// An attribute change follows the file, not the handle: it works in the
+    /// share, also on a file that has been removed there, and is refused once
+    /// the host has moved the file out.
+    #[test]
+    fn p9_share_attribute_change_is_refused_once_the_host_moved_the_file_out() {
+        if defer_without_landlock(
+            "p9_share_attribute_change_is_refused_once_the_host_moved_the_file_out",
+        ) {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir(&root).unwrap();
+        // A sibling whose path starts with the share's own.
+        let beside = base.path().join("share-beside");
+        std::fs::create_dir(&beside).unwrap();
+        for name in ["held.txt", "removed.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+            set_mode(&root.join(name), 0o644);
+        }
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        for (fid, name) in [(1, "held.txt"), (2, "removed.txt")] {
+            let (ty, _) = walk(&mut c, 0, fid, &[name]);
+            assert_eq!(ty, RWALK, "walk to {name} failed");
+        }
+
+        let (ty, _) = setattr(&mut c, 1, P9_SETATTR_MODE, 0o640, 0);
+        assert_eq!(ty, RSETATTR, "a change in the share must work");
+        assert_eq!(mode_of(&root.join("held.txt")), 0o640);
+
+        std::fs::remove_file(root.join("removed.txt")).unwrap();
+        let (ty, _) = setattr(&mut c, 2, P9_SETATTR_MODE, 0o600, 0);
+        assert_eq!(ty, RSETATTR, "a change to a removed, held file must work");
+
+        std::fs::rename(root.join("held.txt"), beside.join("held.txt")).unwrap();
+        let (ty, rest) = setattr(&mut c, 1, P9_SETATTR_MODE, 0o600, 0);
+        assert_eq!(ty, RLERROR, "a file outside the share must be refused");
+        assert_eq!(le_u32(&rest), libc::EACCES as u32);
+        assert_eq!(mode_of(&beside.join("held.txt")), 0o640);
+
+        drop(c);
+        server.join().unwrap();
+    }
+
+    /// Landlock's part, in both directions: with a handle on a directory that
+    /// the host has moved out of the share, no link and no rename crosses the
+    /// share root, and nothing is created or removed out there.
+    #[test]
+    fn p9_share_no_link_or_rename_crosses_the_share_root() {
+        if defer_without_landlock("p9_share_no_link_or_rename_crosses_the_share_root") {
+            return;
+        }
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("share");
+        std::fs::create_dir_all(root.join("dir")).unwrap();
+        std::fs::write(root.join("in.txt"), b"in").unwrap();
+        std::fs::write(root.join("dir").join("out.txt"), b"out").unwrap();
+
+        let (client_end, server_end) = StdUnixStream::pair().unwrap();
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
+        let mut c = Client::new(client_end);
+        handshake(&mut c);
+        let fids: [(u32, &[&str]); 3] = [(1, &["dir"]), (2, &["in.txt"]), (3, &["dir", "out.txt"])];
+        for (fid, names) in fids {
+            let (ty, _) = walk(&mut c, 0, fid, names);
+            assert_eq!(ty, RWALK, "walk to {names:?} failed");
+        }
+        let moved = base.path().join("moved");
+        std::fs::rename(root.join("dir"), &moved).unwrap();
+
+        let replies = [
+            ("link out", link(&mut c, 1, 2, "in.txt")),
+            ("link in", link(&mut c, 0, 3, "out.txt")),
+            ("rename out", rename_at(&mut c, 0, "in.txt", 1, "in.txt")),
+            ("rename in", rename_at(&mut c, 1, "out.txt", 0, "out.txt")),
+            ("mkdir", mkdir(&mut c, 1, "new")),
+            ("unlink", unlink_at(&mut c, 1, "out.txt")),
+            ("symlink", symlink(&mut c, 1, "ln", "out.txt")),
+        ];
+        for (what, (ty, rest)) in replies {
+            assert_eq!(ty, RLERROR, "{what} must be refused");
+            let errno = le_u32(&rest);
+            assert!(
+                errno == libc::EACCES as u32 || errno == libc::EXDEV as u32,
+                "{what}: errno {errno}"
+            );
+        }
+        let names = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&root), ["in.txt"]);
+        assert_eq!(names(&moved), ["out.txt"]);
+
+        drop(c);
+        server.join().unwrap();
     }
 
     /// The production share config opts out of exactly two crate defaults,
@@ -860,7 +1791,7 @@ mod tests {
     /// silent loss of the ceiling.
     #[test]
     fn share_server_config_opts_into_the_ceiling_and_the_symlink_policy() {
-        let cfg = share_server_config(Path::new("/tmp/share"), 1000, 1000);
+        let cfg = share_server_config(1000, 1000);
         assert_eq!(
             cfg.max_fids, P9_MAX_FIDS_PER_CONNECTION,
             "the served config must carry the fid ceiling, not the crate's unbounded default"
@@ -969,23 +1900,113 @@ mod tests {
         assert_eq!(all.num_permits(), 3);
     }
 
-    #[test]
-    fn p9_share_occupancy_is_per_listener_and_reconnects_after_drop() {
-        let first_listener = Arc::new(AtomicBool::new(false));
-        let second_listener = Arc::new(AtomicBool::new(false));
+    /// A share takes one connection for the life of its VM: none beside it and
+    /// none after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_takes_one_connection_for_the_life_of_a_vm() {
+        if defer_without_landlock("p9_share_takes_one_connection_for_the_life_of_a_vm") {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            open_share_root(root.path()).unwrap(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
 
-        let first = try_occupy_share(&first_listener).expect("first mount is admitted");
+        tokio::task::spawn_blocking(move || {
+            let mut version = 65536u32.to_le_bytes().to_vec();
+            put_str(&mut version, "9P2000.L");
+            let another_is_answered = || {
+                StdUnixStream::connect(&sock)
+                    .and_then(|s| Client::new(s).try_rpc(TVERSION, NOTAG, &version))
+                    .is_ok()
+            };
+
+            let mut mount = Client::new(StdUnixStream::connect(&sock).unwrap());
+            handshake(&mut mount);
+            assert!(!another_is_answered(), "none beside the mount's");
+            let (ty, _) = mount.rpc(TGETATTR, 0, &getattr_body(0));
+            assert_eq!(ty, RGETATTR, "the mount's connection goes on");
+            drop(mount);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!another_is_answered(), "none after the mount's has ended");
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), accept)
+            .await
+            .expect("the accept loop ends with its connection")
+            .unwrap();
+    }
+
+    /// A connection that ends before its first byte was not the mount's: the
+    /// share still waits for that one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_waits_past_a_connection_that_sent_nothing() {
+        if defer_without_landlock("p9_share_waits_past_a_connection_that_sent_nothing") {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            open_share_root(root.path()).unwrap(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
+
+        tokio::task::spawn_blocking(move || {
+            for _ in 0..3 {
+                drop(StdUnixStream::connect(&sock).expect("the share still waits"));
+            }
+            let mut mount = Client::new(StdUnixStream::connect(&sock).unwrap());
+            handshake(&mut mount);
+        })
+        .await
+        .unwrap();
+        accept.abort();
+    }
+
+    /// A share whose sandbox ends before the guest has mounted lets go of its
+    /// listener and of a connection that has sent nothing yet.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_ended_before_the_mount_keeps_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let sockdir = tempfile::tempdir().unwrap();
+        let sock = sockdir.path().join("v.sock_52003");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let accept = tokio::spawn(run_p9_share_accept_loop(
+            listener,
+            open_share_root(root.path()).unwrap(),
+            SandboxId(uuid::Uuid::new_v4()),
+            0,
+        ));
+        let mut waiting = StdUnixStream::connect(&sock).unwrap();
+        waiting
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        // Time to be accepted; a connection still in the queue ends in a reset.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!accept.is_finished(), "the share waits for the first byte");
+
+        accept.abort();
+        assert!(accept.await.unwrap_err().is_cancelled());
+        let ended = waiting.read(&mut [0u8; 1]);
         assert!(
-            try_occupy_share(&first_listener).is_none(),
-            "a second connection to the same share is refused"
+            match &ended {
+                Ok(read) => *read == 0,
+                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+            },
+            "the waiting connection is closed: {ended:?}"
         );
-        let other = try_occupy_share(&second_listener)
-            .expect("one occupied share must not block a different listener");
-
-        drop(first);
-        let reconnect = try_occupy_share(&first_listener)
-            .expect("the share admits a reconnect after its server exits");
-        drop((other, reconnect));
+        assert!(StdUnixStream::connect(&sock).is_err(), "nobody listens");
     }
 
     /// The syscall half actually moves the process limit, and is
@@ -1053,8 +2074,8 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.path().to_path_buf();
-        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &root_path));
+        let share_root = open_share_root(root.path()).unwrap();
+        let server = std::thread::spawn(move || serve_server_layer_only(server_end, &share_root));
 
         let mut c = Client::new(client_end);
         handshake(&mut c); // Tattach fid 0 = root — the table now holds 1.
@@ -1133,8 +2154,8 @@ mod tests {
     /// the serving thread cannot arm its confinement, the connection is
     /// CLOSED — never served.
     ///
-    /// The failure is forced through the `PathFd::new` arm (a share root
-    /// that does not exist), which needs no special kernel state, so this
+    /// The failure is forced through the `add_rule` arm (a share root handle
+    /// that is a pipe, which names no place in a filesystem), so this
     /// runs and asserts on EVERY Linux lane including hosts where landlock
     /// works fine. That matters: every other confinement assertion here
     /// self-skips exactly where the fail-open was live, which is why the
@@ -1146,13 +2167,11 @@ mod tests {
     /// from a completely unconfined daemon-euid server.
     #[test]
     fn p9_share_closed_when_confinement_cannot_be_armed() {
-        let base = tempfile::tempdir().unwrap();
-        let missing_root = base.path().join("no-such-share-root");
-        assert!(!missing_root.exists(), "the share root must not exist");
+        let (pipe, _writer) = std::io::pipe().unwrap();
+        let no_root = File::from(std::os::fd::OwnedFd::from(pipe));
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = missing_root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let server = std::thread::spawn(move || serve_p9_connection(server_end, &no_root, || {}));
 
         client_end
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1203,8 +2222,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("inside.txt"), b"ok").unwrap();
         let root_path = root.path().to_path_buf();
+        let share_root = open_share_root(root.path()).unwrap();
         std::thread::spawn(move || {
-            restrict_thread_to_share_root(&root_path)
+            restrict_thread_to_share_root(&share_root)
                 .expect("landlock is available here — the ruleset must arm");
             assert!(
                 std::fs::File::open(root_path.join("inside.txt")).is_ok(),
@@ -1247,7 +2267,7 @@ mod tests {
         let listener = UnixListener::bind(&sock).unwrap();
         let task = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             SandboxId(uuid::Uuid::new_v4()),
             0,
         ));
@@ -1292,7 +2312,7 @@ mod tests {
         let sandbox_id = SandboxId(uuid::Uuid::new_v4());
         let accept = tokio::spawn(run_p9_share_accept_loop(
             listener,
-            root.path().to_path_buf(),
+            open_share_root(root.path()).unwrap(),
             sandbox_id,
             0,
         ));
@@ -1309,6 +2329,143 @@ mod tests {
         });
         client.join().unwrap();
         accept.abort();
+    }
+
+    /// A share is the directory that create opened, whatever stands at its path
+    /// by the time the guest connects.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn p9_share_serves_the_directory_that_create_opened() {
+        if defer_without_landlock("p9_share_serves_the_directory_that_create_opened") {
+            return;
+        }
+        let mut failures = Vec::new();
+        for by_link in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path().join("share");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("mine.txt"), b"mine").unwrap();
+            let sock = base.path().join("v.sock_52003");
+            let listener = UnixListener::bind(&sock).unwrap();
+            let accept = tokio::spawn(run_p9_share_accept_loop(
+                listener,
+                open_share_root(&root).unwrap(),
+                SandboxId(uuid::Uuid::new_v4()),
+                0,
+            ));
+
+            std::fs::rename(&root, base.path().join("renamed")).unwrap();
+            let other = if by_link {
+                let other = base.path().join("other");
+                std::fs::create_dir(&other).unwrap();
+                std::os::unix::fs::symlink(&other, &root).unwrap();
+                other
+            } else {
+                std::fs::create_dir(&root).unwrap();
+                root.clone()
+            };
+            std::fs::write(other.join("theirs.txt"), b"theirs").unwrap();
+            let theirs = other.join("theirs.txt").to_str().unwrap().to_string();
+
+            let opened = tokio::task::spawn_blocking(move || {
+                let mut c = Client::new(StdUnixStream::connect(&sock).unwrap());
+                handshake(&mut c);
+                let names = ["mine.txt", "theirs.txt", theirs.as_str()];
+                let mut opened = Vec::new();
+                for (fid, name) in (1..).zip(names) {
+                    let _ = walk(&mut c, 0, fid, &[name]);
+                    opened.push(lopen_rdonly(&mut c, fid).0 == RLOPEN);
+                }
+                opened
+            })
+            .await
+            .unwrap();
+            accept.abort();
+            if opened != [true, false, false] {
+                failures.push(format!("by_link {by_link}: opened {opened:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Only a folder is shared, and by a path without a link: what is refused says
+    /// why, and a link, at the end or above it, says where it leads.
+    #[test]
+    fn open_share_root_takes_a_folder_by_its_own_name() {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(base.path().join("file"), b"x").unwrap();
+        std::os::unix::fs::symlink(&folder, base.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(base.path(), base.path().join("above")).unwrap();
+
+        let leads_to =
+            format!("it is a link to {folder:?}. Proxenos does not follow this link. If you made");
+        let above = format!(
+            "{:?} in it is a link to {:?}. ",
+            base.path().join("above"),
+            base.path()
+        );
+        let cases = [
+            ("folder", None),
+            ("folder/", None),
+            ("above/folder", Some(above.as_str())),
+            ("missing", Some("cannot be opened")),
+            ("file", Some("is not a folder")),
+            ("link", Some(leads_to.as_str())),
+            ("link/", Some(leads_to.as_str())),
+            ("link/.", Some(leads_to.as_str())),
+        ];
+        for (name, refusal) in cases {
+            let got = open_share_root(&base.path().join(name));
+            match (refusal, got) {
+                (None, Ok(_)) => {}
+                (Some(why), Err(SandboxError::InvalidSpec(said))) => {
+                    assert!(said.contains(why), "{name}: {said}");
+                }
+                (_, got) => panic!("{name}: {got:?}"),
+            }
+        }
+    }
+
+    /// A shared folder that gives no answer is refused at the limit, and its
+    /// open keeps its place until it has ended. The pool here has ONE thread and
+    /// it is taken, so the open cannot begin.
+    #[test]
+    fn open_share_root_within_refuses_at_its_limit() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let refused = runtime.block_on(async {
+            // Dropping `release` frees the thread, on a panic too: dropping the
+            // runtime waits for it.
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let occupied = tokio::task::spawn_blocking(move || {
+                let _ = held.recv();
+            });
+            let refused = tokio::time::timeout(
+                Duration::from_secs(5),
+                open_share_root_within(folder.path().to_path_buf(), Duration::from_millis(50)),
+            )
+            .await
+            .expect("an answer at the limit");
+            let while_it_waits = OPENING.available_permits();
+            drop(release);
+            occupied.await.unwrap();
+            // The pool's thread takes its jobs in order: this one is after the open.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(while_it_waits, SHARED_PATH_PLACES - 1);
+            assert_eq!(OPENING.available_permits(), SHARED_PATH_PLACES);
+            refused
+        });
+        match refused {
+            Err(SandboxError::InvalidSpec(said)) => {
+                assert!(said.contains("no answer within 50ms"), "{said}");
+            }
+            got => panic!("{got:?}"),
+        }
     }
 
     /// The vendored TSYMLINK containment policy (ADR 0027), driven against
@@ -1329,12 +2486,13 @@ mod tests {
         std::fs::create_dir(root.join("pkg")).unwrap();
         std::fs::write(root.join("pkg").join("cli.js"), b"#!/bin/echo").unwrap();
         std::fs::create_dir(root.join("app")).unwrap();
-        // The escape lure — a sibling of the share root, reached via `..`.
+        // The escape lure — a sibling of the share root.
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);
@@ -1415,12 +2573,14 @@ mod tests {
             "slash-name should EINVAL"
         );
 
-        // (h) Out-of-root parent fid: `..` walks to base/ (O_PATH is not
-        // landlock-restricted, so the walk itself succeeds); a symlink on it
-        // is refused because the parent is not under the share root, and
-        // nothing lands in base/.
-        let (ty, _) = walk(&mut c, 0, 20, &[".."]);
-        assert_eq!(ty, RWALK, "walk to `..` failed");
+        // (h) Out-of-root parent fid: a directory the host has moved out of
+        // the share. A symlink on it is refused because the parent is not
+        // under the share root, and nothing lands there.
+        std::fs::create_dir(root.join("leaving")).unwrap();
+        let (ty, _) = walk(&mut c, 0, 20, &["leaving"]);
+        assert_eq!(ty, RWALK, "walk to leaving/ failed");
+        let left = base.path().join("left");
+        std::fs::rename(root.join("leaving"), &left).unwrap();
         let (ty, rest) = symlink(&mut c, 20, "planted", "innocent");
         assert_eq!(
             ty, RLERROR,
@@ -1432,7 +2592,7 @@ mod tests {
             "out-of-root parent EACCES"
         );
         assert!(
-            base.path().join("planted").symlink_metadata().is_err(),
+            left.join("planted").symlink_metadata().is_err(),
             "nothing must land outside the share root"
         );
 
@@ -1457,8 +2617,9 @@ mod tests {
         std::fs::write(base.path().join("victim.txt"), b"secret").unwrap();
 
         let (client_end, server_end) = StdUnixStream::pair().unwrap();
-        let root_path = root.clone();
-        let server = std::thread::spawn(move || serve_p9_connection(server_end, &root_path));
+        let share_root = open_share_root(&root).unwrap();
+        let server =
+            std::thread::spawn(move || serve_p9_connection(server_end, &share_root, || {}));
 
         let mut c = Client::new(client_end);
         handshake(&mut c);

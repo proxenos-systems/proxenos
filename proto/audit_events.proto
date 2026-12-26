@@ -826,7 +826,8 @@ message GrantPostureResolvedPayload {
 // sequence (decision 4). The seat's authorization state changed, possibly with
 // no operator action on-seat (the mesh.snapshot_installed situation, at the
 // grant plane). Kernel-initiated. `source` is append-only:
-// "file" | "coordinator" | "publish".
+// "file" | "coordinator" | "publish" | "kept" ("kept" = the seat's own kept
+// set, installed at a start).
 //
 // Emitted AFTER the swap and fire-and-forget (append_or_log), unlike
 // mesh.inference_served's fail-closed discipline. The difference is that the
@@ -863,7 +864,7 @@ message GrantSetInstalledPayload {
   // stays one row. Empty on the first install of a daemon run (nothing to
   // diff against), which is NOT the same as "nothing was revoked".
   repeated string revoked_grant_ids = 10;
-  string source = 11;                   // file | coordinator | publish (append-only)
+  string source = 11;                   // file | coordinator | publish | kept (append-only)
 }
 
 // AUDITED: kind = "grant.set_rejected"
@@ -896,14 +897,14 @@ message GrantSetInstalledPayload {
 // keeps failing and recovering rows once per recurrence (future/0313).
 message GrantSetRejectedPayload {
   string reason = 1;                    // the append-only refusal vocabulary above
-  string source = 2;                    // file | coordinator | publish (append-only)
+  string source = 2;                    // file | coordinator | publish | kept (append-only)
   // Both sequences are meaningful ONLY when reason = "rollback_refused", and
   // are 0 on every other reason BY DESIGN. Elsewhere the candidate's payload
   // is either undecodable or not yet authenticated, and copying a `seq` out of
   // an unverified payload would put attacker-chosen data on the hash chain
   // (the mesh `gate_reason` discipline: only signed fields decide, and only
   // signed fields are recorded).
-  uint64 current_seq = 3;               // the sequence still installed; 0 = none
+  uint64 current_seq = 3;               // the sequence still installed, or the run's floor when none is; 0 = neither
   uint64 candidate_seq = 4;             // the refused candidate's sequence
 }
 
@@ -971,12 +972,13 @@ message GrantAllowedPayload {
 
 // AUDITED: kind = "grant.denied"
 // gortyn/1.1: an enforcement point asked the grant plane and the plane
-// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the seventeen
+// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the eighteen
 // `proxenos_grants::DenyReason::as_str()` strings: subject_user_unknown,
 // no_grant_set, grant_set_stale, no_matching_grant, grant_expired,
 // peer_not_member, subject_seat_not_member, class_window_exceeded,
 // budget_exhausted, ledger_unavailable, prompt_unavailable,
-// grant_set_scope_mismatch, target_service_unverified (future/0284), and
+// grant_set_scope_mismatch, target_service_unverified (future/0284),
+// no_capability_key (coordinator-roles part 1), and
 // gortyn/phase-6's four approval outcomes approval_timeout,
 // approval_declined, approval_failed, approval_withdrawn — LOCAL-ONLY: written
 // only by this seat's local agent door, never relayed from a peer

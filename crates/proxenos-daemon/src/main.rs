@@ -157,7 +157,8 @@ fn main() -> anyhow::Result<()> {
 /// job still running returns. Every blocking job `proxenos-daemon`'s own code
 /// starts is a read (the agent pipe's open and owner, the pin store, the
 /// enrollment, the sheet's `known_hosts`, the grant-set poll, the look at who
-/// holds the SSH port), but one: the kept member list's write. The library
+/// holds the SSH port), but two: the writes of the kept member list and of the
+/// kept grant set. The library
 /// crates proxd links run blocking WRITES on the same pool too — the keyring's
 /// put and delete, the container door's refusal-notice write, Firecracker's
 /// cgroup create, remove and sweep on Linux. Each write is awaited by its
@@ -165,7 +166,7 @@ fn main() -> anyhow::Result<()> {
 /// aborted that caller, and it then gets at most this bound.
 /// The worst a cut one leaves is an orphaned keychain item (no worse than
 /// before: its aborted caller writes no metadata row either), a stray staged
-/// notice file, the kept list's temporary file, which the next write
+/// notice file, a kept file's temporary file, which the next write
 /// replaces, or an empty cgroup that the next start sweeps.
 ///
 /// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
@@ -519,9 +520,17 @@ async fn daemon_main() -> anyhow::Result<()> {
     // task is spawned or any sandbox reconciled, so the refusal leaves nothing
     // to drain. Absent is the poller's to retry. Mesh seats only, like the
     // poller that reads it.
+    //
+    // The set this seat kept of its own is read beside it, for the poller's
+    // first offer: one that cannot be read, or is damaged, refuses startup
+    // here too.
+    #[cfg(feature = "mesh")]
+    let mut kept_grant_set = None;
     #[cfg(feature = "mesh")]
     if mesh_file.is_some() {
         grants::refuse_grant_set_out_of_custody(&grant_settings.set_path).await?;
+        kept_grant_set =
+            grants::read_kept_grant_set(&state_dir.join("mesh"), &grant_settings.set_path).await?;
     }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
@@ -1696,15 +1705,10 @@ async fn daemon_main() -> anyhow::Result<()> {
             .map(std::path::PathBuf::from)
             .as_deref(),
     );
-    // release-readiness T13 (Q5): the collection's canonical spelling too,
-    // once, so the launch's collection refusal catches a collection-side
-    // alias (`/home` -> `/var/home`) — the runtime-dir precedent below.
-    if let Ok(collection) = &collection
-        && let Some(canonical) = proxenos_kernel::harness_folder::canonical_spelling(collection)
-    {
-        let _ = kernel.harness_collection_canonical.set(canonical);
-    }
-    let _ = kernel.harness_collection.set(collection);
+    // release-readiness T13 (Q5): its other spellings too, once, so the
+    // launch's collection refusal catches a collection-side alias (`/home` ->
+    // `/var/home`) — the runtime-dir precedent below.
+    proxenos_kernel::harness_folder::record_collection(&kernel, collection);
     // release-readiness T7f: the launch's pre-mint copy of the registry's
     // container-tier gate, the same value.
     let _ = kernel.container_opt_in.set(container_opt_in);
@@ -2250,6 +2254,12 @@ async fn daemon_main() -> anyhow::Result<()> {
         // install gate on, refusing startup had that read failed. ONE root: no
         // second read that could disagree with it, or fail into a seat that
         // runs with no poller and so denies every grant under `on`.
+        //
+        // The set it installs is there again after a restart: the writer of
+        // the seat's own kept set ends when the poller, which holds the
+        // keeper, has ended.
+        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        tasks.spawn(grant_set_writer);
         tasks.spawn(grants::grant_set_file_task(
             grant_plane.clone(),
             audit.clone(),
@@ -2261,6 +2271,8 @@ async fn daemon_main() -> anyhow::Result<()> {
             // a revocation-by-omission never waits out a poll tick.
             Some(supervisor.grant_sweep_client()),
             serve_ssh_agent,
+            kept_grant_set,
+            grant_set_keeper,
             shutdown.clone(),
         ));
         // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
@@ -3138,6 +3150,12 @@ mod main_rs_code_tests {
         let gated = at("if mesh_file.is_some() {", opened);
         let check = at(check_call, gated);
         assert!(opened < gated && gated < check, "after the store opens");
+        // The seat's own kept set is read in the same gated block, next.
+        let kept_read = at("grants::read_kept_grant_set(", check);
+        assert!(
+            !code[check..kept_read].contains('}'),
+            "the kept set is read under the mesh table's gate too"
+        );
         // Before anything that leaves work to drain or state changed: the
         // first task, the first detached spawn, the first blocking spawn
         // (none today), and the sandbox reconcile.
@@ -3148,7 +3166,10 @@ mod main_rs_code_tests {
             ("the sandbox reconcile", ".reconcile_at_startup()", true),
         ] {
             match code[opened..].find(needle).map(|i| opened + i) {
-                Some(found) => assert!(check < found, "the check precedes {what}"),
+                Some(found) => assert!(
+                    check < found && kept_read < found,
+                    "the check and the kept set's read precede {what}"
+                ),
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
@@ -3195,6 +3216,26 @@ mod main_rs_code_tests {
         assert!(
             task.contains("audit.clone(),supervisor.root_pub_sec1(),grant_settings.set_path"),
             "the poller verifies against the supervisor's root: {task}"
+        );
+        // The poller holds what the start read from the kept set, and the
+        // keeper; the keeper's writer is spawned with it, under the same gate.
+        assert!(
+            task.contains("kept_grant_set,grant_set_keeper,shutdown.clone()"),
+            "the poller takes the kept set and the keeper: {task}"
+        );
+        assert!(
+            bare.contains(concat!(
+                "tasks.spawn(grant_set_writer);tasks.spawn(grants::",
+                "grant_set_file_task("
+            )),
+            "the kept set's writer is spawned beside the poller"
+        );
+        // One folder: a keeper that wrote elsewhere than the start reads
+        // would keep a set that no start finds.
+        assert!(
+            bare.contains("grants::read_kept_grant_set(&state_dir.join(\"mesh\"),")
+                && bare.contains("grants::keep_grant_set(&state_dir.join(\"mesh\"))"),
+            "the keeper writes the kept set where the start reads it"
         );
     }
 

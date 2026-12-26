@@ -64,6 +64,7 @@ could point a client at old, signed code, and the client would install it as the
   no one.
 - A client built before this fix doesn't exist outside testers' hand-installed builds, which
   update by hand while the repository is private.
+  *(2026-12-25: the repository is public. They update by hand because no release is published.)*
 - Freeze attacks (a stale but valid `latest.json` that withholds updates) are a separate gap:
   owed/release-readiness/t13/61.
 

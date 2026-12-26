@@ -3,10 +3,10 @@
 > **Status:** Open
 > **Kind:** deferred-refinement
 > **Blocking:** Nothing. The grant plane cannot reach the defect today: its one
-> production caller is hard-coded to `GrantSetSource::File` and already dedups
-> on a `last_bytes` memo, and the two remote-driven variants are
-> `#[allow(dead_code)]` placeholders. This becomes live the moment either
-> distribution path is wired.
+> production caller offers only `GrantSetSource::File`, deduped on a
+> `last_bytes` memo, and the seat's own kept set, once in a run, and the two
+> remote-driven variants are `#[allow(dead_code)]` placeholders. This becomes
+> live the moment either distribution path is wired.
 > **First flagged:** repo-correctness hardening (2026-08-19), the Group E close
 > — R27's relay to the gortyn track, corrected in the integration pass.
 > **Owner:** founder

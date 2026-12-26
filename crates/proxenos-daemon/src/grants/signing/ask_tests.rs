@@ -327,6 +327,9 @@ impl Rig {
                 chain_depth: 1,
                 not_before_unix: now - 60,
                 not_after_unix: now + 86_400,
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 ..Default::default()
             })
             .unwrap()
@@ -515,6 +518,9 @@ impl Rig {
                 chain_depth: 1,
                 not_before_unix: now - 60,
                 not_after_unix: now + 86_400,
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 ..Default::default()
             })
             .unwrap();

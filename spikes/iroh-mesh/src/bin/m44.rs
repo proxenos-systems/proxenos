@@ -1354,15 +1354,13 @@ async fn run_arm_presentations(
     .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
     .0;
     let serving_id = read_id32(artifacts, SERVING)?;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        tokio::time::timeout(
+    let conn: Arc<dyn MeshConn> = tokio::time::timeout(
             PATIENCE,
             transport.dial_with_relay(serving_id, relay, &[], INFERENCE_ALPN),
         )
         .await
         .map_err(|_| anyhow::anyhow!("inference dial to {SERVING} timed out"))?
-        .map_err(|e| anyhow::anyhow!("inference dial to {SERVING}: {e}"))?,
-    );
+        .map_err(|e| anyhow::anyhow!("inference dial to {SERVING}: {e}"))?.into_conn_for_test();
 
     let arm_body = b"{\"model\":\"m44-arm\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":1}";
     let mut outcomes = Vec::new();
@@ -1539,15 +1537,13 @@ fn drive_park(flags: &Flags) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
         .0;
         let serving_id = read_id32(&artifacts, &serving)?;
-        let conn: Arc<dyn MeshConn> = Arc::from(
-            tokio::time::timeout(
+        let conn: Arc<dyn MeshConn> = tokio::time::timeout(
                 PATIENCE,
                 transport.dial_with_relay(serving_id, &relay, &[], INFERENCE_ALPN),
             )
             .await
             .map_err(|_| anyhow::anyhow!("inference dial to {serving} timed out"))?
-            .map_err(|e| anyhow::anyhow!("inference dial to {serving}: {e}"))?,
-        );
+            .map_err(|e| anyhow::anyhow!("inference dial to {serving}: {e}"))?.into_conn_for_test();
         let outcome =
             present_inference_held(&conn, envelope, &pool_id, body.as_bytes(), hold).await?;
         conn.close(CLOSE_SHUTDOWN, b"m44-park-done");

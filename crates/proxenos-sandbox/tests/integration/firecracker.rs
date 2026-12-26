@@ -2611,7 +2611,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
     );
 
     // A writable Bind is served as a 9p share. Fail-closed: the per-thread
-    // landlock is the sole fs confinement for a share, so a host that cannot
+    // landlock confines every open a share makes, so a host that cannot
     // arm one refuses instead — that direction is
     // `create_refuses_writable_bind_when_landlock_is_unenforceable`.
     let host_share = fx.state_dir.join("share-host");
@@ -2659,6 +2659,73 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
         .await
         .unwrap();
+}
+
+/// A writable `Bind` shares a folder that exists, named by its own path. Any
+/// other is refused before a sandbox exists: no row, no per-sandbox directory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_a_writable_bind_that_is_no_folder() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
+    let folder = fx.state_dir.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let link = fx.state_dir.join("link");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let file = fx.state_dir.join("file");
+    std::fs::write(&file, b"x").unwrap();
+
+    let leads_to = format!("is a link to {folder:?}");
+    for (host, why) in [
+        (fx.state_dir.join("missing"), "cannot be opened"),
+        (file, "is not a folder"),
+        (link, leads_to.as_str()),
+    ] {
+        let mut spec = native_vm_spec();
+        spec.mounts = vec![Mount::Bind {
+            host: host.clone(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }];
+        let created = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        let err = match created {
+            Err(err) => err,
+            Ok(sandbox) => {
+                // A red run must not leave the fake VMM behind.
+                fx.backend
+                    .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+                    .await
+                    .unwrap();
+                panic!("{host:?} was shared");
+            }
+        };
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m)
+                if m.contains(why) && m.contains(&format!("{host:?}"))),
+            "{host:?}: {err:?}"
+        );
+    }
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused create must leave no row"
+    );
+    let fc_dir = fx.state_dir.join("fc");
+    assert!(
+        !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+        "a refused create must leave no per-sandbox directory"
+    );
 }
 
 /// M1 / R1 acceptance (`docs/prds/repo-correctness-hardening.md`): with
@@ -2724,9 +2791,8 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
     );
 
     // Bounded, not a blanket outage: the SAME Landlock-less backend still
-    // creates a sandbox with no writable Bind. Only the share plane — whose
-    // sole filesystem boundary is the landlock the host cannot arm — is
-    // refused.
+    // creates a sandbox with no writable Bind. Only the share plane, whose
+    // opens are confined by the landlock the host cannot arm, is refused.
     let sandbox = fx
         .backend
         .create(
@@ -4320,6 +4386,88 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
         "expected sandbox.unexpected_termination with memory_limit_exceeded"
     );
     eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
+}
+
+/// A file name or link target that is not UTF-8 is an error for the guest program
+/// that uses it, and the share goes on working. A file that the host has given
+/// such a name is missing from a listing, which gives the others. Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let host_share = TempDir::new().unwrap();
+    let unreadable = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"h\xff");
+    std::fs::write(host_share.path().join(unreadable), b"x").unwrap();
+    std::fs::write(host_share.path().join("listed.txt"), b"x").unwrap();
+    let spec = SandboxSpec {
+        mounts: vec![Mount::Bind {
+            host: host_share.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        ..live_vm_spec()
+    };
+    let exec_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a Firecracker sandbox with a 9p share");
+    let script = r#"
+cd /workspace
+ls; echo "LS rc=$?"
+bad="$(printf '\377\376')"
+ln -s "$bad" link; echo "LINK rc=$?"
+echo x > "$bad"; echo "FILE rc=$?"
+echo after > after.txt; echo "WRITE rc=$?"
+echo "READ $(cat after.txt)"
+"#;
+    // Nothing between create and destroy may panic: the VM goes first.
+    let report = match try_wait_for_handshake(&fx, sandbox.id).await {
+        Ok(_) => {
+            try_exec_with_wall(
+                &fx,
+                exec_pass,
+                sandbox.id,
+                &["sh", "-c", script],
+                vec![],
+                Duration::from_secs(30),
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
+    let report = report.expect("the script runs in the guest");
+    let (stdout, stderr) = (out(&report), err(&report));
+    eprintln!("FC-LIVE-9P-NAMES:\n{stdout}{stderr}");
+    for (line, there) in [
+        ("listed.txt", true),
+        ("LS rc=0", true),
+        ("LINK rc=0", false),
+        ("FILE rc=0", false),
+        ("WRITE rc=0", true),
+        ("READ after", true),
+    ] {
+        assert_eq!(stdout.contains(line), there, "{line}:\n{stdout}{stderr}");
+    }
+    assert_eq!(
+        std::fs::read(host_share.path().join("after.txt")).unwrap(),
+        b"after\n"
+    );
 }
 
 /// Characterization: WHICH link operations the 9p share plane admits, and

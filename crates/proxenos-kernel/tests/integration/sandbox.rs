@@ -1101,6 +1101,138 @@ async fn a_raw_create_cannot_name_a_harness_image() {
     assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
 }
 
+/// A raw create shares a folder by a path without links: a link of the user's
+/// on it is refused, read-only included, with the link and its target named,
+/// and nothing reaches the registry. A link of the system is followed, and the
+/// registry gets the path behind it. A caller without the capability learns
+/// nothing about the link.
+#[tokio::test]
+async fn a_raw_create_shares_nothing_through_a_link() {
+    use proxenos_sandbox::Mount;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    std::fs::create_dir_all(base.join("real/sub")).unwrap();
+    std::os::unix::fs::symlink("real", base.join("link")).unwrap();
+    let frame = |id: u64, host: std::path::PathBuf, readonly: bool, capability: &str| {
+        let mut spec = spec("shared");
+        spec.mounts = vec![Mount::Bind {
+            host,
+            guest: "/workspace".into(),
+            readonly,
+        }];
+        proto::ClientFrame {
+            request_id: id,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: capability.into(),
+                    network_policy_capability_id: String::new(),
+                },
+            )),
+        }
+    };
+
+    for (id, path, readonly) in [
+        (10, base.join("link"), false),
+        (11, base.join("link"), true),
+        (12, base.join("link/sub"), false),
+        (13, base.join("link/../real"), false),
+    ] {
+        conn.send(&frame(id, path.clone(), readonly, &lifecycle))
+            .await
+            .unwrap();
+        match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::Error(e)) => {
+                assert_eq!(e.code, error_codes::BAD_REQUEST, "{}", e.message);
+                for named in [&path, &base.join("link"), &base.join("real")] {
+                    let named = format!("\"{}\"", named.display());
+                    assert!(e.message.contains(&named), "{named}: {}", e.message);
+                }
+            }
+            other => panic!("{}: expected a refusal, got {other:?}", path.display()),
+        }
+    }
+    let nobodys = Uuid::new_v4().to_string();
+    conn.send(&frame(20, base.join("link"), false, &nobodys))
+        .await
+        .unwrap();
+    expect_error(&mut conn, 20, error_codes::NOT_FOUND).await;
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+
+    // The scratch folder's own spelling goes through `/var` on macOS.
+    conn.send(&frame(30, tmp.path().join("real"), false, &lifecycle))
+        .await
+        .unwrap();
+    let frame = recv_frame(&mut conn).await;
+    assert!(
+        matches!(
+            frame.body,
+            Some(proto::server_frame::Body::SandboxCreate(_))
+        ),
+        "{frame:?}"
+    );
+    assert!(
+        matches!(
+            &fake.creates.lock().unwrap()[0].spec_mounts[0],
+            Mount::Bind { host, .. } if *host == base.join("real")
+        ),
+        "the registry gets the resolved path"
+    );
+}
+
+/// The look at a folder may take its time. The capability is asked for after it,
+/// so one that was revoked meanwhile creates nothing.
+#[tokio::test]
+async fn a_capability_revoked_during_the_look_creates_nothing() {
+    use proxenos_sandbox::Mount;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut spec = spec("slow-look");
+    spec.mounts = vec![Mount::Bind {
+        host: std::fs::canonicalize(tmp.path()).unwrap(),
+        guest: "/workspace".into(),
+        readonly: false,
+    }];
+    let looks = &h.kernel.shared_path_looks;
+    let every_place = u32::try_from(looks.available_permits()).unwrap();
+    let places = looks.acquire_many(every_place).await.unwrap();
+    conn.send(&proto::ClientFrame {
+        request_id: 10,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload: sandbox_codec::encode_spec(&spec),
+                owning_task: String::new(),
+                lifecycle_capability_id: lifecycle.clone(),
+                network_policy_capability_id: String::new(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    // The create waits for its look by then.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let id = CapabilityId(Uuid::parse_str(&lifecycle).unwrap());
+    let held = h.kernel.capabilities.get(id).await.unwrap().unwrap();
+    h.kernel
+        .capabilities
+        .revoke(id, "test".into(), held.issued_by_session)
+        .await
+        .unwrap();
+    drop(places);
+    expect_error(&mut conn, 10, error_codes::REVOKED).await;
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+}
+
 /// gortyn/phase-6 (P6-18): raw create PRESERVES the supplied tag-28
 /// capability's rung. The mount carries a capability ID, never a second
 /// approval value (`sandbox.proto`'s `AgentSocketMountProto`): create requires

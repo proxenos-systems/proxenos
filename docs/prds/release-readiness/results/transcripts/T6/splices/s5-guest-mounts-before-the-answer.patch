@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/linux.rs b/crates/proxenos-agent-entrypoint/src/linux.rs
+index 2d4da232a..ec42201a0 100644
+--- a/crates/proxenos-agent-entrypoint/src/linux.rs
++++ b/crates/proxenos-agent-entrypoint/src/linux.rs
+@@ -1573,12 +1573,10 @@ fn say_hello<S: Read + Write>(
+     ready: impl FnOnce(),
+ ) -> Result<(), String> {
+     send_framed(stream, hello)?;
++    ready();
+     let answer: proxenos_proto::ipc::ServerFrame = recv_framed(stream)?;
+     match answer.body {
+-        Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_)) => {
+-            ready();
+-            Ok(())
+-        }
++        Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_)) => Ok(()),
+         Some(proxenos_proto::ipc::server_frame::Body::Error(err)) => {
+             Err(format!("handshake rejected: {} {}", err.code, err.message))
+         }

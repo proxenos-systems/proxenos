@@ -27,17 +27,22 @@ normal macOS/Linux gate):
   compute-system-document builder (HCS field names can't drift; `serde_json`
   auto-escapes the Windows backslash paths) + `scoped_dacl` for the **scoped**
   (never World) HvSocket service security descriptors.
+- `token_rule.rs` — what a user's token has to look like, without admin rights,
+  before it is used.
 
 FFI modules (`cfg(target_os = "windows")`; compile to nothing off Windows):
 
 - `compute_system.rs` — `ComputeSystem`: the HCS lifecycle (`create` / `start` /
-  `shutdown` / `close`) with ported async-operation handling. The `id` GUID passed
+  `shutdown` / `close`) with ported async-operation handling, and adding a shared
+  folder to a running VM with a user's token. The `id` GUID passed
   to `create` is the HvSocket `VmId`.
 - `hvsocket.rs` — `HvSocketListener` / `OwnedHvSocket`: host accept over
   `socket(AF_HYPERV, SOCK_STREAM, HV_PROTOCOL_RAW)` bound to `SOCKADDR_HV`.
   `accept()` yields an `OwnedSocket` + the connecting UVM's hypervisor-stamped
   `VmId` (read via `getpeername`), handed cleanly to
   `proxenos_ipc::Connection::from_owned_hvsocket`.
+- `user_token.rs` — `UserToken`: the token of a connected process, without admin
+  rights and at medium level at most, and opening a folder or a file with it.
 
 The crate does **not** depend on `proxenos-ipc` (no cycle);
 `std::os::windows::io::OwnedSocket` is the shared currency.

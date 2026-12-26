@@ -153,7 +153,7 @@ mod tests {
             .service(&service_guid_for_port(52000), true, &principals)
             .scsi_rootdisk(r"C:\g\rootdisk.vhdx")
             .scsi_harness_image(harness_image)
-            .plan9_share("proxenos_mount_0", r"C:\u\ws", false)
+            .plan9_device()
             .service(
                 &service_guid_for_port(PLAN9_PORT),
                 true,

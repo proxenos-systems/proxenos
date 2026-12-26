@@ -76,6 +76,10 @@ mod pipe_security;
 // name, for the join's first install record.
 #[cfg(windows)]
 mod rename_new;
+// The host path of a folder that a sandbox is given: no link in it but the
+// system's own.
+#[cfg(any(unix, windows))]
+mod shared_path;
 // Windows-only (owed release-readiness/t9/156 and t9/168): the system folder,
 // here and not in `proxenos-hcs`, which the doctor must not depend on.
 #[cfg(windows)]
@@ -97,6 +101,8 @@ mod transport;
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
 mod user_lookup;
+// The spelling of a path that Windows gave back (owed release-readiness/t6/03).
+mod verbatim_path;
 // Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
@@ -163,6 +169,8 @@ pub use owner_only::check_unix;
 pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
 #[cfg(any(unix, windows))]
 pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
+#[cfg(windows)]
+pub use peer::PipeClientProcess;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
@@ -172,6 +180,10 @@ pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(windows)]
 pub use rename_new::rename_new;
+#[cfg(any(unix, windows))]
+pub use shared_path::{
+    SHARED_PATH_LIMIT, SHARED_PATH_PLACES, SharedPathError, resolve_shared_path,
+};
 #[cfg(windows)]
 pub use system_dir::system_dir;
 pub use tcp_table::TcpRow;
@@ -190,5 +202,6 @@ pub use transport::{
     mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
+pub use verbatim_path::without_verbatim_drive_prefix;
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

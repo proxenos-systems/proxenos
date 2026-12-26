@@ -1070,7 +1070,8 @@ fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> Sa
 }
 
 /// The accept loops of one VM on any of the three VM tiers, owned as ONE construction:
-/// the loops end only when aborted, and dropping this aborts them all. Built
+/// the loops end only when aborted (a 9p share's also with its one connection), and
+/// dropping this aborts them all. Built
 /// BEFORE the first loop is spawned and moved into the `ActiveVm`, so a
 /// `create` that fails or is cancelled between its spawns and the insert ends
 /// them too. A loop owns its listener. On macOS that listener holds a strong

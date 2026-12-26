@@ -29,9 +29,9 @@ use std::path::PathBuf;
 pub(crate) const P9_SHARE_PORT_BASE: u32 = 52003;
 
 /// The maximum number of writable `Bind` shares per Firecracker sandbox
-/// (ports 52003–52006). Each listener admits one live connection — the
-/// `trans=fd` client opens exactly one connection per mount, so a bounded
-/// accept never starves. More than this at create is a typed refusal
+/// (ports 52003–52006). Each listener takes one connection for the life of
+/// the VM: the `trans=fd` client opens exactly one per mount, and the guest
+/// mounts a share once. More than this at create is a typed refusal
 /// ([`firecracker_mount_tokens`]).
 pub(crate) const MAX_P9_SHARES: u32 = 4;
 
@@ -360,9 +360,9 @@ pub(crate) type P9Share = (usize, PathBuf);
 /// ([`GUEST_TMP_DIR`]) unless a spec mount is at or under `/tmp`
 /// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, a read-only Bind, more
 /// than [`MAX_P9_SHARES`] shares, and any writable share when
-/// `landlock_for_shares` is false — the per-thread landlock restriction is
-/// the share server's SOLE filesystem-confinement boundary, so a host that
-/// cannot arm it is refused rather than served unconfined.
+/// `landlock_for_shares` is false — the per-thread landlock restriction
+/// confines every open the share server makes, so a host that cannot arm it
+/// is refused rather than served unconfined.
 ///
 /// A `HarnessImage` becomes `proxenos.disk.0=<dev>:<guest>:<old|new:…>`
 /// (release-readiness harness image) from `image`, the format decision the
@@ -1082,12 +1082,23 @@ mod tests {
         assert!(!win.contains("LANDLOCK") && !win.contains("/run/proxenos"));
         assert!(!win.contains("data_pieces"));
         assert!(win.ends_with(
-            "proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
+            " proxenos.mounts=after-ready \
+             proxenos.mount9p.0=564:proxenos_mount_0:/workspace:rw \
              proxenos.mount9p.1=564:proxenos_mount_1:/harness:rw"
         ));
 
+        // The word is for a Windows guest with shares, and for no other.
+        let bare = guest_kernel_cmdline(
+            GuestCmdlineShape::WindowsVm,
+            &spec_with_mounts(vec![]),
+            EGRESS_AND_INFERENCE,
+        )
+        .unwrap();
+        assert!(!bare.contains("proxenos.mounts") && !fc.contains("proxenos.mounts"));
+
         let avf =
             guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
+        assert!(!avf.contains("proxenos.mounts"));
         assert!(!avf.contains("LANDLOCK") && !avf.contains("seccomp"));
         assert!(!avf.contains("data_pieces"));
     }
