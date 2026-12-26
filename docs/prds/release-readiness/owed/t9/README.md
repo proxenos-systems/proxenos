@@ -360,7 +360,7 @@
 
 **[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/179: unfiled -->
+**[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/180: unfiled -->
 
