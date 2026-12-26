@@ -156,17 +156,18 @@ the operator's directory silently fails to appear.
 
 **The shared workspace, post-ADR-0027.** A project's own `npm install` in a
 shared `/workspace` now works (proven live on Odin): the vendored server admits
-a contained-relative `.bin` symlink and refuses only absolute or root-escaping
-targets (and `mknod`). npm is the supported installer. bun's
-`file:`-dependency install failed on the share for a bun-specific reason (its
+a contained-relative `.bin` symlink and refuses absolute and root-escaping
+targets and a `..` after a name (and `mknod`). npm is the supported installer.
+bun's `file:`-dependency install failed on the share for a bun-specific reason (its
 `.bin` link is relative-contained too, so it was NOT the policy refusing it;
 measured 2026-07-21 on bun 1.3.14, and the pin was also seen on 1.4.2 in
 PR #865's CI); on
 bun 1.4.4 `-x` finds the `.bin` (not run through the share; `future/0049` §1).
-The containment check is creation-time and
-lexical — a later `rename` can re-point a contained `..`-target, the recorded
-ADR 0027 residual — and the per-thread landlock refuses the server's own open
-through it. `future/0049` §1 records the decision;
+A link stays at the depth where its target was judged, or deeper: `mv` of a
+folder or a link to a place nearer to the share's root copies it where it can,
+and `git mv` and `git worktree move` to one end with "Invalid cross-device link"
+(ADR 0027, with what that leaves). The per-thread landlock refuses the server's own open through
+a link that leads out. `future/0049` §1 records the decision;
 §2 (the 9p performance ceiling) is the remaining open item on this tier.
 
 Off the VM floor the **workspace** stays required: a forgotten folder must not
