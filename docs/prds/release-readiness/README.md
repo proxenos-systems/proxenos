@@ -640,8 +640,8 @@ first epoch of the re-root is an unusual shape.
   production mesh; sandbox purchases cost nothing and access is a
   time-limited comp grant; what the beta box and relay log (the inventory
   above); TestFlight sends crash data and feedback to Apple, the desktop app
-  reports nothing; the desktop app does not update itself during the beta,
-  since no release is published; the AppImage is not signed and comes from the
+  reports nothing; the desktop app does not update itself while no release is
+  published; the AppImage is not signed and comes from the
   operator directly; member certs need a ceremony every 90 days; a machine can
   stay off the mesh after its network returns, until proxd restarts
   (`future/0157`); losing the phone means re-pairing; no Windows testers; the
@@ -1915,6 +1915,10 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
+  *2026-12-25: a fourth drift point was found after this close, by the review
+  of #1088: the notice and the plan's inventory did not say that the relay
+  holds each mesh's newest member list in memory. #1088 corrects both rows.
+  The sweep of 2026-11-27 did not search for it.*
 
 *Gate BETA and outside distribution, 2026-12-12 (beta-records). Each item has a
 close text when every leg was read at its source. Otherwise it has a dated

@@ -43,7 +43,7 @@ anyone.
 
 ## The desktop app
 
-- **It doesn't update itself during the beta.** Its updater looks for
+- **It doesn't update itself for now.** Its updater looks for
   a published release, and there is none yet, so it finds nothing.
   When a new build is ready, the operator sends it to you and you install
   it by hand.
@@ -91,9 +91,10 @@ a new grant, and maybe a new ceremony.
 ---
 
 **For the operator:** don't send this page to a tester until
-[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks prove
-the retention rows above are true on the live hosts; if one fails, edit
-the row first. This directory also holds the ring's kit.
+[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks cover
+the retention rows above that a command on the live hosts can show; the
+runbook names the others. If one fails, edit the row first. This directory
+also holds the ring's kit.
 [`operator-runbook.md`](operator-runbook.md) is the ordered stand-up and
 decommission. [`agora-beta.toml`](agora-beta.toml) and
 [`proxenos-agora-beta.service`](proxenos-agora-beta.service) are the relay's

@@ -83,10 +83,10 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    use granted access. The operator dropped that sentence (rr-operator-coord-keyless-1). The app
    build that the first outside tester signs with has the shorter line.
 4. The session for a tester's first mesh (`docs/beta/operator-runbook.md`, Part E) was read against
-   the code and not run. A run must still settle, before or in the first outside tester's session:
-   - that the tester's proxd and desktop app come from a build that holds coordinator roles part 1
-     whole (DIST-18), and that every other line of the list "Before outside distribution" holds
-     for what the tester gets, except the points below;
+   the code and not run. Before the tester receives any build, the tester's proxd and desktop app
+   come from a build that holds coordinator roles part 1 whole (DIST-18), and every other line of
+   the list "Before outside distribution" holds for what the tester gets, except the points below.
+   A run must still settle, before or in the first outside tester's session:
    - that a real phone signs the first request, and that the verifying tools accept its member list
      under the production policy (the repository's test signs with a software root);
    - that the beta relay's coordinator takes a new root's first member list in which it holds no
