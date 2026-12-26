@@ -781,7 +781,7 @@ Field meanings:
 | rr-owed-verify-gate-rows-1 | 2026-11-17 | Operator: the local DMG build's package-manager check is a table of the script's exact known lines (any other line that reaches a package manager fails the check until the table changes with it), and the script carries a comment pointing to that check; the narrower pattern rows were not chosen. [§](#rr-owed-verify-gate-rows-1--the-local-dmg-builds-known-lines-table) | #865 |
 | rr-863-delta-1 | 2026-11-17 | Arbiter, provisional pending its read of the fix commits: the rulings on #863's delta review: the gates row's Decision stays as the operator decided it, owed t9/15 and t9/18 say that the approval settled their conditional wording, the t4/09 inconsistency gets a dated note on each of the four items, and the tracker's citation gap is owed t9/63. [§](#rr-863-delta-1--the-arbiters-rulings-on-863s-delta-review) | #863 |
 | rr-863-triage-1 | 2026-11-17 | Arbiter, provisional pending the delta round: the rulings on #863's review triage: t9/37's suffix is dropped, since t9/37 was not among the bulk approval's proposals and stays queued for the operator; t4/09 is kept at Gate RELEASE as its own conditional gate, with the inconsistency with t4/15 to t4/17 settled at the release-readiness close. [§](#rr-863-triage-1--the-arbiters-rulings-on-863s-review-triage) | #863 |
-| rr-owed-dist-lines-1117-1 | 2026-11-17 | Operator: two lines are added to the release plan's outside-distribution list, DIST-14 for owed t13/85 and DIST-15 for owed t13/98, each recording the rule its item's Blocking line already states. [§](#rr-owed-dist-lines-1117-1--two-outside-distribution-lines-for-t1385-and-t1398) | #863 |
+| rr-owed-dist-lines-1117-1 | 2026-11-17 | Partly superseded by rr-operator-coord-keyless-1. Operator: two lines are added to the release plan's outside-distribution list, DIST-14 for owed t13/85 and DIST-15 for owed t13/98, each recording the rule its item's Blocking line already states. [§](#rr-owed-dist-lines-1117-1--two-outside-distribution-lines-for-t1385-and-t1398) | #863 |
 | rr-owed-groups-1117-1 | 2026-11-17 | Operator: grouping several owed items into one future waits for the release-readiness close, where it is decided (or reconsidered); the operator expects it to be possible. [§](#rr-owed-groups-1117-1--grouping-owed-items-into-futures-waits-for-the-close) | #863 |
 | rr-owed-values-1117-1 | 2026-11-17 | Operator: "None" and "after 1.0" stay two separate Blocking values. [§](#rr-owed-values-1117-1--none-and-after-10-stay-two-values) | #863 |
 | rr-owed-t13-27-1117-1 | 2026-11-17 | Operator: owed t13/27 keeps Gate RELEASE; its fix is an opt-in control in the app's recipe editor, and the editor shows a warning (an icon with hover text) when it is set, that it can let a sandbox reach the local network. [§](#rr-owed-t13-27-1117-1--t1327-keeps-gate-release-and-the-control-warns) | #863 |
@@ -966,7 +966,7 @@ Field meanings:
 | rr-keyless-g-3 | 2026-11-14 | Operator: a new member's row shows 16 hex characters of its endpoint id, matching the capability key's short form, in the first PR's unguarded row; existing members' change rows keep their 8-character forms. [§](#rr-keyless-g-3--a-new-members-endpoint-shows-16-hex-characters) | #759 |
 | rr-keyless-f-4 | 2026-11-14 | Operator: the key-removal refusal names the member by the name the operator gave it on this phone, and by its long id only when no name is recorded. [§](#rr-keyless-f-4--the-key-removal-refusal-names-the-member-by-its-local-name) | #759 |
 | rr-keyless-g-2 | 2026-11-14 | Operator: the short form of a new member's capability key is 16 hex characters in the first PR's row; the eight key-binding words go to the join design as a candidate. [§](#rr-keyless-g-2--the-capability-keys-short-form-is-16-hex-characters) | #759 |
-| rr-keyless-f-3 | 2026-11-14 | Operator: the new-member row's no-key line is the wording an independent reader wrote after checking the code, interim until seats enforce that a keyless member may only coordinate; it replaces rr-keyless-f-1's no-key line. [§](#rr-keyless-f-3--the-no-key-line-is-the-independent-readers-wording-for-now) | #759 |
+| rr-keyless-f-3 | 2026-11-14 | Partly superseded by rr-operator-coord-keyless-1. Operator: the new-member row's no-key line is the wording an independent reader wrote after checking the code, interim until seats enforce that a keyless member may only coordinate; it replaces rr-keyless-f-1's no-key line. [§](#rr-keyless-f-3--the-no-key-line-is-the-independent-readers-wording-for-now) | #759 |
 | rr-keyless-approval-1 | 2026-11-14 | Operator: approved by name the keyless change's exact edits to the two guarded files (the request file's items 1 to 5, the signing engine's items 6 to 9), with the new-member row, the changed tests and one guard entry per file; a line not named returns as a new question. [§](#rr-keyless-approval-1--the-approval-by-name-of-the-keyless-change) | #759 |
 | rr-keyless-c-1 | 2026-11-14 | Operator: a direction: the phone accepts a keyless member in any role as planned, and a plan is directed for a seat-side rule giving an empty capability slot one meaning everywhere, so that a keyless member can coordinate and do nothing else. [§](#rr-keyless-c-1--any-member-may-be-keyless-on-the-phone-and-a-seat-side-rule-is-planned) | #759 |
 | rr-keyless-d-1 | 2026-11-14 | Operator: the replay digest uses selective framing: a fully keyed request digests as today, and a request with any keyless member uses a new domain with length-prefixed key slots; four checks are owed before the guard entry. [§](#rr-keyless-d-1--selective-framing-for-the-replay-digest) | #759 |
@@ -1032,7 +1032,7 @@ Field meanings:
 | rr-compose-s1-start-1 | 2026-11-13 | Spent. Operator: set the phone-side compose host spike to start that night on Fable 5.2 at high effort. | #853 |
 | rr-compose-q3-1 | 2026-11-13 | Operator: edits to the root app's guarded files or its bounded-egress guard script are not approved as a class; each comes to the operator by name, as a plan showing its lines and reason. [§](#rr-compose-q3-1--guarded-file-edits-come-to-the-operator-one-by-one) | #853 |
 | rr-compose-q11-1 | 2026-11-13 | Operator: slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) may sign against a named member list the phone has never installed; the join design (how a new machine joins a mesh from the phone) must close that gap for adding a machine. [§](#rr-compose-q11-1--slice-a-accepts-the-named-list-limit-the-join-design-closes-it) | #853 |
-| rr-compose-q8-2 | 2026-11-13 | Operator: no interim desktop compose option is built; if an outside tester is helped by hand first, the key step happens on their own machine in that session. [§](#rr-compose-q8-2--no-interim-desktop-compose-option) | #853 |
+| rr-compose-q8-2 | 2026-11-13 | Partly superseded by rr-operator-coord-keyless-1. Operator: no interim desktop compose option is built; if an outside tester is helped by hand first, the key step happens on their own machine in that session. [§](#rr-compose-q8-2--no-interim-desktop-compose-option) | #853 |
 | rr-compose-q1-1 | 2026-11-13 | Operator: the phone-side compose plan lives under `docs/prds/phone-compose/`, apart from the release-readiness PRD. | #853 |
 | rr-compose-q8-1 | 2026-11-13 | Partly superseded by rr-compose-q8-3. Operator: outside-tester onboarding (owed t13/83's hold) waits for slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and for the phone-driven add as well; the operator and the testers they set up by hand are exempt. [§](#rr-compose-q8-1--outside-onboarding-waits-for-the-phone-driven-add-too) | #853 |
 | rr-compose-q7-1 | 2026-11-13 | Operator: the compose request format is defined once, in Rust, with committed test vectors; the first iOS build emits it with a small Swift encoder checked against them. [§](#rr-compose-q7-1--one-rust-definition-of-the-request-format-with-a-swift-encoder) | #853 |
@@ -1040,7 +1040,7 @@ Field meanings:
 | rr-compose-q5-1 | 2026-11-13 | Operator: join files travel through the system share sheet, with both device comparisons required and the root app registering its file type; the signing process gains no network sender. [§](#rr-compose-q5-1--join-files-travel-through-the-share-sheet-with-required-checks) | #853 |
 | rr-compose-scope-1 | 2026-11-13 | Operator: adding a machine and moving files between devices leave phone-side compose for the join design (how a new machine joins a mesh from the phone); phone-side compose keeps slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and its engine. [§](#rr-compose-scope-1--adding-a-machine-and-moving-files-move-to-the-join-design) | #853 |
 | rr-compose-q9-1 | 2026-11-13 | Operator: adding the relay ships first, without grants; grants move into the design for adding a machine, with naming the machine on the same screen as an input to that design. [§](#rr-compose-q9-1--grants-move-into-the-add-a-machine-design) | #853 |
-| rr-compose-q4-1 | 2026-11-13 | Operator: a mesh composed on the phone aims for a coordinator that holds no capability key, planned first with a survey of what uses such keys; a key the phone creates and then discards is the fallback. [§](#rr-compose-q4-1--a-phone-composed-mesh-aims-for-a-coordinator-with-no-capability-key) | #853 |
+| rr-compose-q4-1 | 2026-11-13 | Partly superseded by rr-operator-coord-keyless-1. Operator: a mesh composed on the phone aims for a coordinator that holds no capability key, planned first with a survey of what uses such keys; a key the phone creates and then discards is the fallback. [§](#rr-compose-q4-1--a-phone-composed-mesh-aims-for-a-coordinator-with-no-capability-key) | #853 |
 | rr-compose-q10-1 | 2026-11-13 | Operator: a new machine generates its own capability key and presents only its public identity; this is designed in the join design (how a new machine joins a mesh from the phone). [§](#rr-compose-q10-1--a-new-machine-creates-its-own-capability-key) | #853 |
 | rr-w3-localdraft-2 | 2026-11-13 | Spent. Operator: sessions outside the coordinator's own were also told to make no local-model drafting call through the live daemon until the arbiter said W3's cutoff step was recorded. | #853 |
 | rr-w3-localdraft-1 | 2026-11-13 | Spent. Arbiter: one local-model drafting call made through mac-dev's live daemon during W3's window leaves the next-day reads valid; W3 records and attributes it, and until the cutoff is recorded no session on mac-dev drafts through the live daemon or the house mesh. | #853 |
@@ -1069,7 +1069,7 @@ Field meanings:
 | rr-join-idea-3 | 2026-11-12 | Operator: the join plan weighs both ways of getting join files to the phone (a networked companion app, and a direct device-to-device transfer), and says for each how many apps a person needs. [§](#rr-join-idea-3--the-join-plan-weighs-both-carriers-and-counts-the-apps) | #853 |
 | rr-join-idea-2 | 2026-11-12 | Spent. Operator: distributing the join files gets a dedicated design track of its own, plan first, after W3. | #853 |
 | rr-compose-path-4 | 2026-11-12 | Spent. Operator: owed t13/85's Blocking line, as recommended: Gate BETA for outside distribution: no outside tester's mesh is composed, hand-held first testers included, unless the coordinator's capability key is made and destroyed on the tester's own machine and never reaches a company machine; internal testing is not gated. | #853 |
-| rr-compose-path-3 | 2026-11-12 | Operator: until the compose design's questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine (owed t13/85). [§](#rr-compose-path-3--no-outside-testers-mesh-while-a-company-machine-could-hold-its-coordinators-key) | #853 |
+| rr-compose-path-3 | 2026-11-12 | Partly superseded by rr-operator-coord-keyless-1. Operator: until the compose design's questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine (owed t13/85). [§](#rr-compose-path-3--no-outside-testers-mesh-while-a-company-machine-could-hold-its-coordinators-key) | #853 |
 | rr-w3-model-1 | 2026-11-12 | Spent. Operator: set W3 to run on Opus 5.5 at high effort with a Fable advisor. | #853 |
 | rr-sleep-refresh-1 | 2026-11-12 | Spent. Operator: approved owed t13/88's Blocking line as recommended; the line lives in t13/88. | #853 |
 | rr-w3-gate-1 | 2026-11-12 | Spent. Operator: W3 pinned a beta-branch head with every CI lane green that held both a sync PR from main and W2's docs PR, which carried the runbook; no order between the two was set. | #853 |
@@ -6026,7 +6026,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** Owed t13/85 and t13/98 keep gates on outside testers that no line of the release plan's "Before outside distribution" list names. Add a line for each to that list, or state in each item why it is not on it?
 - **Decision:** Add the lines. DIST-14 records t13/85's rule (no outside tester's mesh is composed unless the coordinator's capability key is made and destroyed on the tester's own machine and never reaches a company machine) and DIST-15 records t13/98's (no outside tester gets a build before the root app's keychain service string is renamed). Each restates its item's Blocking line; nothing else in the list changes.
 - **Why:** None given beyond the decision.
@@ -7559,7 +7559,7 @@ Field meanings:
 
 - **Date:** 2026-11-14
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** rr-keyless-f-1's no-key line was withdrawn after an independent read found that it overclaimed. Which wording replaces it?
 - **Decision:** The wording the independent reader wrote after checking the code, approved as an exact string (the plan's item 11 holds it). In substance, it names the three kinds of request other machines refuse from a member with no key, and says the member can still connect and use its grants. It names today's three operations and needs updating if one is added. It is interim, until seats enforce that a keyless member may only coordinate (rr-keyless-c-1).
 - **Why:** The operator picked the recommended option. The earlier line said a keyless member could not sign requests as itself, which an ordinary reader takes as unable to make requests in its own name; that is false, since a keyless member keeps its transport key and is named from the verified connection for SSH, the agent door and its own coordinator directory entry.
@@ -8054,7 +8054,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** Should `mesh-root` gain an interim option, so an outside tester can be helped by hand before the phone path exists?
 - **Decision:** No. If an outside tester is helped by hand before then, the key step is done on the tester's own machine during that session, and no stopgap tool is written.
 - **Why:** The operator picked the recommended option. It can be reversed: the option could still be built if a tester turns up.
@@ -8131,7 +8131,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** Under rr-compose-path-3, no coordinator capability key may reach a company machine. Which mechanism does a mesh composed on the phone use?
 - **Decision:** The target is a coordinator holding no capability key. It returns first as a plan, surveying every place on seats and relays that uses a member's capability key, then lands as a single reviewed change to the signing files. Should the survey turn up a blocker, the fallback is a key the phone creates and then discards. The arbiter's reading: rr-compose-path-3 still applies meanwhile, and t13/85's close text follows whichever mechanism is chosen.
 - **Why:** The operator picked the recommended option: only that form can be verified from the mesh itself. Once testers' meshes depend on it the rule change is hard to undo, so the plan comes first.
@@ -8241,7 +8241,7 @@ Field meanings:
 
 - **Date:** 2026-11-12
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-coord-keyless-1
 - **Question:** The phone-side compose design noted how the system works as built, not a defect: a relay's coordinator is an ordinary member of a tester's mesh; a member holding a capability key can sign requests in its own name, which a seat serves (an audit-log read among them); and today the composing machine creates that key. No outside tester's mesh exists yet. What rule applies until the compose design's questions are ruled?
 - **Decision:** Until those questions are ruled, no outside tester's mesh is composed, hand-held first testers included, unless its coordinator's capability key is created and destroyed on the tester's own machine and never reaches a company machine. Owed t13/85 tracks it, as a privacy item gated on the first outside tester's mesh.
 - **Why:** The operator agreed with the arbiter's recommendation, and confirmed that the agreement covers the clause about a company machine.

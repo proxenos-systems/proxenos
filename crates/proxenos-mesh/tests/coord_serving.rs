@@ -259,12 +259,10 @@ async fn dial_coord(
     id: [u8; 32],
     hints: &[SocketAddr],
 ) -> Arc<dyn MeshConn> {
-    Arc::from(
-        tokio::time::timeout(PATIENCE, t.dial(id, hints, COORD_ALPN))
-            .await
-            .expect("coord dial timed out")
-            .expect("coord dial failed"),
-    )
+    tokio::time::timeout(PATIENCE, t.dial_for_test(id, hints, COORD_ALPN))
+        .await
+        .expect("coord dial timed out")
+        .expect("coord dial failed")
 }
 
 /// One request/response round-trip on a fresh stream.
@@ -818,9 +816,12 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
         vec![COORD_ALPN.to_vec()],
     )
     .await;
-    match tokio::time::timeout(PATIENCE, stranger.dial(s.local_id, &s.hints, COORD_ALPN))
-        .await
-        .expect("dial timed out")
+    match tokio::time::timeout(
+        PATIENCE,
+        stranger.dial_for_test(s.local_id, &s.hints, COORD_ALPN),
+    )
+    .await
+    .expect("dial timed out")
     {
         Err(_) => {}
         Ok(conn) => {
@@ -870,7 +871,8 @@ async fn coord_dial_is_refused_when_not_serving() {
         vec![COORD_ALPN.to_vec()],
     )
     .await;
-    let refused = tokio::time::timeout(PATIENCE, e.dial(s.local_id, &s.hints, COORD_ALPN)).await;
+    let refused =
+        tokio::time::timeout(PATIENCE, e.dial_for_test(s.local_id, &s.hints, COORD_ALPN)).await;
     assert!(
         matches!(refused, Ok(Err(_))),
         "a coord dial to a non-serving seat must be refused (ALPN not offered)"
@@ -1003,7 +1005,7 @@ async fn a_serving_seat_refuses_a_keyless_members_coordination_and_serves_a_keye
 
     // K's own hook lets it dial for coordination; the seat refuses it.
     let k = member_transport(4, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
-    match tokio::time::timeout(PATIENCE, k.dial(s.local_id, &s.hints, COORD_ALPN))
+    match tokio::time::timeout(PATIENCE, k.dial_for_test(s.local_id, &s.hints, COORD_ALPN))
         .await
         .expect("the keyless member's dial hung")
     {

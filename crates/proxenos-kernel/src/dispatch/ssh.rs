@@ -388,8 +388,8 @@ pub(crate) fn ssh_dial_error_wire_code(err: &SshDialError, target: &str) -> (&'s
 /// answers a dial with `approval_declined` is lying or skewed — and printed in
 /// the operator's terminal it would read as a human's decision. The same ONE
 /// list the agent relay gate refuses, so the two relays cannot drift; what
-/// remains relayable is gortyn/1.1's twelve and `target_service_unverified`
-/// (future/0284).
+/// remains relayable is gortyn/1.1's twelve, `target_service_unverified`
+/// (future/0284) and `no_capability_key` (coordinator-roles part 1).
 pub(crate) fn relayable_deny_reason(reason: &str) -> &str {
     if proxenos_audit::GRANT_DENIAL_REASONS.contains(&reason)
         && !proxenos_audit::LOCAL_ONLY_REASONS.contains(&reason)
@@ -588,6 +588,12 @@ mod tests {
                      connect you."
                 ),
             ),
+            // coordinator-roles part 1: a reason alone, as the twelve are.
+            (
+                E::Refused("no_capability_key".into()),
+                error_codes::PERMISSION_DENIED,
+                format!("target {TARGET} refused the ssh dial: no_capability_key"),
+            ),
             (
                 E::Refused("<script>alert(1)</script>".into()),
                 error_codes::PERMISSION_DENIED,
@@ -629,7 +635,8 @@ mod tests {
             }
         }
         // gortyn/phase-6, spelled out: registered, and never relayed from a
-        // target — so exactly gortyn/1.1's twelve and future/0284's one relay.
+        // target — so exactly gortyn/1.1's twelve, future/0284's one and
+        // coordinator-roles part 1's one relay.
         for local_only in [
             "approval_timeout",
             "approval_declined",
@@ -647,9 +654,9 @@ mod tests {
                 .iter()
                 .filter(|r| relayable_deny_reason(r) == **r)
                 .count(),
-            13,
-            "the relay accepts gortyn/1.1's twelve, target_service_unverified, and nothing a \
-             target cannot author"
+            14,
+            "the relay accepts gortyn/1.1's twelve, target_service_unverified, \
+             no_capability_key, and nothing a target cannot author"
         );
         for foreign in [
             "",

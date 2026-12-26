@@ -456,7 +456,9 @@ mod tests {
                         allowed_routes: vec![],
                         chain_depth: 1,
                         not_after_unix: NOW + 86_400,
-                        capability_pubkey: vec![],
+                        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec(),
                         transport_key_kind: 0,
                         not_before_unix: NOW - 86_400,
                         key_provenance: 0,

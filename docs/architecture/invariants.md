@@ -144,7 +144,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   it happened; `grant.denied`'s `reason` is exactly the
   `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
   gortyn/phase-6 appended its four local-only approval outcomes; seventeen
-  since `future/0284` appended `target_service_unverified`), mirrored as
+  since `future/0284` appended `target_service_unverified`; eighteen since
+  coordinator-roles part 1 appended `no_capability_key`), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -5434,33 +5435,40 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
-- **A member with no capability key is admitted for coordination only.** A member whose
+- **A member with no capability key coordinates and does nothing else.** A member whose
   certificate in the installed snapshot carries an empty capability slot is a *keyless
   member*. A seat (a) refuses every connection a keyless member dials to it, on every
   protocol it offers, `proxenos/coord/1` included; (b) dials a keyless member for
-  `proxenos/coord/1` only; and (c) closes, on the sweep that closes a removed member's
-  connections, every supervised connection whose peer has become keyless. A seat that is
-  itself a keyless member dials for (b)'s protocol only. Outbound stoa connections are
-  included in (c)'s supervision; outgoing coordinator clients remain outside it. The
-  transport admission hook decides (a), (b) and the keyless seat's own dials, on the
-  endpoint id, the negotiated protocol, the dialling side and the seat's own installed
-  slot. A handshake alone licenses neither a serving task nor a later request. An ordinary
-  seat's accepted connection cannot start a serving task until registration returns the
-  current predicate's positive answer; ordinary serving APIs cannot bypass that handoff.
-  On a seat, every fresh request it serves, and every independent protocol action on a
-  connection it serves, requires a current carrier admission ordered against installed-set
-  publication; keyless or absent carriers receive no new admission, irrespective of SSH
-  enforcement posture. Work admitted before publication may still finish or have effects;
-  closing the connection does not roll them back. Agora's explicit policy retains its
-  existing admission. Every mesh endpoint carries the rule unless its bind names an
-  exemption, and every membership view states its answer to the rule's question: there is
-  no default answer. A stream a coordinator opens on a connection the seat dialled
-  (Notify) is not a connection to the seat and is unaffected. Keylessness is read from the
-  installed snapshot, never from a request, a directory entry or the peer; it marks no
-  role and identifies no coordinator. A keyed daemon keeps both its seat and coordinator
-  roles. The rule is the seat's: `proxenos-agora`'s coordinator endpoints state their
-  exemption and keep their existing membership, slot and entitlement conditions, with no
-  new keylessness restriction.
+  `proxenos/coord/1` only; (c) closes, on the sweep that closes a removed member's
+  connections, every supervised connection whose peer has become keyless; and (d) denies
+  an operation when its enforcing seat or the peer the operation names is keyless. A seat
+  that is itself a keyless member dials for (b)'s protocol only and, on the same sweep,
+  closes every supervised connection it dialled. A connection it serves under a grant
+  loses that cover by (d) and closes on the same sweep, except an SSH connection under the
+  `audit` posture; the seat's log says `keyless(local)` and the peer reads `revoked`.
+  Outbound stoa connections are included in (c)'s supervision; outgoing coordinator
+  clients remain outside it. The transport admission hook decides (a), (b) and the keyless
+  seat's own dials, on the endpoint id, the negotiated protocol, the dialling side and the
+  seat's own installed slot. A handshake alone licenses neither a serving task nor a later
+  request. An ordinary seat's accepted connection cannot start a serving task until
+  registration returns the current predicate's positive answer; ordinary serving APIs
+  cannot bypass that handoff. On a seat, every fresh request it serves, and every
+  independent protocol action on a connection it serves, requires a current carrier
+  admission ordered against installed-set publication; keyless or absent carriers receive
+  no new admission, irrespective of SSH enforcement posture. Work admitted before
+  publication may still finish or have effects; closing the connection does not roll them
+  back. Agora's explicit policy retains its existing admission. An ordinary seat dial
+  yields no usable connection before current registration's positive result, through a
+  handoff ordinary callers cannot bypass; a missing reply gives no permission. Outgoing
+  coordinator clients use the explicit coordination-only route. Every mesh endpoint
+  carries the rule unless its bind names an exemption, and every membership view states
+  its answer to the rule's question: there is no default answer. A stream a coordinator
+  opens on a connection the seat dialled (Notify) is not a connection to the seat and is
+  unaffected. Keylessness is read from the installed snapshot, never from a request, a
+  directory entry or the peer; it marks no role and identifies no coordinator. A keyed
+  daemon keeps both its seat and coordinator roles. The rule is the seat's:
+  `proxenos-agora`'s coordinator endpoints state their exemption and keep their existing
+  membership, slot and entitlement conditions, with no new keylessness restriction.
 - **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
   fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
   holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
@@ -5550,8 +5558,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   pin rung wrote stays pinned). A `Refused` reason reaches the
   operator BYTE-EXACT iff it is a registered `DenyReason` string
   (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
-  twelve and `target_service_unverified`. After that one alone the door adds
-  this seat's own sentence for it, never the target's words. The four
+  twelve, `target_service_unverified` and `no_capability_key`. After
+  `target_service_unverified` alone the door adds this seat's own sentence for
+  it, never the target's words. The four
   local-only approval outcomes (`LOCAL_ONLY_REASONS`,
   gortyn/phase-6) are refused like any peer-authored string: an
   `ssh-admission` verdict never asks a human, so a target answering
@@ -6808,8 +6817,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   four approval outcomes only a local ask can author (`approval_timeout`,
   `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
   never prompts, so a remote one is a forgery of a human's decision). Anything
-  else becomes that fixed fallback string. The accepted set is therefore 37
-  of the 46 registered: the broker crate's 39 less those four, plus the two
+  else becomes that fixed fallback string. The accepted set is therefore 38
+  of the 47 registered: the broker crate's 40 less those four, plus the two
   only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
@@ -6880,8 +6889,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   and a verdict a LOCAL sandbox's request drew carries that sandbox in
   `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
   `future/0150`). `GRANT_DENIAL_REASONS`
-  (17 strings: gortyn/1.1's twelve, `future/0284`'s
-  `target_service_unverified`, then gortyn/phase-6's four local-only
+  (18 strings: gortyn/1.1's twelve, `future/0284`'s
+  `target_service_unverified`, coordinator-roles part 1's
+  `no_capability_key`, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
@@ -6984,10 +6994,11 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 46 registered
+  5,544 populated pair rows/s. The conservative bound uses all 47 registered
   reasons (41 until gortyn/phase-6's four approval outcomes and
   `future/0284`'s `target_service_unverified`, none of which this door
-  writes), not the incomplete original seven-reason sample: 55.2
+  writes; 46 until coordinator-roles part 1's `no_capability_key`, which it
+  does write), not the incomplete original seven-reason sample: 56.4
   budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture

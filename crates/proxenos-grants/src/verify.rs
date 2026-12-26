@@ -174,6 +174,14 @@ pub enum DenyReason {
     /// [`Self::PeerNotMember`]: losing the local seat and losing the remote
     /// caller require different operator actions.
     SubjectSeatNotMember,
+    /// The enforcing seat, or the peer the operation names, is a member whose
+    /// certificate holds no capability key in the snapshot. Such a member may
+    /// coordinate and do nothing else (coordinator-roles part 1), so no grant
+    /// authorizes an operation with it at either end. A grant that also lists
+    /// other, keyed peers still covers those.
+    ///
+    /// A peer can honestly send it, so it is not local-only.
+    NoCapabilityKey,
     /// A covering grant's validity window exceeds its class ceiling.
     ClassWindowExceeded,
     /// A covering grant's counted budget is exhausted.
@@ -253,6 +261,7 @@ impl DenyReason {
             Self::GrantExpired => "grant_expired",
             Self::PeerNotMember => "peer_not_member",
             Self::SubjectSeatNotMember => "subject_seat_not_member",
+            Self::NoCapabilityKey => "no_capability_key",
             Self::ClassWindowExceeded => "class_window_exceeded",
             Self::BudgetExhausted => "budget_exhausted",
             Self::LedgerUnavailable => "ledger_unavailable",
@@ -304,6 +313,7 @@ fn specificity(reason: DenyReason) -> u8 {
         // by stage, not by this rank. So their rank is cosmetic, but the match
         // stays exhaustive so a new variant cannot ship unranked.
         DenyReason::NoGrantSet
+        | DenyReason::NoCapabilityKey
         | DenyReason::GrantSetStale
         | DenyReason::GrantSetScopeMismatch
         | DenyReason::SubjectUserUnknown
@@ -477,26 +487,67 @@ fn set_scope_binds_local(ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
         .is_none_or(|scope| scope == local_device_uuid)
 }
 
-/// Is the peer this operation names still a current member, at `now_unix`?
-/// The snapshot judged the peer's cert when it installed; this judges it again
-/// at the verifier's clock, so a cert that lapsed since then denies
-/// (`future/0120`).
-fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
-    let peer = match op {
+/// The remote peer this operation names, if it names one.
+fn named_peer<'o>(op: &ClassOperation<'o>, local_device_uuid: &str) -> Option<&'o str> {
+    match op {
         ClassOperation::SshAdmission { dialer, .. } => Some(*dialer),
         ClassOperation::SshSigning {
             requester: Requester::Peer(uuid),
             ..
         } if *uuid != local_device_uuid => Some(*uuid),
         _ => None,
-    };
-    match peer {
+    }
+}
+
+/// Is the peer this operation names still a current member, at `now_unix`?
+/// The snapshot judged the peer's cert when it installed; this judges it again
+/// at the verifier's clock, so a cert that lapsed since then denies
+/// (`future/0120`).
+fn peer_is_member(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>, local_device_uuid: &str) -> bool {
+    match named_peer(op, local_device_uuid) {
         Some(uuid) => ctx
             .snapshot
             .endpoint_of(uuid)
             .is_some_and(|id| ctx.snapshot.contains_at(&id, ctx.now_unix)),
         None => true,
     }
+}
+
+/// Is `device_uuid` a member whose certificate holds no capability key? Read
+/// from the snapshot of this call, so it follows the installed member list and
+/// not the grant set: the two install apart, in either order.
+fn holds_no_key(ctx: &VerifyCtx<'_>, device_uuid: &str) -> bool {
+    ctx.snapshot
+        .endpoint_of(device_uuid)
+        .is_some_and(|id| ctx.snapshot.is_keyless(&id))
+}
+
+/// The seat-level gates that every read and the verdict share, in this order:
+/// the enforcing seat's snapshot proof, its capability key, the installed set's
+/// outer scope, the operation-named peer's membership, and that peer's
+/// capability key. Yields the proved local `device_uuid`, the only seat scope a
+/// record may name. One function, so that no path can ask four of the five.
+///
+/// Membership is asked before the key at both ends: a seat or peer that is not
+/// a member is reported as that. Only the peer the operation NAMES is asked,
+/// never the other peers a grant lists.
+fn seat_gates<'s>(op: &ClassOperation<'_>, ctx: &VerifyCtx<'s>) -> Result<&'s str, DenyReason> {
+    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+        return Err(DenyReason::SubjectSeatNotMember);
+    };
+    if holds_no_key(ctx, local_device_uuid) {
+        return Err(DenyReason::NoCapabilityKey);
+    }
+    if !set_scope_binds_local(ctx, local_device_uuid) {
+        return Err(DenyReason::GrantSetScopeMismatch);
+    }
+    if !peer_is_member(op, ctx, local_device_uuid) {
+        return Err(DenyReason::PeerNotMember);
+    }
+    if named_peer(op, local_device_uuid).is_some_and(|peer| holds_no_key(ctx, peer)) {
+        return Err(DenyReason::NoCapabilityKey);
+    }
+    Ok(local_device_uuid)
 }
 
 /// The candidates that match this operation on identity and class, paired with
@@ -660,9 +711,10 @@ pub fn set_freshness(
 ///    revocation should not be reasoning about individual grants at all.
 /// 2. Check that the snapshot binds this process's claimed `device_uuid` to its
 ///    actual `EndpointId`, which proves the subject seat is current and yields
-///    the only seat scope the verifier will accept; then that the installed
-///    set's OUTER scope names that proved seat; then any operation-named
-///    peer's membership.
+///    the only seat scope the verifier will accept; then that this seat's
+///    certificate holds a capability key; then that the installed set's OUTER
+///    scope names the proved seat; then any operation-named peer's membership,
+///    and that its certificate holds a capability key.
 /// 3. Class, seat scope, subject, and validity window.
 /// 4. Whether the binding covers the operation, then the class ceiling, then
 ///    the human-in-loop mark. Coverage comes first deliberately: a reason like
@@ -706,9 +758,7 @@ pub async fn verify(
 }
 
 /// The set- and seat-level gates, in [`verify`]'s order (steps 1 and 2 of its
-/// doc): staleness, the local seat's snapshot proof, the installed set's outer
-/// scope, and any operation-named peer's membership. Yields the proved local
-/// `device_uuid` — the only seat scope a record may name.
+/// doc): staleness, then [`seat_gates`].
 fn set_and_seat_gates<'s>(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'s>,
@@ -723,16 +773,7 @@ fn set_and_seat_gates<'s>(
     {
         return Err(DenyReason::GrantSetStale);
     }
-    let Some(local_device_uuid) = local_device_uuid(ctx) else {
-        return Err(DenyReason::SubjectSeatNotMember);
-    };
-    if !set_scope_binds_local(ctx, local_device_uuid) {
-        return Err(DenyReason::GrantSetScopeMismatch);
-    }
-    if !peer_is_member(op, ctx, local_device_uuid) {
-        return Err(DenyReason::PeerNotMember);
-    }
-    Ok(local_device_uuid)
+    seat_gates(op, ctx)
 }
 
 /// A standing record's authorization, as [`standing_walk`] found it.
@@ -1100,8 +1141,8 @@ pub async fn self_seat_spend(
 /// The verifier's full non-spending check, in [`verify`]'s order: a stale set
 /// is `grant_set_stale`; a failed snapshot proof of this seat,
 /// `subject_seat_not_member` (the seat's own request names no peer to check);
-/// a set scoped to another seat, `grant_set_scope_mismatch`; no set,
-/// `no_grant_set`. Then for `grant_id` ONLY: missing, another class, seat or
+/// this seat with no capability key, `no_capability_key`; a set scoped to
+/// another seat, `grant_set_scope_mismatch`; no set, `no_grant_set`. Then for `grant_id` ONLY: missing, another class, seat or
 /// subject, a window not yet open, an undecodable binding, or one that no
 /// longer covers this operation — `no_matching_grant`; a window that has
 /// ended — `grant_expired`, but only when the record otherwise covers this
@@ -1159,13 +1200,14 @@ impl DenyReason {
 /// **The ledger is deliberately skipped.** Budgets gate NEW operations; an
 /// exhausted count is not a withdrawal of authorization, and consulting it here
 /// would tear down the very stream a count-of-1 admission grant just admitted.
-/// Teardown triggers are revocation-by-omission, TTL expiry, and membership
-/// loss.
+/// Teardown triggers are revocation-by-omission, TTL expiry, membership loss,
+/// and a lost capability key.
 ///
-/// Membership is checked for both the enforcing subject seat and any peer the
-/// operation names. This makes the predicate safe for consumers without a
-/// separate membership sweep, and keeps subject-seat revocation effective for
-/// local-only operations such as inference egress and self-requested signing.
+/// Membership, and a capability key, are checked for both the enforcing subject
+/// seat and any peer the operation names. This makes the predicate safe for
+/// consumers without a separate membership sweep, and keeps subject-seat
+/// revocation effective for local-only operations such as inference egress and
+/// self-requested signing.
 ///
 /// **Staleness is the other deliberate skip**, alongside the ledger: this
 /// function does not read `ctx.max_set_staleness_secs` at all. A sweep that
@@ -1174,15 +1216,9 @@ impl DenyReason {
 /// should is an open operator decision; the point here is that no value in that
 /// field changes this function in either direction.)
 pub fn covered(op: &ClassOperation<'_>, ctx: &VerifyCtx<'_>) -> bool {
-    let Some(local_device_uuid) = local_device_uuid(ctx) else {
+    let Ok(local_device_uuid) = seat_gates(op, ctx) else {
         return false;
     };
-    if !set_scope_binds_local(ctx, local_device_uuid) {
-        return false;
-    }
-    if !peer_is_member(op, ctx, local_device_uuid) {
-        return false;
-    }
     match candidates(op, ctx, local_device_uuid) {
         Ok(found) => found.current.iter().any(|(record, binding)| {
             standing_eligibility(record, op.class()).is_ok()
@@ -1308,9 +1344,6 @@ fn signing_records_for(
     ctx: &VerifyCtx<'_>,
     eligibility: Eligibility,
 ) -> Result<SigningRecordsNaming, DenyReason> {
-    let Some(local) = local_device_uuid(ctx) else {
-        return Err(DenyReason::SubjectSeatNotMember);
-    };
     // Only the operation's class/requester participate in candidate selection.
     // Empty key/context cannot authorize a signature through this read.
     let op = ClassOperation::SshSigning {
@@ -1318,12 +1351,7 @@ fn signing_records_for(
         requester,
         kind: SignKind::Sshsig { namespace: "" },
     };
-    if !set_scope_binds_local(ctx, local) {
-        return Err(DenyReason::GrantSetScopeMismatch);
-    }
-    if !peer_is_member(&op, ctx, local) {
-        return Err(DenyReason::PeerNotMember);
-    }
+    let local = seat_gates(&op, ctx)?;
     let Candidates {
         current: matched,
         expired,
@@ -1413,7 +1441,9 @@ mod tests {
                     allowed_routes: vec![],
                     chain_depth: 1,
                     not_after_unix: NOW + 86_400,
-                    capability_pubkey: vec![],
+                    capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                        .public_bytes()
+                        .to_vec(),
                     transport_key_kind: 0,
                     not_before_unix: NOW - 86_400,
                     key_provenance: 0,

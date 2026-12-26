@@ -226,9 +226,9 @@ pub(crate) const DOOR_AUTHORED_REASONS: &[&str] = &[
 /// own five, by the same one-list, scraped discipline (the list and its proof
 /// live in `proxenos-audit`, beside the vocabulary they classify).
 ///
-/// The accepted set is therefore the broker crate's own 39 refusal reasons,
+/// The accepted set is therefore the broker crate's own 40 refusal reasons,
 /// less those four, plus the 2 only the KEY-HOLDING seat's serve loop authors
-/// (`peer_stream_limit`, `sign_capacity`) — **37**, of the 46 registered. It is
+/// (`peer_stream_limit`, `sign_capacity`) — **38**, of the 47 registered. It is
 /// stated by construction, not hand-picked: [`DOOR_AUTHORED_REASONS`] is
 /// scraped against the door's sources, [`LOCAL_ONLY_REASONS`] against the
 /// verdict's own vocabulary, and

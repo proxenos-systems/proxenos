@@ -67,8 +67,8 @@ use iroh_mesh_spike::allowance::{
     AllowanceCommand, manifest_json, new_allowance, parse_allowance_args, reissue,
 };
 use iroh_mesh_spike::ceremony::{
-    ceremony_request_v5, installed_members, petname_error, resolve_existing, rig_sign_genesis,
-    root_fingerprint, transition_new_entries,
+    ceremony_request_v5, genesis_report, installed_members, petname_error, resolve_existing,
+    rig_sign_genesis, root_fingerprint, transition_new_entries,
 };
 use iroh_mesh_spike::compose_keys::{plan_new_seats, prepare_new_seat, write_minted, write_public};
 use iroh_mesh_spike::grants::{
@@ -775,6 +775,7 @@ fn provision(args: Args) -> anyhow::Result<()> {
         let request = std::fs::read(request_path)
             .map_err(|e| anyhow::anyhow!("read {}: {e}", request_path.display()))?;
         let (snapshot, allocations) = rig_sign_genesis(&root, &request, now, args.validity_secs)?;
+        let report = genesis_report(&snapshot, &allocations)?;
         // Every artifact is created once, and all three are checked BEFORE
         // the first write: a re-run must not leave a second root's
         // root-pub.sec1 beside the first root's snapshot.
@@ -808,12 +809,8 @@ fn provision(args: Args) -> anyhow::Result<()> {
                 );
             }
         }
-        for (endpoint, uuid, petname) in &allocations {
-            println!(
-                "{uuid}: endpoint {}… (was {:?}) — keys unchanged, uuid fresh",
-                &endpoint[..8],
-                petname.as_deref().unwrap_or(""),
-            );
+        for line in &report {
+            println!("{line}");
         }
         println!(
             "snapshot-1.bin: epoch 1 under the new root {} — {} member(s); uuid-map.tsv \

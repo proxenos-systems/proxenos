@@ -1542,16 +1542,13 @@ mod tests {
 
     impl RawTransport {
         async fn dial_b(&self, f: &Fleet) -> Arc<dyn proxenos_ipc::MeshConn> {
-            use proxenos_ipc::MeshTransport as _;
-            let dial = self
-                .0
-                .dial(f.b.local_id, &f.b.bound, proxenos_mesh::INFERENCE_ALPN);
+            let dial =
+                self.0
+                    .dial_for_test(f.b.local_id, &f.b.bound, proxenos_mesh::INFERENCE_ALPN);
             let dialed = tokio::time::timeout(PATIENCE, dial).await;
-            Arc::from(
-                dialed
-                    .expect("dial timed out")
-                    .expect("member A must be admitted"),
-            )
+            dialed
+                .expect("dial timed out")
+                .expect("member A must be admitted")
         }
     }
 

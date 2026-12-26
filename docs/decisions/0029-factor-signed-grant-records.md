@@ -411,7 +411,8 @@ file-based ceremony I/O as a load-bearing isolation property.
      than an omission. Freshness and budgets gate NEW operations; tearing down
      a live stream because a courier is late is an availability loss with no
      authorization gain. The teardown triggers stay revocation-by-omission, TTL
-     expiry, and membership loss.
+     expiry, and membership loss. *(2026-12-25, coordinator-roles part 1: and a
+     lost capability key, of the enforcing seat or of the peer.)*
 5. **The launch factor set is the root, alone.** Certs are frozen at
    `chain_depth` 1, the cert `role` string is reserved-unenforced, and no
    intermediate authority type exists — so the only qualifying enrolled
