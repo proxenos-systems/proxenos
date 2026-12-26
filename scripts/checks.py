@@ -114,7 +114,7 @@ ROW_MARKERS = ("Spent.", "Superseded by ", "Partly superseded by ", "Source not 
 LEDGER_PATH = re.compile(r"^docs/decisions/(rulings\.md|pending/[^/]+\.md)$")
 ROW_LINE = re.compile(r"^\|\s*(rr-[a-z0-9]+(?:-[a-z0-9]+)+)\s*\|")
 INNER = {"PROXENOS_CHECKS_INNER": "1"}
-CONTROL = re.compile("[\x00-\x08\n-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")  # a tab stays
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")  # a tab stays
 SCISSORS = b"# ------------------------ >8 ------------------------"
 CUT_COMMENT = b"# Do not modify or remove the line above."
 
@@ -602,9 +602,10 @@ def added_ledger_rows(diff_text):
 
 
 def ledger_diff(repo, *revs, env_extra=None):
-    """The diff added_ledger_rows reads: explicit prefixes, and a non-ASCII file name as it is, not quoted."""
-    return git(repo, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-               "--dst-prefix=b/", *revs, env_extra=env_extra)[1].decode(errors="replace")
+    """The diff added_ledger_rows reads: explicit prefixes, a non-ASCII file name as it is, not quoted, and a moved
+    file as one that is added."""
+    return git(repo, "-c", "core.quotePath=false", "diff", "--no-renames", "--no-color", "--no-ext-diff",
+               "--src-prefix=a/", "--dst-prefix=b/", *revs, env_extra=env_extra)[1].decode(errors="replace")
 
 
 def row_ledger_form(rep, tree, diff_text, label):
@@ -3203,6 +3204,17 @@ def plants(t):
     for args in (["commit"], ["range", "--branch", "feature"]):
         rc, body, _ = t.stage(args + R)
         t.expect("%s: a ledger row in a file with a non-ASCII name is read" % args[0], body, "rL", ("FAIL",))
+    reset(first)
+    t.write(W, "docs/draft.md", "| Id | Date | Decision |\n|---|---|---|\n| %smoved-row-1 | 2026-01-01 | A row with no "
+            "section. |\n" % F_RR)
+    commit_all("docs: a draft")
+    os.makedirs(os.path.join(W, "docs/decisions/pending"), exist_ok=True)
+    t.g(W, "mv", "docs/draft.md", "docs/decisions/pending/draft.md")
+    rc, body, _ = t.stage(["staged", "--msg", msg, "--lint", "never"] + R)
+    t.expect("staged: a ledger row in a file moved into pending/ is read", body, "rL", ("FAIL",))
+    commit_all("docs: moves the draft into pending")
+    rc, body, _ = t.stage(["commit"] + R)
+    t.expect("commit: a ledger row in a file moved into pending/ is read", body, "rL", ("FAIL",))
     reset(first)
     t.write(W, "tools/tracker/x\nr10  PASS     census FLAG", "a\n")
     commit_all("chore: a line break in a name")
