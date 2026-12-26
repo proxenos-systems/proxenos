@@ -86,8 +86,8 @@ const KNOWN_PROXD_LOCATIONS: [&str; 2] = ["/usr/local/bin/proxd", "/usr/bin/prox
 /// `PATH`, a known location) and true only for the AppImage-bundled copy. The
 /// app defers to an external `proxd` (never force-refreshes it; decision 3).
 ///
-/// An AppImage's own is never taken for an external one, whichever of the two
-/// variables leads to it ([`in_an_appimage`]).
+/// A `proxd` of a running AppImage is never taken for an external one,
+/// whichever of the two variables leads to it ([`in_an_appimage`]).
 fn resolve_proxd() -> Option<(PathBuf, bool)> {
     resolve_proxd_from(
         std::env::var_os("PROXENOS_PROXD").map(PathBuf::from),
