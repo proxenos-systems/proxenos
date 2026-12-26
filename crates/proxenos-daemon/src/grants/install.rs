@@ -1446,11 +1446,11 @@ mod tests {
     #[test]
     fn no_source_installs_a_global_tracing_subscriber() {
         /// Files allowed a fixed number of builder `.try_init()` installs.
-        /// The live sandbox suites install an env-filtered diagnostic
-        /// subscriber for `--nocapture` runs and for the output nextest prints
-        /// of a failed test: `try_init` never panics when
-        /// one is already installed, and none of them asserts on log
-        /// content, so neither failure the rule exists for can occur. One
+        /// The live sandbox suites, and the Windows helper's live stop tests,
+        /// install an env-filtered diagnostic subscriber for `--nocapture` runs
+        /// and for the output nextest prints of a failed test: `try_init`
+        /// never panics when one is already installed, and none of them
+        /// asserts on log content, so neither failure the rule exists for can occur. One
         /// exception asserts on log content: the macOS suite's opt-in AVF
         /// format probe (`PROXENOS_AVF_FORMAT_PROBE`) reads the guest kernel's
         /// console line, which the backend logs from its drainer thread, out of
@@ -1458,6 +1458,7 @@ mod tests {
         /// panic) when its `try_init` finds another subscriber installed, so
         /// the race can refuse the measurement but never pass it.
         const ALLOWED: &[(&str, usize)] = &[
+            ("proxenos-hcs-helper/tests/integration/stop_by_id.rs", 1),
             ("proxenos-sandbox/tests/integration/firecracker.rs", 1),
             ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 2),
             ("proxenos-sandbox/tests/integration/native_windows_vm.rs", 1),

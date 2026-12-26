@@ -104,7 +104,10 @@ fn assert_ended(id: Guid) {
 
 fn log_to_the_test() {
     let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
         .with_test_writer()
         .try_init();
 }
