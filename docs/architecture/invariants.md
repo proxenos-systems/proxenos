@@ -1485,32 +1485,35 @@ See also `docs/architecture/sandboxing.md`,
   `a_container_starts_only_in_its_own_cgroup` and
   `a_container_that_is_not_started_leaves_nothing`.
 - **A host path that a sandbox is given holds no link.** The create core resolves every
-  `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a
-  recipe launch, read-only included; the look is over before the capability checks
-  begin, and its refusal is told only to a caller that has passed them. A recipe launch
-  also looks before it mints anything. A link is followed only when root owns it and the
-  folder that holds it, and nobody else may write in that folder (`/tmp` and `/var` on
-  macOS, `/home` on some Linux systems). Any other link is refused `bad_request`, the
-  message naming the link and its target. A part that proxd cannot look at is refused
-  too, with the reason; an end that does not exist is left to the backend. On Windows
-  every symbolic link, junction and mounted volume is refused; the placeholder of a
-  cloud folder is none. Where proxd runs as root, every link is refused. The backend and
-  the audit record get the resolved path; N12 tests both. The managed harness folder,
-  and on Linux the harness image, are looked at before anything is made or minted: a
-  link of the operator's above the collection is followed as long as it leads where it
-  led at startup; one that came later, leads elsewhere now, or stands in the
+  `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a recipe
+  launch, read-only included; a raw create whose lifecycle capability does not allow it is
+  refused before the look; a plain read, with no audit row, lets any other caller on to
+  it. The look is over before the capability checks begin, whose answer is the one that
+  counts, and its refusal is told only to a caller that has passed them. A recipe launch
+  also looks before it mints anything. A link is followed only when root owns it, the
+  folder that holds it and every folder above, and nobody else may write in any of these
+  folders (`/tmp` and `/var` on macOS, `/home` on some Linux systems). Any other link is
+  refused `bad_request`, the message naming the link and its target. A part that proxd
+  cannot look at is refused too, with the reason; an end that does not exist is left to
+  the backend. On Windows every symbolic link, junction and mounted volume is refused; the
+  placeholder of a cloud folder is none. Where proxd runs as root, every link is refused.
+  The backend and the audit record get the resolved path; N12 tests both. The managed
+  harness folder, and on Linux the harness image, are looked at before anything is made or
+  minted: a link of the operator's above the collection is followed as long as it leads
+  where it led at startup; one that came later, leads elsewhere now, or stands in the
   collection's own place or below it, is refused. Who holds the folder or the image goes
   by its configured path, so moving it frees nothing. Nothing looks again after the
   create. One path is waited for at most 30 seconds, 64 looks at once. Pinned in
-  `proxenos-ipc` by `shared_path_table.rs`
-  (`a_users_link_is_refused_wherever_it_stands`, `a_link_of_the_system_is_followed`, on
-  Windows `a_junction_is_refused_and_a_cloud_placeholder_is_not`), its property twin
+  `proxenos-ipc` by `shared_path_table.rs` (`a_users_link_is_refused_wherever_it_stands`,
+  `a_link_of_the_system_is_followed`, on Windows
+  `a_junction_is_refused_and_a_cloud_placeholder_is_not`), its property twin
   `shared_path_proptest.rs` and the walk's table in `src/shared_path_tests.rs`; in
   `proxenos-kernel` by `a_raw_create_shares_nothing_through_a_link`,
   `a_workspace_that_became_a_link_is_not_launched_into`,
   `a_launch_warns_by_the_path_as_given_and_records_the_resolved_one`,
   `a_collection_that_is_a_link_is_not_adopted`,
   `a_link_above_the_collection_is_followed_only_where_it_led_at_the_start`,
+  `a_create_without_its_capability_is_refused_before_the_look`,
   `a_capability_revoked_during_the_look_creates_nothing`,
   `a_caller_gone_during_the_look_gets_no_sandbox` and
   `a_look_without_an_answer_keeps_its_place`.
@@ -3131,7 +3134,19 @@ See also `docs/architecture/sandboxing.md`,
   (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on both
   backends, so `mount_shares_from_cmdline` is gated on `proxenos.transport=vsock`
   and is a strict no-op on the Linux container path (which carries no mount
-  tokens).
+  tokens). Each share is handed to the framework by the folder's number
+  (`/.vol/<device>/<number>`), read at create without following a link; a link that
+  stands on the path then, or a folder that cannot be looked at or changes during the
+  look, is refused in the words of the look. Only where the volume answers that its
+  numbers may be used again (no `VOL_CAP_FMT_PATH_FROM_ID`) the path is handed over,
+  with a log line. Records and messages keep the path. Pinned by
+  `a_folder_is_given_by_its_number_and_a_link_is_refused`,
+  `the_number_leads_to_the_folder_whatever_takes_its_name`,
+  `each_bind_gets_its_own_folder_by_its_number`,
+  `a_folder_without_a_lasting_number_is_given_by_its_path`,
+  `a_folder_that_changes_during_the_look_is_refused`,
+  `a_volume_has_to_say_that_a_number_is_not_used_again` and
+  `avf_create_refuses_a_link_that_took_a_shared_folders_place`.
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
   the AVF binding + its Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only

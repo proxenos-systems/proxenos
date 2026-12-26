@@ -99,6 +99,9 @@ pub mod kernel_features;
 pub mod landlock;
 #[cfg(target_os = "linux")]
 pub mod native_linux;
+// What the Virtualization framework gets for a shared folder.
+#[cfg(target_os = "macos")]
+mod avf_shares;
 #[cfg(target_os = "macos")]
 pub mod native_macos_vm;
 #[cfg(target_os = "windows")]
