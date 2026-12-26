@@ -23,7 +23,7 @@ use crate::Kernel;
 use proxenos_capabilities::{
     CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
 };
-use proxenos_ipc::SharedPathError;
+use proxenos_ipc::{SHARED_PATH_LIMIT, SharedPathError};
 use proxenos_sandbox::{
     EgressCapabilities, Mount, NetworkingMode, Sandbox, SandboxError, SandboxKindRequest,
     SandboxSpec,
@@ -464,16 +464,8 @@ pub(crate) fn warn_on_ssh_hook_binds(
     emitted
 }
 
-/// How long the look at one host path to share may take.
-const SHARED_PATH_LOOK_LIMIT: Duration = Duration::from_secs(30);
-
-/// How many looks this daemon has under way at once ([`Kernel::shared_path_looks`]).
-/// One that never gets an answer keeps a thread of the blocking pool, which serves
-/// the rest of the daemon too (512 threads).
-pub(crate) const SHARED_PATH_LOOKS: usize = 64;
-
 /// [`proxenos_ipc::resolve_shared_path`], refused after
-/// [`SHARED_PATH_LOOK_LIMIT`]: a network folder may never answer.
+/// [`SHARED_PATH_LIMIT`]: a network folder may never answer.
 pub(crate) async fn resolve_shared_path(
     kernel: &Kernel,
     path: PathBuf,
@@ -487,13 +479,7 @@ pub(crate) async fn look_at(
     path: PathBuf,
     look: impl FnOnce(&Path) -> Result<PathBuf, SharedPathError> + Send + 'static,
 ) -> Result<PathBuf, SharedPathError> {
-    look_within(
-        SHARED_PATH_LOOK_LIMIT,
-        &kernel.shared_path_looks,
-        path,
-        look,
-    )
-    .await
+    look_within(SHARED_PATH_LIMIT, &kernel.shared_path_looks, path, look).await
 }
 
 /// `look` at `path` on the blocking pool, in one of `places`, waited for at most
@@ -919,7 +905,7 @@ mod tests {
     #[tokio::test]
     async fn a_look_without_an_answer_keeps_its_place() {
         let one = Arc::new(Semaphore::new(1));
-        assert_eq!(SHARED_PATH_LOOKS, 64);
+        assert_eq!(proxenos_ipc::SHARED_PATH_PLACES, 64);
         let limit = Duration::from_millis(50);
         let (answer, answered) = std::sync::mpsc::channel::<()>();
         let hangs = look_within(limit, &one, "/net/x".into(), move |path| {
@@ -955,7 +941,7 @@ mod tests {
     #[tokio::test]
     async fn a_look_that_gets_no_answer_is_refused_after_the_limit() {
         let places = Arc::new(Semaphore::new(2));
-        assert_eq!(SHARED_PATH_LOOK_LIMIT, Duration::from_secs(30));
+        assert_eq!(SHARED_PATH_LIMIT, Duration::from_secs(30));
         let (answer, answered) = std::sync::mpsc::channel::<()>();
         let (ended, end) = tokio::sync::oneshot::channel();
         let look = look_within(
@@ -983,10 +969,7 @@ mod tests {
             .expect("the look's thread ends with the answer")
             .unwrap();
 
-        let seen = look_within(SHARED_PATH_LOOK_LIMIT, &places, "/x".into(), |_| {
-            Ok("/y".into())
-        })
-        .await;
+        let seen = look_within(SHARED_PATH_LIMIT, &places, "/x".into(), |_| Ok("/y".into())).await;
         assert_eq!(seen.unwrap(), Path::new("/y"));
     }
 

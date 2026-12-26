@@ -18,9 +18,21 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 /// As many links as Linux follows in one path (`MAXSYMLINKS`).
 const MAX_LINKS: u32 = 40;
+
+/// How long a caller waits for one path that is shared: for the look at it, and
+/// for the open of it where the backend opens the folder itself. A sleeping disk
+/// or an automount takes some seconds; a network mount whose server is gone may
+/// never answer.
+pub const SHARED_PATH_LIMIT: Duration = Duration::from_secs(30);
+
+/// How many looks can be under way at once in one daemon, and, counted apart, how
+/// many opens. One that never gets an answer keeps its thread, and the pool those
+/// threads come from (512 by tokio's default) also serves the rest of the daemon.
+pub const SHARED_PATH_PLACES: usize = 64;
 
 /// Why a host path is not shared.
 #[derive(Debug, thiserror::Error)]

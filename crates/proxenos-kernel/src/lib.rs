@@ -319,7 +319,7 @@ impl Kernel {
             harness_collection_canonical: std::sync::OnceLock::new(),
             harness_collection_bound: std::sync::OnceLock::new(),
             shared_path_looks: Arc::new(tokio::sync::Semaphore::new(
-                sandbox_create::SHARED_PATH_LOOKS,
+                proxenos_ipc::SHARED_PATH_PLACES,
             )),
             container_opt_in: std::sync::OnceLock::new(),
             harness_folders: Arc::default(),

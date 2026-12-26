@@ -177,7 +177,9 @@ pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(windows)]
 pub use rename_new::rename_new;
 #[cfg(any(unix, windows))]
-pub use shared_path::{SharedPathError, resolve_shared_path};
+pub use shared_path::{
+    SHARED_PATH_LIMIT, SHARED_PATH_PLACES, SharedPathError, resolve_shared_path,
+};
 #[cfg(windows)]
 pub use system_dir::system_dir;
 pub use tcp_table::TcpRow;
