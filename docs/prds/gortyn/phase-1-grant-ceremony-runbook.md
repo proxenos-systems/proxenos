@@ -271,9 +271,9 @@ of signed artifacts: an epoch that it shows is signed, so export it. If it
 is missing, import the same request again. Where nothing was recorded, it
 signs. If it is refused as ALREADY-SIGNED, look at the list again, since an
 import lists files too. Only if the epoch is still missing, and the app
-does not say that its files could not be moved, compose a fresh ceremony
-id (the §3 `rm` first) — the skipped epoch/seq numbers are the tolerated
-signed-but-unpublished class.
+does not say that files could not be moved or removed, or that its list
+could not be read, compose a fresh ceremony id (the §3 `rm` first) — the
+skipped epoch/seq numbers are the tolerated signed-but-unpublished class.
 
 ## 5. Offline artifact check (before ANY install)
 

@@ -290,9 +290,10 @@ Per proxd seat:
    an epoch that it shows is signed, so export it. If it is missing, import
    the same request again: where nothing was recorded, it signs. If it is
    refused as already signed, the epoch is still not in the list and the app
-   does not say that its files could not be moved, B4 §6's phantom class
-   applies (a fresh `--out`, the next epoch); set `$G` to the epoch the
-   phone signed (1 unless that happened).
+   does not say that files could not be moved or removed, or that its list
+   could not be read, B4 §6's phantom class applies (a fresh `--out`, the
+   next epoch); set `$G` to the epoch the phone signed (1 unless that
+   happened).
 5. **On the entitlement box, after the first export and BEFORE any seat
    moves** (§8; W3: production; W2: beta). `NEW_HASH` is §4 step 2's hash of
    the `root-pub.sec1` that this export brings back; it does not exist
