@@ -262,6 +262,9 @@ outside user reaches runs a build that holds it.
   fill a seat's handshake slots; a flood from several real addresses still can,
   which was decided with it (rr-t13-109-slots-1). A relay's coordinator relies
   on its closed port instead (rr-t9-43-coordinator-cap-1).)*
+  *(2026-12-27: since 2026-12-26 (#1111, rr-t13-109-slots-2) dials that come over
+  a relay have shares of the slots, on a seat and on a relay's coordinator. The
+  closed port covers the direct dials there.)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal

@@ -443,7 +443,7 @@
 
 **[220](./220-a-learned-coordinator-that-moves-to-another-relay-is-still-dialed-over-the-old-one.md)** a learned coordinator that moves to another relay is still dialed over the old one — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/221: unfiled -->
+**[221](./221-a-test-of-the-kept-member-list-takes-five-seconds-on-windows-now-and-then.md)** a test of the kept member list takes five seconds on Windows now and then — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/222: unfiled -->
 

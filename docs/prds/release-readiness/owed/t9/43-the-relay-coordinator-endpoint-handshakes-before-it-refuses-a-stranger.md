@@ -120,6 +120,18 @@ they leave room for another mesh: `one_endpoint_over_the_relay_cannot_hold_every
 `one_mesh_over_the_relay_cannot_hold_every_slot`. For direct dials the close stands as written,
 with the closed port.
 
+*2026-12-27:* since #1111, once 48 slots are held, direct dials counted too, a mesh that comes by
+relay gets one place at a time: a further dial of it is taken only when it holds none. That a
+member that dials by relay is served under a direct flood (the close above) was measured before
+this and not again. The rule stands, and the closed port keeps direct dials out.
+
+*2026-12-27:* each of the six is red under a planted fault, by `panoptest run
+discriminate-package` on `ce3f3265`, 1 run and 1 failed each (rr-t13-109-slots-2). In the order
+above: `20261227-083107Z-95481-000000`, `20261227-083100Z-91032-000000`,
+`20261227-083103Z-93481-000000`, `20261227-083110Z-98333-000000`; over a real relay
+`20261227-083113Z-1475-000000` and `20261227-083141Z-16843-000000`, both with all three shares
+off: they hold the shares together, not one alone.
+
 ## Related
 
 - Operator ruling rr-join-r2-flood-1 (the rulings ledger).
