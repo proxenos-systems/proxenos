@@ -66,11 +66,34 @@ request. Cold ssh dials are single-flight per peer. Pinned by
 `ssh_sessions_started_at_once_share_one_connection`. A request that comes while such
 a dial runs waits for its end, at most 30 s. When the dial has failed, that request
 looks its device up again
-(`a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list`), and those still
-at that endpoint dial in parallel: a peer that recovers in that moment refuses the
-ones past four connections with `ssh-connection-limit`. What this note says
-elsewhere of an ssh arm without a single flight is how it was before. The copy
+(`a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list`). What this note
+says elsewhere of an ssh arm without a single flight is how it was before. The copy
 stays, so the note stays open.
+
+*Since 2026-12-27 (release-readiness):* the legs differ in a third way, in what
+follows a FAILED cold dial. An ssh request is answered by the first dial that began
+after it came: the requests that came while the failed dial ran, and whose device is
+still at that endpoint, share one more dial, and if that fails too, its failure is
+their answer. Each waits for two dials at most, 30 s each, and for one more if the
+connection it got dies or stays silent before it is answered. When a device has moved to
+another endpoint, its request goes on there and keeps its count: the failure of the first
+dial that began after it came is still its answer, and if it had already missed on one
+connection, a second silent one ends it. Pinned by
+`ssh_requests_that_wait_share_one_dial_after_a_failed_one` and
+`ssh_requests_whose_shared_connection_dies_share_the_next_dials_failure`. A peer that
+comes back gets one connection for all of them
+(`a_target_that_comes_back_gets_one_connection_for_the_ssh_requests_that_wait`). The
+agent leg still dials in parallel there, so the accepted residual above is now the
+agent leg's alone.
+
+**A known limit.** While that shared second attempt runs, a new SSH session waits for
+it, up to 30 seconds, also when the machine is already back through another relay.
+Before, it dialed there at once: the first new session did, and a second one waited
+behind the first one's dial. A rule that dials the new address at once was tried in
+#1125 and taken out again. It ran two dials to one peer at a time, and a late one could
+make a session fail that would have worked. And it seldom helped: a seat notices a move
+only when the relay that the mesh's directory gives for that machine changes, or when a
+new member list allows or removes that relay.
 
 ## Why it matters
 
@@ -93,12 +116,11 @@ per-tenant trait or enum carrying the ALPN, the handshake and the reply
 type. The supervisor's two event pairs collapse into one pair that carries
 the kind. The house rule against premature abstraction is met: this is the
 second implementer. The existing pins for both legs, and their twins, must
-stay green unchanged. The single-flight is the one asymmetry a
-parametrization must decide explicitly: keep it PER KIND (agent only, as
-until 2026-12-26), or give it to ssh too, with its own pins
-(`cold_agent_dials_are_single_flight_per_peer` is the agent one) and the same
-stated residual. Folding it in silently in either direction changes a
-behaviour.
+stay green unchanged. Both legs have the single flight now. A parametrization
+must still decide one thing explicitly: what follows a FAILED cold dial (one
+more shared dial for ssh, dials in parallel for the agent, with the residual
+above). Folding it in silently changes a behaviour: the agent's rule given to
+ssh brings back the burst past the peer's limit of four.
 
 ## Triggers
 

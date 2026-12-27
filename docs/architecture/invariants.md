@@ -164,8 +164,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   P2-13, appended field 9 — `dial_kind` on DIALED rows only (`warm` |
   `cold`, defined by the observable, never the cache mechanism: the
   stream rode a connection to the peer that already existed vs a
-  connection was dialed for this stream; a stale-cache fall-through and a
-  coalesced-loser dial both dialed, so `cold`; `""` on served rows; the
+  connection was dialed for this stream, alone or shared with others that
+  waited for the same dial; a stale-cache fall-through, a coalesced-loser
+  dial and a request that waited for the peer's one shared dial are all
+  `cold`; `""` on served rows; the
   two-string vocabulary is append-only; the dial's cost in µs is a
   tracing-line datum on the dialing seat, deliberately NOT an audit
   field) — NEVER content, the

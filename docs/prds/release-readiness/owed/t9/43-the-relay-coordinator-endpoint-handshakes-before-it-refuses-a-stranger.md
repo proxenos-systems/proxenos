@@ -86,7 +86,7 @@ before it (`../../results/transcripts/T9d/starvation-2026-12-22.md`). It support
 - a share of 16 starves members that dial by relay and directly at once, with no flood at all: 36 of
   100 fetches failed on both hosts, because each dial left one of the 64 handshake slots held;
 - with the cap off, a flood from one address starves a member that dials directly, and a member that
-  dials by relay is served;
+  dials by relay is served (measured before #1111, see the note of 2026-12-27 below);
 - a peer that vanishes keeps its address's share for 30 s.
 
 So the cap is not switched on. A hosted relay box admits no inbound UDP to its coordinator, and that
@@ -119,6 +119,18 @@ proxenos-ipc: `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
 they leave room for another mesh: `one_endpoint_over_the_relay_cannot_hold_every_slot` and
 `one_mesh_over_the_relay_cannot_hold_every_slot`. For direct dials the close stands as written,
 with the closed port.
+
+*2026-12-27:* since #1111, once 48 slots are held, direct dials counted too, a mesh that comes by
+relay gets one place at a time: a further dial of it is taken only when it holds none. That a
+member that dials by relay is served under a direct flood (the close above) was measured before
+this and not again. The rule stands, and the closed port keeps direct dials out.
+
+*2026-12-27:* each of the six is red under a planted fault, by `panoptest run
+discriminate-package` on `ce3f3265`, 1 run and 1 failed each (rr-t13-109-slots-2). In the order
+above: `20261227-083107Z-95481-000000`, `20261227-083100Z-91032-000000`,
+`20261227-083103Z-93481-000000`, `20261227-083110Z-98333-000000`; over a real relay
+`20261227-083113Z-1475-000000` and `20261227-083141Z-16843-000000`, both with all three shares
+off: they hold the shares together, not one alone.
 
 ## Related
 
