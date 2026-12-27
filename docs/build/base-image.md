@@ -94,7 +94,11 @@ all four files. The Debian digest is also the build container of
 `assets/firecracker-guest/build-kernel.sh` and
 `assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
 kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
-and in `tools/licences/source-archive.sh`, whose container it is as well.
+in `tools/licences/source-archive.sh`, whose container it is as well, and in
+`assets/guest-tools/Containerfile`. The day in `assets/guest-snapshot` may not lie
+before the day the new image was made: move it too, and build in the release mode
+("Rebuilding a guest image", below), which stops if the packages of that day give
+another kernel.
 
 To bump:
 
@@ -411,6 +415,53 @@ The daemon's startup hash check is the regression net: if a future
 rebuild produces a different artifact, the embedded hash changes,
 the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift
 surfaces immediately on next daemon start.
+
+### Rebuilding a guest image
+
+The macOS, the Firecracker and the Windows guest have a release mode, meant to
+give the same bytes from the same commit on another machine and another day. **No
+release and no CI job uses it yet** (`owed/release-readiness/t9/163`): the image in
+a release is still an ordinary build, so do not expect the two to match. The Linux
+container image has no such mode.
+
+```bash
+git clone https://github.com/proxenos-systems/proxenos && cd proxenos
+git checkout <commit>
+scripts/rebuild-guest-image.sh macos        # or: linux, windows
+scripts/rebuild-guest-image.sh macos --expect <sha256>
+```
+
+It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
+podman 5.7.0 wrote images without what their last build step makes
+(`rr-guest-rebuild-r2-1`). An x86_64 machine also needs arm64 emulation in Docker,
+because the compiler container is always arm64. A Docker that shares only your home
+folder needs `--out` with a folder in there.
+
+What the switch, `PROXENOS_GUEST_RELEASE=1`, changes in the three `build.sh`:
+
+| | Ordinary build | Release mode |
+|---|---|---|
+| Debian's packages | the live mirror's, on the day of the build | those of the day in `assets/guest-snapshot`, from snapshot.debian.org; the packages that came with the pinned image move to that day too |
+| The guest agent | the host's toolchain | the compiler container, `assets/guest-tools` |
+| Packing | the host's `tar` and `zstd` | the compiler container's, with a fixed thread count |
+| Root file system | exported from a container | as it was built; an export adds files of the engine's own (the macOS guest is copied out in a container in both modes) |
+| A kernel with another sha256 than `build-kernel.sh` names | CI warns | the build stops |
+
+It never falls back: without Docker, without a valid day, or with a kernel already in
+the output folder it stops. Debian's own package source is back in the finished
+image, so `apt` in a sandbox works as in an ordinary build.
+
+For the macOS and the Firecracker guest the archive is compared. For the Windows guest it is
+`rootdisk.raw`, the disk before its last conversion, because `qemu-img` writes
+random ids into the `.vhdx`. The self-built kernels are compared in both cases, by
+`build-kernel.sh`.
+
+A draft of this mode was measured on 2026-12-22 and 2026-12-25, with one package day.
+A Mac and GitHub's runners gave the same images: the macOS guest on an arm64
+runner, the other two on an x86_64 runner. The macOS guest came out the same on
+that Mac again three days later, without Docker's cache. A second Mac was not
+measured, nor a later month. A rebuild works only as long as its downloads are
+still served, and nobody promises that for all of them.
 
 ### Verifying a rebuild
 

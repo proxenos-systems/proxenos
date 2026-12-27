@@ -37,7 +37,10 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
 
 ## Candidate fix
 
-The operator approved the plan on 2026-12-22. Nothing of it is on `main` yet.
+Plan approved by the operator on 2026-12-22, for the macOS, Firecracker and Windows guests since 2026-12-26.
+**Shipped so far:** the switch and the command, with their refusals under test (`docs/build/base-image.md`, "Rebuilding
+a guest image"). No release uses them yet. Left: the release's jobs, its list of hashes, and what keeps it true.
+
 - **One switch** for the four build scripts, `PROXENOS_GUEST_RELEASE=1`: the guest's program is compiled and the image
   packed in one container that we define, with packages from snapshot.debian.org at one committed date. Without the
   switch a build stays as it is.
