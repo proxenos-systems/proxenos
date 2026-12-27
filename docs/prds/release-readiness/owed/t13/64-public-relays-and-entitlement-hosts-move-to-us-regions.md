@@ -23,6 +23,7 @@
 - **The new US relays carry the entitlement host's voucher-issuer pin.** Each relay pins the
   issuer, and a pin names no relay.
 - **The app's default managed-relay set names the US relays.**
+  *(2026-12-26: dropped for the beta, rr-operator-177-180; open for production.)*
 - **Each new relay carries the memory limit and the firewall rule.** Its unit has `MemoryMax` and
   `MemorySwapMax` as in `docs/beta/proxenos-agora-beta.service`, read back after the start. Its
   firewall admits no UDP port but 7842, that one with a per-source limit on new flows, and the
@@ -83,6 +84,8 @@ This item stays Owed: its production part closes at the `future/0325` redeploy
   `relay.beta.proxenos.systems` (`docs/beta/seat-config.toml:17`) and its
   coordinator's relay is `https://usw1-1.relay.beta.proxenos.systems` (`:24`).
   Both steps not shown are `owed/release-readiness/t13/107`.
+  *(Note, 2026-12-26: settled. The default managed-relay set is dropped, and the
+  issuer pin is shown; `owed/release-readiness/t13/107` says how.)*
 - **Issuer-key custody ("Open for the operator"): answered for the beta.**
   `future/0325`, filed on the operator's ruling of 2026-11-04, requires of each
   ring's new entitlementd its own `keygen`, an old issuer key file that was

@@ -71,7 +71,8 @@ Upstream's texts, unchanged: type2-runtime's `LICENSE` at `20251108`; libfuse's 
 with (`scripts/common/install-dependencies.sh`); zstd 1.5.6's, zlib 1.3.1's and mimalloc 2.1.7's
 `LICENSE` ("The sources", below, says how we know these versions; musl's entry is the guests').
 AppImageKit's `LICENSE` at `5735cc5b`; linuxdeploy's `LICENSE.txt` at `07333c6`; linuxdeploy-plugin-gtk's
-`LICENSE.txt` at `87d45fbe`, and tauri's `LICENSE-MIT` at `tauri-cli-v2.12.3`, which changed that script.
+`LICENSE.txt` at `87d45fbe`, and tauri's `LICENSE-MIT` at `tauri-cli-v2.12.3`, which changed that script
+(2.13.1 has the same one).
 
 **The sources.** `source-archive.sh` makes one archive of the third-party sources behind what we build,
 and checks it. A release has four: `source-linux-guests`, `source-macos-guest`, `source-runtimes` and

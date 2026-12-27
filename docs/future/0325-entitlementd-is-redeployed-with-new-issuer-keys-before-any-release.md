@@ -7,7 +7,7 @@
 > Connect JWT signing run on crypto-bigint 0.5.5 (RUSTSEC-2026-0387), the one shipped
 > component (entitlementd) whose secret-key paths the advisory reaches. Every issuer key that
 > signed on a pre-#807 entitlementd, production or beta, is replaced. Filed on the operator's
-> ruling of 2026-11-04 (paraphrased: redeploy the key; the testing and production rings are
+> ruling of 2026-11-04 (paraphrased: redeploy the key; the beta and production rings are
 > expected to run on new hosts). This supersedes the PRD's W2 step "keep the issuer key, so
 > relay pins do not move". Done when, for each ring (`future/0057`): the new entitlementd has
 > run its own `keygen` and the old issuer key file was never copied; that ring's relays pin
@@ -37,7 +37,7 @@ signatures. Rebuilding the binary does not change that, so the keys themselves a
 ## The redeploy, per ring
 
 A ring is `{issuer keypair, entitlementd, relay set, app build}` (`future/0057`). For each
-ring that is stood up or carried forward (testing and production):
+ring that is stood up or carried forward (beta and production):
 
 1. Build entitlementd from #807's merge or later, and check the binary before it signs:
    `strings` on it shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no
@@ -66,10 +66,15 @@ ring that is stood up or carried forward (testing and production):
    same check. Each such seat is refused from its relay's restart until H7's forced refresh
    fetches a new-key voucher and the endpoint rebinds with it: minutes as read from the code
    (`force_entitlement_refresh` and `maybe_enqueue_rebind` in
-   `crates/proxenos-mesh/src/supervisor.rs`, each at most once per 10 min), not measured. A
-   seat that already fetched a new-key voucher in the gap needs only the rebind. That holds
-   only because step 3 came first: a seat whose URL still reaches the old service is refused
-   again at every refresh. A seat presents its voucher only to a
+   `crates/proxenos-mesh/src/supervisor.rs`, each at most once per 10 min), not measured over
+   a real network. On loopback (`tools/reroot/rehearse-loopback.sh`, steps 13 and 15) a seat
+   that had fetched nothing since it last bound came back within seconds, and one that still
+   reached the old service after about 10 minutes. A seat that has fetched since then, as
+   each does at its start, first binds again with its saved old-key voucher, and can need
+   about 10 minutes more; that is read from the code. A seat that already fetched a new-key
+   voucher in the gap needs only the rebind. That holds only because step 3 came first: a seat
+   whose URL still reaches the old service is refused again at every refresh. A seat presents
+   its voucher only to a
    relay under its `[mesh.entitlement] managed_suffixes`, so if the redeploy changes a
    relay's hostname, every seat's suffixes must cover the new one, or that seat is refused
    there for good. mac-dev and odin-dev run enforcement `on`, so they are checked first:
@@ -121,4 +126,14 @@ The only ASC key known to have signed on a pre-#807 entitlementd is the throwawa
 key (the custody table's revoked row), which W2 step 8 revokes and deletes. The PBC beta ASC
 key and the production ASC key are exposed only if one signs on an entitlementd built before
 #807's merge. The beta box at W2 step 1 must therefore be built from that merge or later. If
-any such key signs on an older build, it is rotated under this item.
+any such key signs on an older build, it is rotated under that row too, not under this item.
+
+## Beta is done (2026-12-26)
+
+The beta ring meets this item, and only production is left. Its service was set up in November
+2026 on a new host, from a build that holds #807's merge, and made its own issuer key there. There
+was no beta key before it, so none was copied, and there is no old beta host whose log is still to
+be read. Read on the hosts on 2026-12-26: the beta relay pins one issuer, whose key id is also that
+of the public key file on the entitlement host; the running program names `crypto-bigint` 0.7.10 and
+`tokio` 1.53.3, and no other version of either. The beta seats fetch from this service, and the relay
+admits them.
