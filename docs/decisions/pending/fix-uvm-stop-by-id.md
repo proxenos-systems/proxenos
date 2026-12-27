@@ -7,7 +7,7 @@
 
 - **Date:** 2026-12-26
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-vm-stop-by-id-2
 - **Question:** After a restart of Windows' VM service a running VM can no longer be stopped, and when the helper restarts
   too, it calls that VM gone while it runs. How severe is that (owed t6/08), when is it due, and may the helper, which
   runs as LocalSystem, end a VM by its id alone?

@@ -18,7 +18,7 @@
 
 **[07](./07-one-vm-that-cannot-be-stopped-keeps-every-windows-start-degraded.md)** One VM that cannot be stopped keeps every Windows start degraded — Owed · defect · minor · second-opinion.
 
-**[08](./08-hcss-not-found-and-disconnected-answers-are-not-counted-as-a-stop.md)** HCS's "not found" and "disconnected" answers are not counted as a stop — Owed · defect · minor · cost.
+**[08](./08-hcss-not-found-and-disconnected-answers-are-not-counted-as-a-stop.md)** After Windows' VM service restarts, a running VM cannot be stopped, and a restarted helper reports it gone — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t6/09: unfiled -->
 

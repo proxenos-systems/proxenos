@@ -60,7 +60,10 @@ message SharedFolder {
 
 // Shut down + drop the helper-held handle for a compute system
 // (`HcsShutDownComputeSystem` then handle close, which terminates the UVM).
-// Idempotent: shutting down an unknown `vm_id` is `ok = true` (already gone).
+// A compute system that the helper has no working handle on is ended by its id, if it is
+// ours: its owner is `proxenos`, or Windows names none and this helper made it and still
+// holds it. Idempotent: shutting down a `vm_id` that Windows does not know is `ok = true`
+// (already gone).
 message ShutdownUvm {
   string vm_id = 1;
 }

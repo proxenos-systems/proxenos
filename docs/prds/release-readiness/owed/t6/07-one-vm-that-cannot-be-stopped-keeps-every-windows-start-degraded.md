@@ -26,8 +26,9 @@ Read from the code, not reproduced.
 - proxd starts, with one WARN that names every row it kept.
 - A destroy of a kept sandbox asks for its stop again. One whose VM the pass did stop then closes,
   since the helper no longer holds that VM.
-- No terminate failing on a running VM is on record (t6/04). `owed/release-readiness/t6/08` is one way
-  such a failure could last.
+- A terminate failing on a running VM is on record only after a restart of `vmcompute`
+  (`owed/release-readiness/t6/08`, fixed since). One case of it is left: when the helper restarts after
+  that too, it refuses the VM, so the starts stay degraded until that VM ends.
 - `owed/release-readiness/t6/06` is the same VM without a row: this pass never sees it.
 
 ## Candidate fix
