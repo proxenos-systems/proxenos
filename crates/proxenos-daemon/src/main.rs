@@ -578,30 +578,6 @@ async fn daemon_main() -> anyhow::Result<()> {
         }
     }
 
-    // byzantion/8.2: unpack the bundled Firecracker micro-VM guest image
-    // (vmlinux + rootdisk.ext4) if the embedded archive's hash differs from the
-    // on-disk `.hash`. The Linux Firecracker backend wires the two files into
-    // every micro-VM it spawns. On non-Linux daemons — and on a Linux daemon
-    // built without the embedded image — this is `NotApplicable`, and the
-    // micro-VM tier is left absent (below).
-    let firecracker_unpack =
-        proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
-            .context("unpack bundled Firecracker guest image")?;
-    match &firecracker_unpack {
-        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-            tracing::info!(hash = %hash, "Firecracker guest image unpacked");
-        }
-        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-            tracing::info!("Firecracker guest image up-to-date");
-        }
-        proxenos_sandbox::UnpackOutcome::NotApplicable => {
-            tracing::debug!(
-                "Firecracker guest image: empty embedded archive (skipped on non-Linux, \
-                 or a Linux build without PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
-            );
-        }
-    }
-
     let audit: Arc<dyn AuditLog> = Arc::new(
         SqliteAuditLog::open(store.pool().clone())
             .await
@@ -1241,18 +1217,10 @@ async fn daemon_main() -> anyhow::Result<()> {
                 config::firecracker_beside_exe(),
             );
             // Guest artifacts come from the embedded, digest-pinned image
-            // (byzantion/8.2), unpacked above via
-            // `firecracker_guest_image::unpack_if_needed`. There is no runtime
-            // path override: the embedded image is the only source, so a real
-            // sandbox always runs the guest that this build carries (an env
-            // override would run another). The tier is OFFERED iff the probe
-            // passes AND the image unpacked; every check runs, so an ABSENT
-            // reason names each missing prerequisite (`future/0185`).
-            let image_ready = matches!(
-                firecracker_unpack,
-                proxenos_sandbox::UnpackOutcome::Unpacked { .. }
-                    | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
-            );
+            // (byzantion/8.2), unpacked below; the backend takes only their
+            // paths. There is no runtime path override: the embedded image is
+            // the only source, so a real sandbox always runs the guest that
+            // this build carries (an env override would run another).
             let paths = proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
             let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
                 state_dir: state_dir.clone(),
@@ -1290,6 +1258,32 @@ async fn daemon_main() -> anyhow::Result<()> {
                 orphaned_terminated = fc_report.orphaned_terminated,
                 "firecracker sandbox backend reconcile complete"
             );
+            // byzantion/8.2: unpack the bundled guest image (vmlinux +
+            // rootdisk.ext4) if the embedded archive's hash differs from the
+            // on-disk `.hash`. After the pass above, since a failure here ends
+            // the start, and then nothing would end the micro-VMs of the run
+            // before. A build without the image is `NotApplicable`, and the
+            // tier stays absent.
+            let unpack = proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
+                .context("unpack bundled Firecracker guest image")?;
+            match &unpack {
+                proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+                    tracing::info!(hash = %hash, "Firecracker guest image unpacked");
+                }
+                proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+                    tracing::info!("Firecracker guest image up-to-date");
+                }
+                proxenos_sandbox::UnpackOutcome::NotApplicable => {
+                    tracing::debug!(
+                        "Firecracker guest image: empty embedded archive (built without \
+                         PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
+                    );
+                }
+            }
+            // The tier is OFFERED iff the probe passes AND the image unpacked;
+            // every check runs, so an ABSENT reason names each missing
+            // prerequisite (`future/0185`).
+            let image_ready = !matches!(unpack, proxenos_sandbox::UnpackOutcome::NotApplicable);
             match tier_decision(
                 probe_kvm(),
                 probe_binary_version(&fc_binary),
