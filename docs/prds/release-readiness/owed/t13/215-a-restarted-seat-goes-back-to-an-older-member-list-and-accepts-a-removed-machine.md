@@ -29,6 +29,8 @@ unreachable or silent keeps the seat on the old list for as long as that is so.
 - The relay's own version of this, after a relay restart, is t13/48.
 - What stays with the fix is under Known limits in its PR: a stop before the list is saved, an older proxd or a restored
   backup, two lists with one number, and a completed leave followed by a join with an older package.
+- *(Note, 2026-12-26: the rule in `docs/architecture/invariants.md` names two more cases in which it does not hold: a
+  kept list removed by hand or one that the root did not sign, and a root switched away and back (t13/216).)*
 
 ## Candidate fix
 

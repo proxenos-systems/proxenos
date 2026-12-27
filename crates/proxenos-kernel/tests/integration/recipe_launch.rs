@@ -275,7 +275,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
         let sandbox = Sandbox {
             recipe_content_hash: spec.recipe_content_hash.clone(),
             id: SandboxId(Uuid::new_v4()),
-            kind: SandboxKind::NativeLinux,
+            kind: SandboxKind::NativeLinuxVm,
             name: format!("{}-0", spec.name_hint),
             owner_user: owner,
             owning_task,

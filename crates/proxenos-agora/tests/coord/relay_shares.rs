@@ -1,0 +1,522 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! How a relay's coordinator shares out its handshake slots among the dials
+//! that come over the relay.
+//!
+//! A stalled dial here is a real first flight that nobody finishes: an iroh
+//! endpoint dials the coordinator at a socket of the test's own, which records
+//! the flight's datagrams, and iroh-relay's client then sends them over the
+//! rig's relay under a member's login.
+
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use futures_util::{SinkExt as _, StreamExt as _};
+use iroh_relay::client::ClientBuilder;
+use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
+use iroh_relay::tls::CaTlsConfig;
+use proxenos_agora::slots::SlotRegistry;
+use proxenos_ipc::{
+    ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, SourceCap,
+};
+use proxenos_mesh::COORD_ALPN;
+use proxenos_mesh::coord::coord_response;
+use proxenos_mesh_cert::MeshRoot;
+use tokio::net::UdpSocket;
+use tokio::task::JoinSet;
+
+use crate::door::*;
+use crate::door_slots_measure::on_relay;
+use crate::{PATIENCE, fetch, publish, secret, snapshot_bytes};
+
+/// Every inbound handshake slot of one endpoint.
+const SLOTS: usize = 64;
+/// The datagrams of one first flight (iroh 1.7's ClientHello spans two).
+const FLIGHT: usize = 2;
+const RELAYED: Posture = Posture {
+    relay: true,
+    discovery: false,
+};
+/// The one member of the second mesh, beside the coordinator.
+const OTHER_SEED: u8 = 0x33;
+
+/// `count` first flights of dials to the rig's coordinator, each of a dial of
+/// its own.
+async fn first_flights(count: usize) -> Vec<Vec<Vec<u8>>> {
+    let coordinator = secret(COORD_SEED).public();
+    let mut dials = JoinSet::new();
+    for _ in 0..count {
+        dials.spawn(async move {
+            let recorder = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let at =
+                iroh::EndpointAddr::new(coordinator).with_ip_addr(recorder.local_addr().unwrap());
+            let dialer = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                .relay_mode(iroh::RelayMode::Disabled)
+                .bind_addr((Ipv4Addr::LOCALHOST, 0))
+                .expect("a loopback address")
+                .bind()
+                .await
+                .expect("the dialer binds");
+            let mut flight = Vec::new();
+            let mut buf = vec![0u8; 65_535];
+            tokio::select! {
+                _ = dialer.connect(at, COORD_ALPN) => panic!("rig: nobody answers this dial"),
+                () = async {
+                    while flight.len() < FLIGHT {
+                        let (n, _) = recorder.recv_from(&mut buf).await.unwrap();
+                        flight.push(buf[..n].to_vec());
+                    }
+                } => {}
+            }
+            flight
+        });
+    }
+    tokio::time::timeout(PATIENCE, dials.join_all())
+        .await
+        .expect("rig: every dialer sends its first flight")
+}
+
+/// A member's login on the relay, from which a test sends its own datagrams to the
+/// coordinator. It lasts until dropped.
+struct Login {
+    to_relay: iroh_relay::client::ClientSink,
+    /// Bytes that the coordinator has sent back.
+    answered: Arc<AtomicUsize>,
+    _reading: JoinSet<()>,
+}
+
+impl Login {
+    async fn open(url: &str, seed: u8, token: &str) -> Self {
+        let tls = CaTlsConfig::default()
+            .client_config(Arc::new(rustls::crypto::ring::default_provider()))
+            .expect("client TLS config");
+        let client = ClientBuilder::new(
+            url.parse::<iroh::RelayUrl>().expect("relay url"),
+            secret(seed),
+            iroh::dns::DnsResolver::builder().build(),
+        )
+        .tls_client_config(tls)
+        .auth_token(token.to_string())
+        .connect()
+        .await
+        .expect("the relay admits the login");
+        let (mut from_relay, to_relay) = client.split();
+        let answered = Arc::new(AtomicUsize::new(0));
+        let mut reading = JoinSet::new();
+        let count = answered.clone();
+        reading.spawn(async move {
+            while let Some(Ok(msg)) = from_relay.next().await {
+                if let RelayToClientMsg::Datagrams { datagrams, .. } = msg {
+                    count.fetch_add(datagrams.contents.len(), Ordering::Relaxed);
+                }
+            }
+        });
+        Self {
+            to_relay,
+            answered,
+            _reading: reading,
+        }
+    }
+
+    async fn send(&mut self, datagram: &[u8]) {
+        self.to_relay
+            .send(ClientToRelayMsg::Datagrams {
+                dst_endpoint_id: secret(COORD_SEED).public(),
+                datagrams: Datagrams::from(datagram),
+            })
+            .await
+            .expect("the relay takes the datagram");
+    }
+
+    /// The bytes that come back within a second and a half of now.
+    async fn answers(&self) -> usize {
+        let before = self.answered.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        self.answered.load(Ordering::Relaxed) - before
+    }
+}
+
+/// Waits until `done` says so, for as long as [`PATIENCE`].
+async fn until(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(PATIENCE, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never: {what}"));
+}
+
+/// The lines of the relay box's journal that hold `what`.
+fn journal_lines(captured: &crate::Captured, what: &str) -> Vec<String> {
+    let mut lines = crate::relay_journal(captured);
+    lines.retain(|line| line.contains(what));
+    lines
+}
+
+/// Sends `flights` to the coordinator over the relay as `seed`'s endpoint,
+/// logged in with `token`, and finishes none.
+async fn stall(url: &str, seed: u8, token: &str, flights: Vec<Vec<Vec<u8>>>) -> Login {
+    let mut login = Login::open(url, seed, token).await;
+    for datagram in flights.into_iter().flatten() {
+        login.send(&datagram).await;
+    }
+    login
+}
+
+/// A seat of another mesh than the rig's, on the rig's relay.
+async fn seat_of(rig: &Rig, seed: u8, token: &str) -> IrohTransport {
+    let seat = IrohTransport::bind(
+        secret(seed),
+        vec![proxenos_mesh::PRESENCE_ALPN.to_vec()],
+        relay_mode(Some(&rig.url), Some(token)),
+        proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
+        true,
+        None,
+    )
+    .await
+    .expect("seat binds")
+    .0;
+    on_relay(&seat).await;
+    seat
+}
+
+/// One coordinator fetch for `root`'s mesh by relay only: the epoch served.
+async fn fetch_by_relay(rig: &Rig, seat: &IrohTransport, root: &MeshRoot) -> Result<u64, String> {
+    let conn = seat
+        .dial_coordination(id(COORD_SEED), Some(&rig.url), &[])
+        .await
+        .map_err(|e| format!("dial: {e}"))?;
+    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let answer = try_request(&conn, fetch(&root.root_public_sec1(), 0)).await?;
+    conn.close(0, b"");
+    match answer.body {
+        Some(coord_response::Body::Newer(n)) => Ok(snapshot_epoch(&n.snapshot)),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// A rig with a second mesh, filled, its coordinator on the relay, and that mesh's
+/// one member, which reaches the coordinator over the relay only.
+async fn two_meshes() -> (Rig, MeshRoot, IrohTransport) {
+    let mut rig = Rig::start().await;
+    let other = MeshRoot::generate();
+    let members = [(id(COORD_SEED), COORD_DEV), (id(OTHER_SEED), JOINER_DEV)];
+    seed(&rig, &other, &members);
+    let coordinator = rig.coordinator(RELAYED).await;
+    on_relay(&coordinator).await;
+    let honest = seat_of(&rig, OTHER_SEED, &token_for(&other)).await;
+    // The control: the way is open before anybody stalls.
+    let quiet = tokio::time::timeout(PATIENCE, fetch_by_relay(&rig, &honest, &other)).await;
+    assert_eq!(quiet, Ok(Ok(1)), "a quiet coordinator serves the member");
+    (rig, other, honest)
+}
+
+/// Gives `root` a filled slot.
+fn seed(rig: &Rig, root: &MeshRoot, members: &[([u8; 32], &str)]) {
+    rig.registry.seed_boot_slot(
+        &root.root_public_sec1(),
+        &snapshot_bytes(root, 1, members, &[]),
+        proxenos_agora::boot::now_unix(),
+    );
+}
+
+/// Asserts that `honest`, of `root`'s mesh, is served beside the stalled dials.
+async fn is_served(rig: &Rig, honest: &IrohTransport, root: &MeshRoot) {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let served = tokio::time::timeout(PATIENCE, fetch_by_relay(rig, honest, root)).await;
+    assert_eq!(served, Ok(Ok(1)), "a member of another mesh is served");
+}
+
+/// One member of a mesh starts as many handshakes over the relay as the
+/// coordinator has slots, and finishes none. A member of another mesh is still
+/// served.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_endpoint_over_the_relay_cannot_hold_every_slot() {
+    let (rig, other, honest) = two_meshes().await;
+    let flights = first_flights(SLOTS).await;
+    let _stalled = stall(&rig.url, MEMBER_SEED, &rig.token, flights).await;
+    is_served(&rig, &honest, &other).await;
+    rig.stop().await;
+}
+
+/// The same with as many members of one mesh as fill every slot together, each
+/// within its own share.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_mesh_over_the_relay_cannot_hold_every_slot() {
+    const MEMBERS: u8 = 16;
+    let (rig, other, honest) = two_meshes().await;
+    let crowd = MeshRoot::generate();
+    let seeds = 0x40..0x40 + MEMBERS;
+    let devs: Vec<_> = seeds
+        .clone()
+        .map(|seed| format!("00000000-0000-4000-8000-0000000000{seed:02x}"))
+        .collect();
+    let members: Vec<_> = seeds
+        .clone()
+        .map(id)
+        .zip(devs.iter().map(String::as_str))
+        .collect();
+    seed(&rig, &crowd, &members);
+    let token = token_for(&crowd);
+    let mut flights = first_flights(SLOTS).await;
+    let mut stalled = Vec::new();
+    for seed in seeds {
+        let own = flights.split_off(flights.len() - SLOTS / usize::from(MEMBERS));
+        stalled.push(stall(&rig.url, seed, &token, own).await);
+    }
+    is_served(&rig, &honest, &other).await;
+    rig.stop().await;
+}
+
+/// The registry as the coordinator's view, counting how often it is asked for a
+/// dialer's meshes.
+#[derive(Debug)]
+struct CountsAsked {
+    slots: Arc<SlotRegistry>,
+    asked: AtomicUsize,
+}
+
+impl MembershipView for CountsAsked {
+    fn admits(&self, id: &MeshId) -> bool {
+        self.slots.admits(id)
+    }
+
+    fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.slots.relayed_meshes(id)
+    }
+
+    fn keyless_answer(
+        &self,
+        peer: &MeshId,
+        alpn: &[u8],
+        side: ConnSide,
+        local: &MeshId,
+    ) -> KeylessAnswer {
+        self.slots.keyless_answer(peer, alpn, side, local)
+    }
+}
+
+/// A dial over its endpoint's share does not ask which meshes let the endpoint in:
+/// that walks every slot, and one endpoint chooses how many such dials there are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_over_its_endpoints_share_does_not_walk_the_slots() {
+    let mut rig = Rig::start().await;
+    let view = Arc::new(CountsAsked {
+        slots: rig.registry.clone(),
+        asked: AtomicUsize::new(0),
+    });
+    let coordinator = rig
+        .serve_coordinator(view.clone(), RELAYED, SourceCap::off())
+        .await;
+    on_relay(&coordinator).await;
+    let flights = first_flights(SLOTS).await;
+    let _stalled = stall(&rig.url, MEMBER_SEED, &rig.token, flights).await;
+    let asked = || view.asked.load(Ordering::Relaxed);
+    until("the endpoint's share is taken", || asked() >= 4).await;
+    // The other 60 dials come after it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(asked(), 4, "one for each place");
+    rig.stop().await;
+}
+
+/// The same after a relay restart, when no slot but the operator's is filled: a
+/// mesh's two seats, all that its empty slot lets onto the relay, start the
+/// handshakes. A seat of another mesh still brings its list and fills its slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_slots_seats_cannot_keep_another_mesh_from_filling_its_own() {
+    let mut rig = Rig::start().await;
+    let coordinator = rig.coordinator(RELAYED).await;
+    on_relay(&coordinator).await;
+    let (first, other) = (MeshRoot::generate(), MeshRoot::generate());
+    let mut flights = first_flights(SLOTS).await;
+    let token = token_for(&first);
+    let mut stalled = Vec::new();
+    for seed in [0x40, 0x41] {
+        let own = flights.split_off(flights.len() - SLOTS / 2);
+        stalled.push(stall(&rig.url, seed, &token, own).await);
+    }
+    let honest = seat_of(&rig, OTHER_SEED, &token_for(&other)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let list = snapshot_bytes(&other, 1, &[(id(OTHER_SEED), JOINER_DEV)], &[]);
+    let answer = tokio::time::timeout(PATIENCE, async {
+        let conn = honest
+            .dial_coordination(id(COORD_SEED), Some(&rig.url), &[])
+            .await
+            .map_err(|e| format!("dial: {e}"))?;
+        let conn: Arc<dyn MeshConn> = Arc::from(conn);
+        // A fetch binds the session to the slot; then the list goes up.
+        try_request(&conn, fetch(&other.root_public_sec1(), 1)).await?;
+        try_request(&conn, publish(&list)).await
+    })
+    .await
+    .expect("the seat is served")
+    .expect("its requests are answered");
+    assert!(
+        matches!(answer.body, Some(coord_response::Body::Installed(_))),
+        "{answer:?}"
+    );
+    let served = tokio::time::timeout(PATIENCE, fetch_by_relay(&rig, &honest, &other)).await;
+    assert_eq!(served, Ok(Ok(1)), "the slot is filled");
+    rig.stop().await;
+}
+
+/// A first flight's second datagram, alone, starts an attempt that holds a place of
+/// its endpoint's share: four of them, and a whole flight is left unanswered. When
+/// the first datagram of one of them comes after all, as from a dialer that goes on
+/// sending, that attempt is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn half_a_first_flight_holds_a_place_until_the_other_half_comes() {
+    let (rig, _other, _honest) = two_meshes().await;
+    let flights = first_flights(5).await;
+    let mut login = Login::open(&rig.url, MEMBER_SEED, &rig.token).await;
+    for flight in &flights[..4] {
+        login.send(&flight[1]).await;
+    }
+    let halves = login.answers().await;
+    for datagram in &flights[4] {
+        login.send(datagram).await;
+    }
+    let whole = login.answers().await;
+    println!("HALF|bytes back: halves {halves}, whole over the share {whole}");
+    assert_eq!(whole, 0, "four halves fill the share");
+    let before = login.answered.load(Ordering::Relaxed);
+    login.send(&flights[0][0]).await;
+    until("the coordinator's own flight comes back", || {
+        login.answered.load(Ordering::Relaxed) - before > 2_000
+    })
+    .await;
+    rig.stop().await;
+}
+
+/// A mesh whose share is held by its members' stalled dials, on a rig of its own;
+/// one more member, a real seat; the coordinator; and the stalled dials' logins.
+async fn a_mesh_at_its_share() -> (Rig, MeshRoot, IrohTransport, Arc<IrohTransport>, Vec<Login>) {
+    let mut rig = Rig::start().await;
+    let crowd = MeshRoot::generate();
+    let members = [
+        (id(COORD_SEED), COORD_DEV),
+        (id(OTHER_SEED), JOINER_DEV),
+        (id(0x40), "00000000-0000-4000-8000-000000000040"),
+        (id(0x41), "00000000-0000-4000-8000-000000000041"),
+        (id(0x42), "00000000-0000-4000-8000-000000000042"),
+        (id(0x43), "00000000-0000-4000-8000-000000000043"),
+    ];
+    seed(&rig, &crowd, &members);
+    let coordinator = rig.coordinator(RELAYED).await;
+    on_relay(&coordinator).await;
+    let token = token_for(&crowd);
+    let honest = seat_of(&rig, OTHER_SEED, &token).await;
+    let mut flights = first_flights(16).await;
+    let mut stalled = Vec::new();
+    for seed in 0x40..=0x43 {
+        let own = flights.split_off(flights.len() - 4);
+        stalled.push(stall(&rig.url, seed, &token, own).await);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    (rig, crowd, honest, coordinator, stalled)
+}
+
+/// A dial left unanswered gets in by itself if a place comes back in time: its dialer
+/// sends its first flight again, after waits that grow from one second to seven. The
+/// places come back at the stalled dials' deadline, inside the one dial's own limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unanswered_dial_gets_in_when_a_place_comes_back() {
+    let (rig, crowd, honest, _coordinator, _stalled) = a_mesh_at_its_share().await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let began = tokio::time::Instant::now();
+    let served = tokio::time::timeout(
+        proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE,
+        fetch_by_relay(&rig, &honest, &crowd),
+    )
+    .await;
+    let took = began.elapsed();
+    println!("UNANSWERED|served after {took:?}");
+    assert_eq!(served, Ok(Ok(1)), "one dial, no redial");
+    assert!(
+        took > Duration::from_secs(10),
+        "it was left unanswered first: {took:?}"
+    );
+    rig.stop().await;
+}
+
+/// A dial by relay and directly at once, its mesh's share held: the relay copy is
+/// left unanswered and the direct one is served.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_over_its_relayed_share_is_served_by_its_direct_copy() {
+    let (rig, crowd, honest, coordinator, _stalled) = a_mesh_at_its_share().await;
+    let direct: Vec<_> = coordinator
+        .bound_sockets()
+        .into_iter()
+        .filter(|a| a.is_ipv4())
+        .collect();
+    let conn = tokio::time::timeout(
+        Duration::from_secs(5),
+        honest.dial_coordination(id(COORD_SEED), Some(&rig.url), &direct),
+    )
+    .await
+    .expect("served at once")
+    .expect("and admitted");
+    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let answer = try_request(&conn, fetch(&crowd.root_public_sec1(), 0)).await;
+    assert!(answer.is_ok(), "{answer:?}");
+    rig.stop().await;
+}
+
+/// The relay box's journal says that dials were left unanswered: once a minute at
+/// most, with a count, and it names no endpoint and no mesh.
+#[tokio::test]
+async fn the_journal_says_that_relayed_dials_were_left_unanswered() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let (rig, _other, _honest) = two_meshes().await;
+    let flights = first_flights(SLOTS).await;
+    let _stalled = stall(&rig.url, MEMBER_SEED, &rig.token, flights).await;
+    let said = || journal_lines(&captured, "relayed dials left unanswered");
+    until("the line is in the journal", || !said().is_empty()).await;
+    // A second line would follow soon.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("count="), "{said:?}");
+    let mesh = proxenos_mesh_cert::root_pub_hash(&rig.root.root_public_sec1());
+    crate::assert_names_none(&said, &[&id(MEMBER_SEED), &id(COORD_SEED), &mesh]);
+    rig.stop().await;
+}
+
+/// The relay box's journal says when every handshake slot is held, with the
+/// counts by where the dials came from, and names no endpoint. Direct dials fill
+/// them: over the relay, one mesh cannot.
+#[tokio::test]
+async fn the_journal_says_that_every_handshake_slot_is_held() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let mut rig = Rig::start().await;
+    let coordinator = rig.coordinator(RELAYED).await;
+    let at = coordinator
+        .bound_sockets()
+        .into_iter()
+        .find(|addr| addr.is_ipv4())
+        .expect("a loopback v4 socket");
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    for datagram in first_flights(SLOTS).await.into_iter().flatten() {
+        socket.send_to(&datagram, at).await.unwrap();
+    }
+    let said = || journal_lines(&captured, "every inbound mesh handshake slot is held");
+    until("the line is in the journal", || !said().is_empty()).await;
+    // A second line would follow soon.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("unproven=64 proven=0 relayed=0"),
+        "{said:?}"
+    );
+    crate::assert_names_none(&said, &[&id(COORD_SEED)]);
+    rig.stop().await;
+}

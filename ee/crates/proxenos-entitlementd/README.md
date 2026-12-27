@@ -598,7 +598,15 @@ ids.
 
 The ordered stand-up, with an undo for each step and the decommission, is
 [`docs/beta/operator-runbook.md`](../../../docs/beta/operator-runbook.md)
-Part A. Three rules carry over to any later ring:
+Part A. It is written for the host of its own that the beta ring has had since
+W2 (2026-11-10). For a ring that does share a host, do not follow its A7 and
+A10 as written: A7 replaces the whole Caddyfile and A10 stops Caddy and deletes
+the host, which would take the other ring down. Add and remove only that ring's
+own site block there. On a shared host, too: copy the Caddyfile before each
+edit and run `caddy validate` before the reload; after each start, reload or
+removal check the other ring's `/healthz`; and remove only that ring's stored
+certificate, since the ACME account is shared. Three rules carry over to any
+later ring:
 
 - **Every command names the project and the file**, so a stray command can't
   reach the other ring's database. The service names differ (`entitlementd`

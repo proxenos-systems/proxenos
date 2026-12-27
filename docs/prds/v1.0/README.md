@@ -138,7 +138,7 @@ The flagship UX surface. Native macOS app (SwiftUI). Surfaces:
 
 - **Signed and notarized DMG** as primary distribution. Apple Developer signing identity handles code signing; `notarytool` handles notarization; one-time CI setup makes the release process automatic.
 - **Homebrew Cask** as secondary channel.
-- **Sparkle** for in-app updates. Static signed appcast hosted on a CDN. Daemon ships inside the Mac app bundle as a helper binary registered with launchd; daemon updates piggyback on Mac app updates.
+- **Sparkle** for in-app updates. Static signed appcast hosted on a CDN. Daemon ships inside the Mac app bundle as a helper binary registered with launchd; daemon updates piggyback on Mac app updates. *(Note, 2026-12-26: an update replaces `proxd`'s file and leaves the running daemon as it is. The app offers the refresh.)*
 - **No hosted update server.** Zero per-user infrastructure cost.
 
 ## v1.0 acceptance — soft public availability gate

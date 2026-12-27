@@ -43,7 +43,9 @@ only cross-cutting rules.
   unanswered before the handshake; relays are self-hosted only.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
-  IPv4 address, an IPv6 /48); relayed dials uncounted by address.
+  IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
+  unanswered. A relay's coordinator gives relayed dials 4 per endpoint id and,
+  hosted, 16 per mesh, the last 16 only to a mesh that holds none.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
   and not yet read, 100 streams both ways, no one-way stream, no datagram.
 - One member's connections that a seat keeps at a time: 16 stoa, 288 inference
@@ -92,7 +94,7 @@ only cross-cutting rules.
   marshaling-only; the committed mesh-cert vectors are the cross-language
   conformance contract.
 - Proxenos Root's egress is BOUNDED, its only system URL hand-offs are the
-  two pinned policy links, and the nine ceremony/signing files stay
+  two pinned policy links, and the ten ceremony/signing files stay
   byte-unchanged apart from listed, exact transitions — asserted by
   `ios/tools/assert-bounded-egress.sh`, on the real tree in CI.
 - The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
@@ -167,7 +169,8 @@ only cross-cutting rules.
 - An unreadable mesh snapshot, kept member list, grant set or kept grant set
   refuses start on every OS (only NotFound is absent), and so does a kept grant
   set that does not verify; a start never goes back behind the newest
-  root-signed list, nor behind the newest grant set the seat had installed.
+  root-signed list, nor behind the newest grant set the seat had installed
+  (invariants.md names the cases where either does not hold).
 - Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
   strictly-newer install wakes the mesh sweep (the tick is the backstop); the
   seat names itself by SOLE binding (a tie resolves to none) and an unownable
