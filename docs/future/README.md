@@ -699,7 +699,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0333](./0333-another-local-account-can-take-the-inference-listeners-port-before-proxd-starts.md)** Another local account can take the inference listener's port before proxd starts — Open · hardening. Not blocking on a single-user machine.
 
-<!-- future/0334: unfiled -->
+**[0334](./0334-a-quick-retry-after-a-decline-can-raise-a-sheet-that-closes-before-anyone-can-answer.md)** A quick retry after a decline can raise a sheet that closes before anyone can answer — Open · defect · minor. Not blocking.
 
 <!-- future/0335: unfiled -->
 

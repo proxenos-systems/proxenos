@@ -19,6 +19,9 @@ proxd logs through `tracing_subscriber::fmt()` with its defaults (`crates/proxen
 (its `src/fmt/format/mod.rs`, `record_debug`). So a line break in the reason starts a new log line, which can look
 like one of proxd's own, and a terminal code reaches the terminal of whoever reads the log.
 
+Since 2026-12-26 the directory publish's reason is cut and escaped ("own directory entry refused", at WARN the first
+time). The other two lines are as described.
+
 ## Bounds
 
 - Who can send one: a current member of the mesh that the seat uses as a coordinator, or the configured coordinator

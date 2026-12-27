@@ -31,8 +31,9 @@
 #     this directory's Containerfile (bump the two in lockstep).
 #   - the kernel tarball: sha256-checked before extraction. That file's header
 #     says where the pin comes from and how to verify it on a bump.
-#   NOT pinned: the apt toolchain, from the live trixie mirror on build day. CI
-#   compares the bzImage with WINGUEST_BZIMAGE_SHA256 and warns when it moved.
+#   NOT pinned in an ordinary build: the apt toolchain, from the live trixie mirror
+#   on build day. CI compares the bzImage with WINGUEST_BZIMAGE_SHA256 and warns when
+#   it moved. A release build: as in that file.
 #
 # Output:
 #   $OUT_DIR/bzImage  -- the x86_64 kernel HCS loads via
@@ -53,6 +54,20 @@ mkdir -p "$OUT_DIR"
 
 log() { echo "build-windows-kernel: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1). An ordinary build reads no other file
+# of ours: the published archive of the kernel's sources holds this script without them.
+GUEST_RELEASE="" DEBIAN_SNAPSHOT="" APT_SNAPSHOT_SCRIPT=/dev/null
+if [[ -n "${PROXENOS_GUEST_RELEASE:-}" ]]; then
+    # shellcheck source=assets/guest-release.sh
+    . "$SCRIPT_DIR/../guest-release.sh"
+    guest_release_check
+    APT_SNAPSHOT_SCRIPT="$SCRIPT_DIR/../guest-apt-snapshot.sh"
+fi
+
+# The kernel that this file builds with Debian's packages of assets/guest-snapshot,
+# the same as CI's WINGUEST_BZIMAGE_SHA256 (docs/build/base-image.md).
+KERNEL_SHA256=a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
+
 # The build container, by digest (lockstep with ./Containerfile's Debian pin).
 BUILD_IMAGE="debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
@@ -65,7 +80,9 @@ if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
     exit 1
 fi
 
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_check chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -78,10 +95,11 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
 # Deterministic-ish kernel build: pinned version, fixed build user/host/timestamp
 # (KBUILD_BUILD_*). The `:z` relabel lets rootless podman write the host volume
 # (the SELinux denial that bites on Fedora/Bazzite otherwise).
-"$ENGINE" run --rm --platform linux/amd64 \
+"$ENGINE" run --rm -i --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
     -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     "$BUILD_IMAGE" \
     bash -c '
         set -euo pipefail
@@ -89,7 +107,14 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         export KBUILD_BUILD_TIMESTAMP="@0"
         export KBUILD_BUILD_USER=proxenos
         export KBUILD_BUILD_HOST=proxenos-guest-build
-        apt-get update -qq
+        if [ -n "$DEBIAN_SNAPSHOT" ]; then
+            # The script on stdin, which only a release build sends.
+            cat > /tmp/guest-apt-snapshot.sh
+            sh /tmp/guest-apt-snapshot.sh use
+            sh /tmp/guest-apt-snapshot.sh update
+        else
+            apt-get update -qq
+        fi
         apt-get install -y -qq --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev \
             cpio xz-utils curl ca-certificates kmod >/dev/null
@@ -170,14 +195,15 @@ log "[1/2] building linux-$KERNEL_VERSION bzImage (hv_sock delta) in $ENGINE"
         # For the archive of its sources: the configuration it was built with.
         cp .config /out/bzImage.config
         log "done"
-    ' >&2
+    ' < "$APT_SNAPSHOT_SCRIPT" >&2
 
-SIZE=$(stat -c %s "$OUT_DIR/bzImage")
+SIZE=$(($(wc -c < "$OUT_DIR/bzImage")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$OUT_DIR/bzImage" | cut -d' ' -f1)
 else
     SHA=$(shasum -a 256 "$OUT_DIR/bzImage" | cut -d' ' -f1)
 fi
+[[ -z "$GUEST_RELEASE" ]] || guest_release_kernel "$SHA" "$KERNEL_SHA256"
 log "[2/2] ok -> $OUT_DIR/bzImage ($SIZE bytes, linux-$KERNEL_VERSION)"
 log "  sha256 = $SHA"
 echo "$SHA  bzImage ($SIZE bytes, linux-$KERNEL_VERSION)"

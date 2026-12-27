@@ -26,8 +26,8 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
 - Measured on 2026-12-22 with a draft of the fix, Docker on both sides and one package date: the macOS guest came out
   equal on a Mac and on a hosted arm64 runner, and the Linux and Windows guests on a Mac and on a hosted x86_64 runner.
   For those the Mac reused Debian layers that it had built earlier that day.
-- With podman 5.7.0 three images differed, so the promise names Docker. Not measured: a second Mac, and a build days
-  later with the same package date.
+- With podman 5.7.0 three images differed, so the promise names Docker. Not measured: a second Mac, and, but
+  for the macOS guest (equal after three days on the same Mac), a build days later with the same package date.
 - For Windows the kernel and the raw disk are compared: the finished `.vhdx` carries random ids and never matches. No
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
@@ -37,8 +37,12 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
 
 ## Candidate fix
 
-The operator approved the plan on 2026-12-22. Nothing of it is on `main` yet.
-- **One switch** for the four build scripts, `PROXENOS_GUEST_RELEASE=1`: the guest's program is compiled and the image
+Plan approved by the operator on 2026-12-22, for the macOS, Firecracker and Windows guests since 2026-12-26
+(`rr-operator-guest-rebuild-three-1`).
+**Shipped so far:** the switch and the command, with their refusals under test (`docs/build/base-image.md`, "Rebuilding
+a guest image"). No release uses them yet. Left: the release's jobs, its list of hashes, and what keeps it true.
+
+- **One switch** for the three build scripts, `PROXENOS_GUEST_RELEASE=1`: the guest's program is compiled and the image
   packed in one container that we define, with packages from snapshot.debian.org at one committed date. Without the
   switch a build stays as it is.
 - **One command,** `scripts/rebuild-guest-image.sh`, which a tag's jobs and an outsider both run. The release lists the

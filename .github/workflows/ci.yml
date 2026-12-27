@@ -491,7 +491,7 @@ jobs:
         # path it was saved from, and a hosted runner's differs.
         if: runner.environment == 'self-hosted'
         env:
-          # As in guest-image-firecracker, whose comment names every copy.
+          # docs/build/base-image.md, "A new kernel sum", says what moves with it.
           FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
           KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh') }}
           OUT_DIR: ${{ runner.temp }}/fc-guest
@@ -822,7 +822,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         continue-on-error: true
         env:
-          # As in guest-image-firecracker, whose comment names every copy.
+          # docs/build/base-image.md, "A new kernel sum", says what moves with it.
           FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
         run: |
           echo "vmlinux=$FCGUEST_VMLINUX_SHA256" >>"$GITHUB_OUTPUT"
@@ -2358,9 +2358,8 @@ jobs:
     env:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
       # guest kernel"). The kernel cache below is keyed on it, verifies every
-      # restore against it, and gates every save on it. A kernel repin updates
-      # this constant, the `linux` job's two copies, branch-bundles.yml's and
-      # release.yml's copies, and the doc baseline in the same commit.
+      # restore against it, and gates every save on it. That file's "A new
+      # kernel sum" says what a kernel repin moves in one commit.
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -3113,9 +3112,8 @@ jobs:
     env:
       # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
       # HCS guest kernel"). The kernel cache below verifies every restore —
-      # and gates every save — against it. A kernel repin updates this
-      # constant, branch-bundles.yml's copy, and the doc baseline in the
-      # same commit.
+      # and gates every save — against it. That file's "A new kernel sum"
+      # says what a kernel repin moves in one commit.
       WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -4068,6 +4066,11 @@ jobs:
         # release. A real one is whole, so the refusals fire only here. Hermetic:
         # fakes for the servers and the download tools, no container.
         run: scripts/test-source-archive.sh
+      - name: guest release refusal table (scripts/test-guest-release.sh)
+        # No job builds a guest image in its release mode yet, and a real build
+        # is whole, so the refusals fire only here. Hermetic: fakes for the
+        # container engines, cargo and apt-get.
+        run: scripts/test-guest-release.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a
         # fake curl, unzip and uname, no network.
