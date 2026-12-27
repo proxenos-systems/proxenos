@@ -8,7 +8,7 @@
 #
 # Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
 #       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
-#       cargo deny --locked check advisories  (scheduled, non-blocking — advisories.yml)
+#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both

@@ -33,10 +33,11 @@ What it hides today, measured 2026-12-23 with cargo-deny 0.20.2 and `unsound = "
   there is no risk to accept. Measured on `main` at 5dcf30ac with cargo-deny 0.20.2, advisory-db 3efcfee5 and
   `unsound = "all"`: the root check fails on RUSTSEC-2026-0221 alone.)*
 - *(Shown, 2026-12-27, cargo-deny 0.20.2 and 0.22.3, advisory-db 3efcfee5.)* With the new settings all four checks pass
-  on the updated locks. On `main`'s locks at 5dcf30ac the root check fails on RUSTSEC-2026-0221, and `ee/` on that and
-  RUSTSEC-2026-0486; with the `unsound` line taken out both pass. Without `unmaintained`, 0.22.3 no longer sees two
-  accepted entries, RUSTSEC-2024-0436 and RUSTSEC-2026-0543. With a yanked release put into the `ee/` lock, that check
-  passes without its `yanked` line and fails with it.
+  once the root and `ee/` locks are updated. On `main`'s locks at 5dcf30ac the root check fails on RUSTSEC-2026-0221,
+  and `ee/` on that and RUSTSEC-2026-0486; with the `unsound` line taken out both pass. Without `unmaintained`, 0.22.3
+  no longer sees two accepted entries of the root, RUSTSEC-2024-0436 and RUSTSEC-2026-0543. With a yanked release put
+  into the `ee/` lock, that check passes without its `yanked` line and fails with it.
+- *(Limit: cargo-deny leaves out an advisory that has no number yet, so "every" means every numbered one.)*
 
 ## Candidate fix
 
