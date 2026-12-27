@@ -1,0 +1,187 @@
+name: Measure the hosted live steps
+
+# A measurement on a branch of its own, never merged: the steps that ci.yml's
+# linux job gets for a GitHub-hosted runner, word for word, run once there. A
+# pull request's own run cannot show them, since its linux job is not hosted.
+
+on:
+  push:
+    branches: [measure/hosted-fc-steps]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  PROXENOS_REQUIRE_SMT: "1"
+
+jobs:
+  steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Free up runner disk
+        # The linux job builds + embeds the real ~94 MB base image across every
+        # clippy/test/doc artifact; target/ is borderline on the runner's root
+        # volume (72 GB, ~13 GB free at job start) and the final `doc` step
+        # ENOSPC'd. Reclaim the big unused preinstalled SDKs (~22 GB). df
+        # bookends document the headroom in the log.
+        # The second line (~11 GB: 37G used after this step without it, 26G
+        # with it; runs 42000084266, 42005743048) went in when queue runs
+        # ended at 2.7 GiB free and #808's spike pins (~3.4 GB) left the late
+        # no-mesh step without room. It removes toolchains no step of this job
+        # runs: swift, java, pwsh (/opt/microsoft, with Edge; its modules are
+        # /usr/local/share/powershell), conda, julia, gcloud, chromium, az.
+        # The job's own python3, node and podman are elsewhere and stay.
+        #
+        # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
+        # persistent host we own is simply wrong.
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* /usr/lib/google-cloud-sdk /opt/microsoft /usr/local/share/chromium /opt/az
+          df -h /
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
+      - name: Rust toolchain (rust-toolchain.toml)
+        # rust-toolchain.toml is the single declared toolchain input: channel,
+        # components AND targets. The musl std that proxenos-sandbox's build.rs
+        # requires (require_musl_target, for the base-image rootfs entrypoint
+        # cross-compile) now comes from the file, not from an action input —
+        # rustup installs targets PER TOOLCHAIN, so an action that adds them to
+        # `stable` leaves a file-pinned toolchain without them.
+        #
+        # `rustup show active-toolchain` installs the pinned toolchain and tops
+        # up its toml-declared components/targets (verified on rustup 1.29.0).
+        # The `||` covers exactly rustup 1.28.0, where auto-install was off and
+        # the no-argument install form is the documented replacement; older
+        # rustup auto-installs on `show` and never reaches the fallback. Robust
+        # on every rustup, which is why no third-party action is needed.
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: cargo-nextest
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        # libseccomp-dev provides the shared object the daemon
+        # links against (4.4b enabled the libseccomp feature on
+        # libcontainer; without it the daemon binary won't run).
+        # libdbus-1-dev is required by libdbus-sys, transitively
+        # pulled in via secret-service -> keyring for the Linux
+        # credential backend (proxenos-credentials Phase 3).
+        # libz3-dev provides the system Z3 that proxenos-prover's `smt`
+        # feature links (the z3 crate's `bundled` feature is intentionally
+        # off); this lane turns `smt` on.
+        # pkg-config is needed for both link probes.
+        #
+        # Hosted only: there is no apt on an rpm-ostree host. The self-hosted
+        # runner carries the same libraries permanently via Homebrew, and its
+        # service unit sources a toolchain env file that puts them on
+        # PKG_CONFIG_PATH and LIBRARY_PATH (the infra repo's configure-ci-runner.yml).
+        if: runner.environment == 'github-hosted'
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 ships
+        # kernel.apparmor_restrict_unprivileged_userns=1 which
+        # blocks the user-namespace setup the integration tests
+        # rely on. Flip the sysctl so 4.4 native_linux tests can
+        # actually exercise libcontainer rather than skipping.
+        #
+        # Hosted only: an Ubuntu AppArmor concern that Fedora does not share —
+        # frigg reports user.max_user_namespaces=127484 out of the box, and the
+        # privileged suite is verified to run there (151/151, 0 skipped).
+        if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # In ci.yml the workspace test step has built these before the steps below.
+      - name: Build the tests, as the job's steps before have
+        run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt --no-run
+      # From here on word for word as in ci.yml.
+      - name: Open /dev/kvm (hosted only, informational)
+        id: hosted-kvm
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        env:
+          # As in guest-image-firecracker, whose comment names every copy.
+          FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+        run: |
+          echo "vmlinux=$FCGUEST_VMLINUX_SHA256" >>"$GITHUB_OUTPUT"
+          # The machine is thrown away after this job.
+          if [ -e /dev/kvm ] && sudo chmod 0666 /dev/kvm && (exec 3<>/dev/kvm); then
+            echo "usable=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Restore the guest kernel's cache (hosted only, informational)
+        # The entry that guest-image-firecracker saves on main: the same paths,
+        # in its order, and the same key. Restored, never saved.
+        if: steps.hosted-kvm.outputs.usable == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
+          key: fcguest-kernel-${{ runner.os }}-${{ steps.hosted-kvm.outputs.vmlinux }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Build this commit's Firecracker guest (hosted only, informational)
+        # Built here and not taken from guest-image-firecracker: that would need
+        # an artifact, which anyone can download, with its sources beside it.
+        id: hosted-guest
+        if: steps.hosted-kvm.outputs.usable == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          FCGUEST_VMLINUX_SHA256: ${{ steps.hosted-kvm.outputs.vmlinux }}
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ -f "$OUT_DIR/vmlinux" ] && ! echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "::warning::the restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding it from source"
+            rm -f "$OUT_DIR/vmlinux"
+          fi
+          assets/firecracker-guest/build.sh
+      - name: test (firecracker live tier, hosted only, informational)
+        # The self-hosted step above with the guest built here. The proxd tests
+        # of the micro-VM tier stay off: no proxd of this job embeds a guest.
+        id: hosted-live
+        if: steps.hosted-guest.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+          PROXENOS_FIRECRACKER_BINARY: ${{ runner.temp }}/fc-vmm/firecracker
+          PROXENOS_FIRECRACKER_GUEST_KERNEL: ${{ runner.temp }}/guest/vmlinux
+          PROXENOS_FIRECRACKER_GUEST_ROOTDISK: ${{ runner.temp }}/guest/rootdisk.ext4
+        run: |
+          set -euo pipefail
+          # The hosted hard limit leaves no room for shared folders: the
+          # workspace test step says why.
+          sudo prlimit --pid $$ --nofile=262144:262144
+          assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'
+      - name: Say how the hosted live tests went (hosted only, informational)
+        # A red step under `continue-on-error` looks green on the pull request.
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        env:
+          USABLE: ${{ steps.hosted-kvm.outputs.usable }}
+          GUEST: ${{ steps.hosted-guest.outcome }}
+          LIVE: ${{ steps.hosted-live.outcome }}
+        run: |
+          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; guest built: ${GUEST:-skipped})"
+          echo "$line" >>"$GITHUB_STEP_SUMMARY"
+          [ "$LIVE" = success ] || echo "::warning::$line. This blocks nothing."
