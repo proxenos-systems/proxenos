@@ -20,8 +20,8 @@
 #                                              to a fetch.sh output or the seat's
 #                                              bundled VMM)
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  (~/fc-guest-out/proxenos-firecracker-guest.tar.zst)
-#   PROXENOS_PREBUILT_BASE_IMAGE               (unset => the youki half of the
-#                                              coexistence arm self-skips => DEFERRED)
+#   PROXENOS_PREBUILT_BASE_IMAGE               (unset => proxd's build makes one
+#                                              with the container engine)
 #   M85_ENGINE=vllm|lmstudio                   (default vllm — the executor's call)
 #   PROXENOS_LIVE_VLLM_MODEL / PROXENOS_LIVE_LMSTUDIO_MODEL
 #                                              (unset => auto-detected from /v1/models)
@@ -62,9 +62,6 @@ export PROXENOS_FIRECRACKER_BINARY="$FC_BIN"
 export PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE="$GUEST_IMG"
 if [[ -z "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -f "$HOME/.cache/proxenos-base-image-real.tar.zst" ]]; then
   export PROXENOS_PREBUILT_BASE_IMAGE="$HOME/.cache/proxenos-base-image-real.tar.zst"
-fi
-if [[ -z "${PROXENOS_PREBUILT_BASE_IMAGE:-}" ]]; then
-  echo "warning: PROXENOS_PREBUILT_BASE_IMAGE unset — the youki half of the coexistence arm will DEFER." >&2
 fi
 
 engine="${M85_ENGINE:-vllm}"
@@ -162,7 +159,7 @@ cd "$repo_root"
 # recorded in results/M8.5.jsonl is untouched — this runner is the live
 # reproducer and tracks current behaviour.
 run_arm "refusals" "fc_vm_floor_launch_refusals_bad_request_and_unavailable" \
-  "Bind × floor reached the tier check: unavailable" \
+  "workspace-only launch reached the tier check: unavailable" \
   "tier-less VM-floor launch refused: unavailable"
 
 # Arm (d): a real daemon crash (the VMM is there after it, and gone after the
@@ -171,10 +168,8 @@ run_arm "orphan_kill" "live_fc_daemon_restart_reconciles_orphan" \
   "was there after the proxd SIGKILL and gone after the restart" \
   "reason=daemon_restart"
 
-# Arm (b): coexistence — micro-VM + youki container under one daemon.
-run_arm "coexistence" "live_fc_coexists_with_youki_sandbox" \
-  "COEXISTENCE" \
-  "both served execs concurrently"
+# Arm (b), a micro-VM beside a container under one daemon, went with the
+# container tier (ADR 0039, 2026-12-27). The recorded evidence keeps its result.
 
 # Arm (a): the FLAGSHIP — seeded claude-code → FC sandbox → claude -p →
 # daemon → the local engine, route.decided sandbox-attributed.

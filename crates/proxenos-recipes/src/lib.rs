@@ -41,7 +41,7 @@ pub use launch::{
     VM_ROLE_TMPFS_SIZE_BYTES, launch_realization, resolve_launch,
 };
 pub use registry::RecipeRegistry;
-pub use registry_impl::SqliteRecipeRegistry;
+pub use registry_impl::{SqliteRecipeRegistry, refuse_unknown_kind};
 pub use types::{
     ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
     MountRole, RecipeEnvEntry, RecipeMount,
@@ -51,7 +51,7 @@ pub use types::{
 pub use proxenos_types::{CredentialId, RecipeId};
 // Part of `HarnessRecipe`'s public field surface (`kind_requested`), so
 // callers that build/adjust descriptors need it without a direct
-// proxenos-sandbox edge (byzantion/8.3 — the CLI's `--tier` mapper).
+// proxenos-sandbox edge (the CLI and the app name kinds).
 pub use proxenos_sandbox::SandboxKindRequest;
 // Part of `HarnessRecipe`'s public `network_policy` surface, so a caller
 // that appends a destination (gortyn/3.4 — the CLI's `--ssh` rows) needs

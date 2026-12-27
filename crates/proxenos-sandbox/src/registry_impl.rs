@@ -71,19 +71,13 @@ pub struct SandboxRegistryImpl {
     /// The separate-kernel tier (byzantion/8.1): present iff the
     /// daemon's startup probe passed AND guest artifacts resolved.
     /// `None` = the tier is absent and `NativeVm` requests refuse
-    /// `unavailable` (never a silent container downgrade — ledger 4).
+    /// `unavailable`.
     #[cfg(target_os = "linux")]
     vm: Option<Arc<crate::backend::FirecrackerBackend>>,
     /// The probe finding when the tier is absent, threaded into the
     /// refusal so the error names the missing prerequisite.
     #[cfg(target_os = "linux")]
     vm_absent_reason: Option<String>,
-    /// The container-tier opt-in (release-readiness T7f, ADR 0038). `None`
-    /// until the daemon wiring states it, and `None` refuses exactly as an
-    /// unset key does: a registry nobody configured never reaches the shared
-    /// kernel.
-    #[cfg(target_os = "linux")]
-    container_opt_in: Option<ContainerOptIn>,
     store: SandboxStore,
     attribution: Arc<Attribution>,
 }
@@ -106,8 +100,6 @@ impl SandboxRegistryImpl {
             vm: None,
             #[cfg(target_os = "linux")]
             vm_absent_reason: None,
-            #[cfg(target_os = "linux")]
-            container_opt_in: None,
             store,
             attribution,
         }
@@ -128,26 +120,6 @@ impl SandboxRegistryImpl {
     pub fn with_vm_tier_absent_reason(mut self, reason: String) -> Self {
         self.vm_absent_reason = Some(reason);
         self
-    }
-
-    /// State the container-tier opt-in: `[sandbox] allow_container` as the
-    /// daemon resolved it, and the config file it lives in (named by every
-    /// refusal, so the fix is one edit away).
-    #[cfg(target_os = "linux")]
-    pub fn with_container_tier(mut self, opt_in: ContainerOptIn) -> Self {
-        self.container_opt_in = Some(opt_in);
-        self
-    }
-
-    /// The `TierUnavailable` refusal text (ledger 4: names the
-    /// missing prerequisite + the remedy).
-    #[cfg(target_os = "linux")]
-    fn vm_absent_message(&self) -> String {
-        vm_absent_message(
-            self.vm_absent_reason.as_deref(),
-            self.container_opt_in.as_ref(),
-            self.native.state_dir_fits_sockets(),
-        )
     }
 
     /// Honor the trait's documented `KindMismatch` contract before
@@ -217,9 +189,9 @@ pub(crate) const HARNESS_IMAGE_NOT_ATTACHED: &str =
 
 /// The platform door for [`crate::Mount::HarnessImage`] (release-readiness
 /// harness image): admitted on the tiers that attach one — Linux `NativeVm`
-/// (Firecracker) and Windows HCS, both kinds — and refused typed everywhere
-/// else (the Linux container, macOS AVF while `AVF_HARNESS_IMAGE` is off,
-/// WASM), so no backend can drop one silently. Parametrized on the platform so every arm
+/// (Firecracker) and Windows HCS — and refused typed everywhere
+/// else (macOS AVF while `AVF_HARNESS_IMAGE` is off, WASM, a kind that does
+/// not exist), so no backend can drop one silently. Parametrized on the platform so every arm
 /// unit-tests on every lane. `recipe_launch` never produces one off those
 /// tiers (`launch_realization`); this is the create core's own answer.
 pub(crate) fn harness_image_refused_by_platform(
@@ -247,7 +219,6 @@ fn harness_image_door(
     let macos_image = avf_image && !linux && !windows;
     let attaches = match kind {
         SandboxKindRequest::NativeVm => linux || windows || macos_image,
-        SandboxKindRequest::Native => windows || macos_image,
         _ => false,
     };
     (requested && !attaches)
@@ -294,87 +265,23 @@ fn host_network_refused(networking: &crate::NetworkingMode) -> Option<SandboxErr
         .then(|| SandboxError::FeatureUnsupported(HOST_NETWORK_REFUSAL.into()))
 }
 
-/// The container-tier opt-in as the daemon resolved it (release-readiness
-/// T7f, ADR 0038): `[sandbox] allow_container` and the file that holds it.
-#[derive(Debug, Clone)]
-pub struct ContainerOptIn {
-    /// `allow_container = true` was set.
-    pub allowed: bool,
-    /// `<state_dir>/config.toml`, named in every refusal.
-    pub config_path: std::path::PathBuf,
-}
-
-/// The key, spelled as the operator writes it.
-const OPT_IN_KEY: &str = "`allow_container = true` under `[sandbox]`";
-
-/// What a container request is told on macOS and Windows (words the operator
-/// approved, 2026-12-22).
-const NO_CONTAINER_TIER: &str = "this computer has no container tier: on macOS and Windows \
-     every sandbox runs virtualized. For a recipe, turn on Require virtualized in the app's \
-     recipe editor and save, or register it again with `--tier virtualized`; for a raw create, \
-     use `--kind native-vm`. A recipe saved without a tier by an earlier version counts as a \
-     container recipe";
-
-/// The `Native` create gate, for the registry and for `recipe_launch`'s
-/// pre-mint refusal: on Linux `Ok` iff the opt-in is stated AND set, elsewhere
-/// never, since macOS and Windows have no container tier to opt into. Takes
-/// the platform as an argument, so its table runs on every lane.
-pub fn container_gate(linux: bool, opt_in: Option<&ContainerOptIn>) -> Result<(), SandboxError> {
-    if !linux {
-        return Err(SandboxError::TierUnavailable(NO_CONTAINER_TIER.into()));
-    }
-    if opt_in.is_some_and(|o| o.allowed) {
-        return Ok(());
-    }
-    Err(SandboxError::TierUnavailable(format!(
-        "the container tier is off on this daemon: it runs sandboxes on the host's \
-         shared kernel and must be opted into. Request the virtualized tier instead \
-         (`--tier virtualized` for a recipe, `--kind native-vm` for a raw create), or \
-         set {OPT_IN_KEY} in {} and restart proxd",
-        config_path_shown(opt_in)
-    )))
-}
+/// What a request is told whose kind does not exist, at every door that takes
+/// one (words the operator approved).
+pub const UNKNOWN_KIND: &str = "unknown sandbox kind";
 
 /// The no-VM refusal (byzantion/8.1 ledger 4: the probe finding + the
-/// remedy), plus where the container tier stands, since on a host without
-/// the VM tier it is the only other one. `container_fits` is false on a state
-/// directory too long for any container's sockets: that tier would refuse
-/// too, so the text does not send the caller there.
+/// remedy). A reason may end its own sentence.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn vm_absent_message(
-    reason: Option<&str>,
-    opt_in: Option<&ContainerOptIn>,
-    container_fits: bool,
-) -> String {
-    let head = match reason {
-        Some(r) => format!("the virtualized (micro-VM) tier is not offered by this daemon: {r}"),
+fn vm_absent_message(reason: Option<&str>) -> String {
+    match reason {
+        Some(r) => format!(
+            "the virtualized (micro-VM) tier is not offered by this daemon: {}.",
+            r.trim_end_matches('.')
+        ),
         None => "the virtualized (micro-VM) tier is not offered by this daemon; \
-                 see `proxenos-doctor virtualization` for the prerequisites"
+                 see `proxenos-doctor virtualization` for the prerequisites."
             .to_string(),
-    };
-    if !container_fits {
-        // The state directory's own reason already ends its sentence.
-        format!("{}.", head.trim_end_matches('.'))
-    } else if opt_in.is_some_and(|o| o.allowed) {
-        format!(
-            "{head}. The container tier is enabled here: request `--tier container` for a \
-             recipe, `--kind native` for a raw create"
-        )
-    } else {
-        format!(
-            "{head}. The container tier (the host's shared kernel) is opt-in: set \
-             {OPT_IN_KEY} in {}, restart proxd, and request `--tier container` for a \
-             recipe, `--kind native` for a raw create",
-            config_path_shown(opt_in)
-        )
     }
-}
-
-fn config_path_shown(opt_in: Option<&ContainerOptIn>) -> String {
-    opt_in.map_or_else(
-        || "the daemon's `<state_dir>/config.toml`".to_string(),
-        |o| o.config_path.display().to_string(),
-    )
 }
 
 #[async_trait]
@@ -411,29 +318,14 @@ impl SandboxRegistry for SandboxRegistryImpl {
             return Err(refusal);
         }
         match spec.kind_requested {
-            // release-readiness T7f (ADR 0038): `Native` is the Linux
-            // container tier, which shares the host kernel, and it is opt-in;
-            // macOS and Windows have none and refuse it (t7/13). Only create
-            // is gated — exec, attach, destroy and list on an
-            // existing container row are untouched — and the refusal is never
-            // a silent upgrade to the VM tier. The capability checks already
+            // Never a silent change to the VM. The capability checks already
             // ran: the pass this create holds was built before the call.
-            SandboxKindRequest::Native => {
-                #[cfg(target_os = "linux")]
-                let opt_in = self.container_opt_in.as_ref();
-                #[cfg(not(target_os = "linux"))]
-                let opt_in = None;
-                container_gate(cfg!(target_os = "linux"), opt_in)?;
-                self.native
-                    .create(pass, spec, owner, owning_task, by_session, egress)
-                    .await
-            }
+            SandboxKindRequest::Unknown(_) => Err(SandboxError::InvalidSpec(UNKNOWN_KIND.into())),
             // The separate-kernel floor (byzantion/8.1, ADR 0023). On
             // macOS/Windows the native backend IS a per-sandbox VM, so
             // the floor is met. On Linux the floor requires the Firecracker
             // backend; a tier-less daemon refuses with the typed
-            // `TierUnavailable` naming the probe finding — never a
-            // silent container downgrade.
+            // `TierUnavailable` naming the probe finding.
             SandboxKindRequest::NativeVm => {
                 #[cfg(not(target_os = "linux"))]
                 {
@@ -448,7 +340,9 @@ impl SandboxRegistry for SandboxRegistryImpl {
                             vm.create(pass, spec, owner, owning_task, by_session, egress)
                                 .await
                         }
-                        None => Err(SandboxError::TierUnavailable(self.vm_absent_message())),
+                        None => Err(SandboxError::TierUnavailable(vm_absent_message(
+                            self.vm_absent_reason.as_deref(),
+                        ))),
                     }
                 }
             }
@@ -622,12 +516,12 @@ mod tests {
     use crate::Mount;
 
     /// release-readiness harness image: the create core admits a
-    /// `HarnessImage` only on the tiers that attach one (Firecracker; HCS,
-    /// both kinds) and refuses it typed everywhere else, so no backend can
+    /// `HarnessImage` only on the tiers that attach one (Firecracker; HCS)
+    /// and refuses it typed everywhere else, so no backend can
     /// drop one silently. Every platform row runs on every lane.
     #[test]
     fn harness_image_platform_door_admits_firecracker_and_hcs_only() {
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        use SandboxKindRequest::{NativeVm, Unknown, Wasm};
         let with = [Mount::HarnessImage {
             image: "/c/rid/harness_image".into(),
             guest: "/harness".into(),
@@ -635,13 +529,13 @@ mod tests {
         // (linux, windows, kind) → admitted
         let cases = [
             (true, false, NativeVm, true),
-            (true, false, Native, false),
+            (true, false, Unknown(1), false),
             (true, false, Wasm, false),
             (false, true, NativeVm, true),
-            (false, true, Native, true),
+            (false, true, Unknown(1), false),
             (false, true, Wasm, false),
             (false, false, NativeVm, false),
-            (false, false, Native, false),
+            (false, false, Unknown(1), false),
         ];
         for (linux, windows, kind, admitted) in cases {
             let verdict = harness_image_refused_by_platform(&with, linux, windows, kind);
@@ -662,22 +556,22 @@ mod tests {
     }
 
     /// The AVF arm of the door: refused while the switch is off (the
-    /// operator's D3 ruling), admitted on both macOS kinds once it is on, and
+    /// operator's D3 ruling), admitted on macOS once it is on, and
     /// no other platform's arm moves with it.
     #[test]
     fn harness_image_platform_door_admits_avf_only_with_its_switch() {
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        use SandboxKindRequest::{NativeVm, Unknown, Wasm};
         let with = [Mount::HarnessImage {
             image: "/c/rid/harness_image".into(),
             guest: "/harness".into(),
         }];
-        for kind in [Native, NativeVm] {
-            assert!(harness_image_door(false, &with, false, false, kind).is_some());
-            assert!(harness_image_door(true, &with, false, false, kind).is_none());
+        assert!(harness_image_door(false, &with, false, false, NativeVm).is_some());
+        assert!(harness_image_door(true, &with, false, false, NativeVm).is_none());
+        for kind in [Unknown(1), Wasm] {
+            assert!(harness_image_door(true, &with, false, false, kind).is_some());
         }
-        assert!(harness_image_door(true, &with, false, false, Wasm).is_some());
         for (linux, windows) in [(true, false), (false, true)] {
-            for kind in [Native, NativeVm, Wasm] {
+            for kind in [Unknown(1), NativeVm, Wasm] {
                 assert_eq!(
                     harness_image_door(true, &with, linux, windows, kind).is_some(),
                     harness_image_door(false, &with, linux, windows, kind).is_some(),
@@ -687,122 +581,23 @@ mod tests {
         }
     }
 
-    fn opt_in(allowed: bool) -> ContainerOptIn {
-        ContainerOptIn {
-            allowed,
-            config_path: "/state/config.toml".into(),
-        }
-    }
-
-    /// release-readiness T7f: without the opt-in a `Native` create refuses
-    /// `TierUnavailable` (`unavailable` on the wire) — and so does a registry
-    /// the daemon never configured. The text names the key, the file and the
-    /// virtualized alternative.
+    /// The refusal names the probe's finding and ends in one full stop, whether
+    /// or not the reason has its own.
     #[test]
-    fn a_native_create_refuses_typed_without_the_opt_in() {
-        for (case, gate) in [("key unset", Some(opt_in(false))), ("never stated", None)] {
-            let Err(SandboxError::TierUnavailable(text)) = container_gate(true, gate.as_ref())
-            else {
-                panic!("{case}: the gate must refuse TierUnavailable");
-            };
-            for needle in [
-                "`allow_container = true` under `[sandbox]`",
-                "--tier virtualized",
-                "--kind native-vm",
-                "restart proxd",
-            ] {
-                assert!(
-                    text.contains(needle),
-                    "{case}: {needle:?} missing from {text:?}"
-                );
-            }
-            let path = if gate.is_some() {
-                "/state/config.toml"
-            } else {
-                "`<state_dir>/config.toml`"
-            };
-            assert!(
-                text.contains(path),
-                "{case}: {path:?} missing from {text:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_opt_in_restores_the_container_tier() {
-        assert!(container_gate(true, Some(&opt_in(true))).is_ok());
-    }
-
-    /// owed/release-readiness/t7/13: off Linux the gate refuses whatever the
-    /// key says, in the approved words, and never names a key that would
-    /// change nothing.
-    #[test]
-    fn off_linux_a_native_create_refuses_whatever_the_key_says() {
-        for gate in [None, Some(opt_in(false)), Some(opt_in(true))] {
-            let Err(SandboxError::TierUnavailable(text)) = container_gate(false, gate.as_ref())
-            else {
-                panic!("{gate:?}: the gate must refuse TierUnavailable");
-            };
-            assert_eq!(
-                text,
-                "this computer has no container tier: on macOS and Windows every sandbox runs \
-                 virtualized. For a recipe, turn on Require virtualized in the app's recipe \
-                 editor and save, or register it again with `--tier virtualized`; for a raw \
-                 create, use `--kind native-vm`. A recipe saved without a tier by an earlier \
-                 version counts as a container recipe",
-                "{gate:?}"
-            );
-        }
-    }
-
-    /// A host without the VM tier names the opt-in when it is off, and the
-    /// enabled container tier when it is on — the probe finding first either
-    /// way.
-    #[test]
-    fn a_tierless_refusal_names_the_opt_in() {
-        let off = vm_absent_message(Some("no /dev/kvm"), Some(&opt_in(false)), true);
-        assert!(off.starts_with(
-            "the virtualized (micro-VM) tier is not offered by this daemon: no /dev/kvm"
-        ));
-        for needle in [
-            "`allow_container = true` under `[sandbox]`",
-            "/state/config.toml",
-            "`--tier container` for a recipe",
-            "`--kind native` for a raw create",
+    fn a_tierless_refusal_names_the_reason_and_ends_once() {
+        for reason in [
+            "Fix: start proxd with a shorter --state-dir.",
+            "no /dev/kvm",
         ] {
-            assert!(off.contains(needle), "{needle:?} missing from {off:?}");
+            assert_eq!(
+                vm_absent_message(Some(reason)),
+                format!(
+                    "the virtualized (micro-VM) tier is not offered by this daemon: {}.",
+                    reason.trim_end_matches('.')
+                )
+            );
         }
-        let on = vm_absent_message(None, Some(&opt_in(true)), true);
-        assert!(on.contains("proxenos-doctor virtualization"), "{on:?}");
-        assert!(
-            on.contains("enabled here: request `--tier container` for a recipe"),
-            "{on:?}"
-        );
-        assert!(on.contains("`--kind native` for a raw create"), "{on:?}");
-        assert!(!on.contains("allow_container"), "{on:?}");
-    }
-
-    /// owed/release-readiness/t7/07: on a state directory too long for any
-    /// container, the refusal does not send the caller to that tier, opted in
-    /// or not, and ends in one full stop whether or not the reason has its own.
-    #[test]
-    fn a_tierless_refusal_never_offers_a_container_that_cannot_be_created() {
-        for allowed in [false, true] {
-            for reason in [
-                "Fix: start proxd with a shorter --state-dir.",
-                "no /dev/kvm",
-            ] {
-                let text = vm_absent_message(Some(reason), Some(&opt_in(allowed)), false);
-                assert_eq!(
-                    text,
-                    format!(
-                        "the virtualized (micro-VM) tier is not offered by this daemon: {}.",
-                        reason.trim_end_matches('.')
-                    ),
-                    "allow_container {allowed}"
-                );
-            }
-        }
+        assert!(vm_absent_message(None).contains("proxenos-doctor virtualization"));
     }
 
     /// gortyn/3.3 P3-30d: the registry's platform door is Windows-only.

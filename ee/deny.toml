@@ -7,7 +7,7 @@
 # Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 #       (PR-blocking in ci.yml's ee job, the only enforcer: scripts/gate.sh runs
 #       no cargo-deny step)
-#       cargo deny --manifest-path ee/Cargo.toml check advisories
+#       cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check -D index-failure advisories
 #       (scheduled, non-blocking: advisories.yml)
 
 [graph]
@@ -79,6 +79,11 @@ unknown-registry = "deny"
 unknown-git = "deny"
 
 [advisories]
+yanked = "deny"
+# The default reports an unsound crate only when it is a direct dependency.
+unsound = "all"
+# Named here because cargo-deny 0.22 makes "workspace" the default.
+unmaintained = "all"
 # The root file's house rule: every ignore is an accepted risk the operator
 # ruled, with a written reason and a revisit trigger. The evidence is in
 # docs/release-engineering-followups.md, advisory table.

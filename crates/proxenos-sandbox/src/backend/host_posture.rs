@@ -276,82 +276,7 @@ impl Posture {
             reasons.join(" ")
         ))
     }
-
-    /// Which startup line this posture earns (release-readiness T7f). With
-    /// the container tier off, its host caveats are not this start's news —
-    /// the doctor reports them — except root mode, which WARNs at every start
-    /// whatever the tier (the project's ruling, not a host fact).
-    pub fn startup_line(&self, container_allowed: bool) -> StartupLine {
-        if !container_allowed {
-            return StartupLine::Off {
-                root_unsupported: self.residuals.contains(&Residual::RootModeUnsupported),
-            };
-        }
-        if self.residuals.is_empty() && self.refusals.is_empty() {
-            StartupLine::Clean
-        } else {
-            StartupLine::Degraded
-        }
-    }
-
-    /// Log the posture once: INFO when the mode carries no caveat, WARN
-    /// otherwise (the swap-probe shape: one line per start). With the
-    /// container tier off, one line saying so, naming the opt-in.
-    pub fn log(&self, container_allowed: bool) {
-        let residuals: Vec<&str> = self.residuals.iter().map(|r| r.describe()).collect();
-        let refusals: Vec<&str> = self.refusals.iter().map(|r| r.describe()).collect();
-        let line = self.startup_line(container_allowed);
-        // `tracing` fixes an event's level at compile time, so the tabled
-        // [`StartupLine::level`] picks between two events.
-        macro_rules! at_its_level {
-            ($($event:tt)*) => {
-                if line.level() == tracing::Level::WARN {
-                    tracing::warn!($($event)*)
-                } else {
-                    tracing::info!($($event)*)
-                }
-            };
-        }
-        match line {
-            StartupLine::Off {
-                root_unsupported: false,
-            } => at_its_level!(
-                container_tier = "off (opt-in)",
-                "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; `proxenos-doctor \
-                 sandbox` reports this host's container prerequisites"
-            ),
-            StartupLine::Off {
-                root_unsupported: true,
-            } => at_its_level!(
-                container_tier = "off (opt-in)",
-                mode = self.mode.as_str(),
-                residual = Residual::RootModeUnsupported.describe(),
-                "native-Linux container tier: {CONTAINER_OPT_IN_RULE}; this daemon runs as root"
-            ),
-            StartupLine::Clean => at_its_level!(
-                container_tier = "on",
-                mode = self.mode.as_str(),
-                guarantee = self.guarantee.describe(),
-                "native-Linux sandbox posture"
-            ),
-            StartupLine::Degraded => at_its_level!(
-                container_tier = "on",
-                mode = self.mode.as_str(),
-                guarantee = self.guarantee.describe(),
-                residuals = residuals.join(" | "),
-                refusals = refusals.join(" | "),
-                "native-Linux sandbox posture is degraded on this host"
-            ),
-        }
-    }
 }
-
-/// The container-tier opt-in rule (release-readiness T7f, ADR 0038), shared
-/// verbatim by proxd's startup line and `proxenos-doctor sandbox`, which
-/// prints it without reading the file.
-pub const CONTAINER_OPT_IN_RULE: &str = "off unless enabled — the container tier is opt-in: \
-     set `allow_container = true` under `[sandbox]` in the daemon's \
-     `<state_dir>/config.toml` and restart proxd";
 
 /// The longest path, in bytes, Linux binds a Unix socket at: `sun_path` holds
 /// 108, the terminating NUL included.
@@ -395,37 +320,6 @@ pub fn micro_vm_socket_refusal(state_dir: &Path, sandbox_id: &str) -> Option<Str
 /// virtualization`.
 pub const VMM_PIDFD_REQUIREMENT: &str = "the micro-VM tier needs Linux 5.10 or later and a \
      seccomp profile that allows pidfd_open, waitid and pidfd_send_signal";
-
-/// The startup line's shape (release-readiness T7f).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartupLine {
-    /// Container tier on, no caveat: INFO.
-    Clean,
-    /// Container tier on, with caveats or refusals: WARN.
-    Degraded,
-    /// Container tier off: INFO naming the opt-in, or WARN when the daemon
-    /// runs as root (root mode is unsupported whatever the tier).
-    Off {
-        /// The root-mode residual is present.
-        root_unsupported: bool,
-    },
-}
-
-impl StartupLine {
-    /// The level [`Posture::log`] writes this line at.
-    pub fn level(self) -> tracing::Level {
-        match self {
-            StartupLine::Clean
-            | StartupLine::Off {
-                root_unsupported: false,
-            } => tracing::Level::INFO,
-            StartupLine::Degraded
-            | StartupLine::Off {
-                root_unsupported: true,
-            } => tracing::Level::WARN,
-        }
-    }
-}
 
 /// The `unavailable` text for a rootless create that failed inside
 /// libcontainer on a host under the AppArmor userns restriction (row R6a;
@@ -828,53 +722,6 @@ mod tests {
             systemd_booted: true,
             root_in_user_namespace: false,
             pidfd: true,
-        }
-    }
-
-    /// release-readiness T7f: the startup line follows the opt-in. Off, a
-    /// degraded host's caveats leave the line (the doctor has them) but root
-    /// mode still WARNs; on, the pre-T7f INFO/WARN split is unchanged.
-    #[test]
-    fn the_startup_line_follows_the_opt_in() {
-        let clean = classify(&capable_rootless());
-        let degraded = classify(&HostFacts {
-            apparmor_restricts_userns: true,
-            ..capable_rootless()
-        });
-        let root = classify(&HostFacts {
-            root: true,
-            ..capable_rootless()
-        });
-        assert!(
-            !degraded.residuals.is_empty(),
-            "instrument: a degraded host"
-        );
-        let off = |root_unsupported| StartupLine::Off { root_unsupported };
-        for (label, posture, allowed, want) in [
-            ("clean, off", &clean, false, off(false)),
-            ("degraded, off", &degraded, false, off(false)),
-            ("root, off", &root, false, off(true)),
-            ("clean, on", &clean, true, StartupLine::Clean),
-            ("degraded, on", &degraded, true, StartupLine::Degraded),
-            ("root, on", &root, true, StartupLine::Degraded),
-        ] {
-            assert_eq!(posture.startup_line(allowed), want, "{label}");
-        }
-    }
-
-    /// owed/release-readiness/t7/10: a line that carries a caveat WARNs, and
-    /// no other does.
-    #[test]
-    fn the_startup_level_follows_the_line() {
-        use tracing::Level;
-        let off = |root_unsupported| StartupLine::Off { root_unsupported };
-        for (line, want) in [
-            (StartupLine::Clean, Level::INFO),
-            (StartupLine::Degraded, Level::WARN),
-            (off(false), Level::INFO),
-            (off(true), Level::WARN),
-        ] {
-            assert_eq!(line.level(), want, "{line:?}");
         }
     }
 

@@ -377,33 +377,6 @@ fn refuse_special_bind_sources(mounts: &[Mount]) -> Result<(), SandboxError> {
 }
 
 impl NativeLinuxBackend {
-    /// ADR 0008 decision 3: say which mode this daemon runs the tier in and
-    /// what it guarantees, once per start — or, with the tier off, that it is
-    /// off and how to opt in (release-readiness T7f). The daemon calls this
-    /// beside the registry wiring, where the opt-in is known.
-    ///
-    /// With the tier on, a state directory too long for a sandbox's sockets
-    /// WARNs too; the nil id stands in for a sandbox's.
-    pub fn log_posture(&self, container_allowed: bool) {
-        host_posture::classify(&self.boot_facts).log(container_allowed);
-        if container_allowed
-            && let Some(refusal) =
-                self.socket_path_refusal(SandboxId(Uuid::nil()), self.inference.is_some())
-        {
-            tracing::warn!(
-                refusal,
-                "native-Linux container tier: a sandbox that needs this socket is refused"
-            );
-        }
-    }
-
-    /// Whether the state directory leaves room for the socket every container
-    /// binds, `daemon.sock`. If not, every create on this tier is refused.
-    pub(crate) fn state_dir_fits_sockets(&self) -> bool {
-        self.socket_path_refusal(SandboxId(Uuid::nil()), false)
-            .is_none()
-    }
-
     /// Why `sandbox_id`'s sockets cannot be bound under this state
     /// directory. The longest name a create binds is `inference.sock`, and
     /// only when the sandbox gets that channel; without it, `daemon.sock`
@@ -2671,46 +2644,6 @@ mod tests {
         }
     }
 
-    /// The registry's micro-VM refusal recommends the container tier only
-    /// while the state directory leaves room for a container's `daemon.sock`.
-    #[tokio::test]
-    async fn a_tierless_refusal_offers_a_container_only_where_one_fits() {
-        use crate::SandboxRegistry as _;
-        for (bytes, offered) in [(107, true), (108, false)] {
-            let (mut backend, tmp, store, pass, user, session, _cap) = teardown_fixture().await;
-            // `<tmp>/<padding>/<36-byte id>/daemon.sock`
-            let fixed = tmp.path().as_os_str().len() + 1 + 1 + 36 + 1 + "daemon.sock".len();
-            let b = Arc::get_mut(&mut backend).expect("sole owner");
-            b.sandbox_socket_dir = tmp.path().join("p".repeat(bytes - fixed));
-            let store = SandboxStore::new(store.pool().clone());
-            let registry =
-                crate::SandboxRegistryImpl::new(backend, store, Arc::new(Attribution::new()))
-                    .with_vm_tier_absent_reason("no /dev/kvm".into())
-                    .with_container_tier(crate::ContainerOptIn {
-                        allowed: true,
-                        config_path: "/state/config.toml".into(),
-                    });
-            let mut spec = gate_spec(vec![]);
-            spec.kind_requested = SandboxKindRequest::NativeVm;
-            let err = registry
-                .create(
-                    pass,
-                    spec,
-                    user,
-                    None,
-                    session,
-                    crate::EgressCapabilities::default(),
-                )
-                .await
-                .expect_err("no micro-VM tier");
-            assert!(
-                matches!(&err, SandboxError::TierUnavailable(m)
-                    if m.contains("no /dev/kvm") && m.contains("--tier container") == offered),
-                "daemon.sock at {bytes}: {err:?}"
-            );
-        }
-    }
-
     /// Row R6a, option B: the posture does not refuse, but when the create then
     /// fails inside libcontainer (here: the fixture has no base image), the
     /// client gets `unavailable` with the hedged AppArmor cause, not
@@ -3618,7 +3551,7 @@ mod tests {
 
     fn gate_spec(mounts: Vec<Mount>) -> SandboxSpec {
         SandboxSpec {
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 64 * 1024 * 1024,
                 cpu_millicores: 100,

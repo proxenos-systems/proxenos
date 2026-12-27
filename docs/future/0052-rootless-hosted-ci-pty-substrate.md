@@ -1,6 +1,10 @@
 # future/0052 — Rootless hosted-CI in-container PTY substrate gap
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the container tier is
+> gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), and this test with it.
+> The same drive runs on the micro-VM (`live_fc_pty_attach_interactive_session`), where the guest
+> has its own kernel and its own `/dev/pts`. The text below is as it was filed.
 > **Kind:** limitation
 > **Severity:** low
 > **Blocking:** Not blocking; a hosted-CI live-test coverage gap only — the

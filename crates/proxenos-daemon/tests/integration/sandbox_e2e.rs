@@ -5,21 +5,20 @@
 //! sandbox-management RPCs (`SandboxCreate`/`Destroy`/`Signal`/
 //! `List`/`Get`/`Exec`) through the IPC wire protocol against a real
 //! `proxd` subprocess — the capability/error/ownership layer, WITHOUT
-//! ever creating a live container.
+//! ever starting a sandbox.
 //!
-//! Why hermetic: a real `create -> exec -> destroy` lifecycle needs
-//! cgroup access (create) and a completed control-channel handshake
-//! (exec); neither is available unprivileged, so the full lifecycle is
-//! deferred to milestone 4.9 / the privileged x86_64 devbox (see
-//! `docs/future/0005`). This test proves the dispatch -> capability ->
-//! registry wiring and the `SandboxError` -> wire mapping instead.
+//! Why hermetic: a real `create -> exec -> destroy` lifecycle needs a
+//! machine that can run the VM, which a hosted runner may not be. The live
+//! tests do that (`sandbox_live_e2e.rs` and its neighbours). This test
+//! proves the dispatch -> capability -> registry wiring and the
+//! `SandboxError` -> wire mapping instead.
 //!
 //! Cross-host robustness: the daemon's `sandbox_registry` is `None`
 //! when the host has no usable native backend (e.g. an unsigned macOS
 //! daemon with AVF disabled). The registry-dependent assertions
 //! self-skip in that case — detected via a probe — so the test passes
-//! on the dev mac and runs in full on CI Linux (where the Linux
-//! backend is always composed). The capability-denial assertions are
+//! on the dev mac. On Linux a registry is always composed, with or without
+//! `/dev/kvm`: there the test fails without one. The capability-denial assertions are
 //! ordered to hold on EITHER host (the cap check precedes the
 //! backend-availability guard in `SandboxCreate`).
 
@@ -35,6 +34,9 @@ use proxenos_capabilities::{
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
+use proxenos_proto::sandbox::SandboxKindRequestProto::{
+    SandboxKindRequestNativeVm as NativeVm, SandboxKindRequestWasm as Wasm,
+};
 use proxenos_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Pool, Sqlite};
@@ -100,9 +102,9 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     // ---- create DENIED: wrong-kind capability ---------------------------
     // The cap check precedes the backend-availability guard, so this is
     // `permission_denied` on every host regardless of `sandbox_registry`.
-    let native_spec = build_spec_payload("native");
-    let err = sandbox_create_expect_error(&mut conn, 3, &native_spec, "", &system_metadata_cap, "")
-        .await?;
+    let old_spec = build_spec_payload(1);
+    let err =
+        sandbox_create_expect_error(&mut conn, 3, &old_spec, "", &system_metadata_cap, "").await?;
     assert_eq!(
         err.code, "permission_denied",
         "create with a non-SandboxLifecycle cap must be permission_denied; got {err:?}"
@@ -113,7 +115,7 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     // reaches the registry (kind dispatch -> FeatureUnsupported ->
     // bad_request) or hits the no-backend guard (unavailable). The code
     // tells us which host we're on; either way it is NOT a cap error.
-    let wasm_spec = build_spec_payload("wasm");
+    let wasm_spec = build_spec_payload(Wasm as i32);
     let err = sandbox_create_expect_error(&mut conn, 4, &wasm_spec, "", &lifecycle_cap, "").await?;
     assert!(
         err.code == "bad_request" || err.code == "unavailable",
@@ -121,46 +123,24 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
          unavailable (no backend), never a cap error; got {err:?}"
     );
     let registry_available = err.code == "bad_request";
+    assert!(
+        registry_available || !cfg!(target_os = "linux"),
+        "on Linux proxd always has a registry, with or without /dev/kvm; got {err:?}"
+    );
 
-    // ---- release-readiness T7f: the container tier is opt-in -------------
-    // This daemon has no config.toml, so `[sandbox] allow_container` is unset
-    // and a container create with the RIGHT cap refuses `unavailable` naming
-    // the key and this daemon's file — typed, never a silent VM upgrade. The
-    // id-3 create above (same spec, wrong cap) stays `permission_denied`: the
-    // capability check precedes the gate. The pre-seeded container row below
-    // still reaches get/list/exec: only create is gated.
-    #[cfg(target_os = "linux")]
-    {
-        let err =
-            sandbox_create_expect_error(&mut conn, 5_000, &native_spec, "", &lifecycle_cap, "")
-                .await?;
-        let config_path = state_dir.join("config.toml");
-        assert_eq!(err.code, "unavailable", "keyless container create: {err:?}");
-        assert!(
-            err.message
-                .contains("`allow_container = true` under `[sandbox]`")
-                && err.message.contains(&config_path.display().to_string())
-                && err.message.contains("--tier virtualized"),
-            "the refusal names the key, the file and the VM alternative: {err:?}"
-        );
-    }
-    // Off Linux there is no container tier (t7/13): the same create refuses
-    // `unavailable` in its own words. It runs only on a Mac whose proxd embeds
-    // a real guest image, never in CI: this module is unix-only, and CI's macOS
-    // job embeds an empty image, so its proxd has no registry to ask.
-    #[cfg(not(target_os = "linux"))]
+    // ---- a kind that does not exist ----------------------------------------
+    // With the RIGHT cap it refuses `bad_request`, never a silent change to the
+    // VM: the removed container's number (ADR 0039) like any other. The id-3
+    // create above (same spec, wrong cap) stays `permission_denied`: the
+    // capability check precedes the refusal. A Mac whose proxd embeds no guest
+    // image, as in CI, has no registry to ask.
     if registry_available {
-        let err =
-            sandbox_create_expect_error(&mut conn, 5_000, &native_spec, "", &lifecycle_cap, "")
-                .await?;
-        assert_eq!(
-            err.code, "unavailable",
-            "container create off Linux: {err:?}"
-        );
-        assert!(
-            err.message.contains("this computer has no container tier"),
-            "the refusal says that there is no container tier: {err:?}"
-        );
+        for (id, spec) in [(5_000, &old_spec), (5_001, &build_spec_payload(99))] {
+            let err =
+                sandbox_create_expect_error(&mut conn, id, spec, "", &lifecycle_cap, "").await?;
+            assert_eq!(err.code, "bad_request", "{id}: {err:?}");
+            assert!(err.message.contains("unknown sandbox kind"), "{err:?}");
+        }
     }
 
     // ---- v1.0/3.7 network-policy gate (host-independent: all reject in
@@ -181,7 +161,7 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     let err = sandbox_create_expect_error(
         &mut conn,
         16,
-        &native_spec,
+        &old_spec,
         "",
         &lifecycle_cap,
         &Uuid::new_v4().to_string(),
@@ -247,7 +227,7 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
         "test-lifecycle-no-writable",
     )
     .await?;
-    let rw_bind_spec = build_bind_spec_payload("native", state_dir, false);
+    let rw_bind_spec = build_bind_spec_payload(NativeVm, state_dir, false);
     let err =
         sandbox_create_expect_error(&mut conn, 23, &rw_bind_spec, "", &no_writable_cap, "").await?;
     assert_eq!(
@@ -259,7 +239,7 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     //     gates only writable binds. Wasm kind keeps the probe hermetic:
     //     past the cap gate the error is the id-4 probe shape
     //     (bad_request/unavailable), never a cap denial.
-    let ro_bind_spec = build_bind_spec_payload("wasm", state_dir, true);
+    let ro_bind_spec = build_bind_spec_payload(Wasm, state_dir, true);
     let err =
         sandbox_create_expect_error(&mut conn, 24, &ro_bind_spec, "", &no_writable_cap, "").await?;
     assert!(
@@ -268,7 +248,7 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     );
     // (c) The owner's maximal cap admits the writable spec itself — (a)'s
     //     denial is the attenuation, not the mount being globally refused.
-    let rw_wasm_spec = build_bind_spec_payload("wasm", state_dir, false);
+    let rw_wasm_spec = build_bind_spec_payload(Wasm, state_dir, false);
     let err =
         sandbox_create_expect_error(&mut conn, 25, &rw_wasm_spec, "", &lifecycle_cap, "").await?;
     assert!(
@@ -283,9 +263,9 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
         );
     } else {
         // ---- Pre-seed a live-looking sandbox owned by user A ------------
-        // Inserted out-of-band (no live container, invisible to the
+        // Inserted out-of-band (no live sandbox, invisible to the
         // daemon's in-memory supervisor) so get/list/exec reach the
-        // store + capability layer without any container work.
+        // store + capability layer without starting anything.
         let sandbox_a = Uuid::new_v4().to_string();
         {
             let pool = open_side_pool(state_dir).await?;
@@ -570,14 +550,9 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
 // Payload builders
 // =============================================================================
 
-fn build_spec_payload(kind: &str) -> Vec<u8> {
-    let kind_requested = if kind == "wasm" {
-        sbx::SandboxKindRequestProto::SandboxKindRequestWasm
-    } else {
-        sbx::SandboxKindRequestProto::SandboxKindRequestNative
-    };
+fn build_spec_payload(kind_requested: i32) -> Vec<u8> {
     sbx::SandboxSpecProto {
-        kind_requested: kind_requested as i32,
+        kind_requested,
         limits: Some(minimal_limits()),
         mounts: vec![],
         env: vec![],
@@ -597,12 +572,11 @@ fn build_spec_payload(kind: &str) -> Vec<u8> {
 /// shape the byzantion/9.11 writable-binds lifecycle gate inspects
 /// (`readonly: false` claims the axis). The host path is the test's
 /// own state dir: absolute and existing on every platform.
-fn build_bind_spec_payload(kind: &str, host: &Path, readonly: bool) -> Vec<u8> {
-    let kind_requested = if kind == "wasm" {
-        sbx::SandboxKindRequestProto::SandboxKindRequestWasm
-    } else {
-        sbx::SandboxKindRequestProto::SandboxKindRequestNative
-    };
+fn build_bind_spec_payload(
+    kind_requested: sbx::SandboxKindRequestProto,
+    host: &Path,
+    readonly: bool,
+) -> Vec<u8> {
     sbx::SandboxSpecProto {
         kind_requested: kind_requested as i32,
         limits: Some(minimal_limits()),
@@ -630,7 +604,7 @@ fn build_bind_spec_payload(kind: &str, host: &Path, readonly: bool) -> Vec<u8> {
 /// — the shape the v1.0/3.7 network-policy gate inspects.
 fn build_dns_spec_payload(policy: &NetworkPolicy) -> Vec<u8> {
     sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
         limits: Some(minimal_limits()),
         mounts: vec![],
         env: vec![],
@@ -755,7 +729,7 @@ async fn pre_seed_sandbox(
     .bind(owner_user)
     .bind(created_by_session)
     .bind(authorizing_capability)
-    .bind(build_spec_payload("native"))
+    .bind(build_spec_payload(1))
     .bind(minimal_limits().encode_to_vec())
     .bind(1000_i64)
     .bind(&now)

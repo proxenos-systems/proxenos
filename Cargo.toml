@@ -218,7 +218,7 @@ http-body = "1"
 # deliberately NOT enabled; crates/proxenos-prover/README.md). Needed only to
 # build the prover's SMT code and run its tests, which scripts/gate.sh and CI
 # turn on; `cargo build --workspace` and every shipped binary need no Z3.
-z3 = "0.21"
+z3 = "0.25.1"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "windows-native", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 # future/0179: the constant-time comparison of the host listener's key. Already

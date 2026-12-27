@@ -47,7 +47,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # None of these has a use here. Refused, or every build script below would have
 # them in its environment. The updater's file is signed after the DMG is made
 # (docs/build/updater.md). The APPLE_* names are what tauri itself reads to sign and
-# notarize on macOS (tauri-cli 2.12.3); sign-app-dmg-macos.sh signs over that.
+# notarize on macOS (tauri-cli 2.13.1); sign-app-dmg-macos.sh signs over that.
 for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
          APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
          APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME; do

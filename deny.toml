@@ -8,7 +8,7 @@
 #
 # Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
 #       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
-#       cargo deny check advisories         (scheduled, non-blocking — advisories.yml)
+#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
@@ -133,6 +133,10 @@ unknown-git = "deny"
 # A yanked release is upstream pulling a version, often for cause; "deny" is
 # free here (this section never gates a PR) and makes the lane loud on it.
 yanked = "deny"
+# The default reports an unsound crate only when it is a direct dependency.
+unsound = "all"
+# Named here because cargo-deny 0.22 makes "workspace" the default.
+unmaintained = "all"
 ignore = [
     # Every entry below is an ACCEPTED risk, ruled one by one by the
     # operator; each reason carries its ruling's date. The facts live ONCE, in

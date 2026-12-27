@@ -4,8 +4,8 @@
 //! The managed harness folder's location (release-readiness `future/0141`
 //! B-lite, keyed by the recipe id since release-readiness T13, `future/0268`).
 //!
-//! When a recipe launch on a tier where the harness role binds (the Linux
-//! container, macOS AVF, Windows `Native`) supplies no harness path, the
+//! When a recipe launch on a tier where the harness role binds (macOS
+//! AVF) supplies no harness path, the
 //! daemon supplies `<collection>/<recipe id>/harness` — the harness's
 //! `HOME`, kept between launches so its installed tools and login persist.
 //! The per-recipe directory `<collection>/<recipe id>/` holds the recipe's

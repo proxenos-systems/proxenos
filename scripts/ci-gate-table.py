@@ -69,7 +69,7 @@ APP_RUNS_ON = f"${{{{ {SELF_HOSTED_OK} && vars.LINUX_APP_RUNNER || 'ubuntu-22.04
 APP_TIMEOUT = f"${{{{ {SELF_HOSTED_OK} && vars.LINUX_APP_RUNNER != '' && 45 || 75 }}}}"
 LEVERS = {
     "linux": (f"${{{{ {PR_OR_QUEUE} && {SELF_HOSTED_OK} && vars.LINUX_RUNNER || 'ubuntu-latest' }}}}",
-              f"${{{{ {PR_OR_QUEUE} && {SELF_HOSTED_OK} && vars.LINUX_RUNNER != '' && 45 || 75 }}}}"),
+              f"${{{{ {PR_OR_QUEUE} && {SELF_HOSTED_OK} && vars.LINUX_RUNNER != '' && 45 || 105 }}}}"),
     "macos": (f"${{{{ fromJSON({SELF_HOSTED_OK} && vars.MACOS_RUNNER || '\"macos-15\"') }}}}", None),
     "windows": (f"${{{{ fromJSON({SELF_HOSTED_OK} && vars.WINDOWS_RUNNER || '\"windows-latest\"') }}}}", None),
     "linux-app-check": (APP_RUNS_ON, APP_TIMEOUT),
@@ -301,7 +301,7 @@ def structure(text, all_jobs):
     linux = all_jobs["linux"]
     check("linux-guests-pr-and-queue", job_key(linux, "runs-on") == LEVERS["linux"][0],
           f"runs-on: {job_key(linux, 'runs-on')}")
-    check("linux-timeout-guests-45-hosted-75", job_key(linux, "timeout-minutes") == LEVERS["linux"][1],
+    check("linux-timeout-guests-45-hosted-105", job_key(linux, "timeout-minutes") == LEVERS["linux"][1],
           f"timeout-minutes: {job_key(linux, 'timeout-minutes')}")
     refresh_text = WORKFLOW.with_name("linux-hosted-cache.yml").read_text()
     refresh = jobs(refresh_text).get("refresh-linux-cache", "")
