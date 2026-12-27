@@ -539,9 +539,9 @@ See also `docs/architecture/capabilities.md`,
   listeners live: the IPC socket (which ADR 0007 D1 says a sandbox never
   gets) and, beside it, the HOST AGENT DOOR (`proxenos-<uid>-agent.sock`,
   the ONE derivation `proxenos_ipc::agent_door_socket_path`). The door's only
-  gate is uid equality, and on the Linux container tier container-root IS the
-  daemon's uid, so a bind over this directory in EITHER mode hands a sandbox
-  the owner's forwarding authority under an honest host-side signature. That
+  gate is uid equality, and in the former Linux container tier container-root
+  WAS the daemon's uid, so a bind over this directory in EITHER mode handed a
+  sandbox the owner's forwarding authority under an honest host-side signature. That
   is exactly why configuring the door refuses a runtime directory lexically
   at or under the state dir, before the store opens (an
   owner-authority listener's reach is never wider than the IPC listener's —
@@ -2496,7 +2496,7 @@ See also `docs/architecture/sandboxing.md`,
   bind, including read-only, and N12 WARNS at create without refusing it. A
   sandbox using that bind sends the same absent slot (`docs/future/0125` is
   the deferred namespace check). Its only gate is uid equality, container-root
-  IS the daemon's uid on the Linux container tier, and so the door lives beside
+  WAS the daemon's uid in the former Linux container tier, and so the door lives beside
   the IPC socket in the runtime directory. Configuring the door refuses startup
   when that directory is lexically at or under state, removing the routinely
   shared state directory from the exposure (the comparison is lexical, so an

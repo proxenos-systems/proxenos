@@ -422,10 +422,15 @@ proxd (rootless, per-user)                                    Linux seat
    the Linux container tier and is refused on macOS and Windows, so
    `NativeVm` no longer resolves identically to it there. The floor itself
    is unchanged.
+   Superseded in part by ADR 0039, 2026-12-27: `Native` names a kind that no
+   longer exists and is refused `bad_request` on every platform. A request
+   that names no kind gets the virtual machine. The floor is unchanged.
 2. **No silent tier movement, either direction.** A `NativeVm` request on a
    host without the tier is a typed refusal naming the remedy — never a
    container launch. A `Native` request never silently upgrades (the VM tax
    is a choice, not a surprise).
+   Superseded in part by ADR 0039, 2026-12-27: there is one tier. A `Native`
+   request still never becomes a virtual machine: it is refused `bad_request`.
 3. **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier
    bound (subset attenuation) decides who may request which tier;
    `recipe_launch` pre-issues at the recipe's declared tier. Under-floor
@@ -434,6 +439,8 @@ proxd (rootless, per-user)                                    Linux seat
    KVM-less hosts, Bind-mount recipes, and density workloads are its
    permanent constituency. Retiring it is out of scope for any phase
    without its own ADR.
+   Superseded by ADR 0039, 2026-12-27, which is that ADR: proxd starts no
+   container, and a Linux host without `/dev/kvm` has no sandbox.
 5. **Per-sandbox by construction, three ports, no more.** One mux UDS trio
    per sandbox (52000 control · 52001 egress · 52002 inference); egress and
    inference carry no nonce; the control protocol retains the
@@ -1079,6 +1086,9 @@ kinds stay 51, no new IPC RPC tag, no migration. **The phase close.**
    Firecracker sandbox (8.5) — **the merge gate**.
 2. Coexistence: a youki sandbox and a Firecracker sandbox concurrently
    alive under one daemon; a Bind-mount recipe stays youki-tier (8.3/8.5).
+   Superseded by ADR 0039, 2026-12-27: there is no second tier to coexist
+   with. The recorded runs stand; their test is gone, and
+   `live_fc_two_micro_vms_serve_side_by_side` runs two micro-VMs instead.
 3. KVM-less/binary-less hosts: the typed `unavailable` refusal + doctor
    surfacing; the hermetic lane proves the tier's absence is green (8.1/8.3).
 4. Control-plane parity over `_52000`: exec/attach/signal/destroy +

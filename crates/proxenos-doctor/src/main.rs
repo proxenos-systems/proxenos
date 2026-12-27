@@ -26,8 +26,9 @@ use proxenos_credentials::backend::{
 use proxenos_credentials::{BackendError, Secret};
 use uuid::Uuid;
 
-/// The daemon's own host checks and their wording, compiled in via `#[path]`
-/// so the two binaries cannot drift; this one stays backend-crate-free.
+// The daemon's own host checks and their wording, compiled in via `#[path]`
+// so the two binaries cannot drift; this one stays backend-crate-free. Not a doc
+// comment: rustdoc would then look for the file's own links in this module.
 #[cfg(target_os = "linux")]
 #[path = "../../proxenos-sandbox/src/backend/host_posture.rs"]
 #[allow(dead_code)] // the create gate's half is unused here
