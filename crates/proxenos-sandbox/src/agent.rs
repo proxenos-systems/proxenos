@@ -160,8 +160,8 @@ pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 /// backend handle of its own and `AgentScope` stays `Copy` and byte-unchanged.
 /// Every clone is the same sandbox's notice; no two sandboxes share one.
 ///
-/// The door calls [`Self::publish`] on every refusal BEFORE answering it (the
-/// PRD's flow, step 9; Q07). The file keeps one line per (key, reason), the
+/// The door calls [`Self::publish_with`] on every refusal BEFORE answering it
+/// (the PRD's flow, step 9; Q07). The file keeps one line per (key, reason), the
 /// newest first (`RefusalHistory`; `future/0214`), and content byte-identical
 /// to what is already published — `at=` included — is coalesced, not
 /// rewritten (P6-8).
