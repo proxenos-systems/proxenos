@@ -145,7 +145,8 @@ impl Drop for Operation {
 /// hypervisor stamps it onto an inbound control connection). Handle lifetime is
 /// manual: [`ComputeSystem::close`] and `Drop` close the handle exactly once
 /// (`ShouldTerminateOnLastHandleClosed` in the document terminates the UVM when the
-/// last handle closes).
+/// last handle closes, but not after a restart of Windows' VM service: owed
+/// release-readiness/t6/08).
 pub struct ComputeSystem {
     system: Option<HCS_SYSTEM>,
 }

@@ -159,8 +159,9 @@ async fn live_hcs_a_new_helper_stops_our_vm_and_no_other() {
 /// nothing. It waits in the folder `PROXENOS_HCS_RESTART_TEST_DIR`: when the file `ready`
 /// is there, the VM runs and somebody restarts the service once, then writes `restarted`.
 ///
-/// From before the restart until 30 s after it, no list of Windows' may lack the VM: the
-/// helper takes one that does for a stop. The lists after it name no owner any more. So a
+/// From before the restart until 30 s after it, no list of Windows' may lack the VM: a
+/// helper that does not hold the VM takes one that does for a stop, and the one that holds
+/// it takes two. The lists after it name no owner any more. So a
 /// helper that does not hold the VM, as one that restarted too, leaves it alone, and the
 /// one that made it ends it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

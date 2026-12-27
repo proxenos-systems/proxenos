@@ -1117,8 +1117,8 @@ impl NativeWindowsVmBackend {
     /// task goes on asking ([`stop_until_confirmed`]), since no row names this
     /// UVM and no `destroy()` can.
     ///
-    /// The create's error waits for this. One stop takes up to 100 s when the
-    /// helper answers and 120 s when it does not, so three take about 6 minutes
+    /// The create's error waits for this. One stop is given up after 120 s
+    /// ([`HelperClient::shutdown_uvm`]), so three take about 6 minutes
     /// at most; stops that fail at once add about 3 s. Reconcile's
     /// [`RECONCILE_SHUTDOWN_DEADLINE`] is not used here: it is shorter than one
     /// slow stop.

@@ -76,7 +76,7 @@ pub fn stop_uvm<H>(
                 Listed::Ours | Listed::Unowned | Listed::Anothers => Err(HcsError::Handle {
                     context: "stop by id",
                     detail: "Windows' list lacked this VM, and the next one did not; nothing \
-                             was ended",
+                             was opened",
                 }),
             }
         }

@@ -33,9 +33,9 @@ struct Vm {
 }
 
 /// The helper's per-VM table; `Arc` so a lifecycle op can clone the entry out and drop
-/// the lock before the HCS calls, which block (a stop's up to `STOP_WAITS_MS`). Nothing
-/// opens a path of the client's under this lock either: one on a share that does not
-/// answer blocks for as long as Windows waits.
+/// the lock before the HCS calls, which block (a stop's waits alone up to
+/// `STOP_WAITS_MS`). Nothing opens a path of the client's under this lock either: one on a
+/// share that does not answer blocks for as long as Windows waits.
 type VmMap = Arc<Mutex<HashMap<Guid, Arc<Vm>>>>;
 
 /// Run the helper server until `shutdown` is cancelled: bind the scoped pipe
@@ -220,8 +220,8 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
     let vms = vms.clone();
     // `Ok` here is the daemon's observed stop: it releases the harness image's
     // lock and the VM's ACE on it. `stop_uvm` holds the rule for it. The HCS
-    // calls block (up to `STOP_WAITS_MS` together), and the handle closes on that
-    // thread too.
+    // calls block (their waits alone up to `STOP_WAITS_MS` together), and the handle
+    // closes on that thread too.
     let stop = tokio::task::spawn_blocking(move || {
         crate::stop_policy::stop_uvm(
             &vms,
