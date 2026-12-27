@@ -414,8 +414,10 @@ seat** is the seat whose sandbox or host-side shell asks.
    connection, so revoking one key also drops that seat's other in-flight
    streams — their clients reconnect (the `proxenos/ssh/1` precedent closes
    covered streams too). Grant-set omission does not ride the path today
-   (the file courier). Rejected: requester-level
-   retention (a partial revocation would release a long in-flight signature),
+   (the file courier). *(2026-12-27, future/0102: a set also travels from seat to
+   seat now, so a path attacker can delay it there; the file way stays.)*
+   Rejected: requester-level retention (a partial revocation would release a
+   long in-flight signature),
    full-context records (request metadata parked in the supervisor registry),
    a delivery-time re-check (the wake is milliseconds).
 8. **Audit is metadata-only, on both seats, with peer attribution.** No new

@@ -94,6 +94,9 @@ second:
   revoking means hand-carrying a file to every seat, which is weak revocation.
   Self-hosted, you run the coordinator, so the cost is near zero; hosted, the
   cost is the joined access graph.
+  *Superseded (2026-12-27, future/0102):* no coordinator carries a grant set.
+  Seats hand it to each other, on by default. Every seat that proves its
+  capability key can read the whole set.
 
 **Correction worth recording:** per-seat scoping does **not** protect against an
 aggregating coordinator, which necessarily holds every per-seat set and can

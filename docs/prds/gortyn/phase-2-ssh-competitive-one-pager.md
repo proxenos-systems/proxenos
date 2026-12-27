@@ -71,7 +71,9 @@ stronger and unrebuttable.
   snapshot stalls updates inside the poll bound, an absent coordinator costs
   availability, and the membership metadata it publishes is metadata it
   sees; optional grant-set carriage (`future/0102`) would add the joined
-  access graph to that view.
+  access graph to that view. *(2026-12-27: it was built otherwise. Seats hand the
+  set to each other and no coordinator carries it, so the graph does not join
+  that view.)*
 - **Concede honestly.** Their ACL UX — one policy file, central push, instant
   everywhere — is genuinely better for org-scale management until an
   organization key authority exists (`future/0038`). Their session recording
@@ -141,6 +143,8 @@ Unrebuttable because we said them first (threat-model review N8):
    until the file lands. Today the courier is a hand-carried file; coordinator
    carriage (`future/0102`) takes the courier out, and the shared poll
    interval is the other lever on how long that window stays open.
+   *(2026-12-27: `future/0102` was built from seat to seat, not through a
+   coordinator.)*
 3. **Envelopes.** The no-minting guarantee is scoped to *grants*. Seat-signed
    capability envelopes are a different plane, and the mesh's node-to-node
    ingress is envelope authority: any member seat can read any peer's audit

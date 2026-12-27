@@ -353,11 +353,11 @@ Use this tier when the evidence is already captured and you want the
 verdicts out of the picture.
 
 **Tier 3 — a corrected set.** The only way to change a verdict. Sign at
-`seq + 1` (the signer owns the sequence) and deliver; install-iff-greater
-takes it and the diff is recorded in the `grant.set_installed` row, including
-the ids the new set revoked by omission. Note that revocation is BY OMISSION —
-a corrected set must carry every grant you still want, not only the changed
-one.
+`seq + 1` (the signer owns the sequence) and deliver (on one seat; the others
+take it, ceremony runbook §6); install-iff-greater takes it and the diff is
+recorded in the `grant.set_installed` row, including the ids the new set
+revoked by omission. Note that revocation is BY OMISSION — a corrected set
+must carry every grant you still want, not only the changed one.
 
 **Tier 4 — the single-grant ledger re-arm.** For the specific case of a
 counted grant whose budget was mis-sized (§2) and is now exhausted, where you
@@ -379,6 +379,8 @@ Remove `[approval]` before rolling back below 0.29.0.
 Before rolling proxd back below 0.32.0, put the newest signed grant set at
 `[grants].set_path`: an older build does not read the seat's own copy and
 starts on that file alone.
+Take `serve_signed_state` out of `config.toml` first: an older build does not
+start with a key that it does not know.
 
 ## 6. What is NOT a rollback
 
@@ -394,12 +396,20 @@ set it has and keeps polling. So removing the file:
   no set.
 
 To stop enforcing, change the posture (tier 1 or 2). To end every grant with
-the root, sign a new set at a higher sequence with no records. To end every
-grant on one seat without the root: stop proxd, remove the file at
-`[grants].set_path` and `<state_dir>/mesh/grant-set.kept.bin`, and start proxd
-again. An armed seat then has **no set** and denies every gated operation in
-every class (`no_grant_set`). It also has no number to hold on to: the next
-set it finds at `set_path` installs at any sequence, an older one too.
+the root, sign a new set at a higher sequence with no records.
+
+To end every grant on one seat without the root, take it out of the mesh: stop
+proxd, remove the `[mesh]` table from `config.toml`, set `enforce = "off"`
+(without a mesh proxd does not start at `audit` or `on`), and start it. No
+other seat reaches it then. But at `off` its own requests are not checked
+against any grant: read tier 2 (§5) about the agent socket first.
+
+Removing the file at `[grants].set_path` and
+`<state_dir>/mesh/grant-set.kept.bin` is not enough from 0.32.0: the seat takes
+the set again from the next seat that is online. While it reaches none, an armed
+seat has **no set** and denies every gated operation in every class
+(`no_grant_set`). It also has no number to hold on to: the next set it finds, or
+is given, installs at any sequence, an older one too.
 
 **Rolling the set back to an earlier `seq` is refused**, by design: install
 is strictly-greater-only, which is what makes revocation irreversible. A

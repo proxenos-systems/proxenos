@@ -1,7 +1,18 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-keryx-3 | 2026-12-27 | Operator: how seats hand each other the member list and the grant set, and the texts that say so, in the specs and for people. [§](#rr-keryx-3--the-texts-of-the-hand-over-in-the-specs-and-for-people) |
 | rr-keryx-2 | 2026-12-24 | Operator: the normative texts of the grant kind `keryx`, and the comments on the audit rows of the hand-over. [§](#rr-keryx-2--the-texts-of-the-grant-kind-and-of-the-audit-rows) |
 | rr-keryx-1 | 2026-12-23 | Operator: the permanent names of the way in which seats hand each other the member list and the grant set. [§](#rr-keryx-1--the-names-of-the-hand-over-between-seats) |
+
+### rr-keryx-3 — the texts of the hand-over, in the specs and for people
+
+- **Date:** 2026-12-27
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With which behaviours do seats hand each other the member list and the grant set, and with which words do the specs, the app and the guides say so?
+- **Decision:** Each text was approved word for word: the audit reason `same_seq_other_content` and its two places in the invariants; the names under which a seat shows what the other seats have, the state `none` among them; the texts of the setting, of the log warnings and of the app's section "Other machines"; the user guide "Taking access back", the runbooks and the notes in the decision records; the invariant on the hand-over, its headline in `.claude/rules/mesh.md`, the number in CLAUDE.md, the threat model, the security page and the changelog entry. Four behaviours were approved with them. A seat takes a newer set from any member, and no setting stops it, so removing the files on one seat no longer ends its grants. After a start, a seat takes no set before it has looked at its own two copies. Two different sets with one number do not stop the member list. A set is not taken without the member list that belongs to it.
+- **Why:** What was shown: a removal that is put on one seat has to reach every seat that is online, and a setting that refuses sets would keep revocations out too. The prices were shown too: every member with a capability key can read the whole set, a wrong set also spreads within seconds, and a seat that is off or runs an older version keeps the old set until it gets the new one.
+- **Supersedes:** none
 
 ### rr-keryx-2 — the texts of the grant kind and of the audit rows
 

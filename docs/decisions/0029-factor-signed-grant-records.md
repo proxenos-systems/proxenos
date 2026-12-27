@@ -315,6 +315,9 @@ file-based ceremony I/O as a load-bearing isolation property.
    never rode the snapshot). Live-connection teardown is an
    enforcement-point duty triggered by grant-set install, backstopped by
    the sweep tick.
+   - *Amended (2026-12-27, future/0102):* sets are distributed by file, and from
+     seat to seat over `proxenos/keryx/1` with the immediate sweep. No
+     coordinator carries a grant set: it is signed, but not public.
    - *As-built at gortyn/1.1 Chunk D (the spike).* The install trigger this
      clause promises was wired IN the spike (nothing had connected the
      grant-set install gate to the mesh sweep before it): `install_grant_set`

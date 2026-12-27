@@ -252,9 +252,9 @@ pub(crate) enum GrantSetOutcome {
 /// the swap and before the audit append, so a revocation-by-omission tears
 /// down its live streams without waiting out a poll tick. It sits HERE, on
 /// the one gate, rather than on the file poller, so every delivery source —
-/// file today, the coordinator arms when they land — inherits it without
-/// remembering to. `None` is the rig posture (and a stopped supervisor's):
-/// the every-tick sweep remains the load-bearing backstop.
+/// the file, the kept set, another seat, the coordinator arms if they land —
+/// inherits it without remembering to. `None` is the rig posture (and a stopped
+/// supervisor's): the every-tick sweep remains the load-bearing backstop.
 ///
 /// `keeper` is where an installed set goes to be saved for the next start
 /// (`grants::kept`), also on this gate and for the same reason. The install

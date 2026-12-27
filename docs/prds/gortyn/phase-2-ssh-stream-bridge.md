@@ -479,7 +479,9 @@ who talks to whom — it can never grant, because it never signs and never
 enforces: a withheld snapshot stalls updates inside the poll bound, an absent
 coordinator costs availability, and the membership metadata it publishes is
 metadata it sees. Optional grant-set carriage (`future/0102`) would add the
-joined access graph to that view — said here first.
+joined access graph to that view — said here first. *(2026-12-27: it was built
+otherwise. Seats hand the set to each other and no coordinator carries it, so the
+graph does not join that view.)*
 
 **Aperture.** Their AI gateway, and the sharpest collision course: a
 centralized gateway on the tailnet that authenticates by Tailscale identity
