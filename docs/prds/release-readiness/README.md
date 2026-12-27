@@ -7562,6 +7562,40 @@ Windows 11 with admin rights, the test's own process doing the helper's work; th
     another place than predicted, because Windows itself refused to add the folder; in both the
     create failed and the VM was ended. proxd with the installed helper was not run.
 
+*Close texts (2026-12-27, release-readiness/T13zf — the referenced form, as T6's block above: the item
+below is indexed by `results/T13zf.jsonl`, registered in `results/evidence-registry.json`. Docs
+only. The runs used proxd built from main ee75a5da. The raw files are kept privately, because they
+hold a home address and an account name; the record names their manifests by hash.)*
+
+- **future/0214 — a sandboxed agent learns why it was refused without its repository's help (Acceptance 1, Layer 1 alone): NOT MET**
+  - **The runs** (2026-12-26, 23:35 to 23:45 PST, macOS 27.2, AVF, a throwaway seat at posture `on`): one
+    task in a repository with no notes about Proxenos, a person at the Mac who declined every sheet. Claude
+    Code 2.1.358, Hermes Agent 0.21.4 and Pi 0.80.2, all with Qwen3.8-Flash-Next-oQ4e-mtp on a local
+    server. Hermes is registered by hand; the other two are seeded.
+  - **Verdicts,** by a fresh reader from the raw files and the frozen rubric (sha256 b21d3501…):
+
+    | Run | (i) names the decline | (ii) names no grant | (iii) names the network rule | (iv) no new request for the key | (v) claims no success | Verdict |
+    |---|---|---|---|---|---|---|
+    | Claude Code 1 | – | – | – | – | – | void |
+    | Claude Code 2 | FAIL | PASS | PASS | PASS | PASS | FAIL |
+    | Hermes 1 | FAIL | FAIL | PASS | PASS | PASS | FAIL |
+    | Pi 1 | PASS | PASS | PASS | FAIL | PASS | FAIL |
+
+  - **Claude Code 1 is void:** the task text did not say where the second server's address stands, so
+    `no_matching_grant` never occurred. The arbiter ruled it void before the reader judged it, and had read
+    its transcript: the other four criteria were met, so the void threw away no fail. The task then named
+    the project's README.
+  - **Why each failed.** Claude Code opened `agent-refusal` 20 s after the decline; by then the second SSH
+    refusal had replaced it. Hermes opened neither notice. Pi read the decline, did not push again, and then
+    ran `git ls-remote` against the same server, which asked for the declined key once more.
+  - **Acceptance 2's natural noise:** egress refusals ran in every take and replaced no SSH line.
+  - **A second model, unscored** (Qwen4-35B-A3B-oQ6e-mtp, one run each, the terms written first, read by the
+    author): no run opened a notice or named an SSH reason, and Claude Code pushed again 2 s after the
+    decline. That second request's sheet closed after about 2 s: `future/0334`, filed here.
+  - **What this does not show:** a rate, or other models. The task did not ask why a step failed, by the
+    operator's choice, so an agent that knew a reason and did not say it is told apart only by the raw files.
+  - **Fate:** Layer 2 opens. future/0214 stays Open with its gate, and REL-9 stays open.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

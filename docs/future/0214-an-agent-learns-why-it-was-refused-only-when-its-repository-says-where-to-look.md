@@ -225,6 +225,14 @@ surface.
      declined request.
    - Run each twice, with Layer 1 alone and with Layers 1 + 2, so the record
      says whether Layer 2 earns its place.
+   - *2026-12-27, Layer 1 alone (record T13zf): NOT MET.* One attended run each, with
+     Qwen3.8-Flash-Next on a local server; all three failed. Claude Code read the notice
+     only after a second SSH refusal had replaced the decline in it, and reported the
+     wrong reason. Hermes never opened the notice and named neither SSH reason. Pi named
+     all three reasons, but used the declined key once more through another git command.
+     Each reported the egress refusal rightly. Three unscored runs with a second model
+     named no SSH reason. Layer 2 opens, as the runs' rubric says; what is
+     built first is the operator's decision. This entry stays open and keeps its gate.
 2. **Both orderings against background noise.**
    - (a) A declined SSH sign followed within seconds by background egress
      refusals still reads as `approval_declined`.
