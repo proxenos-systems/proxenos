@@ -10,10 +10,11 @@
 //! `serve_coordinator` is set (byzantion/5.4, ADR 0020 — the shared
 //! `coord_server` implementation; the phase-2 inbound tripwire is retired).
 //!
-//! Per session: NodeAddr self-publish (`presence` only), then fetch at the
-//! poll cadence + on every server-initiated [`Notify`] — push shortcuts the
-//! poll, NEVER replaces it — with the directory query riding each poll for
-//! derived dialing. Fetched snapshots go to the supervisor loop as
+//! Per session: fetch at the poll cadence + on every server-initiated
+//! [`Notify`] — push shortcuts the poll, NEVER replaces it — with the
+//! directory query riding each poll for derived dialing. Where that listing
+//! does not hold this seat's own NodeAddr as it is now, the seat publishes it
+//! ([`OwnEntry`]). Fetched snapshots go to the supervisor loop as
 //! [`Event::CoordinatorSnapshot`]: the ONE install gate arbitrates (highest
 //! valid epoch wins; the client never installs anything itself, and the
 //! artifact is re-verified there against the daemon's OWN pinned root and
@@ -191,7 +192,8 @@ impl std::fmt::Display for SessionEnd {
     }
 }
 
-/// How many bytes of a coordinator's close reason reach the log.
+/// How much of a coordinator's reason reaches the log: bytes of a close
+/// reason, characters of a refused directory entry's.
 const REASON_SHOWN: usize = 64;
 
 /// The checks one coordinator client runs before every dial and request:
@@ -463,11 +465,12 @@ async fn run(
 type Ended = Option<Refusal>;
 
 /// One connected session: poll + notify until the connection dies or shutdown
-/// cancels, self-publishing once the first fetch has bound the session.
-/// Returns the refusal that closed it, if one did. Sets `passed` once the
-/// first whole pass (fetch, directory query, self-publish) was ANSWERED; a
-/// refusal is an answer: the hosted router refuses a seat whose slot is not
-/// ready yet and closes it later, and that seat keeps the short redial delay.
+/// cancels, keeping this seat's own directory entry right on the way
+/// ([`OwnEntry`]). Returns the refusal that closed it, if one did. Sets
+/// `passed` once the first whole pass (fetch, directory query, and the
+/// self-publish it calls for) was ANSWERED; a refusal is an answer: the hosted
+/// router refuses a seat whose slot is not ready yet and closes it later, and
+/// that seat keeps the short redial delay.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
@@ -479,17 +482,7 @@ async fn session(
     shutdown: &CancellationToken,
     passed: &mut bool,
 ) -> Ended {
-    // The self-publish follows the FIRST successful fetch, never precedes it:
-    // the hosted router (byzantion/10.2) refuses every directory op until a
-    // fetch binds the session's slot, and this publish is issued once per
-    // session with no retry — so publishing first left every seat permanently
-    // absent from a hosted coordinator's directory, which is where derived
-    // dial targets come from. A directory nobody is in means no seat ever
-    // redials another, so seat-to-seat presence cannot re-form after any
-    // disruption. Single-mesh accepts the publish in either order.
-    // The publish is the pass's last request, so `passed` also says that it
-    // was made.
-
+    let mut own = OwnEntry::default();
     // The first tick fires immediately (the startup fetch).
     let mut tick = tokio::time::interval(poll);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -502,11 +495,10 @@ async fn session(
             let res: Result<(), Ended> = tokio::select! {
                 biased;
                 _ = tick.tick() => {
-                    poll_once(conn, gate, authority, tx).await?;
-                    if !*passed {
-                        publish_self(conn, gate, self_addr).await?;
-                        *passed = true;
+                    if let Some(row) = poll_once(conn, gate, authority, self_addr, tx).await? {
+                        own.keep(conn, gate, self_addr, row).await?;
                     }
+                    *passed = true;
                     Ok(())
                 }
                 res = conn.accept_stream() => {
@@ -522,7 +514,8 @@ async fn session(
                     };
                     let n = framed.map_err(|_| None)?;
                     tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
-                    poll_once(conn, gate, authority, tx).await
+                    poll_once(conn, gate, authority, self_addr, tx).await?;
+                    Ok(())
                 }
             };
             res
@@ -562,49 +555,123 @@ fn close_refused(conn: &dyn MeshConn, gate: &Gate, refusal: Refusal) -> Refusal 
     refusal
 }
 
-/// The NodeAddr self-publish — "presence" only; a refusal is advisory-layer
-/// noise, never fatal to the membership channel. The published relay_url
-/// derives LIVE from the ceiling (byzantion/5.3): the effective set's first
-/// entry once installed (LAN-only publishes none), the bootstrap config relay
-/// before. `Err` = the session ends (see [`Ended`]); the caller redials.
-async fn publish_self(
-    conn: &Arc<dyn MeshConn>,
-    gate: &Gate,
-    self_addr: &NodeAddr,
-) -> Result<(), Ended> {
-    let entry = NodeAddr {
-        published_at_unix: now_unix(),
-        relay_url: gate
-            .ceiling
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .self_relay_url(),
-        ..self_addr.clone()
-    };
-    let resp = request(
-        conn,
-        gate,
-        CoordRequest {
-            body: Some(coord_request::Body::DirPublish(DirectoryPublish {
-                entry: Some(entry),
-            })),
-        },
-    )
-    .await?;
-    if let Some(coord_response::Body::DirRefused(r)) = resp.body {
-        tracing::debug!(target: "mesh", reason = %r.reason, "node_addr publish refused");
+/// This seat's own row in one coordinator's directory, over one session. The
+/// listing that rides each poll says what the coordinator holds, so the row is
+/// published when that is not what this seat would publish now: at first, after
+/// a list that changed its first relay, and when the coordinator lost it.
+/// Nothing is published while the two agree.
+///
+/// Two bounds. A coordinator that shows the row and drops it by turns gets at
+/// most one publish a poll, since a match starts the wait again. One that never
+/// lists the row as it was published, an older build that drops a field it does
+/// not know, is asked about once a minute for as long as the session lasts.
+#[derive(Default)]
+struct OwnEntry {
+    /// The entry last published, without its time stamp.
+    tried: Option<NodeAddr>,
+    /// Publishes of `tried` that no listing has shown yet, and when the next
+    /// one is due.
+    attempt: u32,
+    due: Option<tokio::time::Instant>,
+    /// The log's last word is that an entry was refused.
+    refused: bool,
+}
+
+impl OwnEntry {
+    /// One look, after a poll whose fetch the coordinator took. It never comes
+    /// before one: the hosted router (byzantion/10.2) refuses every directory
+    /// op until a fetch binds the session's slot. An entry that is refused, or
+    /// that the listing does not show, is published again after
+    /// [`backoff_delay`], a wait that grows to about a minute; a changed one at
+    /// once. A refusal is advisory-layer noise, never fatal to the membership
+    /// channel. `Err` = the session ends (see [`Ended`]); the caller redials.
+    async fn keep(
+        &mut self,
+        conn: &Arc<dyn MeshConn>,
+        gate: &Gate,
+        self_addr: &NodeAddr,
+        listed: Option<NodeAddr>,
+    ) -> Result<(), Ended> {
+        // The published relay_url derives LIVE from the ceiling
+        // (byzantion/5.3): the effective set's first entry once installed
+        // (LAN-only publishes none), the bootstrap config relay before.
+        let wanted = NodeAddr {
+            published_at_unix: 0,
+            relay_url: gate
+                .ceiling
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .self_relay_url(),
+            ..self_addr.clone()
+        };
+        let held = listed.map(|row| NodeAddr {
+            published_at_unix: 0,
+            ..row
+        });
+        let coordinator = &gate.target;
+        if held.as_ref() == Some(&wanted) {
+            if self.refused {
+                tracing::info!(target: "mesh", coordinator = %hex(coordinator), "own directory entry taken");
+            }
+            *self = Self {
+                tried: Some(wanted),
+                ..Self::default()
+            };
+            return Ok(());
+        }
+        if self.tried.as_ref() != Some(&wanted) {
+            *self = Self {
+                tried: Some(wanted.clone()),
+                refused: self.refused,
+                ..Self::default()
+            };
+        }
+        let now = tokio::time::Instant::now();
+        if self.due.is_some_and(|due| now < due) {
+            return Ok(());
+        }
+        self.attempt = self.attempt.saturating_add(1);
+        self.due = Some(now + backoff_delay(self.attempt));
+        let entry = NodeAddr {
+            published_at_unix: now_unix(),
+            ..wanted
+        };
+        let resp = request(
+            conn,
+            gate,
+            CoordRequest {
+                body: Some(coord_request::Body::DirPublish(DirectoryPublish {
+                    entry: Some(entry),
+                })),
+            },
+        )
+        .await?;
+        if let Some(coord_response::Body::DirRefused(r)) = resp.body {
+            let reason: String = r.reason.chars().take(REASON_SHOWN).collect();
+            let reason = reason.escape_debug();
+            // Once for each entry: one refused for good is tried again for as
+            // long as the session lasts.
+            if self.refused && self.attempt > 1 {
+                tracing::debug!(target: "mesh", coordinator = %hex(coordinator), %reason, "own directory entry refused again");
+            } else {
+                self.refused = true;
+                tracing::warn!(target: "mesh", coordinator = %hex(coordinator), %reason, "own directory entry refused; peers that learn addresses from this coordinator may not find this seat");
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// One poll pass: fetch (+ the reconciliation answer) and the directory
-/// query. `Err` = the session ends (see [`Ended`]); the caller redials.
+/// query. Returns the listing's row about this seat, if it has one; `None` where
+/// the fetch was refused. `Err` = the session ends (see [`Ended`]); the caller redials.
 async fn poll_once(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     authority: &[u8],
+    self_addr: &NodeAddr,
     tx: &mpsc::Sender<Event>,
-) -> Result<(), Ended> {
+) -> Result<Option<Option<NodeAddr>>, Ended> {
     let coordinator = gate.target;
     let claimed_epoch = gate
         .installed
@@ -622,6 +689,7 @@ async fn poll_once(
         },
     )
     .await?;
+    let mut taken = true;
     match resp.body {
         Some(coord_response::Body::Newer(n)) => {
             // Into the ONE gate — verification and the epoch door happen
@@ -660,6 +728,7 @@ async fn poll_once(
         Some(coord_response::Body::NotNewer(_)) => {}
         Some(coord_response::Body::FetchRefused(r)) => {
             tracing::warn!(target: "mesh", reason = %r.reason, "coordinator fetch refused");
+            taken = false;
         }
         _ => return Err(None), // protocol error — drop the connection
     }
@@ -673,18 +742,19 @@ async fn poll_once(
         },
     )
     .await?;
-    if let Some(coord_response::Body::Listing(l)) = resp.body
-        && tx
-            .send(Event::DirectoryListing {
-                source: coordinator,
-                entries: l.entries,
-            })
-            .await
-            .is_err()
-    {
-        return Err(None);
+    let mut own = None;
+    if let Some(coord_response::Body::Listing(l)) = resp.body {
+        let is_own = |row: &&NodeAddr| row.endpoint_id == self_addr.endpoint_id;
+        own = l.entries.iter().find(is_own).cloned();
+        let listing = Event::DirectoryListing {
+            source: coordinator,
+            entries: l.entries,
+        };
+        if tx.send(listing).await.is_err() {
+            return Err(None);
+        }
     }
-    Ok(())
+    Ok(taken.then_some(own))
 }
 
 /// One request/response round-trip on a fresh stream. `Err(None)` = the
@@ -1311,6 +1381,7 @@ mod tests {
         closed_rx: mpsc::UnboundedReceiver<()>,
         calls_rx: mpsc::UnboundedReceiver<()>,
         _events: mpsc::Receiver<Event>,
+        ceiling: Arc<RwLock<RelayCeiling>>,
         shutdown: CancellationToken,
         task: tokio::task::JoinHandle<()>,
     }
@@ -1337,6 +1408,7 @@ mod tests {
                 })
             };
             let (tx, _events) = mpsc::channel(256);
+            let ceiling: Arc<RwLock<RelayCeiling>> = Arc::default();
             let shutdown = CancellationToken::new();
             let task = tokio::spawn(run(
                 dial,
@@ -1347,10 +1419,14 @@ mod tests {
                     hints: vec![],
                 },
                 vec![],
-                NodeAddr::default(),
+                NodeAddr {
+                    endpoint_id: vec![9; 32],
+                    services: vec![crate::PRESENCE_SERVICE.into()],
+                    ..NodeAddr::default()
+                },
                 installed_at(1),
                 Arc::new(RwLock::new(set_naming(target))),
-                Arc::default(),
+                ceiling.clone(),
                 poll,
                 tx,
                 shutdown.clone(),
@@ -1362,6 +1438,7 @@ mod tests {
                 closed_rx,
                 calls_rx,
                 _events,
+                ceiling,
                 shutdown,
                 task,
             }
@@ -1408,6 +1485,235 @@ mod tests {
                 .expect("the loop honours shutdown")
                 .unwrap();
         }
+    }
+
+    /// What a coordinator that answers keeps of the client's own entry, and what
+    /// it refuses.
+    #[derive(Default)]
+    struct Directory {
+        row: Option<NodeAddr>,
+        /// When each publish came, and the relay it named.
+        publishes: Vec<(tokio::time::Instant, Option<String>)>,
+        /// A fetch was taken, so directory requests are too.
+        bound: bool,
+        /// Directory requests to publish that came before that.
+        early: usize,
+        /// How many more fetches are refused, and how many more publishes.
+        refuse_fetches: usize,
+        refuse_publishes: usize,
+        /// Keeps an entry without its services, as an older build would a field
+        /// that it does not know.
+        drops_a_field: bool,
+    }
+
+    impl Directory {
+        /// Answers the client's requests for `time`, as the serving side does: no
+        /// directory request is taken before a fetch was.
+        async fn serve(&mut self, rig: &mut PipeRig, time: Duration) {
+            use coord_request::Body as Asked;
+            use coord_response::Body as Answer;
+            let end = tokio::time::Instant::now() + time;
+            while let Ok(far) = tokio::time::timeout_at(end, rig.far_rx.recv()).await {
+                let mut far = far.expect("conn alive");
+                let asked: CoordRequest = read_frame(&mut far).await.expect("a request frame");
+                let refused = |reason: &str| {
+                    Answer::DirRefused(crate::coord::DirectoryRefused {
+                        reason: reason.into(),
+                    })
+                };
+                let answer = match asked.body.expect("a body") {
+                    Asked::Fetch(_) if self.refuse_fetches > 0 => {
+                        self.refuse_fetches -= 1;
+                        Answer::FetchRefused(crate::coord::FetchRefused {
+                            reason: "unknown authority".into(),
+                        })
+                    }
+                    Asked::Fetch(_) => {
+                        self.bound = true;
+                        nothing_newer()
+                    }
+                    asked if !self.bound => {
+                        self.early += usize::from(matches!(asked, Asked::DirPublish(_)));
+                        refused("directory before fetch")
+                    }
+                    Asked::DirQuery(_) => {
+                        let other = NodeAddr {
+                            endpoint_id: vec![8; 32],
+                            ..NodeAddr::default()
+                        };
+                        Answer::Listing(crate::coord::DirectoryListing {
+                            entries: std::iter::once(other).chain(self.row.clone()).collect(),
+                        })
+                    }
+                    Asked::DirPublish(p) => {
+                        let mut entry = p.entry.expect("an entry");
+                        self.publishes
+                            .push((tokio::time::Instant::now(), entry.relay_url.clone()));
+                        if self.refuse_publishes > 0 {
+                            self.refuse_publishes -= 1;
+                            let reason = "entry\nover\u{1b}[31m";
+                            refused(&format!("{reason}{}", "x".repeat(100)))
+                        } else {
+                            if self.drops_a_field {
+                                entry.services.clear();
+                            }
+                            self.row = Some(entry);
+                            Answer::DirAck(crate::coord::DirectoryAck {})
+                        }
+                    }
+                    Asked::Publish(_) => unreachable!("the client is never ahead here"),
+                };
+                let answer = CoordResponse { body: Some(answer) };
+                write_frame(&mut far, &answer)
+                    .await
+                    .expect("the client waits");
+            }
+        }
+
+        fn relay(&self) -> Option<&str> {
+            self.row.as_ref()?.relay_url.as_deref()
+        }
+    }
+
+    /// The relays that a list authorizes, installed at `epoch`.
+    fn authorize(rig: &PipeRig, epoch: u64, url: &str) {
+        let entry = proxenos_mesh_cert::RelayEntry {
+            name: "one".into(),
+            url: url.into(),
+            roles: proxenos_mesh_cert::RELAY_ROLE_RELAY,
+            region: String::new(),
+        };
+        *rig.ceiling.write().unwrap() = RelayCeiling {
+            epoch,
+            effective: crate::relays::effective_relays(&[entry], None),
+            bootstrap_self: None,
+        };
+    }
+
+    /// A list that changes this seat's first relay while the session stays open
+    /// changes its entry at the coordinator too, over that session. With nothing
+    /// changed, no poll publishes again.
+    #[tokio::test(start_paused = true)]
+    async fn a_changed_relay_is_published_again_over_the_open_session() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory::default();
+        authorize(&rig, 1, "https://old.example");
+        directory.serve(&mut rig, Duration::from_secs(100)).await;
+        assert_eq!(directory.relay(), Some("https://old.example"));
+        assert_eq!(directory.publishes.len(), 1, "20 polls, nothing changed");
+
+        authorize(&rig, 2, "https://new.example");
+        directory.serve(&mut rig, Duration::from_secs(6)).await;
+        assert_eq!(directory.relay(), Some("https://new.example"));
+        directory.serve(&mut rig, Duration::from_secs(100)).await;
+        assert_eq!(directory.publishes.len(), 2, "once for each entry");
+        assert_eq!(rig.dials(), 1, "one session");
+        rig.stop().await;
+    }
+
+    /// A session whose first fetches are refused, as a hosted coordinator refuses a
+    /// seat whose slot is not ready, publishes once a later fetch is taken.
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_is_published_after_the_first_fetch_that_is_taken() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory {
+            refuse_fetches: 2,
+            ..Directory::default()
+        };
+        authorize(&rig, 1, "https://one.example");
+        directory.serve(&mut rig, Duration::from_secs(11)).await;
+        assert_eq!(directory.early, 0, "none before a fetch that is taken");
+        assert_eq!(directory.relay(), Some("https://one.example"));
+        rig.stop().await;
+    }
+
+    /// A refused publish is tried again, with a growing wait, until it is taken.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_entry_is_published_again_until_it_is_taken() {
+        let mut rig = PipeRig::start(Duration::from_secs(1));
+        let mut directory = Directory {
+            refuse_publishes: 4,
+            ..Directory::default()
+        };
+        authorize(&rig, 1, "https://one.example");
+        directory.serve(&mut rig, Duration::from_secs(60)).await;
+        assert_eq!(directory.relay(), Some("https://one.example"));
+        let at: Vec<_> = directory.publishes.iter().map(|(at, _)| *at).collect();
+        assert_eq!(at.len(), 5, "four refused and one taken");
+        let waits: Vec<_> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(
+            waits.is_sorted() && waits[3] >= Duration::from_secs(8),
+            "{waits:?}"
+        );
+        rig.stop().await;
+    }
+
+    /// An entry that a coordinator refuses for good is tried about once a minute, and
+    /// the log says so once, with the coordinator's reason. One that changes in
+    /// between is tried at the next poll.
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_refused_for_good_is_tried_about_once_a_minute() {
+        let log = crate::carrier::testing::Warns::default();
+        let _logged = tracing::subscriber::set_default(log.clone());
+        // Cut, and nothing in it that a terminal or a log reader would follow.
+        let shown = format!(r"entry\nover\u{{1b}}[31m{}", "x".repeat(49));
+        let warned = || {
+            let reason = |(_, reason): &(String, String)| *reason == shown;
+            log.logged().iter().filter(|line| reason(line)).count()
+        };
+
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory {
+            refuse_publishes: usize::MAX,
+            ..Directory::default()
+        };
+        directory.serve(&mut rig, Duration::from_secs(600)).await;
+        let n = directory.publishes.len();
+        assert!((12..=16).contains(&n), "{n} in ten minutes");
+        assert_eq!(rig.dials(), 1, "a refusal does not end the session");
+        assert_eq!(warned(), 1, "one line in ten minutes");
+
+        authorize(&rig, 1, "https://one.example");
+        directory.serve(&mut rig, Duration::from_secs(6)).await;
+        let last = directory.publishes.last().expect("published");
+        assert_eq!(last.1.as_deref(), Some("https://one.example"));
+        assert_eq!(warned(), 2, "one for each entry");
+        directory.refuse_publishes = 0;
+        directory.serve(&mut rig, Duration::from_secs(11)).await;
+        let taken = "own directory entry taken".to_string();
+        assert!(log.said().contains(&taken), "{:?}", log.said());
+        rig.stop().await;
+    }
+
+    /// A coordinator that does not list the entry as it was published, an older build
+    /// that drops a field say, is asked about once a minute, and keeps the row.
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_that_is_never_listed_whole_is_tried_about_once_a_minute() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory {
+            drops_a_field: true,
+            ..Directory::default()
+        };
+        directory.serve(&mut rig, Duration::from_secs(600)).await;
+        let n = directory.publishes.len();
+        assert!((12..=16).contains(&n), "{n} in ten minutes");
+        assert!(directory.row.is_some());
+        rig.stop().await;
+    }
+
+    /// A coordinator that loses this seat's entry while the session goes on gets it
+    /// again.
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_that_the_coordinator_lost_is_published_again() {
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory::default();
+        authorize(&rig, 1, "https://one.example");
+        directory.serve(&mut rig, Duration::from_secs(20)).await;
+        assert!(directory.row.take().is_some(), "published");
+        directory.serve(&mut rig, Duration::from_secs(6)).await;
+        assert_eq!(directory.relay(), Some("https://one.example"));
+        assert_eq!(rig.dials(), 1, "over the same session");
+        rig.stop().await;
     }
 
     /// An answer the client takes for any request: nothing newer for a fetch,
