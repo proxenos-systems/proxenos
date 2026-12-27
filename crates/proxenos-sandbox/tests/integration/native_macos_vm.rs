@@ -251,7 +251,7 @@ async fn issue_sandbox_lifecycle(
 
 fn minimal_spec() -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 512 * 1024 * 1024,
             cpu_millicores: 1000,
