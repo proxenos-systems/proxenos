@@ -67,7 +67,8 @@ struct MemberRow: View {
 /// the collision flag beneath it stay with the screen, which owns their
 /// state. Plain values in, so a test can render it without the model.
 struct NewMemberSummary: View {
-    /// The removed member's display name when this entry carries its keys.
+    /// The display name of the member this request removes, when this entry
+    /// carries its keys.
     let reenrollmentOf: String?
     /// The identity detail of the uuid this phone allocated, once known.
     let enrollsAs: String?
@@ -77,9 +78,10 @@ struct NewMemberSummary: View {
     /// name, when it was removed and how the capability key changes.
     var readd: (name: String, of: MembershipDiff.Readd)? = nil
 
-    /// A re-enrollment when the keys are a removed member's, a re-added
-    /// machine when only the endpoint is, else a new machine. The full
-    /// sentence for each is in the change's detail.
+    /// A re-enrollment when the keys are those of a member this request
+    /// removes; a re-added machine when only the endpoint is, or when the
+    /// endpoint is that of a member removed earlier, whatever the key; else
+    /// a new machine. The full sentence for each is in the change's detail.
     static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
         if let prior { return ApprovalShortCopy.reenroll(prior) }
         return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine

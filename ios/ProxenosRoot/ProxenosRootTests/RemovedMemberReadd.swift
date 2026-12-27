@@ -97,8 +97,8 @@ struct RemovedMemberReadd {
 
     /// One removal signed, then a request that brings the endpoint back: the
     /// row and the detail name the removed member and how the key changes,
-    /// and the review says to check with the sender. No case for the
-    /// endpoint's or the key's letter case is another machine.
+    /// and the review says to check with the sender. The endpoint or the key
+    /// in upper case is still the same one.
     @Test(arguments: [
         (key(2), nil, "key dropped",
          "That member held a capability key; this one holds none, so the key is dropped."),

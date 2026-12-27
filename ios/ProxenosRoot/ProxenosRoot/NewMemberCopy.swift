@@ -20,9 +20,9 @@ enum NewMemberCopy {
         "No capability key. This member can only coordinate. Other machines "
         + "refuse its other connections and any request issued in its name."
 
-    /// The new-member row's heading when its keys match no member: a new
+    /// A new member's opening sentence when it is not a re-enrollment: a new
     /// machine, or, when it re-adds the endpoint of a removed member (the
-    /// line below names that member), a re-added one.
+    /// line below names that member), a re-added one, whatever its key.
     static func newMachineHeading(isReadd: Bool) -> String {
         isReadd
             ? "Re-added machine — endpoint matches a removed member"
