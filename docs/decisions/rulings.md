@@ -11923,7 +11923,7 @@ Field meanings:
 
 - **Date:** 2026-10-20
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-1
 - **Question:** On a Linux daemon without the container opt-in, a stored container-tier recipe ran the whole launch (pre-issuing capabilities and credential handles and reserving the managed harness folder) before the registry refused it, then revoked everything. File an owed item, or fix it in #698?
 - **Decision:** Fix it in #698. The kernel carries the daemon's container opt-in, unset meaning unchecked, and on Linux refuses a native or unspecified-tier recipe beside the existing checks that run before any capability is minted, reusing the sandbox crate's refusal text. One kernel test with its splice.
 - **Why:** It is a tightening: the same refusal and text, earlier, before any grant exists.

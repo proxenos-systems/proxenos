@@ -6,7 +6,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator (the refusal, the wording and the dependencies); arbiter (no epoll check)
-- **Status:** in force
+- **Status:** partly superseded by rr-container-tier-removed-1
 - **Question:** proxd watches every Linux sandbox through a pidfd. The container tier never checked that the host allows one, the micro-VM tier's check left out sending a signal, and the doctor checked neither (owed/release-readiness/t11/03, t11/04, t11/05). Should such a host be refused before anything starts, with what texts, and should the micro-VM check also register the pidfd with epoll, as t11/04 asked?
 - **Decision:**
   1. A container create on a host that cannot open a non-blocking pidfd refuses `unavailable` with the fix, in both modes, and the posture line and `proxenos-doctor sandbox` name it.

@@ -7,8 +7,8 @@
 # The Linux counterpart of build-app-dmg-macos.sh: bundles the daemon (`proxd`)
 # as a Tauri externalBin sidecar and produces a self-contained AppImage (GUI +
 # proxd + the webkit2gtk-4.1 runtime). AppImage is the sole Linux vehicle —
-# Flatpak is a structural non-goal because its bubblewrap sandbox cannot host
-# proxd's rootless youki containers (see docs/prds/v1.0/phase-10-design-notes.md).
+# Flatpak is a non-goal: proxd needs the host's folders, /dev/kvm and the session
+# bus, so little of its sandbox would be left (docs/architecture/linux-packaging.md).
 #
 # After `tauri build` the AppImage is REPACKED to exclude the build host's
 # libwayland-*/libepoxy (transitive GTK/WebKit deps): on a host with a newer

@@ -464,8 +464,11 @@ See also `docs/architecture/capabilities.md`,
   Vec<IsolationTier>, allow_writable_binds: bool }` — `IsolationTier {
   Container, SeparateKernel }`, a
   self-contained capability-domain enum (the crate cannot see
-  `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
-  `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
+  `SandboxKindRequest`; the kernel's `tier_of` bridges: `NativeVm` ⇒
+  `SeparateKernel`, everything else ⇒ `Container`). Since ADR 0039 nothing that needs
+  `Container` runs: a grant that allows only that tier allows nothing that starts. The
+  value stays in `IsolationTier::all()` and on the wire, because stored grants hold it,
+  and it is never reused. Attenuation is set-subset; the
   EMPTY set is the lattice bottom — it authorizes creating no tier, while
   destroy/signal build the empty *required* transient (tier-agnostic, ⊆ any held
   grant). Create's required grant names exactly the requested tier, so a grant
@@ -1077,9 +1080,9 @@ See also `docs/architecture/credentials.md`,
   `exec_in` reads), so an `ExecRequest` can never be dispatched ahead of the
   credential frame and an exec never runs with an injected env var unset.
   Deliver-then-expose in both `native_linux.rs` and `native_macos_vm.rs`
-  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on Linux
-  (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value
-  (sha256) credential check at the ready-gate. (The macOS ordering fix shipped in
+  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on macOS
+  (`sandbox_live_e2e_macos.rs`) and Firecracker (`sandbox_live_e2e_firecracker.rs`) via
+  an exact-value (sha256) credential check. (The macOS ordering fix shipped in
   `eeb040c`; the Linux one in `4fda00e`.)
 - **The keyring OS store is per-user custody on all three platforms; the backend
   doctor is real everywhere; `PROXENOS_SKIP_BACKEND_DOCTOR` is a test/dev hatch,
@@ -1342,27 +1345,26 @@ See also `docs/architecture/sandboxing.md`,
   state so create AND delete/kill select the same manager. **Rootless is the
   shipped posture (ADR 0008); root mode is unsupported for this release**
   (operator, 2026-10-15). Mode selection stays automatic from `host_uid`, and a
-  root daemon WARNs at every start that root is unsupported. The daemon logs the
-  active mode and guarantee once per start (`host_posture::Posture::log`), and
-  `proxenos-doctor sandbox` prints the same report from the same source. A host
+  root daemon WARNs at every start that root is unsupported. A host
   where a probed prerequisite for its mode is missing refuses `create` with
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
   failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
   under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
-  future/0278), and unprobed causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
-  ADR 0038).** Without `allow_container = true` under `[sandbox]` in
-  `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
-  shared registry door, after the capability checks, naming the key, the file and
-  `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
-  container row are untouched, and the refusal is never a silent upgrade to the VM tier.
-  Off Linux there is no container tier: a `Native` create or recipe launch refuses
-  `unavailable` whatever the key says, and an UNSPECIFIED kind decodes to `NativeVm` (on
-  Linux, to `Native`).
-  With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
-  the daemon runs as root, since root mode is unsupported whatever the tier), and the
-  container caveats move to `proxenos-doctor sandbox`, which prints the rule without
-  reading the file.
+  future/0278), and unprobed causes still fail late.
+- **On Linux every sandbox is a Firecracker micro-VM (ADR 0039).** A request that names no
+  kind decodes to `NativeVm`. A kind that does not exist is refused `bad_request` on every
+  platform and is never made a VM: at the shared registry door after the capability
+  checks, at a recipe's register and update, and at a launch before it mints anything. A
+  stored recipe with such a kind still decodes and keeps its number, so it is listed, can
+  be removed and hides no other recipe. A host without the tier (no `/dev/kvm`, not
+  x86-64, no pinned binary, an empty guest) refuses `unavailable` with the finding and,
+  where there is one, the fix, before anything is allocated: never a silent change of
+  kind, never an unconfined run. The start WARNs when the tier is absent, naming each missing
+  prerequisite, and WARNs when proxd runs as root, which is unsupported (ADR 0008). Pinned
+  by `a_container_create_is_refused_before_the_backend_runs`,
+  `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint` and
+  `a_stored_recipe_whose_kind_does_not_exist_hides_no_other`.
 - **The sandbox rootfs is a read-only mount in both modes, with Landlock
   beneath it.** A root daemon sets OCI `root.readonly`
   (`oci_spec::build_root`). A rootless daemon does not: youki 0.6.0's root
@@ -1398,7 +1400,7 @@ See also `docs/architecture/sandboxing.md`,
   fails `ENXIO`. (Until #459's review the musl build's `landlock::PathFd` opened
   `O_RDONLY` — std's `O_ACCMODE` mask strips `O_PATH` on musl — and the `/dev/tty`
   grant was silently skipped on both landlocked tiers; covered by
-  `landlock_path_fd_is_o_path`, `live_linux_pty_tty_hardening` and
+  `landlock_path_fd_is_o_path` and
   `live_fc_pty_tty_hardening`.) An absent node is skipped; any other failure is
   skipped with a `WARN:` line on the entrypoint's stderr. The set is a fixed
   runtime constant, not spec-derived; the `/dev/pts` rule cascades over the
@@ -2933,7 +2935,7 @@ See also `docs/architecture/sandboxing.md`,
   unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
-  - **Linux × `NativeVm` × Harness and Windows × (`Native` | `NativeVm`) × Harness** ⇒
+  - **Linux and Windows × `NativeVm` × Harness** ⇒
     `GuestImage` when the launch's lifecycle admits `allow_writable_binds`, `GuestTmpfs` when it
     does not; a supplied harness path is refused (`bad_request`) on both arms. The image is keyed
     per recipe, not per session or seat, so a launch without the axis never mounts it: it could
@@ -2947,9 +2949,8 @@ See also `docs/architecture/sandboxing.md`,
     byzantion/9.5 scratch-only rule and its ADR-0027 "policy, not necessity" note are
     RETIRED (`live_fc_share_link_semantics_and_installers` still pins the link matrix and the
     shared-workspace install).
-  - **Every other platform × tier** ⇒ `HostBind` throughout: the Linux container as an OCI bind
-    mount, macOS AVF as virtio-fs (ledger 12's "semantic no-op" holds), Windows `Native`'s
-    workspace as a vp9fs share; all of them carry symlinks.
+  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF as virtio-fs (ledger
+    12's "semantic no-op" holds). A launch whose kind does not exist is refused before this.
 
   Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
   riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
@@ -3034,19 +3035,11 @@ See also `docs/architecture/sandboxing.md`,
   - **The format decision:** a guest cannot widen the host's `new` on Firecracker or HCS. On AVF
     a full-device discard can return the file to zero allocated blocks, which reformats only that
     recipe's own image.
-- **Every builder requests the VM floor (byzantion/8.3 ledger 12; release-readiness T7f,
-  ADR 0038); a builder change never reaches a stored row.** The `claude-code`/`pi`/`opencode`
-  seeds, the interactive-broker variant and the `recipe register` shape all set
-  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
-  defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
-  which a Linux daemon refuses without `[sandbox] allow_container` and a macOS or Windows
-  daemon always refuses. (History: the two variants
-  pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
-  container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
-  operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
-  been a normative choice, not a capability limit; the widening is pinned by
-  `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
+- **Every builder requests the VM (byzantion/8.3 ledger 12; ADR 0039); a builder change
+  never reaches a stored row.** The `claude-code`/`pi`/`opencode` seeds, the
+  interactive-broker variant and the `recipe register` shape all set
+  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI offers no
+  other tier. Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
@@ -3055,8 +3048,7 @@ See also `docs/architecture/sandboxing.md`,
   widening of the default would reach upgrading installs silently. An install that
   ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
-  tier (on Linux such a row refuses at launch until the key is set or the row
-  re-registered, T7f), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  tier (such a row names a kind that does not exist and does not launch, ADR 0039), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
   any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
@@ -3645,15 +3637,12 @@ Capabilities above; this section covers the app + the distribution build.)
   rollback removes it first), `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
+  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
   `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
-  unknown refuses startup, absent = native-first) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
-  bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
-  off Linux; an older proxd refuses a file that contains it, so a rollback removes it
-  first). (This list read `http_listen …
+  unknown refuses startup, absent = native-first). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table
@@ -3842,9 +3831,9 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
 
 - **`proxd` never runs inside a sandbox-packaged app.** AppImage is unsandboxed
   by design (it bundles `proxd` + the webkit2gtk-4.1 runtime and runs on the
-  host). **Flatpak is a recorded non-goal**: its bubblewrap sandbox cannot host
-  `proxd`'s rootless youki containers (nested unprivileged userns is
-  restricted, worse on immutable/AppArmor hosts). Snap/AUR/`deb`-as-distribution
+  host). **Flatpak is a recorded non-goal**: proxd would need the host's folders,
+  `/dev/kvm` and the session bus, so little of Flatpak's sandbox would be left, and
+  proxd runs on without the app. Not tried since the container tier went. Snap/AUR/`deb`-as-distribution
   /Windows are out of scope; `deb` is a build convenience only.
 - **The cfg-flip adds no authority and does not regress macOS.** The Tauri half
   moved from a `cfg(target_os = "macos")` gate onto an OFF-by-default `desktop`
@@ -4169,14 +4158,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
   fat initramfs's 2 GiB). On the RO root the role mounts split per
   `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
-  per-role arm): the HARNESS role (both kinds) is the recipe's harness image,
+  per-role arm): the HARNESS role is the recipe's harness image,
   `harness_image.vhdx`, attached on SCSI controller 0 LUN 1 read-write (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
   is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
-  tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
-  throughout until its own harness-image build. Only a `NativeVm` create
-  reaches HCS or AVF: `Native` is refused there, so its cells describe
-  `launch_realization` alone. The pre-9.9 fat-initramfs boot
+  tmpfs when not; macOS AVF stays HostBind
+  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -4277,12 +4264,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
   (separate kernel), not a VMM: each platform maps it to its cheapest
   primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS);
-  `Native` names the Linux container tier, never implies the floor, and is
-  refused on macOS and Windows. A `NativeVm` request on a
+  a `NativeVm` request on a
   host without the tier (no KVM / no pinned binary / empty embedded guest) is
-  the typed `unavailable` refusal naming the probe finding and the remedy —
-  never a container launch; a `Native` request never silently upgrades (the
-  VM tax is a choice, not a surprise). The tier's absence is a first-class
+  the typed `unavailable` refusal naming the probe finding and the remedy, and
+  a kind that does not exist is never silently turned into a VM. The tier's absence is a first-class
   tested state, not a skip.
 
 - **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier bound
@@ -4294,10 +4279,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (byzantion/9.11) gates writable host binds with the same idiom — full text
   in the capability section above.
 
-- **Both tiers stay first-class.** The youki container is not legacy debt:
-  KVM-less hosts, Bind-mount recipes, and density workloads are its permanent
-  constituency. Retiring it is out of scope for any phase without its own
-  ADR.
+- **Linux has one tier (ADR 0039).** Every sandbox is a virtual machine on every
+  platform. The container tier was removed before the first release; a second tier on
+  the host's kernel needs an ADR of its own.
 
 - **Per-sandbox by construction, three ports, no more.** One hybrid-vsock mux
   UDS trio per sandbox (`<uds>_52000` control · `_52001` egress · `_52002`

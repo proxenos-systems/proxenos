@@ -428,14 +428,22 @@ needs inference routing — and it keeps the build a fast plain Rust compile.
 > on Linux, even for a routing-only daemon.** (Seen on Odin 2026-06-27 and again on
 > frigg 2026-07-26; each costs a full build cycle before the failure surfaces.)
 
-To dogfood the **real product** — launching agents in sandboxes — build `proxd` with a
-real base image:
+To dogfood the **real product** — launching agents in sandboxes — a Linux seat needs a
+`proxd` with the Firecracker guest in it. A bundle (`--from latest`) carries the guest and
+the VMM. A build from source takes the guest from its environment, beside the base image
+that `proxd` needs to start:
 
 ```
 SELFHOST_BASE_IMAGE=/abs/path/to/proxenos-base-image.tar.zst \
+PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=/abs/path/to/proxenos-firecracker-guest.tar.zst \
   tools/selfhost/selfhost install        # (or update)
 ```
 
+- **The base image alone gives no sandbox on Linux:** every sandbox there is a micro-VM
+  ([ADR 0039](../../docs/decisions/0039-every-sandbox-is-a-virtual-machine.md)). A source build
+  also needs a `firecracker` binary (`PROXENOS_FIRECRACKER_BINARY`, `firecracker_binary` in
+  `config.toml`, or `PATH`) and `/dev/kvm`. The guest comes from
+  `assets/firecracker-guest/build.sh`.
 - **`SELFHOST_BASE_IMAGE`** (Linux) and **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) are
   independent — pin only the one for your host. On macOS both are genuinely optional
   (leave the guest knob unset and the daemon stays routing-only); on Linux the base
@@ -589,6 +597,6 @@ The endpoint asks for a key. To see it, for an app that uses the endpoint:
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
 | `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. A `behind` compare result is refused otherwise, including for a path or tag. A `diverged` result warns and installs; a failed comparison also warns and installs. `selfhost rollback` is the usual way back. |
-| `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
+| `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image, which `proxd` needs to start on Linux. Gives no sandbox by itself ("Sandbox-capable mode"). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |

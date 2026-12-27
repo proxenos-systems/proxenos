@@ -1,7 +1,8 @@
 # ADR 0038 — The Linux container tier is opt-in
 
-> **Status:** Proposed
+> **Status:** Superseded
 > **Date:** 2026-10-19
+> **Superseded-by:** ADR 0039
 > **Amends:** [ADR 0008](0008-rootless-by-default.md) (the container tier stays rootless-first;
 > it is no longer on by default) and [ADR 0023](0023-linux-microvm-firecracker-backend.md) (the
 > micro-VM tier becomes the Linux default wherever Proxenos writes the request).
