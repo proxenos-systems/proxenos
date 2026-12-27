@@ -22,8 +22,8 @@ last handle did not end the VM either, although its document asks for that. Endi
 ## Bounds
 
 - A helper that restarted after `vmcompute` did refuses a VM without an owner, with an error that names
-  `hcsdiag kill`. That VM runs until it ends or an administrator ends it; until then
-  proxd's starts stay degraded (`owed/release-readiness/t6/07`).
+  `hcsdiag kill`. That VM runs until it ends or an administrator ends it. If an active row names it, proxd's starts
+  stay degraded until then (`owed/release-readiness/t6/07`). A VM without a row is `owed/release-readiness/t6/06`, open.
 - Not measured: a `vmcompute` that crashes, several VMs at once, and the installed helper: in the live runs the
   test's own process plays it.
 - Whether the list can lack a running VM for a moment is not known. In two live runs, 331 lists each across an orderly
@@ -36,7 +36,7 @@ last handle did not end the VM either, although its document asks for that. Endi
 
 ## Candidate fix
 
-Built in #1117. When shutdown and terminate on the held handle both fail, or the helper holds none, Windows' own list decides (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2, rr-operator-vm-stop-two-lists-1): our VM is opened by its id and ended, and so is one listed without an owner if this helper holds it. One without an owner that it does not hold, and another owner's, are left alone with an error. "Gone" is said only of a VM that is not listed; of one that the helper holds, only when two lists 3 s apart lack it.
+Built in #1117. When shutdown and terminate on the held handle both fail, or the helper holds none, Windows' own list decides (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2, rr-operator-vm-stop-two-lists-1): our VM is opened by its id and ended, and so is one listed without an owner if this helper holds it. One without an owner that it does not hold, and another owner's, are left alone with an error. When another stop ended the held VM first and its id is still listed, nothing is opened, with an error too: it may be a new VM. "Gone" is said only of a VM that is not listed; of one that the helper holds, only when two lists 3 s apart lack it.
 
 **Live with real VMs,** on the same box on 2026-12-26, by an administrator, the helper in the test's own process. The first three runs had one restart of `vmcompute` each. Each run selected one test. The suite waits for a red one, so a pass reads VIOLATED 1/0 and a failure MET 0/1. The second list for a held VM came after these runs; none of them took that way.
 - `20261227-050147Z-3028-000000` at `509723b9`, MET 0/1, failed as an instrument: the file that tells the test of the restart never came. The list kept the running VM, but without its owner. So the rule took in a held VM without one.
