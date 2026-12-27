@@ -46,4 +46,8 @@ option (`--log-file`, `PROXENOS_LOG_FILE`) yet.
 - Smaller, for selfhost only: `selfhost update` moves the file aside, while proxd is stopped, once it passes a size. That does not
   stop a fault between two updates.
 - For the app at the least: name a log file in the LaunchAgent, with the same limit question.
+- **2026-12-25, PR #1090.** A refresh now writes the LaunchAgent again, and the log file with it. The app offers one only
+  while the old daemon still runs. Once Restart or a new login has started the new one there is no offer, and no log until
+  the switch is turned off and on. Read from the code, not run. #1090 leaves it: a fix changes what Restart does, or when
+  the app offers a refresh.
 - A pin: a proxd whose log passes the limit keeps two files, and their sum stays under it.

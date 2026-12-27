@@ -53,6 +53,8 @@ mod pools;
 #[cfg(feature = "desktop")]
 mod prefs;
 #[cfg(feature = "desktop")]
+mod proxd_refresh;
+#[cfg(feature = "desktop")]
 mod recipes;
 #[cfg(feature = "desktop")]
 mod routing;

@@ -60,8 +60,9 @@ still exited 0). The harness role sidestepped it by staying guest scratch
 `p9-server-hardening.patch`, via `[patch.crates-io]` — the arcbox-vz precedent)
 implements `TSYMLINK` behind a default-off `Config.allow_symlinks` knob (on for
 the `fc_shares.rs` call site only), under QEMU-virtfs-style **`passthrough`
-with a target-containment check**: absolute targets and relative targets that
-lexically escape the share root refuse `EACCES`; an out-of-root parent fid
+with a target-containment check**: absolute targets, relative targets that
+lexically escape the share root and (since 2026-12-26) a `..` after a name refuse
+`EACCES`; an out-of-root parent fid
 refuses `EACCES`; malformed link names refuse `EINVAL`; `mknod` stays refused.
 npm's `.bin` links are relative and contained, so they pass — the same
 characterization test (proven on Odin 2026-07-21) now asserts `npm install`
@@ -81,10 +82,9 @@ rejected (they keep the host safe but make host-side tools see garbage,
 defeating the point of sharing). The threat is a guest planting a link that
 HOST-side tools later follow (grep, backup, editor); the containment check
 closes that passive-read channel, and the per-thread landlock refuses the
-*server's* own open through such a link. **Recorded residual:** the
-check is creation-time and lexical, so a later `rename` of a link's parent can
-re-point a contained `..`-target on host-side resolution (a rename-TOCTOU test
-asserts the server still follows nothing out of root). Full decision + threat
+*server's* own open through such a link. **Since 2026-12-26** a link, or a folder
+that may hold one, does not move nearer to the share root (`EXDEV`), so a target
+stays contained after a move too. What that leaves, and the full decision + threat
 model: ADR 0027.
 
 **Alternatives that did NOT reach the user's project** (recorded so the choice

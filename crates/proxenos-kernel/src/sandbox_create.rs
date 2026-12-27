@@ -21,7 +21,7 @@
 
 use crate::Kernel;
 use proxenos_capabilities::{
-    CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
+    Attenuable, CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
 };
 use proxenos_ipc::{SHARED_PATH_LIMIT, SharedPathError};
 use proxenos_sandbox::{
@@ -35,6 +35,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -177,6 +178,73 @@ pub(crate) async fn check_supplied_capability_value(
         Ok(pass) => Ok(Ok(pass)),
         Err(e) => Ok(Err(SuppliedCapRefusal::Check(e))),
     }
+}
+
+/// What a create of `spec` needs. The grant names the isolation tier that the
+/// request would create, so a lifecycle cap attenuated to a narrower tier set
+/// (the recipe-declared floor) is denied `permission_denied` if it does not admit
+/// this tier (byzantion/phase-8). The tier is host-agnostic here; the registry
+/// resolves availability (a KVM-less host → `unavailable`).
+///
+/// It also names whether the spec carries a WRITABLE host bind (the sandbox→host
+/// write window), so a cap attenuated to `allow_writable_binds: false` refuses
+/// such a create with the same standing idiom (byzantion/9.11). Only writable
+/// `Bind`s claim the axis — tmpfs/ro-bind/socket mounts open no host write
+/// surface.
+fn required_lifecycle(spec: &SandboxSpec) -> CapabilityGrant {
+    CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![tier_of(spec.kind_requested)],
+        allow_writable_binds: spec.mounts.iter().any(|m| {
+            matches!(
+                m,
+                Mount::Bind {
+                    readonly: false,
+                    ..
+                }
+            )
+        }),
+    }
+}
+
+/// The refusal of a caller whose lifecycle capability does not allow `spec`,
+/// before its host paths are looked at: a look may take its time, and one of the
+/// daemon's places for it.
+///
+/// Any other caller is let through on a plain read, with no audit row: the check
+/// that counts is the create core's, after the look, and so are those of the
+/// other capabilities. A caller refused here gets that same check, with its
+/// refusal and its `capability.denied` row.
+pub(crate) async fn refused_before_the_look(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    spec: &SandboxSpec,
+    lifecycle_capability_id: &str,
+) -> Result<Option<CreateRefusal>, CapabilityError> {
+    let required = required_lifecycle(spec);
+    if let Ok(id) = Uuid::parse_str(lifecycle_capability_id)
+        && let Some(held) = kernel.capabilities.get(CapabilityId(id)).await?
+        && held.owner_user == user_id
+        && held.revoked_at.is_none()
+        && held
+            .expires_at
+            .is_none_or(|end| end > OffsetDateTime::now_utc())
+        && held.bound_to_session.is_none_or(|s| s == session_id)
+        && held.bound_to_task.is_none()
+        && required.is_at_most_as_permissive_as(&held.grant)
+    {
+        return Ok(None);
+    }
+    let checked = check_supplied_capability_value(
+        kernel,
+        user_id,
+        session_id,
+        lifecycle_capability_id,
+        &required,
+        "sandbox_create",
+    )
+    .await?;
+    Ok(checked.err().map(CreateRefusal::from))
 }
 
 /// The ssh hook-path names a writable bind can cover (threat-model N12,
@@ -520,8 +588,9 @@ async fn look_within(
 }
 
 /// A spec whose host paths to share have been looked at. The create core takes no
-/// other, and the look, which may take its time, is over before the core asks
-/// whether the caller may create.
+/// other, and the look, which may take its time, is over before the core checks
+/// whether the caller may create: a capability revoked meanwhile creates nothing.
+/// A raw create asks once before the look too ([`refused_before_the_look`]).
 pub(crate) struct LookedAtSpec {
     /// With the resolved paths, unless `refused`.
     spec: SandboxSpec,
@@ -604,34 +673,12 @@ pub(crate) async fn create_sandbox_in_process(
     // Authorize BEFORE the backend-availability guard: an unauthorized
     // caller gets `permission_denied` on every host, never a leak of
     // whether this host has a sandbox backend.
-    // byzantion/phase-8: the required grant names the isolation tier the
-    // request would create, so a lifecycle cap attenuated to a narrower
-    // tier set (the recipe-declared floor) is denied `permission_denied`
-    // if it does not admit this tier. The tier is host-agnostic here; the
-    // registry resolves availability (a KVM-less host → `unavailable`).
-    // byzantion/9.11: the required grant also names whether the spec
-    // carries a WRITABLE host bind (the sandbox→host write window), so a
-    // cap attenuated to `allow_writable_binds: false` refuses such a
-    // create with the same standing idiom. Only writable `Bind`s claim
-    // the axis — tmpfs/ro-bind/socket mounts open no host write surface.
-    let has_writable_bind = spec.mounts.iter().any(|m| {
-        matches!(
-            m,
-            Mount::Bind {
-                readonly: false,
-                ..
-            }
-        )
-    });
     let pass = match check_supplied_capability_value(
         kernel,
         user_id,
         session_id,
         lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle {
-            allowed_tiers: vec![tier_of(spec.kind_requested)],
-            allow_writable_binds: has_writable_bind,
-        },
+        &required_lifecycle(&spec),
         "sandbox_create",
     )
     .await?

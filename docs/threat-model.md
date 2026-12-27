@@ -6,7 +6,7 @@
 
 ## What we defend against today
 
-This holds only if you share neither `~/.ssh` nor the state, runtime and program folders of `proxd`, our background service. `proxd` allows such a share and warns in its log. Even a read-only share of `~/.ssh` lets the sandbox read the private keys there. `proxd` gives no warning for a read-only share of its program folder.
+This holds only if you share neither `~/.ssh` nor the state, runtime and program folders of `proxd`, our background service. `proxd` allows such a share and warns in its log. The warning can miss a folder that has a second path: for example, when `~/.ssh` is a link and you share the folder it leads to. Even a read-only share of `~/.ssh` lets the sandbox read the private keys there. `proxd` gives no warning for a read-only share of its program folder.
 
 - **A misled or malicious agent, or hostile code in a repository or package.** In a sandbox, it can open the folders you share with it and its recipe's own storage. That storage, sign-ins included, stays for the next launch, also with another project. On macOS and Linux, it can open none of your other folders. On Windows, Windows itself serves the shared folders, with your own account's rights. The supplied recipes run in a virtual machine. (`architecture/sandboxing.md`)
 - **A sandbox that reaches for the network.** `proxd` connects it only to the hosts and ports its recipe names, and cannot see what it sends. The supplied recipes name GitHub and the npm registry, also with a local model. (`architecture/network-policy.md`)

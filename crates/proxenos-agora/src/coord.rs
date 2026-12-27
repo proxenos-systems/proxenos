@@ -65,6 +65,11 @@ impl MembershipView for SingleMeshAdmission {
         self.0.admits(id)
     }
 
+    /// One mesh: there is nothing to share out between meshes.
+    fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
+    }
+
     fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
         KeylessAnswer::Exempt
     }

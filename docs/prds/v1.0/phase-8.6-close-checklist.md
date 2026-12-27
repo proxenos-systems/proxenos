@@ -18,6 +18,10 @@
 > **Note (2026-10-30):** the recorded run (0.7.0→0.7.1) used the updater of its day. `tauri-plugin-updater`
 > 2.14.1, `tauri-plugin-process` 2.4.0 and `tauri` 2.12 (#791) have not run this; that re-run is
 > `owed/release-readiness/t9/26`.
+>
+> **Note (2026-12-25):** the recorded run shows that the bundled `proxd` file changed, not that the
+> running daemon did ([phase-8-control-plane.md](phase-8-control-plane.md), status block). A re-run also
+> presses Refresh daemon, as the runbook of step 5 now says.
 
 The distribution **plumbing** landed autonomously (see the 8.6 commits +
 [`phase-8-control-plane.md`](phase-8-control-plane.md) as-built). The steps

@@ -154,6 +154,13 @@ impl DaemonSession {
         &self.daemon_version
     }
 
+    fn at(&self) -> ConnectedAt {
+        ConnectedAt {
+            state_dir: self.state_dir.clone(),
+            socket: self.socket_path.clone(),
+        }
+    }
+
     fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,
@@ -291,7 +298,9 @@ impl DaemonSession {
 /// convention. Returns `(state_dir, socket_path)`: the resolved state dir
 /// is the connected daemon's own (the discovery convention), kept on the
 /// session for the config-file surface.
-fn resolve_state_and_socket(state_dir: Option<String>) -> Result<(PathBuf, PathBuf), AppError> {
+pub(crate) fn resolve_state_and_socket(
+    state_dir: Option<String>,
+) -> Result<(PathBuf, PathBuf), AppError> {
     let state_dir = match state_dir {
         Some(p) => PathBuf::from(p),
         // No explicit (Settings) override: fall back to PROXENOS_STATE_DIR
@@ -429,9 +438,21 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     Ok(session.status_after(ping))
 }
 
+/// Which daemon a session is on. The socket alone does not say: every daemon
+/// of one user listens on the same default path, whatever its state dir.
+#[derive(Debug)]
+pub(crate) struct ConnectedAt {
+    pub(crate) state_dir: PathBuf,
+    pub(crate) socket: PathBuf,
+}
+
+/// Which daemon the open session is on. No ping.
+pub(crate) async fn connected_at(state: &DaemonState) -> Option<ConnectedAt> {
+    state.lock().await.as_ref().map(DaemonSession::at)
+}
+
 /// Why [`status_within`] gave up. The two leave the session in different
 /// states, so the caller's refusal can say what to do next.
-#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(crate) enum StatusWaitExpired {
     /// Another command held the session slot past the slot wait's bound (a
@@ -444,7 +465,7 @@ pub(crate) enum StatusWaitExpired {
 }
 
 /// [`status_of`] for a caller that holds something other commands need
-/// while it waits — the Linux refresh holds its operation lock, which
+/// while it waits — a daemon refresh holds its operation lock, which
 /// Restart, the way out of a hung daemon, also takes. Both waits are bounded,
 /// and the slot wait cannot spend the ping's time: with one deadline for
 /// both, a slot freed just before it let the ping go out with almost nothing
@@ -460,12 +481,13 @@ pub(crate) enum StatusWaitExpired {
 /// `round_trip` does not match replies to request ids, and with the ping
 /// sent and its reply unread the next command would read this reply as its
 /// own.
-#[cfg(target_os = "linux")]
+///
+/// Beside the status: which daemon answered, read under the same hold.
 pub(crate) async fn status_within(
     state: &DaemonState,
     slot_wait: std::time::Duration,
     total: std::time::Duration,
-) -> Result<DaemonStatus, StatusWaitExpired> {
+) -> Result<(DaemonStatus, Option<ConnectedAt>), StatusWaitExpired> {
     let start = tokio::time::Instant::now();
     let slot_end = start + slot_wait;
     let mut slot = tokio::time::timeout_at(slot_end, state.lock())
@@ -475,7 +497,7 @@ pub(crate) async fn status_within(
     // no ping goes out either way, and calling it busy would send the retry
     // to meet the same empty slot under another reason.
     let Some(session) = slot.as_mut() else {
-        return Ok(DaemonStatus::disconnected());
+        return Ok((DaemonStatus::disconnected(), None));
     };
     if tokio::time::Instant::now() >= slot_end {
         return Err(StatusWaitExpired::SlotBusy);
@@ -486,7 +508,7 @@ pub(crate) async fn status_within(
     )
     .await
     {
-        Ok(ping) => Ok(session.status_after(ping)),
+        Ok(ping) => Ok((session.status_after(ping), Some(session.at()))),
         Err(_) => {
             session.transport_failure.get_or_insert_with(|| {
                 format!("no answer to a status ping within {total:?} of the check")

@@ -204,8 +204,8 @@ enum SignedFilesError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .waitingFilesLeft:
-            return "Nothing was signed. Files of an earlier signing that was cut short could "
-                + "not be removed. Restart this phone and try again."
+            return "Nothing was signed now. Files of an earlier signing that was cut short "
+                + "could not be removed. Restart this phone and try again."
         case .notListed(let epoch):
             return "Epoch \(epoch) was signed, but its files could not be moved to the list of "
                 + "signed artifacts. Close the app and open it again: it tries again at "
@@ -215,7 +215,7 @@ enum SignedFilesError: Error, LocalizedError, Equatable {
                 + "could not be moved to the list of signed artifacts. Close the app and open "
                 + "it again: it tries again at every start."
         case .listUnreadable:
-            return "Nothing was signed. The list of signed artifacts could not be read. "
+            return "Nothing was signed now. The list of signed artifacts could not be read. "
                 + "Restart this phone and try again."
         }
     }

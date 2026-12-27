@@ -335,7 +335,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   gate; at an equal number, the kept one. If the gate refuses it, no older list
   is used: the seat starts with no members. That number is a floor for the
   whole run: a list below it is refused as a rollback, whatever source it comes
-  from.
+  from. The rule does not hold across a state folder restored as a whole, a
+  proxd that ends before an installed list is written, a kept list removed by
+  hand or one that the root did not sign, a leave followed by a new join, a
+  root switched away and back, or a downgrade to a build before it: the start
+  then knows only of the lists that it finds, and these can be older.
 - **A start never goes back behind the newest grant set the seat had
   installed.** The seat keeps the newest set it installed, byte for byte, in
   `<state_dir>/mesh/grant-set.kept.bin`, and a start reads it and the
@@ -598,8 +602,7 @@ See also `docs/architecture/capabilities.md`,
   a link; not the runtime directory, which is tested in both spellings), and an alias
   that is no link. Advisory-only is what makes that
   acceptable: the cost is a spurious or a missing log line, never an
-  admission decision — the house precedent is ADR 0027's recorded residual
-  for the 9p symlink check, "the lexical check is best-effort". "The client binary's directory" is APPROXIMATED
+  admission decision. "The client binary's directory" is APPROXIMATED
   as the daemon's own `current_exe()` parent (the bundle places
   `proxenos-ssh` beside `proxd`); a client installed elsewhere is not
   detected. Read-only binds that reach none of `~/.ssh`, the state directory and
@@ -1140,6 +1143,9 @@ See also `docs/architecture/sandboxing.md`,
   `destroy()` aborts the listener task + unlinks the socket; `reconcile_at_startup`
   wipes the sockets dir (no listener survives a daemon restart). `create()` uses a
   `self: &Arc<Self>` receiver so it can spawn the loop.
+  On the VM tiers a control listener serves one connection at a time, and once the
+  nonce is spent it drops every later one unread; on every tier the first frame is
+  at most 4 KiB (`CONTROL_HELLO_MAX_BYTES`).
 - **Tag 50 is reserved permanently for the sandbox control handshake.** Tag 50 in
   `proto/ipc.proto::ClientFrame.body` is `SandboxControlHello`; tag 50 in
   `ServerFrame.body` is `SandboxControlReady`. Both reservations survive
@@ -1486,32 +1492,35 @@ See also `docs/architecture/sandboxing.md`,
   `a_container_starts_only_in_its_own_cgroup` and
   `a_container_that_is_not_started_leaves_nothing`.
 - **A host path that a sandbox is given holds no link.** The create core resolves every
-  `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a
-  recipe launch, read-only included; the look is over before the capability checks
-  begin, and its refusal is told only to a caller that has passed them. A recipe launch
-  also looks before it mints anything. A link is followed only when root owns it and the
-  folder that holds it, and nobody else may write in that folder (`/tmp` and `/var` on
-  macOS, `/home` on some Linux systems). Any other link is refused `bad_request`, the
-  message naming the link and its target. A part that proxd cannot look at is refused
-  too, with the reason; an end that does not exist is left to the backend. On Windows
-  every symbolic link, junction and mounted volume is refused; the placeholder of a
-  cloud folder is none. Where proxd runs as root, every link is refused. The backend and
-  the audit record get the resolved path; N12 tests both. The managed harness folder,
-  and on Linux the harness image, are looked at before anything is made or minted: a
-  link of the operator's above the collection is followed as long as it leads where it
-  led at startup; one that came later, leads elsewhere now, or stands in the
+  `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a recipe
+  launch, read-only included; a raw create whose lifecycle capability does not allow it is
+  refused before the look; a plain read, with no audit row, lets any other caller on to
+  it. The look is over before the capability checks begin, whose answer is the one that
+  counts, and its refusal is told only to a caller that has passed them. A recipe launch
+  also looks before it mints anything. A link is followed only when root owns it, the
+  folder that holds it and every folder above, and nobody else may write in any of these
+  folders (`/tmp` and `/var` on macOS, `/home` on some Linux systems). Any other link is
+  refused `bad_request`, the message naming the link and its target. A part that proxd
+  cannot look at is refused too, with the reason; an end that does not exist is left to
+  the backend. On Windows every symbolic link, junction and mounted volume is refused; the
+  placeholder of a cloud folder is none. Where proxd runs as root, every link is refused.
+  The backend and the audit record get the resolved path; N12 tests both. The managed
+  harness folder, and on Linux the harness image, are looked at before anything is made or
+  minted: a link of the operator's above the collection is followed as long as it leads
+  where it led at startup; one that came later, leads elsewhere now, or stands in the
   collection's own place or below it, is refused. Who holds the folder or the image goes
   by its configured path, so moving it frees nothing. Nothing looks again after the
   create. One path is waited for at most 30 seconds, 64 looks at once. Pinned in
-  `proxenos-ipc` by `shared_path_table.rs`
-  (`a_users_link_is_refused_wherever_it_stands`, `a_link_of_the_system_is_followed`, on
-  Windows `a_junction_is_refused_and_a_cloud_placeholder_is_not`), its property twin
+  `proxenos-ipc` by `shared_path_table.rs` (`a_users_link_is_refused_wherever_it_stands`,
+  `a_link_of_the_system_is_followed`, on Windows
+  `a_junction_is_refused_and_a_cloud_placeholder_is_not`), its property twin
   `shared_path_proptest.rs` and the walk's table in `src/shared_path_tests.rs`; in
   `proxenos-kernel` by `a_raw_create_shares_nothing_through_a_link`,
   `a_workspace_that_became_a_link_is_not_launched_into`,
   `a_launch_warns_by_the_path_as_given_and_records_the_resolved_one`,
   `a_collection_that_is_a_link_is_not_adopted`,
   `a_link_above_the_collection_is_followed_only_where_it_led_at_the_start`,
+  `a_create_without_its_capability_is_refused_before_the_look`,
   `a_capability_revoked_during_the_look_creates_nothing`,
   `a_caller_gone_during_the_look_gets_no_sandbox` and
   `a_look_without_an_answer_keeps_its_place`.
@@ -1619,16 +1628,23 @@ See also `docs/architecture/sandboxing.md`,
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
   terminal-row write that fails AFTER the close claimed the row (native Linux:
-  an observed stop or an Unaddressable orphaning; Firecracker: an observed VMM
-  death) is not Unconfirmed: the host-side state
+  an observed stop or an Unaddressable orphaning; the other three: an observed stop
+  of the VM) is not Unconfirmed: the host-side state
   is released, so the error says what the row was claimed on ("stopped", or
   "orphaned … no stop issued", "but its terminal row could not be written";
   one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
-  and a retry cannot close it (`future/0238`; native Linux and Firecracker;
+  and a retry cannot close it (`future/0238`; all four backends, except a Windows VM
+  that outlived the last proxd: it stays known, and the next destroy closes its row;
   pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
-  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
-  `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
-  other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned`,
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`,
+  `a_failed_row_write_after_an_observed_vm_stop_says_so`,
+  `a_failed_row_write_after_a_confirmed_shutdown_says_so` and
+  `a_survivors_failed_row_write_is_closed_by_the_next_destroy`).
+  A supervisor whose terminal row write fails tries again five times over about
+  five minutes. A new try writes the row only once the terminal event is in the
+  audit log. If all fail, the row stays ACTIVE until the next daemon start.
+  The other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
   readability): an error from the stop observation claims nothing and leaves
   the entry, the supervisor and the row intact. For Firecracker, a failed
@@ -1734,6 +1750,8 @@ See also `docs/architecture/sandboxing.md`,
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
+    On all three VM tiers a close then waits for its accept loops to end, at most
+    5 s more (`LOOPS_END_BOUND`), before it clears the sandbox's control channel.
   - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
     without an observation. That error fires only when tokio's I/O driver shuts
     down (daemon exit), whose row write needs the same runtime, and the next
@@ -1770,7 +1788,11 @@ See also `docs/architecture/sandboxing.md`,
   entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
   it may set the reason hint after a successful signal. Every supervisor
   outcome takes the same mutex before testing the flag, removing the active
-  entry, or writing the terminal row/audit event. No pre-lock "kill started"
+  entry, or writing the terminal row/audit event.
+  Only the new tries for a row that this first write could not close, and for its
+  event, run after the mutex is given back: the entry is gone by then, so no other
+  path can claim the row.
+  No pre-lock "kill started"
   flag decides terminal ownership: removing the entry or publishing a flag before
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.
@@ -1844,8 +1866,8 @@ See also `docs/architecture/sandboxing.md`,
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is
     still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
-    ACTIVE row for a sub-100 ms window; the row converges without operator
-    action. The tier probes for pidfd
+    ACTIVE row for a sub-100 ms window, or up to 5 s longer when an accept loop
+    does not end; the row converges without operator action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
     Linux 5.10, a non-reaping `waitid(P_PIDFD)` and a harmless signal through
     the pidfd); a host without it has no micro-VM tier, named in the posture
@@ -3132,7 +3154,19 @@ See also `docs/architecture/sandboxing.md`,
   (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on both
   backends, so `mount_shares_from_cmdline` is gated on `proxenos.transport=vsock`
   and is a strict no-op on the Linux container path (which carries no mount
-  tokens).
+  tokens). Each share is handed to the framework by the folder's number
+  (`/.vol/<device>/<number>`), read at create without following a link; a link that
+  stands on the path then, or a folder that cannot be looked at or changes during the
+  look, is refused in the words of the look. Only where the volume answers that its
+  numbers may be used again (no `VOL_CAP_FMT_PATH_FROM_ID`) the path is handed over,
+  with a log line. Records and messages keep the path. Pinned by
+  `a_folder_is_given_by_its_number_and_a_link_is_refused`,
+  `the_number_leads_to_the_folder_whatever_takes_its_name`,
+  `each_bind_gets_its_own_folder_by_its_number`,
+  `a_folder_without_a_lasting_number_is_given_by_its_path`,
+  `a_folder_that_changes_during_the_look_is_refused`,
+  `a_volume_has_to_say_that_a_number_is_not_used_again` and
+  `avf_create_refuses_a_link_that_took_a_shared_folders_place`.
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
   the AVF binding + its Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only
@@ -3190,7 +3224,7 @@ See also `docs/architecture/sandboxing.md`,
   broker's 32 + 32 slots may all be free) nor a daemon-wide descriptor budget (a
   fully wired VM can hold 305 pending duplicates, N VMs 256·N on egress before their
   loops run; the egress semaphore is taken only after dequeue) — control
-  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
+  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once per boot), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
   pending connection costs no host descriptor; the callback answers NO beyond the
@@ -3707,7 +3741,9 @@ Capabilities above; this section covers the app + the distribution build.)
   404-soft until public). The **private updater key NEVER lands in the repo**; the
   update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
   `.app`, signed with the updater key (`docs/build/updater.md`).
-- **The daemon helper updates with the app — one bundle, one version.** `proxd`
+- **The daemon helper ships with the app — one bundle, one version.** An update
+  replaces its file; the running daemon stays the old one, and the app offers to
+  refresh it (§"Linux packaging", both platforms). `proxd`
   ships inside the `.app` as a Tauri `externalBin` sidecar (→ `Contents/MacOS/proxd`)
   and runs as a per-user LaunchAgent registered via `launchctl` from the Settings
   toggle (the SMAppService migration is a pre-release revisit —
@@ -3809,6 +3845,12 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   `proxd` wins, is marked non-bundled, and works identically — bundling is a
   convenience, not a dependency. This is the standalone-`proxd` split-out seam
   (`docs/future/0028`); an externally-managed `proxd` is never force-refreshed.
+  A `proxd` in the temporary folder of an AppImage's run is never an external
+  one, whichever variable leads to it: this app's own is the bundled one, and an
+  earlier version's, whose folder can outlive an update, is passed over. One in a
+  folder that a person unpacked is external, unless this app itself runs from it
+  (tests `the_appimages_own_proxd_on_the_path_is_not_an_installed_one`,
+  `a_newer_bundle_is_offered_where_the_unit_is_the_connected_daemon`).
 - **A bundled `proxd` is copied to a stable path; the unit never `ExecStart`s the
   `$APPDIR` FUSE mount.** That mount exists only while the GUI runs, so
   `deploy_unit` copies a *bundled* `proxd` to `<state_dir>/bin/proxd`
@@ -3871,12 +3913,20 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   the same minisign-verified GitHub-releases endpoint + pinned pubkey as macOS,
   with Linux (`linux-x86_64`) artifacts added; no unsigned path is introduced,
   no Flatpak fork.
-- **The "daemon-updates-with-the-app" invariant is macOS-specific.** macOS swaps
-  `proxd` atomically inside the bundle. The Linux realization is a
-  version-check-and-**refresh** on connect (`proxd_refresh_status` /
-  `proxd_refresh`): an OFFER (a restart drops live sessions, so never automatic)
-  that rewrites the user unit + restarts, and **no-ops for an externally-managed
-  `proxd`**. Recorded as the Linux realization, not an atomic swap.
+- **An app update never restarts the running daemon; the app offers to.** The
+  update replaces `proxd`'s file (inside the bundle on
+  macOS, in the AppImage on Linux), not the daemon that runs. Both platforms
+  answer with a version-check-and-**refresh** on connect
+  (`proxd_refresh_status` / `proxd_refresh`): an OFFER (a restart drops live
+  sessions, so never automatic) that rewrites the login service's file +
+  restarts, for a strictly newer bundle only, and **no-ops for a daemon that is
+  not the app's to refresh**: an externally-managed `proxd` on Linux; on both
+  platforms one that the login service does not run, or a login service that
+  starts another program. Tests:
+  `a_newer_bundle_is_offered_where_the_refresh_reaches_the_daemon` (the offer on
+  macOS), `a_newer_bundle_is_offered_where_the_unit_is_the_connected_daemon`
+  (on Linux), `refresh_deploys_only_a_bundle_newer_than_the_connected_daemon`
+  (the command, both platforms).
 - **The lifecycle is a systemd *user* service.** `~/.config/systemd/user/
   proxd.service` via `systemctl --user` — no root, no system service, no
   immutable-base change (the AppImage + user-service shape is the immutable-distro
@@ -4303,13 +4353,24 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   lane (verified, never trusted from the dep). **Symlink CREATION** is admitted
   (ADR 0027) under a vendored `p9` containment policy — the default-off
   `Config.allow_symlinks` knob is on for this call site — that refuses absolute
-  and lexically-root-escaping targets (and out-of-root parent fids) before the
-  `symlinkat`; upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun`
-  installs in a shared workspace (`node_modules/.bin` links). The check is
-  creation-time and lexical (a later `rename` can re-point a contained
-  `..`-target — the recorded residual; a rename-TOCTOU test asserts the server
-  still follows nothing out of root), and it is landlock that refuses such an
-  open; `mknod` stays refused. `spawn_blocking` is forbidden for serving (a
+  targets, targets with more `..` than folders between the link and the root, and
+  a `..` after a name (and out-of-root parent fids) before the `symlinkat`;
+  upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun` installs in a
+  shared workspace (`node_modules/.bin` links). **A link stays at the depth where
+  its target was judged, or deeper:** a move or a second name refuses `EXDEV` when
+  it would bring a link, or a folder, since it may hold one, nearer to the root; a
+  plain file goes anywhere. Creating a link, moving, and a link's second name look
+  and act under one lock for each file system, and a move between two device
+  numbers refuses `EXDEV`. So no link that a guest makes or moves leads out of the
+  share when a program on the host follows it; what this does not cover is listed
+  in ADR 0027's note of 2026-12-26. The server itself opens nothing out of root
+  through any link: landlock refuses it; `mknod` stays refused.
+  Pinned by `a_link_through_another_link_does_not_lead_out`,
+  `a_link_that_moves_nearer_to_the_root_does_not_lead_out`,
+  `a_second_name_of_a_link_does_not_lead_out`,
+  `a_share_puts_links_and_moves_names_one_at_a_time`,
+  `a_waiting_request_is_judged_when_its_turn_comes` and
+  `the_lock_of_names_is_one_for_each_file_system`. `spawn_blocking` is forbidden for serving (a
   self-restricted pooled thread poisons the pool); a share takes ONE connection
   for the life of its VM (therefore ≤ `MAX_P9_SHARES` serving threads per
   sandbox): its listener closes once that connection has sent its first byte,
@@ -4358,8 +4419,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
   out-of-process landlocked sidecar per share root; the shipped serving half
-  is a pure function of `(stream, share_root)`, so a future flip moves only
-  *who* calls it. Guest realization: the `proxenos.mount9p.<i>` entrypoint
+  is a function of `(stream, share_root)` and of one thing that all shares of the
+  process have in common, the lock of names (two shares may serve one folder), so
+  a future flip moves *who* calls it and puts something in that lock's place. Guest realization: the `proxenos.mount9p.<i>` entrypoint
   branch (byzantion/9.4). Pinned by
   `p9_share_takes_one_connection_for_the_life_of_a_vm` (one connection),
   `create_refuses_a_writable_bind_that_is_no_folder` and
@@ -5094,7 +5156,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     rather than asserted, apart from an exact, commit-cited transition listed
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7),
+    `SignedFiles` (the tenth, joined 2026-12-26).
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
@@ -5185,10 +5248,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
   sources holds more. The count is of handshakes, not connections, and each is
   released when the accept loop sees its handshake end, however it ends, or when
-  the transport is dropped. A relayed dial is not counted by address. Not every
+  the transport is dropped. A relayed dial has no address: it counts by the
+  endpoint id that the relay names, and one id holds at most 32. Past that it is
+  left unanswered: its dialer sends again after waits that grow from one second to
+  seven, and gets in on the same dial if a slot frees in time, otherwise on its next
+  one. The relay's word is not verified yet: a wrong id can cost the endpoint it
+  names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a slot held until the handshake deadline each time (measured at iroh
   1.7.0).
+- **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
+  One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
+  whichever of its endpoints dial, and once 48 slots are held, direct dials counted
+  too, a relayed dial gets one only if its mesh holds none. An endpoint that several
+  meshes let in counts in the one that holds the fewest. A dial past a share is left
+  unanswered, as on a seat. The numbers are choices, not measurements. Direct dials
+  have no share there: whoever runs the relay keeps the coordinator's port closed
+  (`crates/proxenos-agora/README.md`). Pinned by
+  `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
+  `only_a_seats_endpoint_shares_out_its_handshake_slots`,
+  `one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
+  `the_last_slots_go_to_meshes_that_hold_none`; that together they leave room for
+  another mesh over a real relay, by
+  `one_endpoint_over_the_relay_cannot_hold_every_slot` and
+  `one_mesh_over_the_relay_cannot_hold_every_slot`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
   datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
@@ -5857,8 +5940,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   prints no span fields; and it prints only the fields named in its allow-list
   of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
   device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
-  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
-  roster off disk at any filter. An
+  unlisted name) never reaches it. Two lines there tell of the handshake slots,
+  each at most once a minute for each endpoint and with counts only: that every
+  slot is held, and that relayed dials were left unanswered. The second counts
+  attempts since its last line: a dial that sends again counts again, and the
+  rest of a short burst can go unwritten. So unsetting
+  `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
@@ -6373,14 +6460,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   listed or removed cannot be. An epoch is refused when the list holds a
   folder of it, or of a later one, that this root signed, that does not
   say which root did, or that cannot be read; an empty folder does not
-  count. Nothing is signed while the list itself cannot be read. Another
-  root's folder of the same epoch is kept beside the list's folders as
-  `earlier-epoch-<N>-<time>`, not listed. The tests are in
+  count. Nothing is signed while the list itself cannot be read. A list
+  that cannot be read, and files that cannot be settled, are told at a
+  start and at an import. Another root's folder of the same epoch is kept
+  beside the list's folders as `earlier-epoch-<N>-<time>`, not listed.
+  The tests are in
   `SigningStateTests.swift`: `aReviewOfOtherRecordsIsNotSigned`,
   `aSigningNeverMakesARoot`,
   `theNextStartHasEveryRecordedFileAndNoOther`,
   `aSaveErrorAfterTheRecordListsTheFiles`,
   `nothingIsSignedWhileEarlierFilesCannotBeRemoved`,
+  `nothingIsSignedWhileEarlierFilesCannotBeListed`,
   `anEpochWithThisRootsFilesIsNotSignedAgain`,
   `laterFilesBarAnEarlierEpoch`, `aFolderThatCannotBeReadBarsItsEpoch`,
   `anEmptyFolderBarsNothing`, `nothingIsSignedWhileTheListCannotBeRead`,
