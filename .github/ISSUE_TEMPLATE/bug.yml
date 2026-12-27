@@ -45,7 +45,6 @@ body:
         - Virtualized (macOS, AVF)
         - Virtualized (Linux, Firecracker micro-VM)
         - Virtualized (Windows, HCS)
-        - Container (Linux, opt-in)
         - No sandbox involved
         - Not sure
     validations:

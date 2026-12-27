@@ -4,6 +4,10 @@
 #
 # gortyn/3.2 S8 (P3-17 + P3-18) — the M3.2 collection runner.
 #
+# 2026-12-27 (ADR 0039): this collection can no longer run. The container tests
+# that wrote g1.json and g3.json went with the Linux container tier. The
+# recorded evidence and its validator stand.
+#
 # Runs from the repo root on the Linux collection seat (odin's rsynced tree,
 # under tools/fleet/fleet-lock.sh). The two G1/G3 legs are ordinary, always-on
 # tests; what this adds is COLLECTION: the evidence JSON the rig emits when

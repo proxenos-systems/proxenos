@@ -177,7 +177,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   22–29 (tag 6 retained decode-only), message-field and sandbox-proto tags
   too; the full tag map lives in invariants.md §Capabilities.
 - `SandboxLifecycle` carries two attenuation axes: the allowed-isolation-tier
-  set and `allow_writable_binds` (absent on the wire ⇒ `true`).
+  set (`Container` allows nothing that starts, ADR 0039) and
+  `allow_writable_binds` (absent on the wire ⇒ `true`).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only.
 - `path_kind_str` / `backend_kind_str` are append-only AND the one mapping for
   their enum — never `{:?}` into a log line or a wire field.
@@ -257,8 +258,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
-- `NetworkingMode::Host` is refused at the create door on every platform and
-  tier (`bad_request`).
+- `NetworkingMode::Host` is refused at the create door on every platform
+  (`bad_request`).
 - A recipe launch refuses any role's host path inside or containing the managed
   harness collection, unless it is the HARNESS role's path to the recipe's own folder
   (lexical; configured, bound and canonical collection spellings). Stricter than
@@ -274,10 +275,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
   create; non-ASCII rides whole on every VM tier, Firecracker included.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
-- Rootless is the shipped mode (ADR 0008); root is unsupported for this release;
-  the Linux container tier is OFF unless opted in (ADR 0038). A host missing a
-  probed prerequisite refuses create typed (`unavailable` + the fix), named in
-  the startup posture line (WARN if degraded) — never a silent unconfined run.
+- On Linux every sandbox is a Firecracker micro-VM (ADR 0039). A kind that does not exist
+  is refused `bad_request`, never made a VM. A host without a prerequisite (`/dev/kvm`,
+  x86-64) refuses create `unavailable` + the reason, named at startup (WARN): never a silent
+  unconfined run. proxd runs as the user (ADR 0008); root is unsupported.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
   `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
@@ -357,9 +358,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
   a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
   CAS on the loaded content hash); the default seed is silent + sentinel-gated.
-- Tier-aware role mounts are per-ROLE; every builder requests the VM floor; on
-  Linux the container tier is opt-in (`[sandbox] allow_container`), refused
-  typed without it.
+- Tier-aware role mounts are per-ROLE; every builder requests the VM.
 - On Firecracker and HCS the harness role is the recipe's harness image (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`).
 

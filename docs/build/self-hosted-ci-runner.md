@@ -351,11 +351,9 @@ the recipe since; the mirror state has not.
 ### The daemon's Firecracker tests (2026-10-09)
 
 The FC step covers the sandbox crate. The daemon's own Firecracker-tier
-tests (`recipes_live_e2e::live_fc_coexists_with_youki_sandbox` and
-`live_fc_daemon_restart_reconciles_orphan`,
-`attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach` and
-`live_fc_pty_tty_hardening`, and the `ssh_e2e` G1 and notice Firecracker
-twins) need more: proxd itself must embed the guest, or its tier is absent and
+tests (the modules `sandbox_live_e2e`, `sandbox_live_e2e_firecracker`,
+`recipes_live_e2e` and `attach_live_e2e`, and the `ssh_e2e` G1 and notice
+Firecracker twins) need more: proxd itself must embed the guest, or its tier is absent and
 their launches return `unavailable`. Until 2026-10-09 no CI lane embedded it,
 so they skipped everywhere and ran only by hand (`tools/m85/run-odin.sh`).
 Now, on the guests only:
@@ -467,12 +465,12 @@ Now, on the guests only:
   `systemd-tmpfiles` (10 days on Fedora) or a reboot removes it.
 - **The REQUIRE gate.** A daemon Firecracker test whose tier is absent
   gives up in one place, `defer_firecracker_tier`: a micro-VM `LaunchRecipe`
-  or, in the two attach drives, a `SandboxCreate` refused `unavailable`, or
+  or a `SandboxCreate` refused `unavailable`, or
   a guest without tmux. Under `PROXENOS_REQUIRE_FIRECRACKER_TIER` the give-up
   fails the test; otherwise it prints
   `skipping <test>: DEFERRED[firecracker-tier]: <why>` (the evidence runners
   match the `skipping` head). A Firecracker launch answered `internal`, or
-  an attach drive's create failing any other way, is a fault on any host and
+  a create failing any other way, is a fault on any host and
   goes through `defer_live_sandbox`, so `PROXENOS_REQUIRE_LIVE_SANDBOX` fails
   it on hosted too; any other launch code fails the test directly. A failed
   Firecracker launch first destroys every live micro-VM the daemon holds,
@@ -522,7 +520,7 @@ both runner types with no label plumbing:
 **As built since 2026-12-09:** the lever routes pull requests and merge-queue
 runs (`(github.event_name == 'pull_request' || github.event_name == 'merge_group')
 && vars.LINUX_RUNNER || 'ubuntu-latest'`), so the tree that lands gets the
-Firecracker live tier. Main-push runs are hosted, with a 75-minute budget, and
+Firecracker live tier. Main-push runs are hosted, with a 105-minute budget, and
 restore main's entry from `linux-hosted-cache.yml`; so are queue runs whose
 `linux` job is queued after the lever is unset (a waiting one: the Risks
 table's frigg-offline row). From 2026-10-08 to 2026-12-09 the lever routed pull requests

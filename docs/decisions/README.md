@@ -116,9 +116,9 @@ not yet filed, so PRs filing ADRs at the same time don't conflict
 
 **[0037](./0037-ssh-egress-rides-connect.md)** SSH egress rides the CONNECT path; the protocol label is a declaration — Accepted.
 
-**[0038](./0038-linux-container-tier-is-opt-in.md)** The Linux container tier is opt-in — Proposed.
+**[0038](./0038-linux-container-tier-is-opt-in.md)** The Linux container tier is opt-in — Superseded.
 
-<!-- ADR 0039: unfiled -->
+**[0039](./0039-every-sandbox-is-a-virtual-machine.md)** Every sandbox is a virtual machine — Accepted.
 
 <!-- ADR 0040: unfiled -->
 

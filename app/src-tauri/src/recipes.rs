@@ -123,10 +123,8 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         entrypoint: r.entrypoint.clone(),
         kind_requested: match r.kind_requested {
             SandboxKindRequest::Wasm => "wasm".to_string(),
-            SandboxKindRequest::Native => "native".to_string(),
             // byzantion/8.3: the seeded defaults request the VM floor —
-            // label it, never fold it into "native" (no silent tier
-            // movement, not even at the display layer).
+            // label it.
             SandboxKindRequest::NativeVm => "native_vm".to_string(),
             // #[non_exhaustive]: a future kind renders as a placeholder
             // rather than silently mislabeling a tier (the pattern_text
@@ -239,7 +237,6 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
         entrypoint: v.entrypoint.clone(),
         kind_requested: match v.kind_requested.as_str() {
             "wasm" => SandboxKindRequest::Wasm,
-            "native" => SandboxKindRequest::Native,
             // byzantion/8.3: the separate-kernel floor.
             "native_vm" => SandboxKindRequest::NativeVm,
             other => return Err(bad(format!("unknown sandbox kind: {other}"))),
@@ -704,12 +701,12 @@ fn harness_folder(root: Option<PathBuf>, recipe_id: &str) -> Option<PathBuf> {
 fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
     let (linux, windows) = (os == "linux", os == "windows");
     // `recipe_view` writes only these strings, plus a placeholder for a kind
-    // this build does not know: realized like `Native` (binds), so the app
-    // supplies a home and the daemon has the final word.
+    // this build does not know: realized as the shared function does it
+    // (binds), and the daemon has the final word.
     let kind = match recipe.kind_requested.as_str() {
         "native_vm" => SandboxKindRequest::NativeVm,
         "wasm" => SandboxKindRequest::Wasm,
-        _ => SandboxKindRequest::Native,
+        _ => SandboxKindRequest::Unknown(1),
     };
     let mut seen = Vec::new();
     let mut out = Vec::new();
@@ -2950,22 +2947,6 @@ mod tests {
     #[test]
     fn the_plan_supplies_the_harness_only_where_it_binds() {
         let both = ["workspace", "harness"];
-        for os in ["linux", "windows", "macos"] {
-            let roles = plan_roles(os, &recipe_with("native", &both));
-            assert!(
-                roles[0].pickable && roles[0].required && !roles[0].temporary,
-                "{os}"
-            );
-            assert!(!roles[1].pickable && !roles[1].required, "{os}");
-            // Windows `Native` is HCS: the harness is the recipe's image
-            // there (release-readiness harness image); the container and
-            // AVF keep the managed folder.
-            if os == "windows" {
-                assert!(roles[1].image && !roles[1].managed, "{os}");
-            } else {
-                assert!(roles[1].managed && !roles[1].image, "{os}");
-            }
-        }
         for os in ["linux", "windows"] {
             let roles = plan_roles(os, &recipe_with("native_vm", &both));
             assert!(
@@ -2978,8 +2959,15 @@ mod tests {
             );
         }
         let mac_vm = plan_roles("macos", &recipe_with("native_vm", &both));
-        assert!(mac_vm[1].managed, "macOS binds at native_vm too");
-        let ws_only = plan_roles("macos", &recipe_with("native", &["workspace"]));
+        assert!(
+            mac_vm[0].pickable && mac_vm[0].required && !mac_vm[0].temporary,
+            "{mac_vm:?}"
+        );
+        assert!(
+            mac_vm[1].managed && !mac_vm[1].image && !mac_vm[1].pickable && !mac_vm[1].required,
+            "{mac_vm:?}"
+        );
+        let ws_only = plan_roles("macos", &recipe_with("native_vm", &["workspace"]));
         assert_eq!(ws_only.len(), 1);
         assert!(!ws_only[0].managed, "no harness role, no home");
     }
@@ -3129,7 +3117,7 @@ mod tests {
     #[test]
     fn the_plan_is_the_shared_realization_for_every_cell() {
         let kinds = [
-            ("native", SandboxKindRequest::Native),
+            ("<unknown kind>", SandboxKindRequest::Unknown(1)),
             ("native_vm", SandboxKindRequest::NativeVm),
             ("wasm", SandboxKindRequest::Wasm),
         ];
@@ -3172,7 +3160,10 @@ mod tests {
     /// supply, so the dialog can refuse naming it.
     #[test]
     fn an_unknown_role_is_planned_never_dropped() {
-        let roles = plan_roles("macos", &recipe_with("native", &["workspace", "cache-v9"]));
+        let roles = plan_roles(
+            "macos",
+            &recipe_with("native_vm", &["workspace", "cache-v9"]),
+        );
         assert_eq!(roles.len(), 2, "{roles:?}");
         let unknown = &roles[1];
         assert_eq!(unknown.role, "cache-v9");

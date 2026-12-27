@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! What proxd's startup log says about the Linux sandbox tiers, through the
-//! real binary: the container-tier line follows `[sandbox] allow_container`,
-//! so an operator with the key off never reads the tier as on
-//! (owed/release-readiness/t7/10); a state directory too long for a sandbox's
-//! sockets is named on both tiers (t7/07); and a proxd that runs as root says
-//! that this is not supported. Linux-only: no other proxd has these tiers.
+//! What proxd's startup log says about Linux sandboxes, through the real
+//! binary: a state directory too long for a micro-VM's sockets is named
+//! (t7/07), and a proxd that runs as root says that this is not supported.
+//! Linux-only: no other proxd has these lines.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -14,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::common::{link_shared_images, require_live_sandbox, write_container_opt_in};
+use crate::common::{link_shared_images, require_live_sandbox};
 use crate::isolated::{isolated_proxd, state_tempdir};
 
 /// A running proxd, killed and reaped on drop.
@@ -25,20 +23,6 @@ impl Drop for Proxd {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-/// The first line of [`startup_log`] that holds each of `needles`, in their order.
-fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
-    let text = startup_log(state_dir, needles, |proxd| proxd)?;
-    let first = |needle: &&str| {
-        text.lines()
-            .find(|l| l.contains(*needle))
-            .map(str::to_owned)
-    };
-    needles
-        .iter()
-        .map(|needle| first(needle).with_context(|| format!("no line holds {needle:?}")))
-        .collect()
 }
 
 /// Start proxd at `info` on `state_dir`, with no session bus to reach, as the
@@ -79,33 +63,8 @@ fn startup_log(
     }
 }
 
-/// The line's level too: INFO with the tier off, unless proxd runs as root,
-/// and WARN with it on, since without a session bus the posture is degraded on
-/// any host.
-#[test]
-fn the_startup_line_says_whether_the_container_tier_is_on() -> Result<()> {
-    for (opt_in, field) in [
-        (false, "container_tier=\"off (opt-in)\""),
-        (true, "container_tier=\"on\""),
-    ] {
-        let (_parent, state_dir) = state_tempdir()?;
-        if opt_in {
-            write_container_opt_in(state_dir.path())?;
-        }
-        let line = startup_lines(state_dir.path(), &["container_tier="])?.remove(0);
-        let warns = opt_in || line.contains("this daemon runs as root");
-        let level = if warns { " WARN " } else { " INFO " };
-        ensure!(
-            line.contains(field) && line.contains(level),
-            "allow_container {opt_in}: {line}"
-        );
-    }
-    Ok(())
-}
-
-/// The state directory is 60 bytes: over both tiers' limits (39 for a
-/// container with the inference channel, 54 for a micro-VM), and short enough
-/// for the sockets proxd itself binds.
+/// The state directory is 60 bytes: over a micro-VM's limit (54), and short
+/// enough for the sockets proxd itself binds.
 #[test]
 fn a_state_dir_too_long_for_sandbox_sockets_is_named_at_startup() -> Result<()> {
     let (parent, _unused) = state_tempdir()?;
@@ -113,22 +72,18 @@ fn a_state_dir_too_long_for_sandbox_sockets_is_named_at_startup() -> Result<()> 
     ensure!(taken < 60, "TMPDIR is too long for this test: {taken}");
     let state_dir = parent.path().join("s".repeat(60 - taken));
     std::fs::create_dir(&state_dir)?;
-    write_container_opt_in(&state_dir)?;
-    let lines = startup_lines(
-        &state_dir,
-        &[
-            "native-Linux container tier: a sandbox that needs this socket is refused",
-            "firecracker (micro-VM) tier ABSENT",
-        ],
-    )?;
-    for (line, socket) in lines.iter().zip(["inference.sock", "v.sock_52007"]) {
-        ensure!(
-            line.contains(" WARN ")
-                && line.contains(&format!("/{socket} is "))
-                && line.contains("Fix: start proxd with a shorter --state-dir."),
-            "{line}"
-        );
-    }
+    const ABSENT: &str = "firecracker (micro-VM) tier ABSENT";
+    let log = startup_log(&state_dir, &[ABSENT], |proxd| proxd)?;
+    let line = log
+        .lines()
+        .find(|l| l.contains(ABSENT))
+        .context("no line")?;
+    ensure!(
+        line.contains(" WARN ")
+            && line.contains("/v.sock_52007 is ")
+            && line.contains("Fix: start proxd with a shorter --state-dir."),
+        "{line}"
+    );
     Ok(())
 }
 
@@ -152,8 +107,8 @@ fn as_root(command: Command) -> Command {
 #[test]
 fn a_start_as_root_says_that_this_is_not_supported() -> Result<()> {
     let test_name = "a_start_as_root_says_that_this_is_not_supported";
-    // The host itself is asked: `kernel_skip_reason` lets pass one on which
-    // AppArmor may refuse a user root in a namespace of their own.
+    // The host itself is asked: on some, AppArmor refuses a user root in a
+    // namespace of their own.
     let tried = as_root(Command::new("true")).output().context("unshare")?;
     let cannot = if rustix::process::geteuid().is_root() {
         Some("this test needs a user who is not root".to_owned())

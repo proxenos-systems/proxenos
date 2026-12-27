@@ -73,7 +73,7 @@
 
 **[35](./35-many-captured-execs-at-once-have-no-limit-together.md)** many captured execs at once have no limit together — Owed · limitation · low · second-opinion.
 
-<!-- owed/release-readiness/t7/36: unfiled -->
+**[36](./36-the-sandbox-ssh-claims-of-gortyn-phases-3-to-5-have-no-fleet-run-on-the-linux-micro-vm.md)** The sandbox SSH claims of gortyn phases 3 to 5 have no fleet run on the Linux micro-VM — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t7/37: unfiled -->
 

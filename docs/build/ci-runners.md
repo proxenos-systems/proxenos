@@ -203,7 +203,7 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   so those tests skip. Design: `self-hosted-ci-runner.md`, "The
   daemon's Firecracker tests".
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
-  the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
+  the guests and 105 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
 - **Bundle consumption:** a merge builds no bundle (operator ruling
   2026-10-14). Before a fleet update or a version close, build main's tip:

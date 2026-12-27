@@ -104,6 +104,10 @@ links here rather than carrying the detail inline.
   release, so the gap covers no supported mode; `future/0276`. (5) **Accepted
   risk (operator, 2026-10-15):** the hosted-CI in-container PTY substrate gap stays
   a documented limitation; `future/0052`.
+  **Status (ADR 0039, 2026-12-27):** the Linux container tier is removed. The
+  startup posture line and `proxenos-doctor sandbox` of (1) are gone with it, and
+  (5) ends with `future/0052`; `proxenos-doctor virtualization` reports on the
+  micro-VM.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
   M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):
   `keyring`'s `windows-native` feature is on, the Windows daemon boots
@@ -1328,7 +1332,9 @@ links here rather than carrying the detail inline.
   `ee/` had no ignore list and no finding then. Of the root's 21 masks, ten
   were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
-  gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
+  gtk-rs repository was unarchived; gtk 0.18.2 stayed locked until
+  2026-12-26, when Tauri 2.13.1 took gtk 0.19 and dropped
+  `proc-macro-error`: #1114, the RUSTSEC-2024-0370 row below), seven
   were FIXED by in-req lockfile updates, and four survive as **accepted**
   risks, one row each below (a fifth, RUSTSEC-2026-0387, was ruled on
   2026-11-04: its own row, #807; three more on 2026-12-15, the last

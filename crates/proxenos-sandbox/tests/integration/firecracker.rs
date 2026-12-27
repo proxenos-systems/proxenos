@@ -2577,7 +2577,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
     // Linux lane rather than self-skipping where landlock is unavailable.
     let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
 
-    // A read-only Bind is refused (naming the phase-9 PRD), before any
+    // A read-only Bind is refused, naming the folder, before any
     // spawn — no row written. This arm is independent of landlock.
     let mut ro_spec = native_vm_spec();
     ro_spec.mounts = vec![Mount::Bind {
@@ -2598,8 +2598,8 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("phase-9")),
-        "expected a phase-9 read-only-Bind refusal, got {err:?}"
+        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("cannot be given a read-only folder yet: /etc.")),
+        "expected the read-only folder's refusal, got {err:?}"
     );
     assert!(
         fx.store
@@ -3936,6 +3936,17 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         "seccomp should DENY mount(2): {}",
         out(&mnt)
     );
+    // The allow-list itself: mode 2 above is any filter's, and mount(2) also wants
+    // a capability that this guest root does not have. keyctl (250) with an
+    // operation that does not exist gets EPERM from the allow-list alone; the
+    // kernel would say EOPNOTSUPP.
+    let keyctl = perl_errnos(
+        &fx,
+        sandbox.id,
+        "e(syscall(250, 2147483647, 0, 0, 0, 0) == 0);",
+    )
+    .await;
+    assert_eq!(keyctl, "1", "want EPERM");
 
     // (f) exec-time env delivery to children (the post-handshake CredentialEnv
     // frame rides the same shared control channel — covered by control_host's

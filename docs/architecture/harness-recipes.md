@@ -105,40 +105,25 @@ This crate's `launch_realization(linux, windows, kind, role, path_supplied, writ
 decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
 amended); the kernel's launch and the desktop app's launch plan both call it,
 so the dialog cannot promise a different realization (#642). Only
-the requested KIND and the host platform decide, never the backend's name:
-Windows `Native` and `NativeVm` take different rows, though only `NativeVm`
-launches there (below).
+the requested KIND and the host platform decide, never the backend's name.
 
 | platform × tier | role | path supplied | realization | vehicle |
 |---|---|---|---|---|
 | Linux or Windows × `NativeVm` | workspace | yes | `HostBind` | 9p share (Firecracker, byzantion/9.3) / vp9fs share (HCS, 9.7) |
 | Linux or Windows × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
 | Linux or Windows × `NativeVm` | harness | none (a supplied path is refused) | `GuestImage` | the recipe's harness image; guest tmpfs without `allow_writable_binds` |
-| Linux × `Native` | workspace | required | `HostBind` | OCI bind mount |
-| Linux × `Native` | harness | optional | `HostBind` | OCI bind mount; omitted ⇒ the managed harness folder |
-| macOS × any | workspace | required | `HostBind` | virtio-fs share |
-| macOS × any | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
-| Windows × `Native` | workspace | required | `HostBind` | vp9fs share |
-| Windows × `Native` | harness | none (a supplied path is refused) | `GuestImage` | as for `NativeVm` |
+| macOS × `NativeVm` | workspace | required | `HostBind` | virtio-fs share |
+| macOS × `NativeVm` | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
 
 So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
 launch.
 
-**On Linux, `Native` is opt-in** (release-readiness T7f, [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)).
-Every builder requests `NativeVm`, and `recipe register --tier` defaults to
-`virtualized`. The `Linux × Native` rows apply only on a daemon with
-`allow_container = true` under `[sandbox]` in its `<state_dir>/config.toml`;
-without it a `Native` launch refuses `unavailable` naming the key. A recipe with
-a **read-only bind** is the common case: the micro-VM tier serves read-write
-binds only, so on Linux it needs the key (and `--tier container`) or a
-read-write bind (read-only serving is owed:
+Every builder requests `NativeVm`, and a recipe that names no kind means it. A recipe whose
+kind does not exist is refused where it is registered, changed or launched
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A recipe with a
+**read-only bind** needs a read-write one on Linux (read-only serving is owed:
 [`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
-
-**On macOS and Windows `Native` is refused.** They have no container tier, so a
-`Native` launch refuses `unavailable`, whatever `allow_container` says. The
-`Native` rows for them in the table above describe a recipe stored that way,
-which does not launch until it is changed to virtualized.
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize
@@ -476,16 +461,15 @@ proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
   `sandbox_exec_names_are_literal_except_the_wildcards`.
 - **Each attach is a fresh process.** Closing the terminal hangs it up
   (SIGHUP); there is no reattach (`docs/future/0019`). `--tmux` (session
-  `main`) or `--tmux=NAME` is the way around it on the macOS, Linux container
-  and Linux micro-VM tiers, whose guest images ship tmux (and `ncurses-term`):
+  `main`) or `--tmux=NAME` is the way around it on macOS and Linux, whose
+  guest images ship tmux (and `ncurses-term`):
   closing the terminal then only detaches, and the next attach with the same
   session rejoins the same shell. Every guest root is read-only, so the server
   socket goes in the tier's writable tmpfs, and the client picks it from the
   sandbox's kind. On Linux it names the server `-L proxenos-<NAME>`, so tmux
   keeps the socket in its own `/tmp/tmux-<uid>/`, which it creates 0700 and
-  checks for owner and mode before use; that `/tmp` is the container tier's
-  OCI tmpfs (writable since #459: landlock had kept it read-only) or the
-  Firecracker guest's backend tmpfs, each at half the sandbox's memory and
+  checks for owner and mode before use; that `/tmp` is the
+  Firecracker guest's backend tmpfs, at half the sandbox's memory and
   absent from landlock's write set when the recipe mounts anything at or
   under `/tmp`. In the AVF guest, where `/` and `/tmp` are read-only
   (`future/0151`), it is `-S /run/proxenos-tmux-<NAME>.sock` (of the two
@@ -635,9 +619,8 @@ default (an egress host group made default, say) would reach upgrading installs
 as hosts they never chose. An install
 that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
 One that never did keeps its older rows: from before 0.20.0 the seeded
-`claude-code`, `pi` and `opencode` stay at the container tier instead of the VM
-floor (on Linux such a row refuses at launch, T7f, until the key is set or the
-row is re-registered); from before 0.23.0 Pi keeps its one pinned model instead of listing the
+`claude-code`, `pi` and `opencode` name a kind that does not exist, and do not
+launch; from before 0.23.0 Pi keeps its one pinned model instead of listing the
 broker's models; from before 0.27.1 the seeded rows keep `*.github.com`. Only
 the glob is named at startup (the WARN below). For any of them, upgrade through
 0.29.x first, or remove and re-register the seeded recipes. **Registered copies keep the glob:** a recipe registered before
@@ -857,22 +840,13 @@ to hold.
 recorded container-only at byzantion/8.3, and since byzantion/9.3 that was a
 normative choice rather than a capability limit (invariants.md §Sandboxing,
 the VM-floor bullet). The operator widened it: a subscription dev sandbox runs
-on the virtualized tier like every other harness, and
-`recipe register --interactive --tier virtualized` is accepted. What persists
+on the virtualized tier like every other harness. What persists
 depends on how the tier realizes the `harness` role:
 
 | Tier | `harness` folder | The login |
 |---|---|---|
-| Linux container (`--tier container`, opt-in) | a host folder (bind) | persists across launches |
 | Linux Firecracker, Windows HCS | the recipe's harness image | persists across launches (recent writes may be lost if the host or proxd crashes) |
 | macOS AVF | a host folder (virtio-fs) | persists across launches |
-
-Since release-readiness T7f (2026-10-19, ADR 0038) `recipe register --interactive` defaults to
-`--tier virtualized` like every other shape; since the harness image (2026-10-20) the login
-persists there on Linux and Windows. macOS and Windows have no container tier: a
-`--tier container` recipe registers there, but its launch is refused. On Linux,
-`--tier container` (with `allow_container = true` under `[sandbox]`) uses the
-recipe's managed folder instead.
 
 **The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
 recorded run below):
@@ -929,8 +903,7 @@ recorded run below):
   one denied attempt per session). CONNECT passthrough means the egress proxy
   never sees the token.
 - **Registering it.** The CLI builds the OpenAI-flavor brokered shape
-  (`recipe register --name claude-code-subscription --harness pi --tier
-  virtualized`); the app then edits the entrypoint, setup, `extra_env` and
+  (`recipe register --name claude-code-subscription --harness pi`); the app then edits the entrypoint, setup, `extra_env` and
   hosts. Do it in that order: a CLI re-register discards the app's edits
   (`future/0142`), while an app save keeps the recipe's id. After any CLI
   change, press **Refresh** in the app's Sandboxes pane before editing — the pane
@@ -1220,7 +1193,7 @@ planted magic word), the sandbox-attributed `route.decided` to a local oMLX pool
 AND **egress containment end-to-end**: a CONNECT to a non-allowlisted cloud host
 (`api.openai.com`) through the in-guest proxy is DENIED at the policy gate
 (`network.connection_denied/destination_not_in_policy`) — so cloud inference is
-structurally impossible, not just absent from the policy. The youki Linux twin
+structurally impossible, not just absent from the policy. The Linux twin
 (`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
 device milestone.
 
@@ -1290,7 +1263,7 @@ capable models. So OpenCode is now seeded alongside Pi
 (`default-recipes-opencode.seeded`). **Caveat:** tool-calling quality is
 model-dependent — the research's failure cases were weaker models; the
 `proxenos/default` Any alias mitigates this by routing to the operator's *best*
-available model (the most tool-capable). The youki Linux twin
+available model (the most tool-capable). The Linux twin
 (`live_recipe_launch_opencode_broker_flagship`) is the deferred device milestone.
 
 **Operator-registration runbook:**
@@ -1548,10 +1521,9 @@ sshd declared with `--ssh localhost:2222`):
 
 ```console
 # Register (not seeded). --model: a tool-calling model with a window of at
-# least 131,072 tokens; --tier virtualized: the VM floor; --ssh and
-# --agent-brokering only for the SSH backend.
+# least 131,072 tokens; --ssh and --agent-brokering only for the SSH backend.
 proxenos-test-client recipe register --name hermes --harness hermes \
-  --model qwen3.8-27b-vllm --tier virtualized
+  --model qwen3.8-27b-vllm
 
 # Launch from the app, or:
 proxenos-test-client recipe launch <id> --workspace <dir> --harness <dir>
@@ -1610,7 +1582,7 @@ above, this subsection is the one that was measured.
 
 ```console
 proxenos-test-client recipe register --name hermes-fn --harness hermes \
-  --model qwen3.8-flash-next-vllm --tier virtualized
+  --model qwen3.8-flash-next-vllm
 ```
 
 The CLI sets the model and nothing else this setup needs, so the rest is app

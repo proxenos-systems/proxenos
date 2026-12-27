@@ -2102,7 +2102,13 @@ items above keep their own shape.)*
   #1041 at 172bcf8d, outside any record, with cargo-deny 0.19.8 and advisory-db
   6c06395c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails on
-  exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
+  exactly the seven accepted IDs that are left.) (Reading note, 2026-12-27:
+  Tauri 2.13.1 cleared RUSTSEC-2024-0370, and #1114 removed its root mask,
+  outside this record: ruling rr-operator-msrv-192-1. Re-measured on #1114 at
+  76eea355, outside any record, with cargo-deny 0.19.8 and advisory-db
+  3efcfee5: the root check reads `advisories ok` with no
+  `advisory-not-detected` warning, and with the ignore list emptied it fails on
+  exactly the six accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
@@ -2111,6 +2117,12 @@ items above keep their own shape.)*
   resolved. The root and `ee/` results above leave out an unsound crate that
   comes in through another crate, because neither `deny.toml` asks for it: two
   such advisories in each lock on that day, `owed/release-readiness/t9/175`.)
+  (Reading note, 2026-12-27: both files now ask for it, outside this record,
+  and `t9/175` is fixed: ruling rr-operator-advisory-scan-1. With the settings
+  and locks of that fix both checks read `advisories ok`, by cargo-deny 0.20.2
+  and advisory-db 3efcfee5. An advisory that has no number yet is still not
+  reported: `owed/release-readiness/t9/180`. That root result left one out:
+  `z3` 0.21.1, later RUSTSEC-2026-0725, cleared by the move to 0.25.1.)
   REL-4 itself stays open:
   its CLA clause is not closed here.
 
@@ -2462,6 +2474,13 @@ registered in `results/evidence-registry.json`.)*
     `--tier container` no longer restores the managed folder on Windows,
     and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
     container recipe, with or without the key.
+    Superseded by ADR 0039, 2026-12-27: the container tier is gone, and with
+    it the key, the refusal that names it, `--tier`, the startup line and
+    `proxenos-doctor sandbox`. A container request is refused `bad_request`
+    (`a_container_create_is_refused_before_the_backend_runs`,
+    `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint`), and proxd
+    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). Of
+    the pins below, those that no longer exist went with what they pinned.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,
@@ -3081,8 +3100,11 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
   `t6/06`, `t6/07` and `t6/08`.
   **Since 2026-12-26 (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2):** when both stop calls fail, or the
-  helper holds no handle, Windows' own list decides, and our VM is ended by its id. Owed `t6/08` has the live run after
-  a restart of Windows' VM service, what in it is an inference, and what no run shows.
+  helper holds no handle, Windows' own list decides, and our VM is ended by its id. A VM that the helper holds is gone
+  only when two lists 3 s apart lack it (rr-operator-vm-stop-two-lists-1). A helper that holds no handle believes one
+  list, and it refuses our VM with an error when the list names no owner, as after a restart of Windows' VM service.
+  `t6/08` was closed with that on 2026-12-27 (#1117). It has the live run after such a restart, what in it is an
+  inference, and what no run shows. `t6/06` and `t6/07` stay open.
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
   strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
   helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves). Spliced at `155e4ff6` on a Windows

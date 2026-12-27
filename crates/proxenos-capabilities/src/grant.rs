@@ -221,7 +221,7 @@ pub enum CredentialOperation {
 /// axis of [`CapabilityGrant::SandboxLifecycle`] (byzantion/phase-8).
 ///
 /// `SeparateKernel` is the micro-VM floor ("at least a separate
-/// kernel"); `Container` is the Linux container tier. A
+/// kernel"); `Container` is the removed Linux container tier (ADR 0039). A
 /// `SandboxLifecycle` grant lists the tiers its holder may *create*;
 /// attenuation is set-subset, so a grant scoped to `{SeparateKernel}`
 /// makes the VM floor MANDATORY for its holder. Kept self-contained
@@ -231,7 +231,8 @@ pub enum CredentialOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum IsolationTier {
-    /// The Linux container tier (youki). Does NOT imply a separate kernel.
+    /// The Linux container tier, removed (ADR 0039). Stored grants still hold
+    /// it; nothing that names it starts. Does NOT imply a separate kernel.
     Container,
     /// At least a separate kernel — a micro-VM (Linux: Firecracker;
     /// macOS AVF / Windows HCS already meet the floor).

@@ -33,7 +33,7 @@ works by design. The harness gets no ambient access, only what the daemon grants
 and records:
 
 - **It runs the harness inside an OS-enforced sandbox.** On Linux that is a Firecracker
-  micro-VM — or, if you opt in, an OCI container (`libcontainer`/youki); on macOS an Apple
+  micro-VM; on macOS an Apple
   Virtualization Framework VM (Apple Silicon only); on Windows a Hyper-V Linux micro-VM
   via the Host Compute Service. Per-sandbox daemon channels (control, network egress,
   inference) are the harness's only outbound surface: no ambient network, filesystem,
@@ -83,8 +83,8 @@ There are no published builds yet: today every platform runs from a source build
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Hardware | Apple Silicon only | x86_64 (the guest images are built for x86_64 only) | x86_64, with Hyper-V available |
-| Sandbox | Apple Virtualization Framework VM | Firecracker micro-VM (the default); OCI container, **off unless you opt in** | Hyper-V Linux micro-VM via the Host Compute Service |
+| Hardware | Apple Silicon only | x86_64 with `/dev/kvm` (the guest images are built for x86_64 only) | x86_64, with Hyper-V available |
+| Sandbox | Apple Virtualization Framework VM | Firecracker micro-VM | Hyper-V Linux micro-VM via the Host Compute Service |
 | Daemon runs as | your user | your user, rootless; **running as root is unsupported** (it warns at every start) | your user, never elevated; a narrow LocalSystem helper service owns only the VMs |
 | Desktop app | yes | yes (AppImage) | no: the CLI only |
 | Credential store | Keychain | Secret Service | Credential Manager |
@@ -108,7 +108,7 @@ flowchart TB
     app["Control-plane app / CLI<br/>(ordinary IPC client, no authority)"]
 
     subgraph host["Your machine"]
-        subgraph sandbox["Sandbox: untrusted harness<br/>(container or micro-VM on Linux, VM on macOS / Windows)"]
+        subgraph sandbox["Sandbox: untrusted harness<br/>(micro-VM on Linux, VM on macOS / Windows)"]
             harness["Coding harness<br/>(e.g. Claude Code)"]
         end
 
@@ -169,14 +169,12 @@ guidelines the code tries to honor.
    interactive choice, not ambient access. (A provider-sanctioned flow that brokered
    subscriptions out of the guest too would be better; that needs the provider's
    blessing.)
-2. **Sandboxed by default — and the isolation tier is policy.** Harnesses are untrusted
-   code and run contained from the first launch on all four backends (containers and
-   Firecracker micro-VMs on Linux, AVF VMs on macOS, HCS Linux-UVMs on Windows) —
-   containment is the defense, not a hardening toggle. On Linux the seeded recipes
-   request the virtualized (micro-VM) floor; the tier itself is capability-mediated
-   (a grant can make the VM floor mandatory for its holder), and a tier never moves
-   silently in either direction — an unsupported request is a typed refusal, never a
-   quiet downgrade.
+2. **Sandboxed by default, always in a virtual machine.** Harnesses are untrusted code
+   and run contained from the first launch on all three systems (Firecracker micro-VMs on
+   Linux, AVF VMs on macOS, HCS Linux-UVMs on Windows) — containment is the defense, not
+   a hardening toggle. There is no weaker kind to fall back to: a machine that cannot run
+   the VM refuses the launch and says why, and a request for a kind of sandbox that does
+   not exist is a typed refusal, never a quiet change.
 3. **Capability-based security is the keystone.** Every consequential operation is
    mediated by an unforgeable, attenuable capability (Principle 16). The check is
    impossible to forget: the proof-of-authorization token (`CapabilityCheckPass`) has no
@@ -271,7 +269,7 @@ so a clone and a source build is the way in. Roughly:
    the sandbox guest images are built with one.
 2. **Build:** `cargo build --workspace`. On macOS, sign `proxd` with the virtualization
    entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
-   an ad-hoc signature is enough). On Linux, the default micro-VM tier also needs the
+   an ad-hoc signature is enough). On Linux, every sandbox also needs the
    `firecracker` binary, `/dev/kvm` and a Firecracker guest image you build yourself
    ([below](#sandbox-images)). On Windows the programs need Microsoft's free Visual C++
    package, which Windows itself does not seem to bring. Microsoft's build tools do, so the
@@ -293,7 +291,7 @@ so a clone and a source build is the way in. Roughly:
    `uninstall-service`, delete that `Proxenos` folder by hand, then run `install-service`
    from the new build: it refuses while the folder is there.
 3. **Run `proxd`** as your own user. `proxenos-doctor` checks the host
-   (`proxenos-doctor virtualization`, `proxenos-doctor sandbox`).
+   (`proxenos-doctor virtualization`).
 4. **Add a backend:** register a local engine with `proxenos-test-client backend
    register`. A hosted provider also needs its key enrolled and the hosted opt-in
    ([`docs/architecture/backends.md`](docs/architecture/backends.md),
@@ -305,9 +303,8 @@ so a clone and a source build is the way in. Roughly:
    yet. The seeded recipes need no routing setup: their model alias resolves to your
    best available pool.
 5. **Launch a harness:** `proxenos-test-client recipe launch <recipe id> --workspace <dir>`.
-   Add `--harness <dir>` only on macOS or the opt-in Linux container tier: the Linux and
-   Windows VM tiers refuse it, since the harness's home there is the recipe's own disk
-   image. The commands and their options are in
+   Add `--harness <dir>` only on macOS: the Linux and Windows VMs refuse it, since the
+   harness's home there is the recipe's own disk image. The commands and their options are in
    [`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md);
    credentials, backends and routing have their own deep-dives under
    [`docs/architecture/`](docs/architecture/).
@@ -386,17 +383,14 @@ so install a [Z3 release](https://github.com/Z3Prover/z3/releases) there; on Win
 `Z3_SYS_Z3_HEADER` at its `z3.h` and `LIB` at its `bin`), then
 `cargo nextest run -p proxenos-prover --features smt`.
 
-One Linux *runtime* prerequisite is separate from the build: the virtualized
-(micro-VM) tier runs an external `firecracker` binary (v1.19.0 or a later v1.19.x —
+One Linux *runtime* prerequisite is separate from the build: every sandbox is a
+micro-VM ([ADR 0039](docs/decisions/0039-every-sandbox-is-a-virtual-machine.md)), which
+runs an external `firecracker` binary (v1.19.0 or a later v1.19.x —
 version-checked at daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
-`PATH`). Recipes and the CLI request this virtualized tier by default; without the
-binary — or without `/dev/kvm` — a micro-VM launch refuses with a typed error. The
-container tier (the host's shared kernel) is opt-in: set `allow_container = true`
-under `[sandbox]` in `<state_dir>/config.toml`, restart proxd, and request
-`--tier container` ([ADR 0038](docs/decisions/0038-linux-container-tier-is-opt-in.md)).
-It expects a cgroups-v2 host; full rootless isolation parity needs Landlock
-(kernel ≥ 6.2).
+`PATH`). Without the binary — or without `/dev/kvm` — a launch refuses with a typed
+error, and the rest of proxd runs. A shared folder also needs Landlock on the host
+(kernel ≥ 5.13).
 
 A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
 `pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in
@@ -411,12 +405,13 @@ on Fedora); without it the ask proceeds with no banner.
 
 Each sandbox tier runs a Linux guest image that ships inside `proxd`:
 
-- **Linux** (the container tier's base image) and **macOS** (the AVF guest): built by
-  `cargo build` itself, through the container engine.
+- **macOS** (the AVF guest): built by `cargo build` itself, through the container engine.
+  On Linux `cargo build` builds a base image the same way; `proxd` still needs it to start,
+  but no sandbox runs it any more.
 - **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
   with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
   Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the
-  result before building `proxd`; without it the micro-VM tier is simply absent.
+  result before building `proxd`; without it that `proxd` can start no sandbox.
 - **Windows** (HCS): likewise built on Linux, with
   [`assets/windows-guest/build.sh`](assets/windows-guest/build.sh), and supplied through
   `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE`.
@@ -464,17 +459,17 @@ the app may write (the endpoint's `http_listen` and `http_listen_require_key` ar
 others; key-scoped, format-preserving, applied through a real in-app daemon restart) —
 and an in-app
 **ceremony composer** for relay changes, where the phone remains the only signer.
-Recipe launch is isolation-tier-aware: container vs micro-VM labels, and on the Linux
-micro-VM tier sharing a workspace folder is optional — pick one and the sandbox edits
-those files in place over a 9p share plane (Firecracker has no virtio-fs), or leave it
-empty for VM-private scratch. The harness's own home is the recipe's disk image on that
-tier, so its tools persist across launches. The fleet surfaces were
-live-proven driving the real fleet from the app on both macOS and Linux; the tier-aware
-micro-VM launch was recorded live from the app on Linux, where the tier exists.
+When a recipe is launched on Linux, sharing a workspace folder is optional — pick one and
+the sandbox edits those files in place over a 9p share plane (Firecracker has no
+virtio-fs), or leave it empty for VM-private scratch. The harness's own home is the
+recipe's disk image there, so its tools persist across launches. The fleet surfaces were
+live-proven driving the real fleet from the app on both macOS and Linux; the micro-VM
+launch was recorded live from the app on Linux.
 
 Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-contained
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because
-its bubblewrap sandbox can't host `proxd`'s rootless youki containers), both with in-app
+`proxd` would need the host's folders, `/dev/kvm` and the session bus, so little of its
+sandbox would be left), both with in-app
 updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml`
 but not yet published; until the first packaged release, build locally with the scripts
 below.
@@ -756,7 +751,7 @@ proxenos/
 │   ├── proxenos-identity/          # users, sessions, auth             (foundation)
 │   ├── proxenos-capabilities/      # capability engine + policies      (foundation)
 │   ├── proxenos-credentials/       # credential broker + resolver      (foundation)
-│   ├── proxenos-sandbox/           # containers, VMs, egress, channels (foundation)
+│   ├── proxenos-sandbox/           # VMs, egress, channels             (foundation)
 │   │
 │   ├── proxenos-pools/             # pool registry                     (v1.0)
 │   ├── proxenos-backends/          # adapters: oMLX, LM Studio, llama.cpp, vLLM + hosted (v1.0)
@@ -813,8 +808,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   is pinned in `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
-- **Sandboxing:** `libcontainer` from youki (pinned `=0.7.0`) and Firecracker (an
-  external, version-pinned binary driven over its API socket) on Linux; Apple
+- **Sandboxing:** Firecracker (an external, version-pinned binary driven over its API
+  socket) on Linux, where `libcontainer` from youki (pinned `=0.7.0`) is still linked in
+  but starts no sandbox; Apple
   Virtualization Framework via `proxenos-avf` (over the registry crate
   `objc2-virtualization`, pinned `=0.3.2`) on macOS; the Host
   Compute Service via `proxenos-hcs` + the narrow `proxenos-hcs-helper` LocalSystem
@@ -859,7 +855,7 @@ codenames are in [`docs/naming.md`](docs/naming.md).
   identity, capabilities, credentials, sandboxing, network policy, pool registry,
   backends, harness recipes, routing, endpoint, app, Linux packaging.
 - [`docs/decisions/`](docs/decisions/) — Architectural Decision Records
-  (ADR 0001–0038).
+  (ADR 0001–0039).
 - [`docs/prds/v1.0/README.md`](docs/prds/v1.0/README.md) — the v1.0 product phase plan;
   [`docs/prds/byzantion/README.md`](docs/prds/byzantion/README.md) — the Byzantion
   (mesh) phase plan, ten phases closed;

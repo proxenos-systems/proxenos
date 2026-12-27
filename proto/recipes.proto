@@ -18,8 +18,7 @@ import "sandbox.proto";
 //   - Every recipe-owned enum has a `*_UNSPECIFIED = 0` proto3 default that
 //     is never a valid domain value; the decoder rejects it. The imported
 //     `SandboxKindRequestProto` keeps its OWNING file's decode convention
-//     (sandbox.proto: UNSPECIFIED decodes as the platform's own sandbox,
-//     NATIVE on Linux and NATIVE_VM on macOS and Windows) — one decode rule
+//     (sandbox.proto: UNSPECIFIED decodes as NATIVE_VM) — one decode rule
 //     per enum across the codebase, not two subtly different ones.
 //   - Option<String> maps to a bare string with `"" = None`; the Rust
 //     validator rejects `Some("")`.
@@ -51,7 +50,7 @@ message CredentialHandleRefProto {
 // the host path for each role is supplied at launch time (`launch_params`),
 // never stored. How it realizes is decided per launch (byzantion/9.5): a
 // host bind wherever paths are supplied — 9p shares on the Linux micro-VM
-// tier, virtio-fs on AVF, an OCI bind on youki — or guest-local tmpfs
+// tier, virtio-fs on AVF — or guest-local tmpfs
 // scratch when a Linux micro-VM launch supplies none.
 message RecipeMountProto {
   MountRoleProto role = 1;

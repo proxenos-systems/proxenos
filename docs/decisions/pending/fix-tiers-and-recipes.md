@@ -9,7 +9,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** partly superseded by rr-container-tier-texts-2
+- **Status:** superseded by rr-container-tier-removed-1
 - **Question:** macOS and Windows have no container tier, but a request for one ran the VM there (owed/release-readiness/t7/13). Should it be refused, in what words, and what do a request that names no kind and a recipe stored earlier with no kind get?
 - **Decision:**
   1. A container create or recipe launch on macOS and Windows refuses `unavailable`, before anything is issued and whatever `allow_container` says. The operator approved the refusal's words.
@@ -23,7 +23,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-1
 - **Question:** With the container tier refused on macOS and Windows (rr-container-tier-linux-only-1), what does the recipe editor's Require virtualized box do there: stay but locked on, disappear, or keep only a new help text?
 - **Decision:** It stays, is on and cannot be turned off. A stored container recipe shows it off, with a warning, and saving with it turned on fixes the recipe in place. The help texts for a Mac or Windows and for Linux are approved. The launch dialog adds no check of its own.
 - **Why:** The operator approved it as asked and gave no further reason. The question's reason: without the box, a stored container recipe has no fix in the app.
@@ -33,7 +33,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-1
 - **Question:** ADR 0038, invariants.md, `.claude/rules/vm-backends.md` and harness-recipes.md said that macOS and Windows run a container request in the VM. Which words replace that once the request is refused?
 - **Decision:** The nine texts are approved as proposed. The Windows image paragraph keeps "both kinds", because it describes the mount function, which still answers for both; a new sentence says that only a VM request reaches HCS or AVF. CLAUDE.md and the dated note in ADR 0026 stay as they are.
 - **Why:** The operator approved it as asked and gave no further reason.
@@ -43,7 +43,7 @@
 
 - **Date:** 2026-12-22
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-container-tier-removed-1
 - **Question:** The review of the change found that the refusal's last sentence is wrong for a recipe saved from now on, that no document says what a capability limited to the container tier covers off Linux, and that closed texts still state the old behaviour. Which words correct them?
 - **Decision:** The three sets of words are approved as proposed. The refusal says that a recipe saved without a tier by an earlier version counts as a container recipe. ADR 0038's amendment says that off Linux a capability limited to the container tier no longer covers a request that names no kind. Six dated notes go after the old text, which stays: two in byzantion phase 8, three in release-readiness (the T4b, T7f and harness-image closes) and one in gortyn phase 4. The first words of the T7f note named the wrong cause for the end of the managed folder on Windows; corrected words were approved the same day.
 - **Why:** The operator approved it as asked and gave no further reason.

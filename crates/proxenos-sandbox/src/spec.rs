@@ -25,9 +25,11 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SandboxKindRequest {
-    /// The Linux container tier (`NativeLinux`), opt-in there (ADR 0038).
-    /// macOS and Windows have no container tier and refuse it.
-    Native,
+    /// A number on the wire or in a stored recipe that names no kind (the
+    /// removed Linux container's 1 among them, ADR 0039). Decoding keeps it, so
+    /// that a stored recipe stays readable and unchanged; every door that takes a
+    /// request refuses it, and nothing turns it into a VM.
+    Unknown(i32),
     /// Reserved for the WASM component host (`docs/future/0017`) — a sibling
     /// execution primitive sharing the management plane, not a process-trait
     /// backend; fails today without a Wasmtime build.
