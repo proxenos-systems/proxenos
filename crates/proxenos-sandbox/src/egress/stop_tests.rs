@@ -105,8 +105,8 @@ pub(super) async fn held_rig(mesh: bool, hold: Hold) -> (Rig, Arc<HeldAudit>) {
 }
 
 /// What proxd's stop does with its egress connections and its store. Its own
-/// bound is shorter; a slow test machine gets [`PATIENCE`]. Returns the state
-/// directory.
+/// bound is shorter; a slow test machine gets [`PATIENCE`]. Returns the rig's
+/// TempDir, which holds the state directory.
 async fn stop(rig: Rig) -> TempDir {
     let Rig {
         tmp,
