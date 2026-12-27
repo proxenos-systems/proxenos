@@ -45,11 +45,12 @@
 #    still holds the old issuer's voucher, and one that has already fetched a
 #    new one. The old issuer's voucher admits nobody any more. With --slow, also
 #    a seat whose first forced refresh still reaches the old service: here it
-#    comes back at its next one, 10 minutes later. A seat that has fetched a
-#    voucher since it last bound its relay can need 10 minutes more: at the first
-#    refusal it binds again at once with the old issuer's saved voucher, and it
-#    binds again at most once in 10 minutes. That is read from the code, and no
-#    step shows it. The second service starts on the first one's port, which
+#    comes back at its next one, 10 minutes later, or 10 minutes after that. A
+#    seat that has fetched another voucher from the old service since it last
+#    bound its relay, as each does at its start, can need 10 minutes more: at the
+#    first refusal it binds again at once with that saved voucher, and it binds
+#    again at most once in 10 minutes. That is read from the code, and no step
+#    asserts it. The second service starts on the first one's port, which
 #    stands in for a DNS change; there is no DNS here. This is the hard cut
 #    (docs/future/0325, step 4), with the old key unpinned at once, and not the
 #    rotation of invariants.md: pin both, rotate the mint, unpin the old.
