@@ -107,10 +107,10 @@ struct NewMemberSummary: View {
     var holderLines: [String] = []
 
     /// A re-enrollment when the keys are those of a member this request
-    /// removes; a re-added machine when only the endpoint is, or when the
-    /// endpoint is that of a member removed earlier, whatever the key; else
-    /// a new machine, whose holder lines name any other member. The full
-    /// sentence for each is in the change's detail.
+    /// removes and no other member is named for them; else a re-added machine
+    /// when the last holder of the endpoint gave it up by its removal, here or
+    /// earlier, whatever the key; else a new machine, whose holder lines name
+    /// any other member. The full sentence for each is in the change's detail.
     static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
         if let prior { return ApprovalShortCopy.reenroll(prior) }
         return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine
