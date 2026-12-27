@@ -44,9 +44,13 @@
 #    pinned, and both seats come back without a restart of their own: one that
 #    still holds the old issuer's voucher, and one that has already fetched a
 #    new one. The old issuer's voucher admits nobody any more. With --slow, also
-#    a seat whose first forced refresh still reaches the old service: it comes
-#    back at its next one, 10 minutes later. The second service starts on the
-#    first one's port, which stands in for a DNS change; there is no DNS here.
+#    a seat whose first forced refresh still reaches the old service: here it
+#    comes back at its next one, 10 minutes later. By the code it can take one
+#    more such wait, if the new voucher comes only after the seat has bound its
+#    relay again: that too happens at most once in 10 minutes. The second service
+#    starts on the first one's port, which stands in for a DNS change; there is
+#    no DNS here. This is the hard cut, with the old key unpinned at once, and
+#    not the rotation of invariants.md: pin both, rotate the mint, unpin the old.
 # The known limit, from the tree: a plain-HTTP relay can never enter a
 # signed relay ceiling (mint requires https), and at installed epoch > 0 an
 # empty ceiling is LAN-only, which also keeps the voucher fetch dormant. So
