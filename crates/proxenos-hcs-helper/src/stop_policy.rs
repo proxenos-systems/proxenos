@@ -22,11 +22,6 @@ use proxenos_types::Guid;
 /// needs no case: its terminate succeeds.
 const ALREADY_STOPPED: i32 = 0x8037_0110_u32 as i32;
 
-/// `RPC_S_UNKNOWN_IF`: what both calls return on a handle from before a restart of
-/// Windows' VM service (`vmcompute`), each time, while the VM runs on (measured on a
-/// Windows box, 2026-12-23). It says nothing about the VM, so it is never a stop.
-const DEAD_HANDLE: i32 = 0x8007_06b5_u32 as i32;
-
 /// A stop the helper may report.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -41,13 +36,16 @@ pub enum Stop {
 /// entry, so after an `Err` a retry still has the handle, and a second stop
 /// arriving during the first is never told that the VM is gone.
 ///
-/// Without a handle that answers, the VM is stopped by its id: for a handle that a
-/// restart of Windows' VM service has made useless, and for an id that this helper
-/// does not hold, since it may itself have restarted. Then `look_up` decides: a VM
-/// that Windows does not list is gone, ours is opened anew and ended by
-/// `terminate_by_id`, and another owner's is an error and not touched. That restart also
-/// makes Windows forget the owner, so a VM listed without one is ours only when this
-/// helper made it and still holds it; else it may be anybody's, and is an error too.
+/// When both calls fail, the VM is stopped by its id: a restart of Windows' VM service
+/// makes the handle useless while the VM runs on. No list of error codes decides this, for
+/// two such restarts gave two (`0x800706b5` and `0x800706bf`, measured on a Windows box in
+/// December 2026). An id that this helper does not hold is stopped so too, since it may
+/// itself have restarted. Then `look_up` decides: a VM that Windows does not list is gone,
+/// ours is opened anew and ended by `terminate_by_id`, and another owner's is an error and
+/// not touched. That restart also makes Windows forget the owner, so a VM listed without
+/// one is ours only when this helper made it and still holds it; else it may be anybody's,
+/// and is an error too. Nor is a held VM opened by its id once its entry is gone or
+/// another's: another stop ended first, and a new VM may have the id.
 ///
 /// Blocks for as long as these calls do.
 pub fn stop_uvm<H>(
@@ -58,14 +56,26 @@ pub fn stop_uvm<H>(
     look_up: impl FnOnce() -> Result<Listed, HcsError>,
     terminate_by_id: impl FnOnce() -> Result<(), HcsError>,
 ) -> Result<Stop, HcsError> {
-    let stop_by_id = |held: bool| match look_up()? {
+    let holds = |vm: &Arc<H>| {
+        let map = vms.lock().expect("vm map poisoned");
+        map.get(&vm_id)
+            .is_some_and(|current| Arc::ptr_eq(current, vm))
+    };
+    let stop_by_id = |held: Option<&Arc<H>>| match look_up()? {
         Listed::No => Ok(Stop::Unknown),
-        Listed::Unowned if !held => Err(HcsError::Handle {
+        Listed::Unowned if held.is_none() => Err(HcsError::Handle {
             context: "stop by id",
             detail: "Windows lists this VM without an owner, as after a restart of its VM \
                      service, and this helper does not hold it; it is left alone. An \
                      administrator can end it with `hcsdiag kill` and its id",
         }),
+        Listed::Ours | Listed::Unowned if held.is_some_and(|vm| !holds(vm)) => {
+            Err(HcsError::Handle {
+                context: "stop by id",
+                detail: "this helper no longer holds the VM that this stop was for: another \
+                         stop ended first; nothing was opened",
+            })
+        }
         Listed::Ours | Listed::Unowned => stopped(terminate_by_id()).map(|()| Stop::Confirmed),
         Listed::Anothers => Err(HcsError::Handle {
             context: "stop by id",
@@ -74,21 +84,13 @@ pub fn stop_uvm<H>(
     };
     let vm = vms.lock().expect("vm map poisoned").get(&vm_id).cloned();
     let Some(vm) = vm else {
-        return stop_by_id(false);
+        return stop_by_id(None);
     };
-    match shutdown(&vm) {
-        Ok(()) => {}
-        Err(
-            e @ HcsError::Hcs {
-                hr: DEAD_HANDLE, ..
-            },
-        ) => {
-            tracing::warn!(%vm_id, error = %e, "the VM's handle is dead; stopping it by its id");
-            stop_by_id(true)?;
-        }
-        Err(e) => {
-            tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
-            stopped(terminate(&vm))?;
+    if let Err(e) = shutdown(&vm) {
+        tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
+        if let Err(e) = stopped(terminate(&vm)) {
+            tracing::warn!(%vm_id, error = %e, "terminate failed too; stopping the VM by its id");
+            stop_by_id(Some(&vm))?;
         }
     }
     // Only the VM just stopped: when another stop of it finished first, a
@@ -154,14 +156,23 @@ mod tests {
     }
 
     /// A running VM's shutdown fails with `0x80070032`. When its terminate
-    /// fails too, on any result but "already stopped", nothing is confirmed:
-    /// an error, the handle kept, and a retry that works then releases it.
+    /// fails too, by the handle and by the id, on any result but "already stopped",
+    /// nothing is confirmed: an error, the handle kept, and a retry that works then
+    /// releases it.
     #[test]
     fn a_failed_terminate_keeps_the_handle_and_is_an_error() {
         // Access denied; a wait that timed out; invalid state.
         for hr in [0x8007_0005, 0x8007_05b4, 0x8037_0105] {
             let vms = one_vm();
-            let err = stop_by_handle(&vms, |_| failed(0x8007_0032), |_| failed(hr)).unwrap_err();
+            let err = stop_uvm(
+                &vms,
+                VM,
+                |_| failed(0x8007_0032),
+                |_| failed(hr),
+                || Ok(Listed::Ours),
+                || failed(hr),
+            )
+            .unwrap_err();
             assert!(err.to_string().contains(&format!("{hr:#010x}")), "{err}");
             assert!(held(&vms), "{hr:#010x}: the handle is kept");
             let retry = stop_by_handle(&vms, |_| failed(0x8007_0032), |_| Ok(()));
@@ -197,19 +208,62 @@ mod tests {
         assert!(Arc::ptr_eq(&vms.lock().unwrap()[&VM], &new));
     }
 
+    /// As above, but the second stop's handle is dead, so it would go by the id: that is
+    /// the new VM's by now, or nobody's. Nothing is opened, and it is an error.
+    #[test]
+    fn a_late_stop_by_id_opens_no_new_vm_of_the_same_id() {
+        for listed in [Listed::Ours, Listed::Unowned] {
+            for new in [Some(Arc::new(())), None] {
+                let vms = one_vm();
+                let error = stop_uvm(
+                    &vms,
+                    VM,
+                    |_| failed(0x8007_06bf),
+                    |_| failed(0x8007_06bf),
+                    || {
+                        let mut map = vms.lock().unwrap();
+                        map.remove(&VM);
+                        map.extend(new.clone().map(|new| (VM, new)));
+                        Ok(listed)
+                    },
+                    || unreachable!("{listed:?}: opened"),
+                )
+                .unwrap_err();
+                assert!(error.to_string().contains("no longer holds"), "{error}");
+                match (new, vms.lock().unwrap().get(&VM)) {
+                    (Some(new), Some(kept)) => assert!(Arc::ptr_eq(&new, kept)),
+                    (new, kept) => assert_eq!((new, kept), (None, None)),
+                }
+            }
+        }
+    }
+
     /// Owed release-readiness/t6/08. A handle from before a restart of Windows' VM service
-    /// answers `0x800706b5` for a VM that runs on, and a helper that restarted holds none:
-    /// then Windows' own list decides. "Gone" is said only when Windows does not list the
-    /// VM, and nothing but ours is opened: without an owner, only one that is held.
+    /// fails for a VM that runs on, and not always with the same code; a helper that
+    /// restarted holds none: then Windows' own list decides. "Gone" is said only when
+    /// Windows does not list the VM, and nothing but ours is opened: without an owner, only
+    /// one that is held.
     #[test]
     fn a_vm_without_a_handle_that_answers_is_stopped_by_its_id() {
         const DEAD: u32 = 0x8007_06b5;
+        /// What the handle's shutdown and terminate say, and none when it is not held: the
+        /// two codes measured after such a restart, access denied, a wait that timed out,
+        /// and one that nobody has seen.
+        const HANDLE: [Option<(u32, u32)>; 6] = [
+            Some((DEAD, DEAD)),
+            Some((0x8007_06bf, 0x8007_06bf)),
+            Some((0x8007_0032, 0x8007_0005)),
+            Some((0x8007_0032, 0x8007_05b4)),
+            Some((0x8000_ffff, 0x8000_ffff)),
+            None,
+        ];
         const STOPPED: u32 = 0x8037_0110;
         const DENIED: u32 = 0x8037_011b;
         /// What the list says; the terminate's HRESULT, 0 for one that worked and none
         /// when it may not run; the stop or a part of its error.
         type Row = (Result<Listed, u32>, Option<u32>, Result<Stop, &'static str>);
-        for holds in [true, false] {
+        for handle in HANDLE {
+            let holds = handle.is_some();
             let (gone, unowned): (_, Row) = if holds {
                 let ended = Ok(Stop::Confirmed);
                 (Stop::Confirmed, (Ok(Listed::Unowned), Some(0), ended))
@@ -229,7 +283,7 @@ mod tests {
                 (Err(DEAD), None, Err("0x800706b5")),
             ];
             for (listed, terminate, wanted) in rows {
-                let row = format!("holds {holds}, {listed:x?}, {terminate:x?}");
+                let row = format!("handle {handle:x?}, {listed:x?}, {terminate:x?}");
                 let vms = one_vm();
                 let id = if holds {
                     VM
@@ -240,8 +294,8 @@ mod tests {
                 let stop = stop_uvm(
                     &vms,
                     id,
-                    |_| if holds { failed(DEAD) } else { unreachable!() },
-                    |_| unreachable!("{row}: the dead handle is not asked twice"),
+                    |_| failed(handle.expect("not held").0),
+                    |_| failed(handle.expect("not held").1),
                     || listed.map_err(|hr| failed(hr).unwrap_err()),
                     || {
                         terminated.set(true);

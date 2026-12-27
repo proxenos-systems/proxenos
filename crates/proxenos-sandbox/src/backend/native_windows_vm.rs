@@ -1117,8 +1117,8 @@ impl NativeWindowsVmBackend {
     /// task goes on asking ([`stop_until_confirmed`]), since no row names this
     /// UVM and no `destroy()` can.
     ///
-    /// The create's error waits for this. One stop takes up to 60 s when the
-    /// helper answers and 90 s when it does not, so three take about 4.5 minutes
+    /// The create's error waits for this. One stop takes up to 100 s when the
+    /// helper answers and 120 s when it does not, so three take about 6 minutes
     /// at most; stops that fail at once add about 3 s. Reconcile's
     /// [`RECONCILE_SHUTDOWN_DEADLINE`] is not used here: it is shorter than one
     /// slow stop.
@@ -1752,7 +1752,7 @@ const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
 const RECONCILE_SHUTDOWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Wall-clock ceiling on the entire reconcile shutdown pass. A single stop may take
-/// `HelperClient::shutdown_uvm`'s own 90 s, so a helper that accepts and then never
+/// `HelperClient::shutdown_uvm`'s own 120 s, so a helper that accepts and then never
 /// answers would otherwise hold daemon startup for that long per UVM and attempt.
 const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
