@@ -180,8 +180,7 @@ PLATFORM=linux/amd64 KERNEL_VERSION="$KERNEL_VERSION" bash "$WORKSPACE_DIR/tools
 log "[3/6] exporting rootfs"
 if [[ -n "$GUEST_RELEASE" ]]; then
     # The stage as it was built: `export` adds files of the engine's own.
-    "$ENGINE" build --platform linux/amd64 --target rootfs \
-        --build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
+    "$ENGINE" build --platform linux/amd64 --target rootfs "${GUEST_BUILD_ARGS[@]}" \
         --output "type=tar,dest=$OUT_DIR/rootfs-raw.tar" \
         --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 else

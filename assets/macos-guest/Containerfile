@@ -50,7 +50,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # (assets/guest-release.sh); an ordinary build leaves this step empty.
 ARG DEBIAN_SNAPSHOT=
 COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
-RUN sh /tmp/guest-apt-snapshot.sh use && rm /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh use
 
 # `linux-image-cloud-arm64` is Debian's minimal cloud-VM kernel
 # (Linux 6.x with virtio_blk + virtio_net built into the initrd
@@ -108,7 +108,7 @@ RUN sh /tmp/guest-apt-snapshot.sh use && rm /tmp/guest-apt-snapshot.sh
 # `cpio --reproducible` only when it is set; without it the initrd carries
 # the build's inode numbers. `systemd-sysusers` writes that date, not the
 # build day, into /etc/shadow.
-RUN apt-get update \
+RUN sh /tmp/guest-apt-snapshot.sh update \
  && SOURCE_DATE_EPOCH=1 apt-get install -y --no-install-recommends \
         linux-image-cloud-arm64 \
         kmod \
@@ -122,7 +122,7 @@ RUN apt-get update \
  && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
       ge 20250419+deb13u1 \
       || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /tmp/guest-apt-snapshot.sh
 
 # Git's SSH transport must be runnable in the packaged rootfs.
 RUN ssh -V

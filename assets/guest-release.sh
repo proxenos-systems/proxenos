@@ -3,7 +3,7 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The release mode of the guest images, sourced by the macOS, Firecracker and
-# Windows guests' build.sh and by both build-kernel.sh. With
+# Windows guests' build.sh and, in the release mode only, by both build-kernel.sh. With
 # PROXENOS_GUEST_RELEASE=1 the Debian packages come from the one date in
 # assets/guest-snapshot, and the guest agent is compiled and the archive packed in
 # assets/guest-tools' container, so the bytes do not depend on the host. Unset or
@@ -38,8 +38,14 @@ guest_release_check() {
     # Docker only: podman 5.7.0 wrote three images without what their last step
     # makes, the Firecracker guest's init among it, and reported success.
     command -v docker >/dev/null 2>&1 || guest_release_stop "needs Docker, and there is no docker in PATH"
-    if [[ "$(docker --version 2>&1)" == *[Pp]odman* ]]; then
+    # Both the client and the server: Docker's own client can talk to podman's socket.
+    if [[ "$(docker --version 2>&1; docker version 2>&1)" == *[Pp]odman* ]]; then
         guest_release_stop "needs Docker, and this docker is podman"
+    fi
+    # For a day that is still to come snapshot.debian.org serves its newest packages,
+    # which change until then. Without a `date` the comparison stops the build too.
+    if [[ "${DEBIAN_SNAPSHOT%%T*}" > "$(date -u +%Y%m%d)" ]]; then
+        guest_release_stop "the day in assets/guest-snapshot, $DEBIAN_SNAPSHOT, is still to come"
     fi
     ENGINE=docker
     GUEST_BUILD_ARGS=(--build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT")

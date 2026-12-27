@@ -72,10 +72,15 @@ mkdir -p "$OUT_DIR"
 
 log() { echo "build-firecracker-kernel: $*" >&2; }
 
-# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
-# shellcheck source=assets/guest-release.sh
-. "$SCRIPT_DIR/../guest-release.sh"
-guest_release_check
+# The release mode (PROXENOS_GUEST_RELEASE=1). An ordinary build reads no other file
+# of ours: the published archive of the kernel's sources holds this script without them.
+GUEST_RELEASE="" DEBIAN_SNAPSHOT="" APT_SNAPSHOT_SCRIPT=/dev/null
+if [[ -n "${PROXENOS_GUEST_RELEASE:-}" ]]; then
+    # shellcheck source=assets/guest-release.sh
+    . "$SCRIPT_DIR/../guest-release.sh"
+    guest_release_check
+    APT_SNAPSHOT_SCRIPT="$SCRIPT_DIR/../guest-apt-snapshot.sh"
+fi
 
 # The kernel that this file builds with Debian's packages of assets/guest-snapshot,
 # the same as CI's FCGUEST_VMLINUX_SHA256 (docs/build/base-image.md).
@@ -120,10 +125,14 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         export KBUILD_BUILD_TIMESTAMP="@0"
         export KBUILD_BUILD_USER=proxenos
         export KBUILD_BUILD_HOST=proxenos-guest-build
-        # The script on stdin.
-        cat > /tmp/guest-apt-snapshot.sh
-        sh /tmp/guest-apt-snapshot.sh use
-        apt-get update -qq
+        if [ -n "$DEBIAN_SNAPSHOT" ]; then
+            # The script on stdin, which only a release build sends.
+            cat > /tmp/guest-apt-snapshot.sh
+            sh /tmp/guest-apt-snapshot.sh use
+            sh /tmp/guest-apt-snapshot.sh update
+        else
+            apt-get update -qq
+        fi
         apt-get install -y -qq --no-install-recommends \
             build-essential flex bison bc libelf-dev libssl-dev \
             curl ca-certificates kmod >/dev/null
@@ -202,7 +211,7 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         # For the archive of its sources: the configuration it was built with.
         cp .config /out/vmlinux.config
         log "done"
-    ' < "$SCRIPT_DIR/../guest-apt-snapshot.sh" >&2
+    ' < "$APT_SNAPSHOT_SCRIPT" >&2
 
 SIZE=$(($(wc -c < "$OUT_DIR/vmlinux")))
 if command -v sha256sum >/dev/null 2>&1; then
@@ -210,7 +219,7 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
     SHA=$(shasum -a 256 "$OUT_DIR/vmlinux" | cut -d' ' -f1)
 fi
-guest_release_kernel "$SHA" "$KERNEL_SHA256"
+[[ -z "$GUEST_RELEASE" ]] || guest_release_kernel "$SHA" "$KERNEL_SHA256"
 log "[2/2] ok -> $OUT_DIR/vmlinux ($SIZE bytes, linux-$KERNEL_VERSION)"
 log "  sha256 = $SHA"
 echo "$SHA  vmlinux ($SIZE bytes, linux-$KERNEL_VERSION)"

@@ -96,9 +96,9 @@ all four files. The Debian digest is also the build container of
 kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
 in `tools/licences/source-archive.sh`, whose container it is as well, and in
 `assets/guest-tools/Containerfile`. The day in `assets/guest-snapshot` may not lie
-before the day the new image was made: move it too, and build in the release mode
-("Rebuilding a guest image", below), which stops if the packages of that day give
-another kernel.
+before the day the new image was made: move it too, with its three sums, and build in
+the release mode (both under "Rebuilding a guest image", below), which stops if the
+packages of that day give another kernel.
 
 To bump:
 
@@ -127,6 +127,10 @@ re-runs `build.sh` when one of these inputs changes:
 - `Cargo.lock` and the root `Cargo.toml` (most changes to these do not reach
   the entrypoint, and rebuild the image all the same)
 - `assets/guest-trust-check.sh` (the trust check all four guest images run)
+- `assets/guest-release.sh`, `assets/guest-apt-snapshot.sh`,
+  `assets/guest-snapshot`, `assets/guest-tools/Containerfile`,
+  `rust-toolchain.toml` and the variable `PROXENOS_GUEST_RELEASE` (the release
+  mode that the other three guests share; a change rebuilds this image all the same)
 - `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
   `texts/` (the packages and licence texts, below)
 
@@ -394,9 +398,9 @@ Reproducibility levers:
   `/etc/machine-id`, a random ID the systemd package writes when it is
   installed. The Linux-built images also lose the empty `/etc/hosts` that
   some container engines add on export.
-- **No copied xattrs** (the Firecracker and Windows rootdisks) —
+- **No copied xattrs** (the macOS, Firecracker and Windows rootdisks) —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
-  builder's `/stage` carries the container's label, whose MCS categories are
+  builder's staging folder carries the container's label, whose MCS categories are
   random per run, and `mkfs.ext4 -d` would copy it into every inode
   (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
   there is to copy.
@@ -447,6 +451,23 @@ What the switch, `PROXENOS_GUEST_RELEASE=1`, changes in the three `build.sh`:
 | Root file system | exported from a container | as it was built; an export adds files of the engine's own (the macOS guest is copied out in a container in both modes) |
 | A kernel with another sha256 than `build-kernel.sh` names | CI warns | the build stops |
 
+**A new package day** in `assets/guest-snapshot` needs three new sums in
+`assets/guest-apt-snapshot.sh`. Debian's signature says who made a package list, not on
+which day, so each update in a release build compares the three signed lists with these
+sums, and a missing, another or a fourth list stops it. Fetch them twice, better over two
+networks, and take them only when they are equal:
+
+```bash
+day=20261226T000000Z
+for list in debian/$day/dists/trixie debian/$day/dists/trixie-updates \
+    debian-security/$day/dists/trixie-security; do
+    curl -fsSL "http://snapshot.debian.org/archive/$list/InRelease" | shasum -a 256
+done
+```
+
+The test table shows that other lists stop the build. No run shows a server that sends
+an older state.
+
 It never falls back: without Docker, without a valid day, or with a kernel already in
 the output folder it stops. Debian's own package source is back in the finished
 image, so `apt` in a sandbox works as in an ordinary build.
@@ -459,9 +480,13 @@ random ids into the `.vhdx`. The self-built kernels are compared in both cases, 
 A draft of this mode was measured on 2026-12-22 and 2026-12-25, with one package day.
 A Mac and GitHub's runners gave the same images: the macOS guest on an arm64
 runner, the other two on an x86_64 runner. The macOS guest came out the same on
-that Mac again three days later, without Docker's cache. A second Mac was not
-measured, nor a later month. A rebuild works only as long as its downloads are
-still served, and nobody promises that for all of them.
+that Mac again three days later, without Docker's cache. On 2026-12-26 the
+same build commands ran on that Mac with that day's packages, before the last checks
+and the macOS guest's `no_copy_xattrs` were added: the macOS guest came out the same
+twice without Docker's cache, and both self-built kernels as `build-kernel.sh` names
+them. Not measured: `--no-cache` for the Firecracker and the Windows guest, a second
+Mac, a Linux host with SELinux, a later month. A rebuild works only as
+long as its downloads are still served, and nobody promises that for all of them.
 
 ### Verifying a rebuild
 

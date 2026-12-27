@@ -37,7 +37,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # (assets/guest-release.sh); an ordinary build leaves this step empty.
 ARG DEBIAN_SNAPSHOT=
 COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
-RUN sh /tmp/guest-apt-snapshot.sh use && rm /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh use
 
 # `curl` + `git` are the in-guest HTTP(S) clients for mediated egress (the
 # byzantion/8.4 data plane); `ca-certificates` supplies TLS trust roots for the
@@ -56,7 +56,7 @@ RUN sh /tmp/guest-apt-snapshot.sh use && rm /tmp/guest-apt-snapshot.sh
 # entrypoint formats (`mke2fs`, on the host's `new` only) and checks
 # (`e2fsck -p`) the recipe's harness image before mounting it.
 # `--no-install-recommends` keeps firmware/busybox-init out.
-RUN apt-get update \
+RUN sh /tmp/guest-apt-snapshot.sh update \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -68,7 +68,7 @@ RUN apt-get update \
  && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
       ge 20250419+deb13u1 \
       || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /tmp/guest-apt-snapshot.sh
 
 # Git's SSH transport must be runnable in the packaged rootfs.
 RUN ssh -V
@@ -187,7 +187,9 @@ RUN printf '%s\n' \
 # ---- Stage 2: builder (mkfs.ext4 -d helper, never packaged) ----
 FROM rootfs AS builder
 
-RUN apt-get update \
+ARG DEBIAN_SNAPSHOT=
+COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh update \
  && apt-get install -y --no-install-recommends \
         e2fsprogs \
  && rm -rf /var/lib/apt/lists/*

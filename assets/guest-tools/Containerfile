@@ -15,7 +15,7 @@ ARG DEBIAN_SNAPSHOT
 COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
 RUN test -n "$DEBIAN_SNAPSHOT" \
  && sh /tmp/guest-apt-snapshot.sh use \
- && apt-get update \
+ && sh /tmp/guest-apt-snapshot.sh update \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \

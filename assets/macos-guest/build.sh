@@ -359,11 +359,13 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
         # remaining source of rootdisk.raw non-reproducibility after the
         # timestamp fixes; s_hash_seed varied in the primary + every
         # backup superblock). Any fixed non-zero value works.
+        # no_copy_xattrs: on an SELinux host mkfs.ext4 -d would copy the label
+        # of every file into its inode, and the bytes would depend on the host.
         /usr/sbin/mkfs.ext4 \
             -F -q \
             -L proxenos-rootfs \
             -U clear \
-            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0,no_copy_xattrs \
             -d /proxenos-build/rootfs \
             /proxenos-build/stage/rootdisk.raw
     " >&2

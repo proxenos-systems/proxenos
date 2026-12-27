@@ -45,7 +45,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # A changed or added file could change the image: the whole tree is the source.
-changes="$(git -C "$root" status --porcelain)" || stop "$root is no git checkout"
+# Named, because status.showUntrackedFiles=no would hide an added file.
+changes="$(git -C "$root" status --porcelain --untracked-files=normal)" || stop "$root is no git checkout"
 [[ -z "$changes" ]] || stop "the checkout has changes; commit them, or use a clean clone"
 if [[ -n "$out" ]]; then
     mkdir -p "$out" && [[ -z "$(ls -A "$out")" ]] || stop "$out is not empty"
@@ -60,7 +61,7 @@ echo "Building the $image guest of commit $commit, with Debian's packages of $(c
 PROXENOS_GUEST_RELEASE=1 OUT_DIR="$out" WORKSPACE_DIR="$root" bash "$root/assets/$guest/build.sh" \
     || stop "the build failed, so nothing was compared"
 [[ -s "$out/$file" ]] || stop "the build left no $file, so nothing was compared"
-got="$(sha256 "$out/$file")"
+got="$(sha256 "$out/$file")" || stop "no sha256 of $out/$file, so nothing was compared"
 echo "Built in $(($(date +%s) - start)) s: $out/$file"
 echo "  sha256   $got"
 if [[ "$image" != macos ]]; then
