@@ -114,7 +114,7 @@ elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 else
     log "neither docker nor podman in PATH"
-    log "  on macOS: install Docker Desktop, or `brew install colima docker && colima start`"
+    log "  on macOS: install Docker Desktop, or \`brew install colima docker && colima start\`"
     exit 1
 fi
 log "container engine = $ENGINE"

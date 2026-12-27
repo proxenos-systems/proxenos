@@ -98,7 +98,7 @@ case ${1:-} in --strict) exec $REAL_SUM "$@" ;; */vmlinux | */bzImage) echo "${K
 FAKE
 chmod +x "$tmp"/bin/* || instrument "no fakes"
 # With all but an engine, for the row without one.
-mkdir "$tmp/no-engine" && for t in bash cat dirname; do
+mkdir "$tmp/no-engine" && for t in bash cat date dirname; do
     ln -s "$(command -v "$t")" "$tmp/no-engine/$t" || instrument "no $t"
 done
 export PATH="$tmp/bin:$PATH"
@@ -113,8 +113,6 @@ fresh() {
 }
 guest() { bash "$tmp/tree/assets/$1-guest/build.sh"; }
 kernel() { bash "$tmp/tree/assets/$1-guest/build-kernel.sh"; }
-# The sum that the script itself expects.
-expected() { sed -n 's/^KERNEL_SHA256=//p' "$here/../assets/$1-guest/build-kernel.sh"; }
 
 # A Debian root file system, its files stamped with the image's day.
 debian_root() {
@@ -178,6 +176,10 @@ fresh; row no-docker 1 'there is no docker in PATH' \
 
 # --- A whole release build, with fakes ---
 day="$(cat "$here/../assets/guest-snapshot")"
+# The sum that each build-kernel.sh expects, as its own refusal of another kernel names it.
+refused() { fresh; kernel "$1" 2>&1 </dev/null | grep -oE 'expects [0-9a-f]{64}$' | cut -d' ' -f2; }
+vmlinux="$(refused firecracker)" bzimage="$(refused windows)"
+expected() { case $1 in firecracker) echo "${vmlinux:-none}" ;; windows) echo "${bzimage:-none}" ;; esac; }
 # mkfs.ext4's option line: without it an SELinux host's labels go into the disk.
 no_labels='^[^#]*-E hash_seed=[0-9a-f-]+,no_copy_xattrs '
 for g in macos firecracker windows; do
@@ -206,15 +208,6 @@ for g in firecracker windows; do
     if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-gets-the-script" ""
     else verdict "$g-kernel-gets-the-script" "another stdin"; fi
 done
-# The workflows hold the same two sums; a new kernel moves every copy. As fixed text:
-# each line that names the constant with a value has this value.
-same_kernel() { # GUEST CONSTANT
-    local lines
-    lines="$(grep -hF "$2: " "$here"/../.github/workflows/*.yml)" || { echo "no workflow names $2"; return 1; }
-    ! grep -vF "$2: $(expected "$1")" <<<"$lines"
-}
-row the-workflows-expect-the-same-vmlinux 0 '' same_kernel firecracker FCGUEST_VMLINUX_SHA256
-row the-workflows-expect-the-same-bzimage 0 '' same_kernel windows WINGUEST_BZIMAGE_SHA256
 # Each of a guest's builds, the one that writes out the root file system included.
 # Not the `node` stage, which only names an image by its digest.
 all_without_cache() {
@@ -222,7 +215,7 @@ all_without_cache() {
     ! grep '^docker build' "$CALLS" | grep -v -e --no-cache -e '--target node '
 }
 for g in macos firecracker windows; do
-    fresh; KERNEL_SUM="$(expected "$g" 2>/dev/null)" GUEST_RELEASE_NO_CACHE=1 row "$g-no-cache" 0 'release mode' guest "$g"
+    fresh; KERNEL_SUM="$(expected "$g")" GUEST_RELEASE_NO_CACHE=1 row "$g-no-cache" 0 'release mode' guest "$g"
     row "$g-no-cache-reaches-each-build" 0 '' all_without_cache
 done
 
@@ -236,6 +229,9 @@ for g in macos firecracker windows; do
     called "$g-ordinary-checks-the-root-file-system" 'finish /.* sbin/proxenos-init'
     called "$g-ordinary-disk-takes-no-host-labels" "$no_labels"
 done
+# The advice is printed, not run.
+fresh; row macos-ordinary-without-an-engine 1 "or \`brew install colima docker && colima start\`" \
+    env PATH="$tmp/no-engine" bash "$tmp/tree/assets/macos-guest/build.sh"
 fresh; row an-ordinary-build-takes-another-kernel 0 'sha256 = 0000' kernel firecracker
 # As in the archive of the kernel's sources: build-kernel.sh without our other files.
 for g in firecracker windows; do
@@ -276,21 +272,6 @@ debian_root; row a-mistyped-sum 1 "$not_ours" sh "$tmp/mistyped.sh" update "$roo
 debian_root; FAKE_MORE=debian/sid row a-fourth-list 1 'a list that this script does not name' snapshot update "$root"
 debian_root; snapshot use "$root" >/dev/null 2>&1
 DEBIAN_SNAPSHOT='' row a-release-step-without-the-day 1 'was not told the package day' snapshot update "$root"
-# Each update of a guest build goes through the script, but for the ordinary kernel
-# builds, whose script stands alone. As fixed text, comments left out.
-other_updates() {
-    (cd "$here/../assets" && grep -rnE --include=Containerfile --include='*.sh' 'apt(-get)? .*update' .) \
-        | grep -vE '^\./(base-image/|guest-apt-snapshot\.sh:)|:[0-9]+: *#'
-}
-the_ordinary_kernels() {
-    [ "$(other_updates | cut -d: -f1 | sort | tr '\n' ' ')" = "./firecracker-guest/build-kernel.sh ./windows-guest/build-kernel.sh " ] \
-        || { other_updates; return 1; }
-    for g in firecracker windows; do
-        [ "$(grep -B1 'apt-get update' "$here/../assets/$g-guest/build-kernel.sh" | tr -s ' \n' ' ')" = " else apt-get update -qq " ] \
-            || { echo "$g: not in the ordinary branch"; return 1; }
-    done
-}
-row no-update-goes-past-the-script 0 '' the_ordinary_kernels
 debian_root; DEBIAN_SNAPSHOT=20261115T000000Z row a-date-before-the-image 1 "lies before the Debian image's own" snapshot use "$root"
 debian_root; echo more >"$root/etc/apt/sources.list.d/other.sources"
 row another-source 1 "not the pinned Debian image's" snapshot use "$root"

@@ -335,7 +335,8 @@ a macOS guest's between a CI build and a Mac's, where the entrypoint is the only
 file whose content differs; and a macOS guest's between two CI runners of one
 dispatch run, equal down to the archive (2026-12-24).
 `owed/release-readiness/t9/02` has the last two and lists what was not compared.
-Nothing more is claimed, two Macs included.
+Nothing more is claimed for ordinary builds, two Macs included. The release mode
+has measurements of its own ("Rebuilding a guest image" below).
 
 | Image | Host | Result |
 |---|---|---|
@@ -360,10 +361,10 @@ is one binary on Odin (GCC 16) and in a Debian container there (GCC 14).
 The linker fix is shown on one pair, built the same evening with equal package
 versions: the Firecracker guest CI built for #1005 and an Odin build of the
 same commit are byte-identical, archive included. The kernel in Odin's was a
-copy of a CI artifact, so the pair shows nothing new about the kernel. The
-Linux rootfs and the Windows guest are not compared across hosts. The other
-fixed cause, an empty `/etc/hosts` that some container engines add on export,
-is scrubbed.
+copy of a CI artifact, so the pair shows nothing new about the kernel. Ordinary
+builds of the Linux rootfs and the Windows guest are not compared across hosts.
+The other fixed cause, an empty `/etc/hosts` that some container engines add on
+export, is scrubbed.
 
 Two known causes stay open. A build with an empty layer cache picks up the apt
 mirror's current packages, so two such builds days apart can differ. And a
@@ -467,6 +468,14 @@ done
 
 The test table shows that other lists stop the build. No run shows a server that sends
 an older state.
+
+**A new kernel sum.** A new kernel version, or another compiler in Debian, gives a
+self-built kernel another sha256. An ordinary build takes the live mirror's compiler, and
+a release build that of the package day. So one commit moves all of these: the package day
+with its three sums, to a day that has that compiler; `KERNEL_SHA256` in the guest's
+`build-kernel.sh`; and every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line
+under `.github/workflows`. No test compares the copies: with one left behind, CI warns or a
+release build stops.
 
 It never falls back: without Docker, without a valid day, or with a kernel already in
 the output folder it stops. Debian's own package source is back in the finished
@@ -953,9 +962,8 @@ change):
 #     PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the Linux kernel + ext4/VHDX rootdisk
 #     are unbuildable on a Windows host). CI's guest-image-windows job caches
 #     this bzImage keyed on build-kernel.sh's hash and verifies every restore
-#     (and gates every save) against the sha above — a kernel repin must update
-#     the WINGUEST_BZIMAGE_SHA256 constant in ci.yml in the same commit as this
-#     baseline.
+#     (and gates every save) against the sha above — a kernel repin moves every
+#     copy ("A new kernel sum" above) in the same commit as this baseline.
 #
 #   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — RE-CAPTURED
 #     2026-07-22 on x86_64 Odin via assets/windows-guest/build.sh at the
@@ -1011,8 +1019,8 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (two copies),
-#     branch-bundles.yml and release.yml in the same commit as this baseline.
+#     match it. A repin moves every copy ("A new kernel sum" above) in the same
+#     commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on
 #     x86_64 Odin at the byzantion/9.4 re-pin (was 87b65e65…, 2026-07-17):
