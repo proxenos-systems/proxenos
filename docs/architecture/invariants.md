@@ -5749,9 +5749,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   member). **Agora never persists received membership or directory state**:
   RAM-only; boot state is deployment-injected and read-only to the service;
   the event-log destination is deployment-configurable. The freshness
-  limitation is stated: withholding or a stale restart delays updates within
-  the poll/reconciliation bound; it can never forge, roll back, or re-admit
-  past consumers' own verification.
+  limitation is stated: a stale restart delays updates within the
+  poll/reconciliation bound, and a coordinator that withholds them delays them
+  for as long as a seat has no other source; neither can ever forge, roll back,
+  or re-admit past consumers' own verification.
 - **The coordinator serving half is embedded in proxd as of byzantion/5.4
   (ADR 0020) — under the ZDR guard, structurally.** ONE state, ONE gate:
   the embedded coordinator serves the seat's OWN installed set/bytes (no
@@ -5769,7 +5770,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   string `coord`; seats derive coordinator fetch targets from membership ∩
   directory (hosted: populated only post-binding-fetch — the 10.6b ordering
   rule in the hardening bullet below; static `[[mesh.coordinators]]` =
-  bootstrap + manual override). Coord serving is membership-admission-gated only —
+  bootstrap + manual override). Where listings differ on a peer's row, a live
+  one, which came over the seat's present session with its coordinator, counts
+  before one kept from an earlier session, and within each kind the peer's own
+  word about itself comes first. Who is followed as a coordinator is another
+  question. A member that the seat had a session with is followed until a live
+  listing names it and none says that it serves, and for 72 hours after its last
+  session even then (the time that a machine sleeps does not count on macOS and
+  Linux); a listing that does not name it drops nobody. The seat keeps this in
+  memory only: a restart, or the loss of its own key, forgets it. A member that
+  the seat never reached is followed as the live listings that name it say, or
+  as the kept ones do where none does; one that says it serves is enough. Coord
+  serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
 - **The hosted multi-tenant relay is the standalone agora binary's
@@ -6090,8 +6102,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
   is append-only), relay_url, published_at}` — and NEVER carry member IPs
   (`direct_hints` lives only in the operator's `[[mesh.peers]]` config).
-  Agora prunes non-members on every epoch advance. Names derive from the
-  VERIFIED snapshot (device_uuid→EndpointId is phone-signed in the cert) —
+  Agora prunes non-members on every epoch advance. A seat compares each listing
+  with the entry it would publish now and publishes again when the two differ:
+  after a list that changed its first relay, after a refusal, and when the
+  coordinator lost the row. An entry that is refused, or never listed as
+  published, is tried again after waits that grow to about a minute. Names
+  derive from the VERIFIED snapshot (device_uuid→EndpointId is phone-signed in
+  the cert) —
   the published map is a view of signed membership, never a coordinator
   assertion. Consumers MUST NOT gate authorization, admission, or identity on
   directory content.

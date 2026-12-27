@@ -441,7 +441,7 @@
 
 **[219](./219-a-live-pty-attach-outlives-a-revoke-or-the-expiry-of-its-sandboxexec.md)** a live PTY attach outlives a revoke or the expiry of its SandboxExec — Fixed · defect · medium · later-phase. Fixed: PR #1066 (2026-12-24) — shipped crates/proxenos-kernel/src/dispatch/held.rs::HeldCapability; deviation the host ssh door uses the same judge, on both doors a refusal or a stop also ends the wait to send the OK, the ssh door drops the dialed stream before its last frame, a failed re-check ends the terminal though nothing was revoked (decided by the operator), that both doors subscribe before their check is argued and not tested, the tests start no real sandbox, an attach whose start waits for room is judged only after it (owed t13/155), and one of the 20 runs, all listed in the message of the commit that closed this item, had a failure text that was not predicted: in 20261224-202439Z-88727-000000 the ssh test failed at the far end's read ("early eof") and not at the client's send ("Broken pipe"), which is read as timing and not shown; pin proxenos-kernel::a_live_attach_is_cut_when_its_exec_capability_is_revoked_from_another_session; run 20261224-202045Z-78980-000000 MET 0/6; applies when a client has a terminal open through SandboxAttach
 
-<!-- owed/release-readiness/t13/220: unfiled -->
+**[220](./220-a-learned-coordinator-that-moves-to-another-relay-is-still-dialed-over-the-old-one.md)** a learned coordinator that moves to another relay is still dialed over the old one — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/221: unfiled -->
 
@@ -462,6 +462,26 @@
 <!-- owed/release-readiness/t13/229: unfiled -->
 
 <!-- owed/release-readiness/t13/230: unfiled -->
+
+<!-- owed/release-readiness/t13/231: unfiled -->
+
+<!-- owed/release-readiness/t13/232: unfiled -->
+
+<!-- owed/release-readiness/t13/233: unfiled -->
+
+<!-- owed/release-readiness/t13/234: unfiled -->
+
+<!-- owed/release-readiness/t13/235: unfiled -->
+
+<!-- owed/release-readiness/t13/236: unfiled -->
+
+<!-- owed/release-readiness/t13/237: unfiled -->
+
+<!-- owed/release-readiness/t13/238: unfiled -->
+
+<!-- owed/release-readiness/t13/239: unfiled -->
+
+<!-- owed/release-readiness/t13/240: unfiled -->
 
 <!-- tracker:index:end -->
 
