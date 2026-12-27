@@ -30,7 +30,8 @@ last handle did not end the VM either, although its document asks for that. Endi
   restart with one VM all had it. A VM that the helper holds is gone only when two lists, 3 s apart, lack it; the 3 s
   are chosen, not measured. A helper that holds no handle believes one list.
 - Between the last check and the open by the id, a create could take the same id. proxd draws a random one for each VM.
-- The operator accepted these limits with the closing (rr-operator-t6-08-close-1).
+- The operator accepted these limits with the closing (rr-operator-t6-08-close-1), except two that the question did not
+  name: the degraded starts and the same id.
 - A VM whose worker process was ended answers `0x80370110`, which counts as a stop (measured on 2026-12-23).
 
 ## Candidate fix
