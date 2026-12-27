@@ -38,7 +38,9 @@ deny-list and, only if the operator rules them in, RAM-only rolling counters
 (D1) and revocation entries (D7). They are testing-grade:
 the structural limits and the deny-list are the only abuse bound in the test
 period. The test period produces the evidence the operator needs to rule on
-the public release's gate.
+the public release's gate. *(2026-12-27: the gate is ruled, none. The evidence
+now answers whether the free relays can be sustained and whether abuse needs a
+gate; ADR 0028 decision 21.)*
 
 Three goals, each answered once in §Warrant:
 - **G1. Free admission.** A seat with a FREE voucher and its own DeviceCert
@@ -51,6 +53,7 @@ Three goals, each answered once in §Warrant:
   egress budget; the box's `tc` cap bounds total spend (§The cost bound).
 - **G3. The release evidence.** The test period yields what decision 17's
   release ruling and the numbers need, without a durable per-mesh record.
+  *(2026-12-27: now for the two questions above; ADR 0028 decision 21.)*
 
 ## Decision
 
@@ -169,7 +172,8 @@ Three goals, each answered once in §Warrant:
   only, counts-only, never per mesh · the cheapest alternative, ruling the
   gate without test-period data, is what the operator declined on
   2026-10-15, when they scoped the rulings to the test period because the
-  release's needs aren't known yet.
+  release's needs aren't known yet. *(2026-12-27: ruled, no gate; see the
+  thesis.)*
 - **RT2-03, the `(rail, plan)` table:** the deployed service produces the
   state by configuration. The voucher route mints PAID for any active row
   without reading its plan, so any product id the deployment adds to
@@ -330,8 +334,9 @@ entry and its expiry, never automatic.
   (D3).
 - **The test period's terms** in the release note: free relays may change
   or end, and the public release may add a gate (decision 17). *(2026-12-27:
-  no gate at the public release, and an end only with a notice period; ADR
-  0028 decision 21.)*
+  no gate at the public release, but bad-faith usage can lead to one later.
+  The limits can change with actual usage, and the free relays end only with a
+  notice period; ADR 0028 decision 21.)*
 
 ### Evidence
 
@@ -762,8 +767,11 @@ direction.**
   is the already-stated economic escape (paying again), not a rebind.
   Family Sharing stays off; the store checks above must confirm that it
   cannot supply additional usable purchase identities for this product.
-- **The sandbox exception (stage 2b, only if T8.12 is ruled in).** One
-  per-plan policy at entitlementd's bind and mint doors:
+- **The sandbox exception (stage 2b, only if T8.12 is ruled in).**
+  *(2026-12-27: stage 2b is replaced, so this exception is looked at again when
+  T8.12 is planned. Q-a's ruling stands: beta purchases end at release. ADR
+  0028 decision 21.)* One per-plan policy at entitlementd's bind and mint
+  doors:
   - sandbox rows redeem for the BASIC plan only;
   - they only ever mint BASIC vouchers;
   - the exact signed product and environment are stored with the purchase
@@ -797,7 +805,8 @@ direction.**
   authorization to build that tentative milestone.
 - If ruled in, the one-time purchase, with its binding rule, is built
   before the public beta opens, as its own milestone (T8.12) with its own
-  Warrant.
+  Warrant. *(2026-12-27: no longer tied to the public beta. It is built when
+  the operator decides to offer it; ADR 0028 decision 21.)*
 
 **The other release options** (the operator leans to A):
 - **B. Keep invite codes into the release.** Pros: no purchase, and no
@@ -1053,7 +1062,8 @@ root is just a keypair, and anyone can make as many as they like.
 - *Who it hurts first.* Honest users' availability ("box full", a shared
   egress rate), before it hurts the operator's costs (the egress is capped).
 - *Mitigation.* None per root. The fix is a gate: decision 17's release
-  ruling, or an earlier gate on the trigger below.
+  ruling, or an earlier gate on the trigger below. *(2026-12-27: that ruling
+  was no gate; a gate comes only on the trigger. ADR 0028 decision 21.)*
 
 **2. Connection and handshake floods.**
 - *What it is.* Each connect costs two signature verifications, and
@@ -1123,7 +1133,7 @@ Three tiers:
 
 Nothing gates automatically. The thresholds are re-baselined from measured
 data after the first weeks of T8.10. Decision 17's release ruling is not
-pre-decided here.
+pre-decided here. *(Settled 2026-12-27: no gate, ADR 0028 decision 21.)*
 
 ## Observability
 

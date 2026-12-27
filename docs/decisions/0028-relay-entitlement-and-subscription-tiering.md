@@ -540,6 +540,8 @@ carries a note.
       and 15 stay; one of them is that beta testers are never charged. A paid
       tier beside the free one needs no notice period; ending free access
       does, and its length is set then.
+    - The first public release does not wait for the yearly plan of decision 15
+      either.
     - The tiers build on each other. Free has the lowest speed and the
       tightest limits, set against abuse and to bound the cost. BASIC, if it
       is sold, is a one-time purchase with somewhat higher limits. PREMIUM is
@@ -556,7 +558,6 @@ carries a note.
       needs no registration and no voucher from Proxenos, and Proxenos sets no
       limits on it and charges nothing for it. A change to the free tier, or
       its end, does not touch them.
-    - The same holds for the yearly plan of decision 15.
     - The public release has no device or purchase gate, which settles
       decision 17: free registration needs the root's proof-of-possession,
       plus the structural limits and the deny-list. Bad-faith usage is the
@@ -603,7 +604,8 @@ carries a note.
     (decisions 14 and 18). Each is scoped to one single-use server nonce.
   - The trial is no longer "the only free relay path".
   - If decision 17's ruling adds a device gate, the gate restates these
-    bounds first. Binding rule 5 is that restatement's floor.
+    bounds first. Binding rule 5 is that restatement's floor. *Decision 21:
+    this holds for any device gate added later.*
 - **Decision 7 applies to paid boxes only.**
   - Free boxes have no slot registry, no warming, no slot creation and no
     coordinator role. Admission there is decision 12's stateless check.
@@ -721,7 +723,8 @@ invariants at the build.
      holds.*
 5. **The registration binding — for a device gate only.** Nothing in this
    rule is built for the test period. It binds a device gate if decision
-   17's ruling adds one.
+   17's ruling adds one. *Decision 21: that ruling was no gate. This rule
+   binds any device gate added later.*
    - **No linkable value.** No value reaches Apple or Google that they could
      link to the root without entitlementd's discarded nonce.
    - **What each proof carries.** The App Attest attestation challenge is the
@@ -859,7 +862,8 @@ invariants at the build.
       relay keeping membership.
     - **Blocks and their expiry.**
     - If decision 17's ruling adds a device or purchase gate, what Apple or
-      Google keep and see is disclosed before the gate ships.
+      Google keep and see is disclosed before the gate ships. *Decision 21:
+      this holds for any gate added later.*
 
     The copy is drafted in `future/0190` §10.
 13. **The tier gate stays in the library.**
