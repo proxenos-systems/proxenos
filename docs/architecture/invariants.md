@@ -5243,10 +5243,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
   sources holds more. The count is of handshakes, not connections, and each is
   released when the accept loop sees its handshake end, however it ends, or when
-  the transport is dropped. A relayed dial is not counted by address. Not every
+  the transport is dropped. A relayed dial has no address: it counts by the
+  endpoint id that the relay names, and one id holds at most 32. Past that it is
+  left unanswered: its dialer sends again after waits that grow from one second to
+  seven, and gets in on the same dial if a slot frees in time, otherwise on its next
+  one. The relay's word is not verified yet: a wrong id can cost the endpoint it
+  names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a slot held until the handshake deadline each time (measured at iroh
   1.7.0).
+- **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
+  One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
+  whichever of its endpoints dial, and once 48 slots are held, direct dials counted
+  too, a relayed dial gets one only if its mesh holds none. An endpoint that several
+  meshes let in counts in the one that holds the fewest. A dial past a share is left
+  unanswered, as on a seat. The numbers are choices, not measurements. Direct dials
+  have no share there: whoever runs the relay keeps the coordinator's port closed
+  (`crates/proxenos-agora/README.md`). Pinned by
+  `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
+  `only_a_seats_endpoint_shares_out_its_handshake_slots`,
+  `one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
+  `the_last_slots_go_to_meshes_that_hold_none`; that together they leave room for
+  another mesh over a real relay, by
+  `one_endpoint_over_the_relay_cannot_hold_every_slot` and
+  `one_mesh_over_the_relay_cannot_hold_every_slot`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
   datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
@@ -5903,8 +5923,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   prints no span fields; and it prints only the fields named in its allow-list
   of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
   device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
-  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
-  roster off disk at any filter. An
+  unlisted name) never reaches it. Two lines there tell of the handshake slots,
+  each at most once a minute for each endpoint and with counts only: that every
+  slot is held, and that relayed dials were left unanswered. The second counts
+  attempts since its last line: a dial that sends again counts again, and the
+  rest of a short burst can go unwritten. So unsetting
+  `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
