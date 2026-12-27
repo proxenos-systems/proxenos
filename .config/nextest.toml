@@ -101,6 +101,7 @@ filter = """
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
     (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
+    (package(proxenos-hcs-helper) & test(/^stop_by_id::/)) |
     (package(proxenos-sandbox) & test(/^base_image::/))
 """
 # `backend::fc_cgroup::` (future/0085): the per-VM slice tests share the
@@ -164,6 +165,7 @@ filter = """
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
     (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
+    (package(proxenos-hcs-helper) & test(/^stop_by_id::/)) |
     (package(proxenos-sandbox) & test(/^base_image::/))
 """
 test-group = "serial-sandboxes"

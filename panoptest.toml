@@ -217,6 +217,20 @@ expect = "fail"
 timeout = "2m"
 description = "discriminate for a source-archive-table pin"
 
+[suite.guest-release-table]
+cmd = ["scripts/test-guest-release.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "2m"
+description = "a release build of a guest image refuses what would change its bytes"
+
+[suite.discriminate-guest-release]
+cmd = ["scripts/test-guest-release.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "2m"
+description = "discriminate for a guest-release-table pin"
+
 [suite.install-bun-table]
 cmd = ["scripts/test-install-bun.sh"]
 parser = "declared"

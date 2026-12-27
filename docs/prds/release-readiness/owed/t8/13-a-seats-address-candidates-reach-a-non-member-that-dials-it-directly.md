@@ -47,6 +47,9 @@ runs measured that. A seat bound to the host's interfaces with the portmapper on
 measured; a mapped public address and port would add to them. Other hosts and networks were not
 measured.
 
+The committed test failed once on 2026-12-26, on mac-dev, in a fast gate on the tree of 8831ea75: none
+of its ten dials counted a frame. Ten runs of it alone then passed. Cause open.
+
 Candidate fixes, from a code read; none built:
 - Upstream in iroh: run the admission hook before the connection is registered, or hold the
   candidates until the hook accepts; to be raised with n0 with t8/15, the report stating the

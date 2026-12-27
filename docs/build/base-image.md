@@ -94,7 +94,11 @@ all four files. The Debian digest is also the build container of
 `assets/firecracker-guest/build-kernel.sh` and
 `assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
 kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
-and in `tools/licences/source-archive.sh`, whose container it is as well.
+in `tools/licences/source-archive.sh`, whose container it is as well, and in
+`assets/guest-tools/Containerfile`. The day in `assets/guest-snapshot` may not lie
+before the day the new image was made: move it too, with its three sums, and build in
+the release mode (both under "Rebuilding a guest image", below), which stops if the
+packages of that day give another kernel.
 
 To bump:
 
@@ -123,6 +127,10 @@ re-runs `build.sh` when one of these inputs changes:
 - `Cargo.lock` and the root `Cargo.toml` (most changes to these do not reach
   the entrypoint, and rebuild the image all the same)
 - `assets/guest-trust-check.sh` (the trust check all four guest images run)
+- `assets/guest-release.sh`, `assets/guest-apt-snapshot.sh`,
+  `assets/guest-snapshot`, `assets/guest-tools/Containerfile`,
+  `rust-toolchain.toml` and the variable `PROXENOS_GUEST_RELEASE` (the release
+  mode that the other three guests share; a change rebuilds this image all the same)
 - `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
   `texts/` (the packages and licence texts, below)
 
@@ -329,7 +337,8 @@ a macOS guest's between a CI build and a Mac's, where the entrypoint is the only
 file whose content differs; and a macOS guest's between two CI runners of one
 dispatch run, equal down to the archive (2026-12-24).
 `owed/release-readiness/t9/02` has the last two and lists what was not compared.
-Nothing more is claimed, two Macs included.
+Nothing more is claimed for ordinary builds, two Macs included. The release mode
+has measurements of its own ("Rebuilding a guest image" below).
 
 | Image | Host | Result |
 |---|---|---|
@@ -354,10 +363,10 @@ is one binary on Odin (GCC 16) and in a Debian container there (GCC 14).
 The linker fix is shown on one pair, built the same evening with equal package
 versions: the Firecracker guest CI built for #1005 and an Odin build of the
 same commit are byte-identical, archive included. The kernel in Odin's was a
-copy of a CI artifact, so the pair shows nothing new about the kernel. The
-Linux rootfs and the Windows guest are not compared across hosts. The other
-fixed cause, an empty `/etc/hosts` that some container engines add on export,
-is scrubbed.
+copy of a CI artifact, so the pair shows nothing new about the kernel. Ordinary
+builds of the Linux rootfs and the Windows guest are not compared across hosts.
+The other fixed cause, an empty `/etc/hosts` that some container engines add on
+export, is scrubbed.
 
 Two known causes stay open. A build with an empty layer cache picks up the apt
 mirror's current packages, so two such builds days apart can differ. And a
@@ -392,9 +401,9 @@ Reproducibility levers:
   `/etc/machine-id`, a random ID the systemd package writes when it is
   installed. The Linux-built images also lose the empty `/etc/hosts` that
   some container engines add on export.
-- **No copied xattrs** (the Firecracker and Windows rootdisks) —
+- **No copied xattrs** (the macOS, Firecracker and Windows rootdisks) —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
-  builder's `/stage` carries the container's label, whose MCS categories are
+  builder's staging folder carries the container's label, whose MCS categories are
   random per run, and `mkfs.ext4 -d` would copy it into every inode
   (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
   there is to copy.
@@ -413,6 +422,82 @@ The daemon's startup hash check is the regression net: if a future
 rebuild produces a different artifact, the embedded hash changes,
 the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift
 surfaces immediately on next daemon start.
+
+### Rebuilding a guest image
+
+The macOS, the Firecracker and the Windows guest have a release mode, meant to
+give the same bytes from the same commit on another machine and another day. **No
+release and no CI job uses it yet** (`owed/release-readiness/t9/163`): the image in
+a release is still an ordinary build, so do not expect the two to match. The Linux
+container image has no such mode.
+
+```bash
+git clone https://github.com/proxenos-systems/proxenos && cd proxenos
+git checkout <commit>
+scripts/rebuild-guest-image.sh macos        # or: linux, windows
+scripts/rebuild-guest-image.sh macos --expect <sha256>
+```
+
+It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
+podman 5.7.0 wrote images without what their last build step makes
+(`rr-guest-rebuild-r2-1`). An x86_64 machine also needs arm64 emulation in Docker,
+because the compiler container is always arm64. A Docker that shares only your home
+folder needs `--out` with a folder in there.
+
+What the switch, `PROXENOS_GUEST_RELEASE=1`, changes in the three `build.sh`:
+
+| | Ordinary build | Release mode |
+|---|---|---|
+| Debian's packages | the live mirror's, on the day of the build | those of the day in `assets/guest-snapshot`, from snapshot.debian.org; the packages that came with the pinned image move to that day too |
+| The guest agent | the host's toolchain | the compiler container, `assets/guest-tools` |
+| Packing | the host's `tar` and `zstd` | the compiler container's, with a fixed thread count |
+| Root file system | exported from a container | as it was built; an export adds files of the engine's own (the macOS guest is copied out in a container in both modes) |
+| A kernel with another sha256 than `build-kernel.sh` names | CI warns | the build stops |
+
+**A new package day** in `assets/guest-snapshot` needs three new sums in
+`assets/guest-apt-snapshot.sh`. Debian's signature says who made a package list, not on
+which day, so each update in a release build compares the three signed lists with these
+sums, and a missing, another or a fourth list stops it. Fetch them twice, better over two
+networks, and take them only when they are equal:
+
+```bash
+day=20261226T000000Z
+for list in debian/$day/dists/trixie debian/$day/dists/trixie-updates \
+    debian-security/$day/dists/trixie-security; do
+    curl -fsSL "http://snapshot.debian.org/archive/$list/InRelease" | shasum -a 256
+done
+```
+
+The test table shows that other lists stop the build. No run shows a server that sends
+an older state.
+
+**A new kernel sum.** A new kernel version, or another compiler in Debian, gives a
+self-built kernel another sha256. An ordinary build takes the live mirror's compiler, and
+a release build that of the package day. So one commit moves all of these: the package day
+with its three sums, to a day that has that compiler; `KERNEL_SHA256` in the guest's
+`build-kernel.sh`; every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line under
+`.github/workflows`; and the kernel's sum under "Verifying a rebuild" below. No test compares
+the copies, and one left behind can go unreported.
+
+It never falls back: without Docker, without a valid day, or with a kernel already in
+the output folder it stops. Debian's own package source is back in the finished
+image, so `apt` in a sandbox works as in an ordinary build.
+
+For the macOS and the Firecracker guest the archive is compared. For the Windows guest it is
+`rootdisk.raw`, the disk before its last conversion, because `qemu-img` writes
+random ids into the `.vhdx`. The self-built kernels are compared in both cases, by
+`build-kernel.sh`.
+
+A draft of this mode was measured on 2026-12-22 and 2026-12-25, with one package day.
+A Mac and GitHub's runners gave the same images: the macOS guest on an arm64
+runner, the other two on an x86_64 runner. The macOS guest came out the same on
+that Mac again three days later, without Docker's cache. On 2026-12-26 the
+same build commands ran on that Mac with that day's packages, before the last checks
+and the macOS guest's `no_copy_xattrs` were added: the macOS guest came out the same
+twice without Docker's cache, and both self-built kernels as `build-kernel.sh` names
+them. Not measured: `--no-cache` for the Firecracker and the Windows guest, a second
+Mac, a Linux host with SELinux, a later month. A rebuild works only as
+long as its downloads are still served, and nobody promises that for all of them.
 
 ### Verifying a rebuild
 
@@ -879,9 +964,8 @@ change):
 #     PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the Linux kernel + ext4/VHDX rootdisk
 #     are unbuildable on a Windows host). CI's guest-image-windows job caches
 #     this bzImage keyed on build-kernel.sh's hash and verifies every restore
-#     (and gates every save) against the sha above — a kernel repin must update
-#     the WINGUEST_BZIMAGE_SHA256 constant in ci.yml in the same commit as this
-#     baseline.
+#     (and gates every save) against the sha above — a kernel repin moves every
+#     copy ("A new kernel sum" above) in the same commit as this baseline.
 #
 #   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — RE-CAPTURED
 #     2026-07-22 on x86_64 Odin via assets/windows-guest/build.sh at the
@@ -937,8 +1021,8 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (three copies),
-#     branch-bundles.yml and release.yml in the same commit as this baseline.
+#     match it. A repin moves every copy ("A new kernel sum" above) in the same
+#     commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on
 #     x86_64 Odin at the byzantion/9.4 re-pin (was 87b65e65…, 2026-07-17):
