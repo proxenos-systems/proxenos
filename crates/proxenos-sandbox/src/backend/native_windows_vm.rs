@@ -114,7 +114,8 @@ pub(super) struct ActiveUvm {
     /// counterpart of the AVF twin's `cid: u32`.
     ///
     /// M12.5b: the `Arc<ComputeSystem>` handle is gone — the privileged helper
-    /// holds it (process-bound; last-handle-close terminates the UVM). The backend
+    /// holds it (process-bound; last-handle-close terminates the UVM, but not after a
+    /// restart of Windows' VM service: owed release-readiness/t6/08). The backend
     /// owns only the `vm_id` and asks the helper to shut down by it.
     vm_id: Guid,
     /// Coordinates the wall-clock supervisor vs. `destroy()`'s cleanup path — same
@@ -729,7 +730,7 @@ impl NativeWindowsVmBackend {
         // `.scsi_rootdisk()` below), so it never calls `.initrd()` — `InitRdPath` is
         // omitted from the document. (The `.initrd()` builder is the control-only
         // HCS smoke test's path, which this VHDX boot does not use.)
-        let mut doc_builder = ComputeSystemDocument::new("proxenos")
+        let mut doc_builder = ComputeSystemDocument::new(proxenos_hcs::VM_OWNER)
             .kernel(own_path(&self.guest_kernel)?, cmdline)
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(com0_pipe.clone())
@@ -782,8 +783,9 @@ impl NativeWindowsVmBackend {
 
         // 1. Ask the privileged helper to create the compute system. The helper
         //    holds the HCS handle (process-bound; last-handle-close terminates the
-        //    UVM) so the per-user daemon never holds the elevated token. The
-        //    compute-system GUID IS the HvSocket `VmId` the host listener binds
+        //    UVM, but not after a restart of Windows' VM service: owed
+        //    release-readiness/t6/08) so the per-user daemon never holds the elevated
+        //    token. The compute-system GUID IS the HvSocket `VmId` the host listener binds
         //    below, so create MUST precede bind (binding a not-yet-created `VmId`
         //    fails `WSAEADDRNOTAVAIL` (WSA 10049), the M12.4 finding); same
         //    create -> bind -> start order as the M12.2 smoke. Because the handle
@@ -796,7 +798,8 @@ impl NativeWindowsVmBackend {
         {
             // A failed call may still have left a UVM in the helper (a reply
             // lost after the create): a held image is released only once the
-            // helper confirms there is none (an unknown id is its no-op `Ok`).
+            // helper confirms there is none (its `Ok` for an id that Windows does
+            // not know).
             if image_hold.is_some() {
                 self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                     .await;
@@ -1116,8 +1119,8 @@ impl NativeWindowsVmBackend {
     /// task goes on asking ([`stop_until_confirmed`]), since no row names this
     /// UVM and no `destroy()` can.
     ///
-    /// The create's error waits for this. One stop takes up to 60 s when the
-    /// helper answers and 90 s when it does not, so three take about 4.5 minutes
+    /// The create's error waits for this. One stop is given up after 120 s
+    /// ([`HelperClient::shutdown_uvm`]), so three take about 6 minutes
     /// at most; stops that fail at once add about 3 s. Reconcile's
     /// [`RECONCILE_SHUTDOWN_DEADLINE`] is not used here: it is shorter than one
     /// slow stop.
@@ -1585,10 +1588,10 @@ impl NativeWindowsVmBackend {
     /// Shape follows the Firecracker sibling (the other backend whose children
     /// outlive the daemon): kill pass first, shared orphan body second. Identity
     /// comes from the `uvm_<guid>` `backend_handle` `create` persists;
-    /// `ShutdownUvm` on an unknown id is a documented no-op in the helper, so a
-    /// helper that also restarted is safe. The orphan body runs only if EVERY
-    /// addressable shutdown succeeds — a row is never orphaned while its UVM may
-    /// still be live.
+    /// a helper that also restarted stops the UVM by its id if Windows still lists
+    /// it with our owner, and says "gone" only when Windows does not know it (owed
+    /// release-readiness/t6/08). The orphan body runs only if EVERY addressable
+    /// shutdown succeeds — a row is never orphaned while its UVM may still be live.
     ///
     /// **Degraded start.** The helper is an AutoStart service and proxd starts at
     /// login, so "the helper is not reachable yet" is an ordinary startup race,
@@ -1751,7 +1754,7 @@ const RECONCILE_SHUTDOWN_ATTEMPTS: u32 = 3;
 const RECONCILE_SHUTDOWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Wall-clock ceiling on the entire reconcile shutdown pass. A single stop may take
-/// `HelperClient::shutdown_uvm`'s own 90 s, so a helper that accepts and then never
+/// `HelperClient::shutdown_uvm`'s own 120 s, so a helper that accepts and then never
 /// answers would otherwise hold daemon startup for that long per UVM and attempt.
 const RECONCILE_SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -3239,9 +3242,9 @@ mod tests {
     /// survive daemon-process exit"), true only before M12.5b moved the handle
     /// into the helper.
     ///
-    /// The real `run_helper` cannot be the observation point: its `ShutdownUvm`
-    /// handler treats an unknown `vm_id` as already-gone and answers ok, which is
-    /// byte-identical to never having been asked. So this stands up a RECORDING
+    /// The real `run_helper` cannot be the observation point: with admin rights its
+    /// `ShutdownUvm` handler answers ok for a `vm_id` that Windows does not know,
+    /// which is byte-identical to never having been asked. So this stands up a RECORDING
     /// helper on a private pipe and asserts the exact request set.
     #[tokio::test]
     async fn reconcile_asks_the_helper_to_shut_down_surviving_uvms() {

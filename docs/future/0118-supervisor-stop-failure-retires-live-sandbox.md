@@ -13,8 +13,8 @@
 > retries (operator ruling 2026-10-12, "Use a) for the orphan case"); killing through the
 > held pidfd is deferred to future/0239. The Windows helper-call timeout is deferred to
 > future/0090 by the operator's ruling of 2026-10-21 (2026-12-23, #1051: a stop gives up after
-> 90 s, and only a create and a start stay deferred), and the native-Linux pidfd residual is
-> an accepted risk (invariants.md §Sandboxing, the `TerminationReason` bullet).
+> 90 s, and only a create and a start stay deferred; since 2026-12-26, #1117, after 120 s),
+> and the native-Linux pidfd residual is an accepted risk (invariants.md §Sandboxing, the `TerminationReason` bullet).
 > **First flagged:** PR #331 independent review, Q5 (2026-09-17); deferred explicitly during confirmation of the exit-path fixes.
 > **Owner:** founder
 

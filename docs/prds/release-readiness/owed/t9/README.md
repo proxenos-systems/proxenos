@@ -160,7 +160,7 @@
 
 **[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Fixed · defect · minor · cost. Fixed: PR #997 (2026-12-21) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::live_fc_share_link_semantics_and_installers; deviation none; pin crates/proxenos-sandbox::live_fc_share_link_semantics_and_installers; run 20261222-045408Z-679155-000000 MET 0/1; applies when PROXENOS_LIVE_FIRECRACKER_TESTS is set on a Linux host with KVM
 
-**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
+**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the release head's Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
 **[80](./80-a-non-administrator-account-on-mjolnir-for-unelevated-hcs-runs.md)** a non-administrator account on mjolnir for unelevated HCS runs — Owed · hardening · cost.
 
@@ -360,7 +360,7 @@
 
 **[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/179: unfiled -->
+**[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
 **[180](./180-two-advisories-without-a-number-name-crates-in-the-root-lock-and-the-daily-check-does-not-report-them.md)** Two advisories without a number name crates in the root lock, and the daily check does not report them — Owed · hardening · low · cost.
 

@@ -136,7 +136,9 @@ gap: before this lane, no Windows test had ever executed in CI.
   `hvsocket_async` suites boot their dedicated test initramfs and are also
   manual/live; the production-image capability verdict intentionally used
   the stronger sandbox + daemon suites, but that rejected automation is not
-  present in M6.
+  present in M6. `proxenos-hcs-helper`'s `stop_by_id` tests need the same opt-in
+  and guest files; one of them also needs an administrator to restart Windows' VM
+  service, and skips itself without `PROXENOS_HCS_RESTART_TEST_DIR`.
 - **Unsupported on Windows** — the Unix-only suites are `#![cfg(unix)]`
   or cfg-gated at the module list and never compile here; the linux/macos
   lanes own them.

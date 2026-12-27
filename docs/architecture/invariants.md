@@ -1729,21 +1729,34 @@ See also `docs/architecture/sandboxing.md`,
   (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` only
-    when a stop call succeeded, when the terminate reports the VM already stopped
-    (`0x80370110`), or when it holds no such VM; any other failure is an `Err`, and
-    it keeps the VM's handle for the retry. A VM whose terminate keeps failing
-    another way may run until the helper restarts. Its sandbox stays ACTIVE and its
-    harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
-    left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked three times before the create's error returns, and
-    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
-    helper confirms it or proxd ends.
-  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
-    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    when a stop call succeeded, when a terminate reports the VM already stopped
+    (`0x80370110`), or when it has no handle on the VM that works and Windows lists
+    no VM of that id (for a VM it still holds, in two lists 3 s apart); any other
+    failure is an `Err`, and it keeps the VM's handle for the retry. When it holds
+    no handle (it restarted), or when shutdown and terminate on the held one both
+    fail, whatever the codes (Windows' VM service restarted, for one), it stops the
+    VM by its id, and only one that is ours: Windows lists it with the owner
+    `proxenos`, or without an owner, as after a restart of its VM service, while
+    this helper process made the VM and still holds it. Any other VM is left alone
+    with an `Err`; so is every VM when the list cannot be read, and one whose entry
+    another stop has removed or replaced meanwhile. A VM that cannot be ended by its
+    id either may run until the helper restarts, and after a restart of Windows' VM
+    service until it ends or an administrator ends it. One without an owner that the
+    helper does not hold, because both restarted, runs until it ends or an
+    administrator ends it. Its sandbox stays ACTIVE and its harness image locked,
+    but that lock is proxd's own: a proxd restart drops it. A VM left by a create
+    that failed before its row was written has no sandbox to stay ACTIVE: its stop
+    is asked three times before the create's error returns, and after that on the
+    wall clock's schedule (10 s, doubling to 300 s) until the helper confirms it or
+    proxd ends.
+  - HCS: a crashed helper's handle close only starts the teardown. A retry that
+    finds the VM still listed with our owner ends it by its id; one that finds it no
+    longer listed answers `Ok`, which may release the image while the teardown still
+    runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
   - HCS: a helper that accepts and never answers holds the supervisor, and any
-    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    `destroy()` behind it, under the gate until the stop request's 120 s deadline
     (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
     stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
     a start request has no deadline (`future/0090`).
@@ -1966,8 +1979,8 @@ See also `docs/architecture/sandboxing.md`,
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
-  reconcile asks the helper to shut the UVM down; an unknown id is an
-  idempotent success. If ANY request fails, the complete row set stays active
+  reconcile asks the helper to shut the UVM down; an id that Windows does not
+  know either is an idempotent success. If ANY request fails, the complete row set stays active
   for a later retry — reconcile never writes `Orphaned` metadata while a known
   UVM may still be running. Only after the whole shutdown pass succeeds does
   the shared orphan body mark rows. Missing or malformed handles name no
@@ -1977,7 +1990,7 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry, and a stop request's own 90 s deadline is
+  connects per call with no retry, and a stop request's own 120 s deadline is
   longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass

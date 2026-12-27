@@ -14,10 +14,10 @@ use proxenos_proto::hcs_helper::{
 use proxenos_types::Guid;
 
 /// How long [`HelperClient::shutdown_uvm`] waits, from the connect to the answer.
-/// The helper's own stop waits on HCS for [`proxenos_hcs::STOP_WAITS_MS`] at most;
-/// this is that and half as much again. A stop that the helper takes up within
-/// those 30 s of slack is not cut short; a later one may still work unconfirmed.
-const STOP_DEADLINE: Duration = Duration::from_secs(90);
+/// The helper's own stop waits for HCS's operations for [`proxenos_hcs::STOP_WAITS_MS`] at
+/// most, 100 s. The 20 s left over have to cover the way to the helper and the HCS calls
+/// themselves, which have no bound. A stop that needs longer may still work unconfirmed.
+const STOP_DEADLINE: Duration = Duration::from_secs(120);
 const _: () = assert!(STOP_DEADLINE.as_millis() > proxenos_hcs::STOP_WAITS_MS as u128);
 
 /// Client the per-user daemon uses to delegate the three elevated HCS-lifecycle
@@ -103,7 +103,9 @@ impl HelperClient {
     }
 
     /// Ask the helper to shut down + drop the handle (terminating the UVM).
-    /// Idempotent on the helper side (an unknown `vm_id` succeeds).
+    /// Idempotent on the helper side: a `vm_id` that Windows does not know succeeds. One
+    /// that only the helper does not know is stopped by its id if Windows lists it as ours;
+    /// else, as when Windows has lost its owner, the call is an error.
     ///
     /// Bounded, the connect included: the caller holds the sandbox's cleanup gate
     /// across it, and a helper that cannot make its next pipe instance leaves

@@ -8,10 +8,14 @@
 //! partly-network-facing broker surface on the OS's most-privileged token,
 //! inverting capability-least-authority), M12.5b splits the elevated bracket into
 //! this tiny helper. It does **only** create / start / stop UVMs and add the
-//! folders that a start shares (the five HCS call sites), holds each
-//! `proxenos_hcs::ComputeSystem` handle for the UVM's lifetime (the handle is
-//! process-bound and last-handle-close terminates the UVM), and exposes nothing
-//! else. The per-user daemon (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds
+//! folders that a start shares, holds each `proxenos_hcs::ComputeSystem` handle for
+//! the UVM's lifetime (the handle is process-bound and last-handle-close terminates
+//! the UVM, but not after a restart of Windows' VM service), and exposes nothing
+//! else. For a stop that no handle answers it also lists Windows' compute systems and
+//! opens one by its id, which another process may have made: `stop_policy` holds the
+//! rule for which it may end (owed release-readiness/t6/08).
+//!
+//! The per-user daemon (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds
 //! the compute-system document, delegates these three calls over a scoped named
 //! pipe, and binds the HvSocket data-planes itself — which works because HvSocket
 //! bind/accept is gated by the per-service SDDL principal, not by process elevation
