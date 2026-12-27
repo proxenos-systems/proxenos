@@ -6204,9 +6204,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   structural, not procedural: the phone allocates the UUID at approval
   (`SecRandomCopyBytes` + RFC 9562 v4 bits, collision-refusing), a removed
   member can never return as `existing`, and retired identifiers persist as
-  tombstones in the phone Baseline (the uuid, the last petname and, since
-  owed t9/51, the endpoint and capability key the member held, which the
-  review compares every new entry with) — a ceremony
+  (uuid, last-petname) tombstones in the phone Baseline — a ceremony
   presenting one refuses BY NAME, making G5's revival detectable on the
   signing device rather than merely forbidden. The name-era identifiers
   (`mac`, `odin`, …) retired wholesale at epoch 18 and are tombstoned;
@@ -6216,7 +6214,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   entirely, **keep-first with a WARN** (neither its endpoint nor its
   capability key admits — the mix-and-match state the signed snapshot
   exists to prevent), and at v3 a duplicate EndpointId or capability key
-  across DISTINCT device_uuids refuses the whole snapshot.
+  across DISTINCT device_uuids refuses the whole snapshot. The phone's
+  request decoder also refuses one member's endpoint as another member's
+  capability key; the verifier compares the two only within one certificate.
 - **A cert's key slots are validated structurally by the validator, not by
   their eventual consumers (gortyn/1.1).** A non-empty `capability_pubkey`
   MUST be exactly 32 bytes, a canonical Ed25519 encoding, and a point of
@@ -6399,11 +6399,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the first v3 diff shows every relay as an ADDITION), and the recorded
   EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
   petname map + tombstone set follow the same Codable-OPTIONAL
-  precedent. A tombstone's endpoint and capability key are optional too:
-  one written before them decodes with neither and brings no re-add
-  warning; their stored names never change; and an app from before them
-  drops them at its next signing. The signer still owns epoch
-  monotonicity against its own baseline
+  precedent. So does the key history (owed t9/51): each signing records
+  the endpoint and capability key that a member held until that request
+  changed either one or left the member out, and the review names the last
+  known holder, in each of the two roles, of every new or changed one. It
+  warns and refuses nothing, is never signed or exported, and its stored
+  names never change. Where the history starts late, the review says that
+  earlier keys are not on record whenever a new or changed endpoint or key
+  has no known holder. The first signing after a lost record adds nothing.
+  The signer still owns epoch monotonicity against its own baseline
   (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
   guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
@@ -6424,8 +6428,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch
   0, so replay refusal survives the loss; tombstone uuids with nil
-  petnames, endpoints and keys) — a bare rebuild would regress
-  against the union-advanced
+  petnames; no key history, and the review of a new machine says that the
+  phone has no member list to compare its keys with) — a bare rebuild
+  would regress against the union-advanced
   anchor forever (the session-G brick); membership is not recoverable,
   so recovery ceremonies remain the all-new identity-reset shape.
   **Signed artifacts persist**

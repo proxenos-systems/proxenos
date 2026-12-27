@@ -1,7 +1,10 @@
 section: Changed
 
-- **LLM Root warns when a machine that you removed comes back in a later request with
-  the same endpoint.** It names the machine and says whether its key has changed. It
-  can't warn about machines that you removed before this update, and if an older version
-  of the app signs once in between, the phone forgets the endpoints and keys of the
-  machines removed until then.
+- **LLM Root names the machine that last held an endpoint or key.** When a request adds a
+  machine, or changes a machine's endpoint or key, and another machine held the new value
+  before, the review names that machine and says whether it changed or was removed, in this
+  request or in an earlier one. The app keeps this history from the first request that you
+  sign after this update. Where the review names no machine, it tells you if older keys are
+  not on record. If an older version of the app signs once in between, the history starts
+  again. The app now also refuses a request in which one machine's endpoint is another
+  machine's capability key.
