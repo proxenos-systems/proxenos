@@ -200,15 +200,14 @@ struct ChangeDetail: Equatable {
         guard !holders.isEmpty else {
             return gap.flatMap { NewMemberCopy.gapLine($0) }.map { [$0] } ?? []
         }
-        // Of two lines on the member itself either can be the later one, so
-        // what is true since then stands below both.
-        let own = holders.allSatisfy { $0.uuid == uuid }
+        // Of two lines on the member itself either can be the older one, and
+        // another member can have held the value since that one.
         return holders.map {
             $0.uuid == uuid
-                ? NewMemberCopy.ownLine($0, in: slot, alone: own && holders.count == 1)
+                ? NewMemberCopy.ownLine($0, in: slot, alone: holders.count == 1)
                 : NewMemberCopy.holderLine(
                     model.displayName($0, withID: true), $0, in: slot)
-        } + (own && holders.count > 1 ? [NewMemberCopy.noOtherSince] : [])
+        }
     }
 
     private static func identity(_ uuid: String) -> [Fact] {

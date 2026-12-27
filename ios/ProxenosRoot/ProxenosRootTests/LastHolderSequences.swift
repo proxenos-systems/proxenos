@@ -162,6 +162,7 @@ struct LastHolderSequences {
         for kind in [
             "removedHere", "changedHere", "removedEarlier", "changedEarlier", "two holders",
             "itself", "re-enrollment", "nobody", "key kept", "key changed", "another key holder",
+            "key held apart",
         ] {
             #expect(seen[kind, default: 0] >= 20, "\(kind): \(seen)")
         }
@@ -210,6 +211,10 @@ struct LastHolderSequences {
             let samePair = last != nil && last!.key == row.capabilityPubkeyHex
             let others = Set((endpoint + key).map(\.found.uuid)).subtracting([last?.uuid])
             let otherKeyHolder = key.contains { $0.found.uuid != last?.uuid }
+            // The endpoint's last holder had this very key too, but not with
+            // the endpoint when it gave that up.
+            let heldApart =
+                !samePair && key.contains { $0.slot == .capabilityKey && $0.found.uuid == last?.uuid }
 
             let returns = samePair && last!.standing == .removedHere && others.isEmpty
             #expect(row.continuityOfUUID == (returns ? last!.uuid : nil), "\(at) heading")
@@ -239,7 +244,7 @@ struct LastHolderSequences {
 
             let change: ReaddKeyChange?
             switch (last?.key, row.capabilityPubkeyHex) {
-            case _ where last == nil || returns || otherKeyHolder: change = nil
+            case _ where last == nil || returns || otherKeyHolder || heldApart: change = nil
             case (nil, nil): change = nil
             case (nil, .some): change = .added
             case (.some, nil): change = .dropped
@@ -250,6 +255,7 @@ struct LastHolderSequences {
             if change == .unchanged { seen["key kept", default: 0] += 1 }
             if change != nil, change != .unchanged { seen["key changed", default: 0] += 1 }
             if last != nil, otherKeyHolder { seen["another key holder", default: 0] += 1 }
+            if heldApart { seen["key held apart", default: 0] += 1 }
         }
         // The history covers every signing here.
         #expect(diff.recordGap == nil, "\(at) gap")

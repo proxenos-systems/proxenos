@@ -15,8 +15,9 @@ import Foundation
 /// are additions carrying two gortyn/1.1 renderings —
 ///
 /// - **key-continuity** (session-B decision 12b): a `new` member whose
-///   (endpoint, capability-key) pair equals a REMOVED baseline member's
-///   renders as a re-enrollment beside that removal (seats keep their
+///   (endpoint, capability-key) pair equals a REMOVED baseline member's,
+///   with no other member named for either key, renders as a re-enrollment
+///   beside that removal (seats keep their
 ///   keys across the transition ceremony, so all its rows read as
 ///   re-enrollments and an interloper's foreign keys are structurally
 ///   visible as a loud genuine addition);
@@ -122,7 +123,8 @@ struct MembershipDiff: Equatable {
         let endpointHolders: [Holder]
         /// The capability key compared with the one that the last holder of
         /// the endpoint held together with it. nil when neither has a key, and
-        /// when the key's own lookup names another member.
+        /// when the key's own lookup names another member, or this one in the
+        /// same role although the two keys differ.
         let keyChange: ReaddKeyChange?
         /// Who last held the capability key, unless the two above say it.
         let capabilityKeyHolders: [Holder]
@@ -294,8 +296,12 @@ struct MembershipDiff: Equatable {
                     == member.capabilityPubkeyHex?.lowercased()
                 func another(_ holder: Holder) -> Bool { holder.uuid != last.holder.uuid }
                 if !key.contains(where: another) {
-                    change = keyChange(
-                        from: last.capabilityPubkeyHex, to: member.capabilityPubkeyHex)
+                    // The same member held the new key too, at another time: its own line says
+                    // so, and "added" or "replaced" would contradict it.
+                    if samePair || !key.contains(where: { $0.slot == .capabilityKey }) {
+                        change = keyChange(
+                            from: last.capabilityPubkeyHex, to: member.capabilityPubkeyHex)
+                    }
                     if samePair {
                         // The endpoint's line, or the re-enrollment, says this
                         // one; every other holder keeps its own line.

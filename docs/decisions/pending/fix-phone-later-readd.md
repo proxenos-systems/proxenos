@@ -3,6 +3,7 @@
 | rr-operator-readd-later-1 | 2026-12-27 | Operator: a signed removal keeps the removed machine's endpoint and public capability key in the phone's record, and the review warns when a later request brings that endpoint back, with the same key too. It refuses nothing. The exact lines in `Baseline.swift`, `CeremonyEngine.swift` and `MembershipDiff.swift` are approved by name. [§](#rr-operator-readd-later-1--the-app-warns-when-a-removed-machine-comes-back-in-a-later-request) |
 | rr-operator-readd-later-2 | 2026-12-27 | Operator: the security page's row for t9/51 and two sentences of `invariants.md` say what the re-add warning still cannot see: a removed machine whose endpoint the phone's record does not hold. The words are approved by name. [§](#rr-operator-readd-later-2--the-record-keeps-too-little-of-a-removed-machine-to-warn) |
 | rr-operator-readd-later-3 | 2026-12-27 | Operator: a signed request records what a member gives up, by a change or a removal, in one history that replaces the two tombstone fields, and the review names the last holder of every new or changed endpoint and capability key. The request decoder also refuses one member's endpoint as another's capability key. The guarded lines, the screen words and the texts are approved by name. [§](#rr-operator-readd-later-3--the-phone-keeps-a-history-of-given-up-keys-and-names-the-last-holder) |
+| rr-operator-readd-later-4 | 2026-12-27 | Operator: the review no longer says that a new machine's capability key is added or replaced when the last holder of its endpoint had that capability key, too, at another time, and no longer says below two lines on one member that nobody else has held the value since. One condition in `MembershipDiff.swift` and three comments in guarded files are approved by name. [§](#rr-operator-readd-later-4--two-sentences-that-could-contradict-the-line-beside-them) |
 
 ### rr-operator-readd-later-1 — the app warns when a removed machine comes back in a later request
 
@@ -28,8 +29,18 @@
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-readd-later-4: the key comparison and the sentence "No other member has held it since." in two rare cases. The rest is in force.
 - **Question:** The re-add warning (rr-operator-readd-later-1) covers only a removed machine's endpoint. A review also calls a machine new when it takes over what a member gives up by a change, and does not name a removed machine whose endpoint or key a member takes. Shall one history in the phone's record, of what members give up by a change or a removal, replace the two tombstone fields, and the review name the last holder of every new or changed endpoint and capability key? And shall the request decoder refuse one member's endpoint as another's capability key?
 - **Decision:** Yes to both. Where the review names nobody, it says if older keys are not on record; the history warns and refuses nothing. The lines in `Baseline.swift`, `CeremonyEngine.swift`, `CeremonyRequest.swift` and `MembershipDiff.swift`, the seven stored names, the screen words and the texts are approved by name.
 - **Why:** The note is information, not a barrier. For someone who often removes and re-adds machines, it confirms that the expected one came back; for anyone else, it is a cue to check. Also shown: the review then also names a machine that gave up an endpoint or key in an earlier request, for everything given up since the history starts; and the stored names cannot change once released.
 - **Supersedes:** rr-operator-readd-later-2, and of rr-operator-readd-later-1 where the endpoint and key are kept and the lines in the three guarded files
+
+### rr-operator-readd-later-4 — two sentences that could contradict the line beside them
+
+- **Date:** 2026-12-27
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The words of rr-operator-readd-later-3 can contradict each other in two rare cases. The review can say that a key is added or replaced, beside a line that the same member held this key. And below two lines on one member it can say that no other member has held the value since, which can be wrong for the earlier of the two times. Shall both sentences be left out there?
+- **Decision:** Yes. The condition in `MembershipDiff.swift` and three comments, two there and one in `CeremonyEngine.swift`, are approved by name.
+- **Why:** What was shown: a signing screen that reads as false in one line, with an example before and after. The member it names, its warnings and what the phone signs were right.
+- **Supersedes:** of rr-operator-readd-later-3 the key comparison and the sentence "No other member has held it since." in these two cases

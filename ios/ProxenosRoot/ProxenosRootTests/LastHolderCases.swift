@@ -25,8 +25,11 @@ private let coordinator = fixtureUUID("relay")
 /// A detail names a holder with the end of its id.
 private let odinName = "odin (…\(odin.suffix(12)))"
 private let thorName = "thor (…\(thor.suffix(12)))"
+/// This phone has no name for it.
+private let coordinatorName = "…\(coordinator.suffix(12))"
 private let odinEndpoint = key(102)
 private let thorEndpoint = key(103)
+private let coordinatorEndpoint = key(104)
 
 /// One request, against what the phone holds when it comes.
 struct RequestStep {
@@ -364,6 +367,42 @@ private let holderCases: [HolderCase] = [
         line: "Same endpoint as \(odinName), which gave it up in an earlier request." + sameKey,
         more: ["Same capability key as \(odinName), which an earlier request removed."]),
     .init(
+        name: "a member's endpoint from before its first key, with that key",
+        signed: [.init(endpoints: [coordinator: key(110)], keys: [coordinator: key(15)])],
+        reviewed: .init(remove: [coordinator], add: [new(coordinatorEndpoint, key(15))]),
+        look: .new(endpoint: coordinatorEndpoint),
+        line: "Same endpoint as \(coordinatorName), which gave it up in an earlier request.",
+        more: ["Same capability key as \(coordinatorName), which this request removes."]),
+    .init(
+        name: "the endpoint of a removed member with the key it had before its last one",
+        signed: [.init(keys: [odin: key(10)]), .init(remove: [odin])],
+        reviewed: .init(add: [new(odinEndpoint, key(2))]),
+        look: .new(endpoint: odinEndpoint),
+        line: "Same endpoint as \(odinName), which an earlier request removed.",
+        more: ["Same capability key as \(odinName), which gave it up in an earlier request."],
+        opens: .readdOdin),
+    .init(
+        name: "a member's old endpoint with the key it took when it moved",
+        signed: [moveOdin],
+        reviewed: .init(endpoints: [odin: key(111)], keys: [odin: key(11)],
+            add: [new(odinEndpoint, key(10))]),
+        look: .new(endpoint: odinEndpoint),
+        line: "Same endpoint as \(odinName), which gave it up in an earlier request.",
+        more: ["Same capability key as \(odinName), which gives it up in this request."]),
+    .init(
+        name: "a member's old endpoint with a key that was its endpoint only",
+        signed: [
+            .init(endpoints: [coordinator: key(110)]), .init(endpoints: [coordinator: key(111)]),
+        ],
+        reviewed: .init(add: [new(coordinatorEndpoint, key(110))]),
+        look: .new(endpoint: coordinatorEndpoint),
+        line: "Same endpoint as \(coordinatorName), which gave it up in an earlier request. That "
+            + "member held no capability key; this one holds one, so a key is added.",
+        more: [
+            "Capability key is the endpoint of \(coordinatorName), which gave it up in an earlier "
+                + "request."
+        ]),
+    .init(
         name: "a first key that a removed member held",
         signed: [.init(remove: [odin])], reviewed: .init(keys: [coordinator: key(2)]),
         look: .key(of: coordinator),
@@ -377,10 +416,18 @@ private let holderCases: [HolderCase] = [
         reviewed: .init(endpoints: [odin: odinEndpoint]),
         look: .endpoint(of: odin),
         line: "This member held this endpoint before.",
-        more: [
-            "This endpoint was this member's capability key before.",
-            "No other member has held it since.",
-        ]),
+        more: ["This endpoint was this member's capability key before."]),
+    .init(
+        name: "the same, and another member held it in between",
+        signed: [
+            .init(keys: [odin: key(120)]), .init(keys: [odin: key(10)]),
+            .init(endpoints: [thor: key(120)]), .init(endpoints: [thor: key(113)]),
+            .init(endpoints: [odin: key(120)]), .init(endpoints: [odin: key(110)]),
+        ],
+        reviewed: .init(endpoints: [odin: key(120)]),
+        look: .endpoint(of: odin),
+        line: "This member held this endpoint before.",
+        more: ["This endpoint was this member's capability key before."]),
     .init(
         name: "a staying member on an endpoint that nobody is known to have held",
         reviewed: .init(endpoints: [thor: key(113)]), look: .endpoint(of: thor),
