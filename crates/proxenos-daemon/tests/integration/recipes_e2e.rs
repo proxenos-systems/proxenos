@@ -679,30 +679,19 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
     Ok(())
 }
 
-/// A start that does not offer the micro-VM tier still ends the micro-VMs of
-/// the run before (owed/release-readiness/t11/16): the process that an ACTIVE
-/// row names is killed, the row is closed and the audit log says so. The VMM is
-/// stood in for by a process of its own group, so this needs no KVM; the tier is
-/// absent because the Firecracker program is missing.
+/// Stand-in for a micro-VM of an earlier run: a process of its own group, and an
+/// ACTIVE row that names it. Needs no KVM. The process and the sandbox's id.
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_start_without_the_vm_tier_ends_the_vms_of_the_run_before() -> Result<()> {
+async fn leave_a_vm_behind(d: &mut LiveDaemon) -> Result<(tokio::process::Child, String)> {
     use prost::Message as _;
     use proxenos_sandbox::backend::firecracker::{FcHandle, read_proc_starttime};
-    use std::os::unix::process::ExitStatusExt as _;
     use time::format_description::well_known::Rfc3339;
 
-    let _serial = serial_guard().await;
-    let mut d = LiveDaemon::spawn_with_env(&[(
-        "PROXENOS_FIRECRACKER_BINARY",
-        "/nonexistent/proxenos-stubbed-firecracker",
-    )])
-    .await?;
-    let _open = open_session(&mut d).await?;
-    let caps = list_capabilities(&mut d, "session").await?;
+    let _open = open_session(d).await?;
+    let caps = list_capabilities(d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    let mut vmm = tokio::process::Command::new("sleep")
+    let vmm = tokio::process::Command::new("sleep")
         .arg("120")
         .process_group(0)
         .kill_on_drop(true)
@@ -735,13 +724,38 @@ async fn a_start_without_the_vm_tier_ends_the_vms_of_the_run_before() -> Result<
         inserted.rows_affected() == 1,
         "one row, for the open session"
     );
+    Ok((vmm, sandbox_id))
+}
 
-    d.restart().await?;
-
+/// The process of [`leave_a_vm_behind`] was killed by the start after it.
+#[cfg(target_os = "linux")]
+async fn killed_by_the_next_start(vmm: &mut tokio::process::Child) -> Result<()> {
+    use std::os::unix::process::ExitStatusExt as _;
     let status = tokio::time::timeout(std::time::Duration::from_secs(10), vmm.wait())
         .await
         .map_err(|_| anyhow!("the process that the row names still runs"))??;
     anyhow::ensure!(status.signal() == Some(9), "killed by proxd: {status:?}");
+    Ok(())
+}
+
+/// A start that does not offer the micro-VM tier still ends the micro-VMs of
+/// the run before (owed/release-readiness/t11/16): the process that an ACTIVE
+/// row names is killed, the row is closed and the audit log says so. The tier is
+/// absent because the Firecracker program is missing.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_start_without_the_vm_tier_ends_the_vms_of_the_run_before() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn_with_env(&[(
+        "PROXENOS_FIRECRACKER_BINARY",
+        "/nonexistent/proxenos-stubbed-firecracker",
+    )])
+    .await?;
+    let (mut vmm, sandbox_id) = leave_a_vm_behind(&mut d).await?;
+
+    d.restart().await?;
+
+    killed_by_the_next_start(&mut vmm).await?;
     open_session(&mut d).await?;
     let summary = sandbox_get(&mut d, &sandbox_id).await?;
     anyhow::ensure!(
@@ -758,4 +772,54 @@ async fn a_start_without_the_vm_tier_ends_the_vms_of_the_run_before() -> Result<
     anyhow::ensure!(reconciled == 1, "one orphan event, got {reconciled}");
     store.close().await;
     Ok(())
+}
+
+/// A start that fails while it unpacks the micro-VMs' guest image has ended the
+/// micro-VMs of the run before by then. The old image cannot be wiped: it holds a
+/// folder that nobody may read.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_start_that_cannot_unpack_the_guest_ends_the_vms_of_the_run_before() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let test_name = "a_start_that_cannot_unpack_the_guest_ends_the_vms_of_the_run_before";
+    let _serial = serial_guard().await;
+    if proxenos_sandbox::firecracker_guest_image::FIRECRACKER_GUEST_IMAGE_TARBALL.is_empty() {
+        defer_firecracker_tier(test_name, "this build embeds no Firecracker guest");
+        return Ok(());
+    }
+    anyhow::ensure!(
+        !rustix::process::geteuid().is_root(),
+        "root reads every folder"
+    );
+    let mut d = LiveDaemon::spawn().await?;
+    let (mut vmm, _id) = leave_a_vm_behind(&mut d).await?;
+    d.kill().await?;
+
+    // Without its `.hash` the image counts as an old one. In the rig that file
+    // is a link into the unpack that the test daemons share: only the link goes.
+    let image = d.state_dir.path().join("firecracker-guest");
+    std::fs::remove_file(image.join(".hash"))?;
+    let locked = image.join("locked");
+    std::fs::create_dir(&locked)?;
+    let mode = |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode));
+    mode(0o000)?;
+
+    let scratch = tempfile::TempDir::new()?;
+    let failed = tokio::process::Command::from(crate::isolated::isolated_proxd(
+        d.state_dir.path(),
+        scratch.path(),
+    ))
+    .args(["--log-level", "info", "--backend", "memory"])
+    .kill_on_drop(true)
+    .output();
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(60), failed).await;
+    mode(0o700)?;
+    let failed = failed.map_err(|_| anyhow!("proxd still runs: the wipe did not fail"))??;
+    let said = String::from_utf8_lossy(&failed.stderr);
+    anyhow::ensure!(
+        !failed.status.success() && said.contains("unpack bundled Firecracker guest image"),
+        "INSTRUMENT: the start fails at the unpack: {failed:?}"
+    );
+    killed_by_the_next_start(&mut vmm).await
 }

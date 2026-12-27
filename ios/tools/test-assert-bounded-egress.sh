@@ -349,6 +349,7 @@ p10() {
 # entry git would record.
 p11() { git config core.fileMode false && chmod +x "$CE"; }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
+m82() { edit "$APP/SignedFiles.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
 m41() { ce_approved "" "" "$(git rev-parse main)"; }
@@ -470,6 +471,7 @@ CASES=(
   "M36|m36|$FAIL4|the session is not used exactly as pinned|the call without RefuseRedirects (d41407e0's send)"
   "M37|m37|$FAIL4|the session is not used exactly as pinned|a delegate that follows the redirect"
   "M38|m38|$FAIL3|RootSigner.swift|an unlisted signing-file edit"
+  "M82|m82|$FAIL3|SignedFiles.swift|an unlisted edit to the file whose signers() a signing asks"
   "M39|m39|$FAIL3|CeremonyEngine.swift|a byte past an approved transition"
   "M40|m40|$FAIL3|CeremonyEngine.swift|an approved transition listed from another base blob"
   "M41|m41|$FAIL3|CeremonyEngine.swift|an approved transition cited to a commit that lacks its blob"

@@ -335,7 +335,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   gate; at an equal number, the kept one. If the gate refuses it, no older list
   is used: the seat starts with no members. That number is a floor for the
   whole run: a list below it is refused as a rollback, whatever source it comes
-  from.
+  from. The rule does not hold across a state folder restored as a whole, a
+  proxd that ends before an installed list is written, a kept list removed by
+  hand or one that the root did not sign, a leave followed by a new join, a
+  root switched away and back, or a downgrade to a build before it: the start
+  then knows only of the lists that it finds, and these can be older.
 - **A start never goes back behind the newest grant set the seat had
   installed.** The seat keeps the newest set it installed, byte for byte, in
   `<state_dir>/mesh/grant-set.kept.bin`, and a start reads it and the
@@ -1139,6 +1143,9 @@ See also `docs/architecture/sandboxing.md`,
   `destroy()` aborts the listener task + unlinks the socket; `reconcile_at_startup`
   wipes the sockets dir (no listener survives a daemon restart). `create()` uses a
   `self: &Arc<Self>` receiver so it can spawn the loop.
+  On the VM tiers a control listener serves one connection at a time, and once the
+  nonce is spent it drops every later one unread; on every tier the first frame is
+  at most 4 KiB (`CONTROL_HELLO_MAX_BYTES`).
 - **Tag 50 is reserved permanently for the sandbox control handshake.** Tag 50 in
   `proto/ipc.proto::ClientFrame.body` is `SandboxControlHello`; tag 50 in
   `ServerFrame.body` is `SandboxControlReady`. Both reservations survive
@@ -1621,16 +1628,23 @@ See also `docs/architecture/sandboxing.md`,
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
   terminal-row write that fails AFTER the close claimed the row (native Linux:
-  an observed stop or an Unaddressable orphaning; Firecracker: an observed VMM
-  death) is not Unconfirmed: the host-side state
+  an observed stop or an Unaddressable orphaning; the other three: an observed stop
+  of the VM) is not Unconfirmed: the host-side state
   is released, so the error says what the row was claimed on ("stopped", or
   "orphaned … no stop issued", "but its terminal row could not be written";
   one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
-  and a retry cannot close it (`future/0238`; native Linux and Firecracker;
+  and a retry cannot close it (`future/0238`; all four backends, except a Windows VM
+  that outlived the last proxd: it stays known, and the next destroy closes its row;
   pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
-  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
-  `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
-  other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned`,
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`,
+  `a_failed_row_write_after_an_observed_vm_stop_says_so`,
+  `a_failed_row_write_after_a_confirmed_shutdown_says_so` and
+  `a_survivors_failed_row_write_is_closed_by_the_next_destroy`).
+  A supervisor whose terminal row write fails tries again five times over about
+  five minutes. A new try writes the row only once the terminal event is in the
+  audit log. If all fail, the row stays ACTIVE until the next daemon start.
+  The other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
   readability): an error from the stop observation claims nothing and leaves
   the entry, the supervisor and the row intact. For Firecracker, a failed
@@ -1736,6 +1750,8 @@ See also `docs/architecture/sandboxing.md`,
   - AVF: `stop` from `Paused` is assumed allowed (Apple's documentation; no pin
     reaches it). An attempt's gate hold is ≤ 12 s only once the VM's dispatch
     queue answers.
+    On all three VM tiers a close then waits for its accept loops to end, at most
+    5 s more (`LOOPS_END_BOUND`), before it clears the sandbox's control channel.
   - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
     without an observation. That error fires only when tokio's I/O driver shuts
     down (daemon exit), whose row write needs the same runtime, and the next
@@ -1772,7 +1788,11 @@ See also `docs/architecture/sandboxing.md`,
   entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
   it may set the reason hint after a successful signal. Every supervisor
   outcome takes the same mutex before testing the flag, removing the active
-  entry, or writing the terminal row/audit event. No pre-lock "kill started"
+  entry, or writing the terminal row/audit event.
+  Only the new tries for a row that this first write could not close, and for its
+  event, run after the mutex is given back: the entry is gone by then, so no other
+  path can claim the row.
+  No pre-lock "kill started"
   flag decides terminal ownership: removing the entry or publishing a flag before
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.
@@ -1846,8 +1866,8 @@ See also `docs/architecture/sandboxing.md`,
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is
     still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
-    ACTIVE row for a sub-100 ms window; the row converges without operator
-    action. The tier probes for pidfd
+    ACTIVE row for a sub-100 ms window, or up to 5 s longer when an accept loop
+    does not end; the row converges without operator action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
     Linux 5.10, a non-reaping `waitid(P_PIDFD)` and a harmless signal through
     the pidfd); a host without it has no micro-VM tier, named in the posture
@@ -3204,7 +3224,7 @@ See also `docs/architecture/sandboxing.md`,
   broker's 32 + 32 slots may all be free) nor a daemon-wide descriptor budget (a
   fully wired VM can hold 305 pending duplicates, N VMs 256·N on egress before their
   loops run; the egress semaphore is taken only after dequeue) — control
-  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
+  `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once per boot), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
   pending connection costs no host descriptor; the callback answers NO beyond the
@@ -5136,7 +5156,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     rather than asserted, apart from an exact, commit-cited transition listed
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7),
+    `SignedFiles` (the tenth, joined 2026-12-26).
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
@@ -5227,10 +5248,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
   sources holds more. The count is of handshakes, not connections, and each is
   released when the accept loop sees its handshake end, however it ends, or when
-  the transport is dropped. A relayed dial is not counted by address. Not every
+  the transport is dropped. A relayed dial has no address: it counts by the
+  endpoint id that the relay names, and one id holds at most 32. Past that it is
+  left unanswered: its dialer sends again after waits that grow from one second to
+  seven, and gets in on the same dial if a slot frees in time, otherwise on its next
+  one. The relay's word is not verified yet: a wrong id can cost the endpoint it
+  names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a slot held until the handshake deadline each time (measured at iroh
   1.7.0).
+- **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
+  One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
+  whichever of its endpoints dial, and once 48 slots are held, direct dials counted
+  too, a relayed dial gets one only if its mesh holds none. An endpoint that several
+  meshes let in counts in the one that holds the fewest. A dial past a share is left
+  unanswered, as on a seat. The numbers are choices, not measurements. Direct dials
+  have no share there: whoever runs the relay keeps the coordinator's port closed
+  (`crates/proxenos-agora/README.md`). Pinned by
+  `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
+  `only_a_seats_endpoint_shares_out_its_handshake_slots`,
+  `one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
+  `the_last_slots_go_to_meshes_that_hold_none`; that together they leave room for
+  another mesh over a real relay, by
+  `one_endpoint_over_the_relay_cannot_hold_every_slot` and
+  `one_mesh_over_the_relay_cannot_hold_every_slot`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
   datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
@@ -5887,8 +5928,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   prints no span fields; and it prints only the fields named in its allow-list
   of identity-free names (`JOURNAL_FIELDS`), on every line, at every level, so a
   device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
-  unlisted name) never reaches it. So unsetting `events_jsonl` keeps the paying
-  roster off disk at any filter. An
+  unlisted name) never reaches it. Two lines there tell of the handshake slots,
+  each at most once a minute for each endpoint and with counts only: that every
+  slot is held, and that relayed dials were left unanswered. The second counts
+  attempts since its last line: a dial that sends again counts again, and the
+  rest of a short burst can go unwritten. So unsetting
+  `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
@@ -6398,14 +6443,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   listed or removed cannot be. An epoch is refused when the list holds a
   folder of it, or of a later one, that this root signed, that does not
   say which root did, or that cannot be read; an empty folder does not
-  count. Nothing is signed while the list itself cannot be read. Another
-  root's folder of the same epoch is kept beside the list's folders as
-  `earlier-epoch-<N>-<time>`, not listed. The tests are in
+  count. Nothing is signed while the list itself cannot be read. A list
+  that cannot be read, and files that cannot be settled, are told at a
+  start and at an import. Another root's folder of the same epoch is kept
+  beside the list's folders as `earlier-epoch-<N>-<time>`, not listed.
+  The tests are in
   `SigningStateTests.swift`: `aReviewOfOtherRecordsIsNotSigned`,
   `aSigningNeverMakesARoot`,
   `theNextStartHasEveryRecordedFileAndNoOther`,
   `aSaveErrorAfterTheRecordListsTheFiles`,
   `nothingIsSignedWhileEarlierFilesCannotBeRemoved`,
+  `nothingIsSignedWhileEarlierFilesCannotBeListed`,
   `anEpochWithThisRootsFilesIsNotSignedAgain`,
   `laterFilesBarAnEarlierEpoch`, `aFolderThatCannotBeReadBarsItsEpoch`,
   `anEmptyFolderBarsNothing`, `nothingIsSignedWhileTheListCannotBeRead`,

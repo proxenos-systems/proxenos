@@ -59,7 +59,7 @@ use crate::backend::proc_stat::pid_alive;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
-use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_audit::AuditLog;
 use proxenos_types::SandboxId;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -67,7 +67,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use time::OffsetDateTime;
 use tokio::io::unix::AsyncFd;
 use tokio::time::sleep;
 
@@ -272,11 +271,18 @@ where
         tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
         match outcome {
             WaitOutcome::Exited => {
-                handle_exited(&cleanup, evidence, wall_clock_signalled).await;
+                if let Some(row) = handle_exited(&cleanup, evidence, wall_clock_signalled).await {
+                    row.retry(&cleanup.store, &*cleanup.audit, backoff).await;
+                }
                 return;
             }
             WaitOutcome::WallClock => match handle_wall_clock(&cleanup, &mut stop).await {
-                Enforcement::Closed => return,
+                Enforcement::Closed(unwritten) => {
+                    if let Some(row) = unwritten {
+                        row.retry(&cleanup.store, &*cleanup.audit, backoff).await;
+                    }
+                    return;
+                }
                 Enforcement::Unconfirmed(attempt) => {
                     failed_attempts = failed_attempts.saturating_add(1);
                     wall_clock_signalled |= attempt.signalled();
@@ -301,8 +307,9 @@ where
 /// What one wall-clock enforcement attempt established (future/0118).
 enum Enforcement {
     /// The row is closed: this attempt observed the init dead and recorded
-    /// `WallClockExceeded`, or `destroy()` already owned it.
-    Closed,
+    /// `WallClockExceeded`, or `destroy()` already owned it. `Some` is a row
+    /// that could not be written yet, for [`run`] to try again without the gate.
+    Closed(Option<super::UnwrittenRow>),
     /// The stop was not observed: NOTHING was recorded or released. Carries
     /// the attempt for the WARN and the exit arm's hint.
     Unconfirmed(WallClockAttempt),
@@ -369,11 +376,15 @@ struct CleanupCtx {
 /// DELIVERED a signal (future/0118, #607 R3) — the exit observed now is that
 /// enforcement's, so it is recorded as `WallClockExceeded`. Attempts that
 /// delivered nothing leave the reason to the destroy hint or `Graceful`.
-async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_signalled: bool) {
+async fn handle_exited(
+    ctx: &CleanupCtx,
+    evidence: OomEvidence,
+    wall_clock_signalled: bool,
+) -> Option<super::UnwrittenRow> {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
-        return;
+        return None;
     }
 
     // OOM first; then the reason hint from an unconfirmed `destroy()`
@@ -405,7 +416,7 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_signa
     }
 
     remove_container_state_once_dead(ctx);
-    finalize_termination(ctx, reason).await;
+    finalize_termination(ctx, reason).await
 }
 
 /// future/0086: the ordinary exit deletes the libcontainer state and its
@@ -454,7 +465,7 @@ where
 {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
-        return Enforcement::Closed;
+        return Enforcement::Closed(None);
     }
 
     let attempt: WallClockAttempt = stop(ctx.init_pid, ctx.container_root.clone(), ctx.sandbox_id)
@@ -467,8 +478,7 @@ where
     // The stop deleted the libcontainer state when it could load it; the
     // directory goes either way.
     let _ = std::fs::remove_dir_all(&ctx.container_root);
-    finalize_termination(ctx, TerminationReason::WallClockExceeded).await;
-    Enforcement::Closed
+    Enforcement::Closed(finalize_termination(ctx, TerminationReason::WallClockExceeded).await)
 }
 
 /// The production wall-clock stop: when the libcontainer state loads, SIGTERM
@@ -518,7 +528,13 @@ pub(super) async fn wall_clock_stop(
 /// Persist the termination reason, unregister the PID, emit the terminal
 /// audit entry (`super::supervisor_terminal_event`), and remove the bundle
 /// directory.
-async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
+///
+/// `Some` is a row that could not be written yet, for [`run`] to try again
+/// without the gate.
+async fn finalize_termination(
+    ctx: &CleanupCtx,
+    reason: TerminationReason,
+) -> Option<super::UnwrittenRow> {
     // R20: release the host-side state FIRST, so a sandbox stops being
     // reachable the moment it is known dead. This is the same
     // `HostState::teardown` `destroy()` runs — the accept tasks (the
@@ -528,14 +544,7 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
     // policy registration. Idempotent, so racing `destroy()` is safe.
     ctx.host.teardown(ctx.sandbox_id).await;
 
-    let when = OffsetDateTime::now_utc();
-    if let Err(error) = ctx
-        .store
-        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await
-    {
-        super::supervisor_row_write_failed(ctx.sandbox_id, &reason, &error);
-    }
+    let unwritten = super::UnwrittenRow::write(&ctx.store, ctx.sandbox_id, &reason).await;
     ctx.attribution.unregister_pid(ctx.init_pid).await;
 
     let event = super::supervisor_terminal_event(
@@ -548,11 +557,12 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
         ctx.actor_user,
         None,
     );
-    ctx.audit.append_or_log(event).await;
+    let unwritten = super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await;
 
     // Best-effort bundle cleanup. On failure, 4.4d's reconcile
     // pass (deferred) will sweep stragglers.
     let _ = std::fs::remove_dir_all(&ctx.bundle_path);
+    unwritten
 }
 
 /// Test-only door onto [`handle_exited`] — the REAL gated arm, entered
@@ -640,7 +650,8 @@ pub(super) async fn handle_exited_with_state_for_test(
         actor_user,
         host,
     };
-    handle_exited(&ctx, evidence, false).await;
+    // The row's new tries belong to `run`: a test of them uses `spawn_with_stop`.
+    drop(handle_exited(&ctx, evidence, false).await);
 }
 
 /// Test-only door onto [`finalize_termination`], so the sibling
@@ -675,7 +686,8 @@ pub(super) async fn finalize_termination_for_test(
         actor_user,
         host,
     };
-    finalize_termination(&ctx, TerminationReason::Graceful).await;
+    let unwritten = finalize_termination(&ctx, TerminationReason::Graceful).await;
+    assert!(unwritten.is_none(), "the terminal row is written");
 }
 
 /// Poll every 50 ms until death or the bound. Unavailable evidence returns an

@@ -120,6 +120,10 @@ pub const WARMING_MAX_CONCURRENT: usize = 2;
 /// different decision with a different threat model.
 pub const WARMING_MAX_LIVE_CONNS: usize = WARMING_MAX_CONCURRENT * 2;
 
+/// The key that relayed dials are counted under when no slot can place their
+/// endpoint. No root key hashes to it.
+const UNPLACED: [u8; 32] = [0; 32];
+
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
 /// horizon, and its live relay connections. See the module docs.
 pub struct MeshSlot {
@@ -330,6 +334,29 @@ impl MeshSlot {
         !self.detached()
             && !self.entitlement_lapsed(now, slack_secs)
             && (self.is_member_at(peer, now) || self.is_warming(now, warming_secs))
+    }
+
+    /// Whether a relayed dial from `peer` may be counted in this slot's mesh
+    /// before its handshake: `peer` is a member, or the slot warms and a relay
+    /// connection of `peer` is seated in it. Narrower than
+    /// [`admits_session`](Self::admits_session) while the slot warms, where that
+    /// one asks nothing of `peer`: here the mesh whose voucher let `peer` onto
+    /// the relay is what counts.
+    fn counts_relayed(
+        &self,
+        peer: &[u8; 32],
+        now: u64,
+        warming_secs: u64,
+        slack_secs: u64,
+    ) -> bool {
+        self.admits_session(peer, now, warming_secs, slack_secs)
+            && (self.is_member_at(peer, now)
+                || self
+                    .live
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .values()
+                    .any(|seated| seated == peer))
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
@@ -769,6 +796,27 @@ impl SlotRegistry {
             .any(|s| s.admits_session(id, now, self.warming_secs, self.sweep_slack_secs))
     }
 
+    /// The meshes, by root key hash, that a relayed dial from `id` may be counted
+    /// in before its handshake ([`MeshSlot::counts_relayed`]). An id that no slot
+    /// can place, admitted only because some slot warms, or whose relay connection
+    /// has just gone, is counted in [`UNPLACED`] with all others like it. The key is
+    /// the root's, not the slot's: a slot that is pruned and made again goes on
+    /// with the handshakes its mesh still holds.
+    fn relayed_meshes_at(&self, id: &[u8; 32], now: u64) -> Vec<[u8; 32]> {
+        let Ok(m) = self.slots.read() else {
+            return vec![UNPLACED];
+        };
+        let mut meshes: Vec<_> = m
+            .iter()
+            .filter(|(_, s)| s.counts_relayed(id, now, self.warming_secs, self.sweep_slack_secs))
+            .map(|(key, _)| *key)
+            .collect();
+        if meshes.is_empty() {
+            meshes.push(UNPLACED);
+        }
+        meshes
+    }
+
     /// The unified disconnect sweep — sibling of the single-mesh revocation
     /// sweep, run on every install (via the wake) AND on the periodic tick.
     /// Per slot, in precedence order:
@@ -969,6 +1017,10 @@ impl SlotRegistry {
 impl MembershipView for SlotRegistry {
     fn admits(&self, id: &MeshId) -> bool {
         self.any_admits(id, crate::boot::now_unix())
+    }
+
+    fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
+        self.relayed_meshes_at(id, crate::boot::now_unix())
     }
 
     /// The hosted coordinator's named exemption from the keyless rule
@@ -1724,6 +1776,86 @@ mod tests {
         );
         assert!(reg.any_admits(&member, *NOW + WARMING));
         assert!(!reg.any_admits(&stranger, *NOW + WARMING));
+    }
+
+    /// Which mesh a relayed dial is counted in: the slots where its endpoint is a
+    /// member, or sits while they warm. An endpoint that no slot places is counted
+    /// with all others like it, also when a slot warms and so admits it. The key is
+    /// the root's, so a slot pruned and made again keeps it.
+    #[test]
+    fn a_relayed_dial_is_counted_in_the_meshes_that_let_its_endpoint_in() {
+        let reg = registry();
+        let (one, two, warming) = (
+            MeshRoot::generate(),
+            MeshRoot::generate(),
+            MeshRoot::generate(),
+        );
+        let key = |root: &MeshRoot| root_pub_hash(&root.root_public_sec1());
+        let idv = ids(5);
+        let [first, second, both, seated, nobody] = idv[..] else {
+            panic!("five ids")
+        };
+        let dev = |n: u8| format!("00000000-0000-4000-8000-0000000000{n:02x}");
+        let fill = |root: &MeshRoot, members: &[[u8; 32]]| {
+            let devs: Vec<_> = (0xd0..).map(dev).take(members.len()).collect();
+            let named: Vec<_> = members
+                .iter()
+                .copied()
+                .zip(devs.iter().map(String::as_str))
+                .collect();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            slot.install(&snapshot_bytes(root, 1, &named, &[]), IngestSource::Publish);
+            slot
+        };
+        fill(&one, &[first, both]);
+        fill(&two, &[second, both]);
+        let slot = reg.get_or_create(&warming.root_public_sec1(), *NOW);
+        assert!(reg.try_record_warming_live(&slot, seated, conn(seated), WARMING_MAX_CONCURRENT));
+        assert!(
+            reg.any_admits(&nobody, *NOW),
+            "a warming slot admits anybody"
+        );
+
+        let meshes = |id: &[u8; 32], now| {
+            let mut meshes = reg.relayed_meshes_at(id, now);
+            meshes.sort_unstable();
+            meshes
+        };
+        let mut two_keys = vec![key(&one), key(&two)];
+        two_keys.sort_unstable();
+        for (what, id, now, want) in [
+            ("a member of one", first, *NOW, vec![key(&one)]),
+            ("a member of another", second, *NOW, vec![key(&two)]),
+            ("a member of both", both, *NOW, two_keys),
+            (
+                "seated while its slot warms",
+                seated,
+                *NOW,
+                vec![key(&warming)],
+            ),
+            ("known to no slot", nobody, *NOW, vec![UNPLACED]),
+            (
+                "seated, the window over",
+                seated,
+                *NOW + WARMING,
+                vec![UNPLACED],
+            ),
+        ] {
+            assert_eq!(meshes(&id, now), want, "{what}");
+        }
+
+        // The warming slot goes once nobody sits in it, and comes back.
+        let cid = *slot.live.lock().unwrap().keys().next().expect("one seat");
+        reg.remove_live(cid);
+        assert_eq!(reg.prune(*NOW + WARMING), vec![key(&warming)]);
+        assert_eq!(meshes(&seated, *NOW), vec![UNPLACED], "its slot is gone");
+        let again = reg.get_or_create(&warming.root_public_sec1(), *NOW + WARMING);
+        assert!(reg.try_record_warming_live(&again, seated, conn(seated), WARMING_MAX_CONCURRENT));
+        assert_eq!(
+            meshes(&seated, *NOW + WARMING),
+            vec![key(&warming)],
+            "the same key"
+        );
     }
 
     /// A member's certificate can lapse with no install behind it. Both
