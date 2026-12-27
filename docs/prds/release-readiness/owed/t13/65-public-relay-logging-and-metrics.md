@@ -42,3 +42,11 @@ is configured memory-only for about eight days with the events file unset (the P
 inventory, the beta relay journal row; H14). No host read of that setting is recorded (the beta
 runbook's Part D). The production relay's part remains: its drop-in, `events_jsonl` unset, and the
 purge of its old logs. The item stays Owed.
+
+## Progress (2026-12-26)
+
+The beta relay's logging part is now read on the host, in one read-only look on 2026-12-26: the three
+journald settings are in force (`Storage=volatile`, `MaxRetentionSec=7day`, `MaxFileSec=1day`), no
+journal file is on disk, `events_jsonl` is unset, and no syslog service runs. The relay runs a build
+that includes the `future/0188` fix. So the beta half is done; what remains is the production relay's
+part, as listed above. The item stays Owed.

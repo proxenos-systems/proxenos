@@ -96,9 +96,20 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
      capability key;
    - that the desktop app's Fleet pane shows the coordinator as connected only once the relay has
      accepted that list;
+     *(Note, 2026-12-26: by the code the pane shows the connection before the list is handed in; the
+     relay's own line shows that the list was taken (`docs/beta/operator-runbook.md`, Part E,
+     step 6).)*
    - that the phone app's build matches this tree: the rows for a member with no capability key,
      and the shorter line of point 3;
    - how the request file reaches the phone from a Mac and from Linux.
+
+   *2026-12-26: no spare phone is at hand, so there is no full dry run before the first tester
+   (rr-operator-177-180). What needs no phone is tried first on one machine, with a root made in
+   software: the example request, the verifying tools, `proxd join` and `proxd leave`. The first
+   tester's guided session is the first to show the rest: that a real phone signs this request and the
+   verifying tools accept its list, that the beta relay takes the list, that the Fleet pane shows the
+   connection, how the file reaches the phone, and that the app's build matches this tree. The session
+   ends at the first of these that fails (`docs/beta/operator-runbook.md`, Part E).*
 
 ## Related
 

@@ -169,7 +169,8 @@ only cross-cutting rules.
 - An unreadable mesh snapshot, kept member list, grant set or kept grant set
   refuses start on every OS (only NotFound is absent), and so does a kept grant
   set that does not verify; a start never goes back behind the newest
-  root-signed list, nor behind the newest grant set the seat had installed.
+  root-signed list, nor behind the newest grant set the seat had installed
+  (invariants.md names the cases where either does not hold).
 - Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
   strictly-newer install wakes the mesh sweep (the tick is the backstop); the
   seat names itself by SOLE binding (a tie resolves to none) and an unownable
