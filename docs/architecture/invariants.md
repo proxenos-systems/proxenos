@@ -1731,22 +1731,24 @@ See also `docs/architecture/sandboxing.md`,
   - HCS: the observation is only as truthful as the helper. It replies `Ok` only
     when a stop call succeeded, when a terminate reports the VM already stopped
     (`0x80370110`), or when it has no handle on the VM that works and Windows lists
-    no VM of that id; any other failure is an `Err`, and it keeps the VM's handle for
-    the retry. When it holds no handle (it restarted), or when shutdown and terminate
-    on the held one both fail, whatever the codes (Windows' VM service restarted, for
-    one), it stops the VM by its id, and only one that is ours: Windows lists it with
-    the owner `proxenos`, or without an owner, as after a restart of its VM service,
-    while this helper process made the VM and still holds it. Any other VM is left
-    alone with an `Err`; so is every VM when the list cannot be read, and one whose
-    entry another stop has removed or replaced meanwhile. A VM that cannot be ended by
-    its id either may run until the helper restarts. One without an owner that the
+    no VM of that id (for a VM it still holds, in two lists 3 s apart); any other
+    failure is an `Err`, and it keeps the VM's handle for the retry. When it holds
+    no handle (it restarted), or when shutdown and terminate on the held one both
+    fail, whatever the codes (Windows' VM service restarted, for one), it stops the
+    VM by its id, and only one that is ours: Windows lists it with the owner
+    `proxenos`, or without an owner, as after a restart of its VM service, while
+    this helper process made the VM and still holds it. Any other VM is left alone
+    with an `Err`; so is every VM when the list cannot be read, and one whose entry
+    another stop has removed or replaced meanwhile. A VM that cannot be ended by its
+    id either may run until the helper restarts, and after a restart of Windows' VM
+    service until it ends or an administrator ends it. One without an owner that the
     helper does not hold, because both restarted, runs until it ends or an
-    administrator ends it. Its sandbox stays ACTIVE and its
-    harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
-    left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked three times before the create's error returns, and
-    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
-    helper confirms it or proxd ends.
+    administrator ends it. Its sandbox stays ACTIVE and its harness image locked,
+    but that lock is proxd's own: a proxd restart drops it. A VM left by a create
+    that failed before its row was written has no sandbox to stay ACTIVE: its stop
+    is asked three times before the create's error returns, and after that on the
+    wall clock's schedule (10 s, doubling to 300 s) until the helper confirms it or
+    proxd ends.
   - HCS: a crashed helper's handle close only starts the teardown. A retry that
     finds the VM still listed with our owner ends it by its id; one that finds it no
     longer listed answers `Ok`, which may release the image while the teardown still

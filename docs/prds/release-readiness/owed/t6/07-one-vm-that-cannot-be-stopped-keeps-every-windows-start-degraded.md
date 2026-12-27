@@ -29,6 +29,7 @@ Read from the code, not reproduced.
 - A terminate failing on a running VM is on record only after a restart of `vmcompute`
   (`owed/release-readiness/t6/08`, fixed since). One case of it is left: when the helper restarts after
   that too, it refuses the VM, so the starts stay degraded until that VM ends.
+- 2026-12-27: the operator looked at the date again on these facts; it stays after 1.0.
 - `owed/release-readiness/t6/06` is the same VM without a row: this pass never sees it.
 
 ## Candidate fix

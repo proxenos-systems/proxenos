@@ -24,6 +24,9 @@ last handle did not end the VM either, although its document asks for that. Endi
   `hcsdiag kill`. That VM runs until it ends or an administrator ends it.
 - Not measured: a `vmcompute` that crashes, several VMs at once, and the installed helper: in the live runs the
   test's own process plays it.
+- Whether the list can lack a running VM for a moment is not known. In two live runs, 331 lists each across an orderly
+  restart with one VM all had it. A VM that the helper holds is gone only when two lists, 3 s apart, lack it; the 3 s
+  are chosen, not measured. A helper that holds no handle believes one list.
 - Between the last check and the open by the id, a create could take the same id. proxd draws a random one for each VM.
 - A VM whose worker process was ended answers `0x80370110`, which counts as a stop (measured on 2026-12-23).
 

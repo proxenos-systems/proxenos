@@ -40,6 +40,9 @@ addresses counted by class, no address recorded:
   disabled: one private-range, one shared-range (the RFC 6598 shared address space) and two public
   addresses, four candidate frames per dial.
 
+The committed test failed once on 2026-12-26, on mac-dev, in a fast gate on the tree of 8831ea75: none
+of its ten dials counted a frame. Ten runs of it alone then passed. Cause open.
+
 The public addresses there needed no portmapper. The committed test's seat runs with iroh's
 default, the portmapper on (proxd's endpoint builder sets no portmapper config,
 crates/proxenos-ipc/src/transport.rs:627-671; iroh 1.5.0 src/portmapper.rs:35-38), so its 30
