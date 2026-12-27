@@ -159,6 +159,11 @@ impl BasicLimiter {
         self.actions.forget_elapsed(now_unix);
         self.vouchers.forget_elapsed(now_unix);
     }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_sources(&self) -> usize {
+        self.actions.by_source.tracked_sources() + self.vouchers.by_source.tracked_sources()
+    }
 }
 
 impl Default for BasicLimiter {
@@ -328,6 +333,12 @@ mod tests {
         assert_eq!(held(), [(1, 1); 2], "a running window keeps its counts");
         limiter.forget_elapsed(RATE_WINDOW_SECS);
         assert_eq!(held(), [(0, 0); 2]);
+
+        // A clean-up that read the time before a request began the next window.
+        limiter.admit_action(host(1, 0), 2 * RATE_WINDOW_SECS);
+        limiter.admit_voucher(host(1, 0), 2 * RATE_WINDOW_SECS);
+        limiter.forget_elapsed(2 * RATE_WINDOW_SECS - 1);
+        assert_eq!(held(), [(1, 1); 2], "a late one takes no count back");
     }
 
     #[test]

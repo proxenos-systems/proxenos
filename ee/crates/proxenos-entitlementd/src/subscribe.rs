@@ -204,12 +204,17 @@ impl NonceStore {
     /// Drop the generations in which every nonce is dead. An [`issue`] does it
     /// too; this is for the hours in which none comes.
     ///
+    /// Only ever forward: `now_unix` was read before the lock was taken, and an
+    /// [`issue`] may have begun the next generation in between. Going back would
+    /// drop its live nonces.
+    ///
     /// [`issue`]: NonceStore::issue
     pub(crate) fn forget_elapsed(&self, now_unix: u64) {
-        self.live
-            .lock()
-            .expect("nonce store mutex poisoned")
-            .rotate(now_unix / self.ttl_secs);
+        let epoch = now_unix / self.ttl_secs;
+        let mut live = self.live.lock().expect("nonce store mutex poisoned");
+        if epoch > live.epoch {
+            live.rotate(epoch);
+        }
     }
 
     #[cfg(test)]

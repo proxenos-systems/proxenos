@@ -179,7 +179,8 @@ async fn renewing_extends_a_live_registration_and_creates_none() {
 }
 
 /// Registering under an entitled paid row writes nothing. A paid row that this
-/// deployment mints nothing for does not stand in the way.
+/// deployment mints nothing for, by its environment or by its plan, does not
+/// stand in the way.
 #[tokio::test]
 async fn a_paid_root_is_not_registered_and_an_unredeemable_one_is() {
     let (_dir, repo) = temp_repo().await;
@@ -197,10 +198,23 @@ async fn a_paid_root_is_not_registered_and_an_unredeemable_one_is() {
     ));
 
     purchase(&repo, &root('b'), "Sandbox", NOW + 1).await;
-    assert!(matches!(
-        register(&repo, &root('b'), NOW).await,
-        BasicRegister::Registered { new: true, .. }
-    ));
+    purchase(&repo, &root('c'), "Production", NOW + 1).await;
+    sqlx::query(
+        "UPDATE subscriptions SET plan = 'a.plan.that.buys.nothing' WHERE root_pub_hash = ?",
+    )
+    .bind(root('c'))
+    .execute(repo.pool())
+    .await
+    .expect("update");
+    for tag in ['b', 'c'] {
+        assert!(
+            matches!(
+                register(&repo, &root(tag), NOW).await,
+                BasicRegister::Registered { new: true, .. }
+            ),
+            "{tag}"
+        );
+    }
 }
 
 /// The free row survives a purchase and can still be renewed.

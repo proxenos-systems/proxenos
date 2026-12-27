@@ -20,6 +20,7 @@ use proxenos_entitlementd::basic_store::{MAX_REGISTRATIONS, registration_end};
 use proxenos_entitlementd::basic_totals::metrics_router;
 use proxenos_entitlementd::routes::{AppState, RateLimitConfig, VOUCHER_VALIDITY_SECS, router};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
+use proxenos_entitlementd::store::{self, SqliteSubscriptionRepo};
 use proxenos_mesh_cert::{
     RelayRegistrationAction, VoucherError, VoucherIssuerKey, decode_token, verify_basic_voucher,
     verify_voucher,
@@ -374,10 +375,16 @@ async fn a_full_table_refuses_new_meshes_and_still_renews() {
 /// Without the routes there is nothing to count.
 #[test]
 fn the_totals_need_a_basic_issuer_key() {
-    let output = entitlementd(&["serve", "--db", "unused", "--issuer-key-file", "unused"])
-        .args(["--metrics-listen", "127.0.0.1:0"])
-        .output()
-        .expect("run");
+    let output = entitlementd(&[
+        "serve",
+        "--db",
+        "/dev/null/none",
+        "--issuer-key-file",
+        "none",
+    ])
+    .args(["--metrics-listen", "127.0.0.1:0"])
+    .output()
+    .expect("run");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success() && stderr.contains("--basic-issuer-key-file"),
@@ -562,6 +569,82 @@ fn serve_refuses_one_key_for_both_tiers() {
         stderr.contains("holds the same key as --issuer-key-file"),
         "{stderr}"
     );
+}
+
+/// What `serve` puts together: the routes, the clean-up and the totals' own
+/// listener.
+#[tokio::test]
+async fn serve_mounts_the_routes_cleans_up_and_serves_the_totals() {
+    struct Serving(std::process::Child);
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let path = |name: &str| dir.path().join(name).to_str().expect("utf-8").to_owned();
+    for (name, tier) in [("paid.key", "premium"), ("basic.key", "basic")] {
+        let made = entitlementd(&["keygen", "--out", &path(name), "--tier", tier])
+            .output()
+            .expect("run");
+        assert!(made.status.success());
+    }
+    let pool = store::open(std::path::Path::new(&path("test.db")))
+        .await
+        .expect("open store");
+    let repo = SqliteSubscriptionRepo::new(pool);
+    let expired = Root::new(0x21).hash();
+    sqlx::query("INSERT INTO basic_registrations VALUES (?, 1)")
+        .bind(&expired)
+        .execute(repo.pool())
+        .await
+        .expect("register");
+
+    // Free a moment ago; `serve` does not say which port it was given for 0.
+    let free = || {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.local_addr().expect("address").to_string()
+    };
+    let (service, totals) = (free(), free());
+    let _serving = Serving(
+        entitlementd(&["serve", "--listen", &service, "--metrics-listen", &totals])
+            .args(["--db", &path("test.db")])
+            .args(["--issuer-key-file", &path("paid.key")])
+            .args(["--basic-issuer-key-file", &path("basic.key")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("run"),
+    );
+    let ask = |address: &str, request: &str| -> std::io::Result<String> {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(
+            stream,
+            "{request} HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut seen = (String::new(), String::new(), Some(1));
+    while Instant::now() < deadline {
+        // Asked again only until it answers: the limits count these requests.
+        if seen.0.is_empty() {
+            seen.0 = ask(&service, "POST /v1/basic/nonce").unwrap_or_default();
+        }
+        seen.1 = ask(&totals, "GET /metrics").unwrap_or_default();
+        seen.2 = repo.basic_registration(&expired).await.expect("read");
+        if seen.0.contains("\"nonce\"") && seen.1.contains("# TYPE") && seen.2.is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the nonce route, the totals and the expired registration: {seen:?}");
 }
 
 /// The words after `keygen` are what the operator does next: a paid relay that

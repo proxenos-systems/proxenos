@@ -454,6 +454,15 @@ mod tests {
         assert_eq!(basic.nonces.held(), 0);
     }
 
+    /// The clean-up read the time, and a request then began the next generation.
+    #[test]
+    fn a_late_clean_up_drops_no_live_nonce() {
+        let basic = relays();
+        let nonce = basic.nonces.issue_silently(NONCE_TTL_SECS).expect("room");
+        basic.forget_elapsed(NONCE_TTL_SECS - 1);
+        assert!(basic.nonces.consume(&nonce, NONCE_TTL_SECS));
+    }
+
     async fn repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
         let dir = tempfile::TempDir::new().unwrap();
         let pool = crate::store::open(&dir.path().join("test.db"))
@@ -462,19 +471,81 @@ mod tests {
         (dir, SqliteSubscriptionRepo::new(pool))
     }
 
-    /// The hourly loop reaches the memory, not only the table.
+    /// Whoever holds the turn, no action gets to the store: they reach it one at
+    /// a time and so hold one connection. The clock is paused only once the
+    /// store is open; the wait for the turn then passes at once.
     #[tokio::test]
-    async fn the_clean_up_loop_drops_dead_nonces() {
+    async fn every_action_waits_for_the_turn() {
+        use p256::ecdsa::signature::Signer as _;
+        use tower::ServiceExt as _;
+
+        let (_dir, repo) = repo().await;
+        let basic = Arc::new(relays());
+        let router = crate::routes::router(
+            AppState::new(
+                repo,
+                basic.signer.clone(),
+                crate::routes::RateLimitConfig {
+                    max_per_window: 0,
+                    window_secs: 3_600,
+                },
+            )
+            .with_basic_relays(basic.clone()),
+        );
+        let key = p256::ecdsa::SigningKey::from_slice(&[0x21; 32]).unwrap();
+        let root = key.verifying_key().to_sec1_bytes().to_vec();
+        let _turn = basic.take_turn().await.expect("free");
+        tokio::time::pause();
+        for (path, action) in [
+            ("register", RelayRegistrationAction::Register),
+            ("renew", RelayRegistrationAction::Renew),
+            ("delete", RelayRegistrationAction::Delete),
+        ] {
+            let nonce = basic
+                .nonces
+                .issue_silently(crate::routes::now_unix())
+                .unwrap();
+            let message =
+                proxenos_mesh_cert::relay_registration_signing_bytes(action, &nonce, &root)
+                    .unwrap();
+            let signature: p256::ecdsa::Signature = key.sign(&message);
+            let body = serde_json::json!({
+                "root_pub_sec1": crate::encode_hex(&root),
+                "nonce": crate::encode_hex(&nonce),
+                "pop_sig": crate::encode_hex(&signature.to_bytes()),
+            });
+            let request = axum::http::Request::post(format!("/v1/basic/{path}"))
+                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40_000))))
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let answer = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            let answer = axum::body::to_bytes(answer.into_body(), 1024)
+                .await
+                .unwrap();
+            assert!(answer.windows(6).any(|w| w == b"\"busy\""), "{path}");
+        }
+    }
+
+    /// The hourly loop reaches the memory, not only the table: no nonce and no
+    /// caller's address stays because nobody asked again.
+    #[tokio::test]
+    async fn the_clean_up_loop_empties_the_memory() {
         let (_dir, repo) = repo().await;
         let basic = Arc::new(relays());
         basic.nonces.issue_silently(0).expect("room");
+        let caller = std::net::IpAddr::from([192, 0, 2, 1]);
+        assert!(basic.limiter.admit_action(caller, 0));
+        assert!(basic.limiter.admit_voucher(caller, 0));
+        let held = || basic.nonces.held() + basic.limiter.tracked_sources();
+        assert_eq!(held(), 3);
         let cleaning = tokio::spawn(crate::basic_store::run_basic_housekeeping(
             repo,
             Some(basic.clone()),
             crate::basic_store::HOUSEKEEPING_INTERVAL,
         ));
         let gone = tokio::time::timeout(Duration::from_secs(10), async {
-            while basic.nonces.held() > 0 {
+            while held() > 0 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })

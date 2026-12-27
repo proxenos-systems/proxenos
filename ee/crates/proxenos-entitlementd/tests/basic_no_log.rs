@@ -80,6 +80,20 @@ async fn the_free_routes_log_nothing_at_any_level() {
         }
     }
 
+    // Both memories full. On the paid routes each of these refusals logs a line.
+    let full = async |path: &str, body: &str, sources: u32, error: &str| {
+        for n in 0..200_000 {
+            let peer = std::net::Ipv4Addr::from(0x0b00_0000 + n % sources);
+            let answer = service.post_from(peer.into(), path, body.to_owned()).await;
+            if answer.error() == error {
+                return;
+            }
+        }
+        panic!("{path} never answered {error}");
+    };
+    full("/v1/basic/nonce", "", 40_000, "nonce_capacity").await;
+    full("/v1/basic/voucher", "junk", 100_000, "rate_limited").await;
+
     let logged = String::from_utf8(lines.0.lock().expect("lines").clone()).expect("utf-8");
     for secret in &secrets {
         assert!(
