@@ -75,8 +75,10 @@ follows a FAILED cold dial. An ssh request is answered by the first dial that be
 after it came: the requests that came while the failed dial ran, and whose device is
 still at that endpoint, share one more dial, and if that fails too, its failure is
 their answer. Each waits for two dials at most, 30 s each, and for one more if the
-connection it got dies or stays silent before it is answered. A request whose device has
-moved to another endpoint starts again there, as a new one does. Pinned by
+connection it got dies or stays silent before it is answered. When a device has moved to
+another endpoint, its request goes on there and keeps its count: the failure of the first
+dial that began after it came is still its answer, and if it had already missed on one
+connection, a second silent one ends it. Pinned by
 `ssh_requests_that_wait_share_one_dial_after_a_failed_one` and
 `ssh_requests_whose_shared_connection_dies_share_the_next_dials_failure`. A peer that
 comes back gets one connection for all of them
