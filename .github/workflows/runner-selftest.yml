@@ -36,6 +36,13 @@ jobs:
     # slow, a wedged box makes it eternal. Bound it.
     timeout-minutes: 90
     steps:
+      - name: Mask this machine's addresses in the log
+        # First, so that they are masked in every later line.
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # Always self-hosted here: keep the warm ignored target/ (see the
