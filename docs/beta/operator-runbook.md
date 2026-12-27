@@ -476,7 +476,10 @@ R4's runbook lays it out:
    ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1> && target/debug/examples/dump_members <new snapshot.bin> | jq .member_count
    ```
 
-   The new count must be the installed `member_count` plus one.
+   The new count must be the installed `member_count` plus one, and
+   `verify_snapshot` must print the same `member_count`: it leaves out a
+   member that this policy does not accept, and still says
+   `"verified": true`.
 
 Leaving LAN-only changes the test mesh's topology (`tools/fleet/test-mesh.md`
 §Topology). The seat-side config is `docs/beta/seat-config.toml`; W2 step 4

@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/107 — two beta steps of the US move are not shown
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** deferred-feature
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** Gate BETA, outside distribution: before the first distribution outside the PBC (the operator's pick of 2026-11-27)
 > **Filed:** 2026-11-27 — docs-lane-j, from the operator's pick of that date; number assigned by the orchestrator
+> **Fixed:** aa3a773573c9212ff769e9d89930323d66dc4fe7 (2026-12-26) — shipped docs/beta/seat-config.toml::managed_suffixes; deviation the first step is dropped by the operator, since the app has no built-in set of managed relays, and the second is shown by reads on the hosts, not by a test; pin none the pin is a relay's live setting, which no test in this repository reads; run none; applies when a seat uses the beta ring
 
 ## The gap
 
@@ -31,5 +32,8 @@ signs, and relay names are never compiled in (`crates/proxenos-daemon/src/config
 tester's seat gets the beta's entitlement address, relay suffix and coordinator from
 `docs/beta/seat-config.toml`, which the setup session adds by hand (`docs/beta/operator-runbook.md`,
 Part E, step 6) and a test keeps loadable (`beta_ring_seat_template_parses`). Whether a build should
-bring these values itself is a question for when testers join without a guide. The second step, the
-relays' issuer pin, stays open.*
+bring these values itself is a question for when testers join without a guide.*
+
+*2026-12-26: the second step is shown. The beta relay pins one issuer, and the public key file on the
+beta entitlement host has the same key id; both were read on the hosts that day. That the service
+signs with the matching key is shown by the seats that the relay admits.*
