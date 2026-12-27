@@ -58,8 +58,8 @@ ceiling never widens.
    and should be named as one.
    *(Note, 2026-12-26: "the daemon helper updates with the app" is about the
    file. An update replaces `proxd`'s file and leaves the running daemon as it
-   is; the new one runs after the app's refresh or a restart. The point itself
-   stands: whoever holds that key ships the binary.)*
+   is; the new one runs after the app's refresh, or on macOS after a restart.
+   The point itself stands: whoever holds that key ships the binary.)*
 
 ## Freeze-sensitive gaps
 

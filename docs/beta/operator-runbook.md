@@ -870,16 +870,21 @@ off before step 2, and on again at the end of step 6.
    ```
 
    Expect first the time of the relay's last start, more than half an hour
-   ago. Then a line with `source=publish epoch=1` and `members=` the tester's
-   machines plus one, and a time (UTC, at the start of the line) after the
-   tester turned the switch on. The line names no machine and no mesh, and
-   another mesh that is still on its first list gives the same one when it
-   hands that list in, also again after a relay restart. So hold no second
-   session in that half hour, and if the relay restarted in it, or more than
-   one line fits, count that as no line. No such line after two minutes: do
-   not take the list as handed in, whatever the pane shows. If the pane does
-   not show "yes", or this line does not come, the session ends there: undo
-   the joins (below), then step 7, and remove the comp grant (A9).
+   ago. Then a line with `source=publish epoch=1` and `members=` the
+   tester's machines plus one, and a time (UTC, at the start of the line)
+   after the tester first turned the switch on with this list. The line
+   names no machine and no mesh, and another mesh that is still on its first
+   list gives the same one when it hands that list in, also again after a
+   relay restart. So hold no second session in that half hour, and if the
+   relay restarted in it, or more than one line fits, count that as no line.
+   The relay writes the line once for a list: if the switch goes off and on
+   again, or a machine joins again with the same list, the first line still
+   counts as long as the relay has not restarted since. If that was more
+   than half an hour ago, look back further than `-30 min`. No such line
+   after two minutes: do not take the list as handed in, whatever the pane
+   shows. If the pane does not show "yes", or this line does not come, the
+   session ends there: undo the joins (below), then step 7, and remove the
+   comp grant (A9).
 
 **Undoing the joins.** If the session ends after `proxd join` has been run on
 any machine, whatever the reason (a join that stopped part-way, a daemon that

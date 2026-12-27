@@ -23,6 +23,10 @@ commands on `proxenos-entitlement-beta-1`.
 now name `<beta entitlement host>`, and the "As run in W2" note says so. The other 26 command lines of
 Part A still name the shared host, 7 of them in A10.
 
+*2026-12-26: done. Every login of Part A names `<beta entitlement host>`, and no line of the runbook
+has the production host's placeholder any more (searched at the closing commit). The smaller lines
+below are corrected too.*
+
 ## Smaller stale lines
 
 - `docs/prds/release-readiness/README.md`: the Defaults bullet "The beta ring's hosts" (a second

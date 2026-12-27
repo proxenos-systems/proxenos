@@ -42,8 +42,8 @@ services:
       - /srv/proxenos-beta/asc.p8:/etc/proxenos/asc.p8:ro
       - entitlement-beta-data:/var/lib/proxenos
 
-    # Production holds 8650; the Caddy vhost for entitlement.beta.proxenos.systems
-    # proxies here.
+    # 8651, since 8650 was production's when one host for both rings was planned. The Caddy
+    # vhost for entitlement.beta.proxenos.systems proxies here.
     ports:
       - "127.0.0.1:8651:8650"
 

@@ -1,12 +1,12 @@
 # owed/release-readiness/t13/107 — two beta steps of the US move are not shown
 
-> **Status:** Fixed
+> **Status:** Accepted
 > **Kind:** deferred-feature
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** Gate BETA, outside distribution: before the first distribution outside the PBC (the operator's pick of 2026-11-27)
 > **Filed:** 2026-11-27 — docs-lane-j, from the operator's pick of that date; number assigned by the orchestrator
-> **Fixed:** b85fa0426d065d1a2b5522d1d223e81f24e995f5 (2026-12-26) — shipped docs/beta/seat-config.toml::managed_suffixes; deviation the first step is dropped by the operator, since the app has no built-in set of managed relays, and the second is shown by reads on the hosts, not by a test; pin none the pin is a relay's live setting, which no test in this repository reads; run none; applies when a seat uses the beta ring
+> **Accepted:** rr-operator-177-180, and the note of 2026-12-26 below — the first step is dropped by the operator, since the app has no built-in set of managed relays; the second is a relay's live setting, shown by reads on the hosts
 
 ## The gap
 

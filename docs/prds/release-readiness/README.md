@@ -253,6 +253,8 @@ outside user reaches runs a build that holds it.
   that are not shown (the relays' voucher-issuer pin and the app's default
   managed-relay set) is shown, built or dropped. It does not gate internal
   testing.
+  *(Note, 2026-12-26: settled. The default managed-relay set is dropped, and the
+  issuer pin is shown; `owed/release-readiness/t13/107` says how.)*
 - **DIST-17** `owed/release-readiness/t13/109` is Fixed, before the first
   distribution outside the PBC: a peer that keeps opening handshakes cannot
   keep an endpoint's handshake slots full. It does not gate internal testing.
@@ -1915,6 +1917,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   pin and the app's default managed-relay set, are not shown (its 2026-11-27
   note; `owed/release-readiness/t13/107`); that item stays Owed. No pin: a
   fact about hosts.
+  *(Note, 2026-12-26: settled. The default managed-relay set is dropped, and the
+  issuer pin is shown; `owed/release-readiness/t13/107` says how.)*
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.
