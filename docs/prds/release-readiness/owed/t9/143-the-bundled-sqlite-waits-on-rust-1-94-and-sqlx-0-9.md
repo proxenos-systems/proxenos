@@ -14,7 +14,7 @@ RUSTSEC-2026-0459: SQLite before 3.54.0 can return uninitialized memory when a p
 database beside a `-wal` file whose page size differs. `libsqlite3-sys` 0.30.1 bundles an affected
 SQLite, and 0.39.0 bundles a fixed one. `sqlx` 0.8.6 requires `libsqlite3-sys ^0.30.1`. `sqlx` 0.9.0
 stops below 0.38; 0.9.1 is the first to admit 0.39, and it declares Rust 1.94, above our MSRV of
-1.91. So the fix needs an MSRV raise and a sqlx port, in the root workspace and in `ee/`.
+1.92. So the fix needs an MSRV raise and a sqlx port, in the root workspace and in `ee/`.
 
 ## Bounds
 

@@ -81,7 +81,7 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
 
 ## Prerequisites
 
-Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` (install
+Rust pinned in `rust-toolchain.toml` (MSRV **1.92**); plus `protoc` (install
 matrix: README.md → "Building from source"). The full gate and CI also need
 system `libz3`, for the prover's SMT tests (its `smt` feature, off by default).
 

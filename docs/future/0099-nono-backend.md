@@ -67,7 +67,7 @@ contain matters more than the count:
   the ICU/zerovec family (~17), and the `typify` build-time codegen chain.
 
 It also forces an **MSRV bump** past our floor — 1.95 against the `rust-version
-= "1.91"` the workspace still declares at HEAD — and duplicates majors Proxenos
+= "1.92"` the workspace still declares at HEAD — and duplicates majors Proxenos
 pins deliberately (ours `nix` `=0.29.0`, `sha2` 0.10, `base64` 0.22; theirs
 0.31.3, 0.11, 0.23). Against that, retiring the youki tier would shed
 `libcontainer`, `libcgroups`, `oci-spec`, `nix`, the two youki-pinned RUSTSEC
