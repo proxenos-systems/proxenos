@@ -7,6 +7,7 @@
 // where it is guest scratch, the dialog says so. Svelte-free, so `node
 // --test` pins it (app/tests/).
 
+import type { LaunchPlanView } from "./bindings/LaunchPlanView";
 import type { LaunchRoleView } from "./bindings/LaunchRoleView";
 
 /** The refusal line for an unknown role that needs a folder, or null. */
@@ -15,6 +16,24 @@ export function unknownRoleRefusal(roles: LaunchRoleView[]): string | null {
   return r
     ? `This recipe declares the role ${r.role}, which this app cannot supply a folder for. Launch it from the CLI with an explicit path.`
     : null;
+}
+
+/** The line while no workspace folder is chosen: why the remembered one is not
+ * filled in, also where the folder is optional, and the prompt where it is not.
+ * Once the user has cleared the folder, that is why there is none. */
+export function noWorkspaceLine(
+  plan: Pick<LaunchPlanView, "remembered_missing" | "remembered_link">,
+  required: boolean,
+  cleared: boolean,
+): string {
+  const why = cleared
+    ? ""
+    : plan.remembered_missing
+    ? "The remembered workspace folder is gone."
+    : plan.remembered_link
+      ? "The remembered workspace folder goes through a link."
+      : "";
+  return [why, required ? "Choose a workspace folder." : ""].filter(Boolean).join(" ");
 }
 
 /** One sentence per unknown role that becomes guest scratch, naming its

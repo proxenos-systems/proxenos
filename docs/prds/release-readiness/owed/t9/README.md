@@ -6,7 +6,7 @@
 
 **[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
 
-**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Owed · defect · low · later-phase.
+**[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped assets/macos-guest/Containerfile::SOURCE_DATE_EPOCH; deviation `/etc/machine-id` is removed, where the item says emptied, and a build on a Mac still differs from CI's in the entrypoint; pin none two cold builds of a guest are no test's work, a CI job compares them on a dispatch; run none; applies when CI builds the macOS guest twice from one commit while the package mirror holds the same versions
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
@@ -328,17 +328,17 @@
 
 <!-- owed/release-readiness/t9/162: unfiled -->
 
-<!-- owed/release-readiness/t9/163: unfiled -->
+**[163](./163-someone-else-cannot-rebuild-a-release-s-guest-images-to-the-same-bytes.md)** Someone else cannot rebuild a release's guest images to the same bytes — Owed · hardening · later-phase.
 
-**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Owed · hardening · low · cost.
+**[164](./164-nobody-boots-the-firecracker-guest-that-a-release-or-a-dispatched-bundle-ships.md)** Nobody boots the Firecracker guest that a release or a dispatched bundle ships — Fixed · hardening · low · cost. Fixed: PR #1060 (2026-12-24) — shipped docs/build/release.md::PROXENOS_FIRECRACKER_GUEST_ROOTDISK; deviation only the first way is built, so a dispatched bundle is still not booted by any job; pin none it is a step that a person runs before a release is published; run none; applies when a release draft holds a Linux bundle
 
 **[165](./165-the-two-guest-kernels-we-compile-are-79-stable-releases-old-and-nobody-is-told-to-update-them.md)** the two guest kernels we compile are 79 stable releases old, and nobody is told to update them — Fixed · hardening · cost. Fixed: PR #1033 (2026-12-23) — shipped assets/windows-guest/build-kernel.sh::KERNEL_VERSION; deviation both kernels moved to 6.18.70 and not inside the 6.6 line (operator ruling rr-guest-kernel-618-1), and before the change that makes a release's guest images rebuildable, not after it; pin none a kernel's version is a build input, so a test could only repeat the pin, and whether it is current is read at kernel.org by a person; run none; applies when always
 
-**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Owed · hardening · cost.
+**[166](./166-the-firecracker-line-we-ship-gets-no-more-fixes-since-2026-12-03.md)** the Firecracker line we ship gets no more fixes since 2026-12-03 — Fixed · hardening · cost. Fixed: PR #1060 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker_version.rs::FIRECRACKER_PINNED_VERSION_LINE; deviation none; pin proxenos-sandbox::version_pin_accepts_the_line_and_refuses_others; run 20261224-074818Z-3583681-000000 MET 0/1; applies when the Linux micro-VM tier starts
 
 **[167](./167-the-windows-binaries-may-not-start-on-a-clean-windows-the-c-runtime-is-not-shipped.md)** the Windows binaries may not start on a clean Windows: the C runtime is not shipped — Owed · defect · medium · later-phase.
 
-**[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Owed · hardening · low · later-phase.
+**[168](./168-proxd-and-proxenos-doctor-start-windows-own-programs-by-their-bare-names.md)** `proxd` and `proxenos-doctor` start Windows' own programs by their bare names — Fixed · hardening · low · later-phase. Fixed: PR #1059 (2026-12-24) — shipped crates/proxenos-ipc/windows_link_args.rs::take_linked_dlls_from_system_dir_only; deviation Windows' own programs are started by their full path since PR #1038, proxd alone also loads advapi32.dll late and cryptbase.dll by name because the linker flag does not cover a function that one of Windows' own DLLs hands on to another, a program built for a windows-gnu target has neither the flag nor the manifest, and no test covers the stop when Windows refuses the limit; pin proxenos-daemon::a_dll_planted_beside_proxd_is_not_loaded; run 20261224-085239Z-3772-000000 MET 0/1; applies when proxd, proxenos-ssh, proxenos-test-client, proxenos-doctor or the helper starts on Windows
 
 **[169](./169-nothing-checks-that-a-changed-runtime-version-also-changed-its-source.md)** Nothing checks that Bun's pinned commit is the one of its version — Owed · hardening · low · cost.
 
@@ -346,19 +346,19 @@
 
 **[171](./171-on-windows-the-first-look-at-a-trusted-file-skips-it-when-its-drive-or-share-is-gone-for-a-moment.md)** On Windows, the first look at a trusted file skips it when its drive or share is gone for a moment — Owed · hardening · low · cost.
 
-**[172](./172-proxd-s-log-holds-a-vm-sandbox-s-control-nonce-and-environment-values.md)** proxd's log holds a VM sandbox's control nonce and environment values — Fixed · defect · moderate · cost. Fixed: PR #1040 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/cmdline.rs::loggable; deviation the tests feed each backend's reader a made-up console, the log of a real guest was searched on Linux only, once and before the review, a value that a guest program prints without one of the two tokens is logged as before, logs written before are not cleaned, and the error text of a failed create is owed t9/173; pin crates/proxenos-sandbox/src/backend/cmdline.rs::a_line_with_the_nonce_or_an_env_value_is_left_out_of_the_log; run 20261223-201006Z-18411-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
+**[172](./172-proxd-s-log-holds-a-vm-sandbox-s-control-nonce-and-environment-values.md)** proxd's log holds a VM sandbox's control nonce and environment values — Fixed · defect · moderate · cost. Fixed: PR #1040 (2026-12-23) — shipped crates/proxenos-sandbox/src/backend/cmdline.rs::loggable; deviation the tests feed each backend's reader a made-up console, the log of a real guest was searched on Linux only, once and before the review, a value that a guest program prints without one of the two tokens is logged as before, a valid foreign byte inside a token hides it, logs written before are not cleaned, and the error text of a failed create is owed t9/173; pin crates/proxenos-sandbox/src/backend/cmdline.rs::a_line_with_the_nonce_or_an_env_value_is_left_out_of_the_log; run 20261223-201006Z-18411-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
 
 **[173](./173-the-error-text-of-a-failed-vm-create-is-passed-on-unread.md)** the error text of a failed VM create is passed on unread — Owed · hardening · minor · cost.
 
-<!-- owed/release-readiness/t9/174: unfiled -->
+**[174](./174-a-vm-guest-can-grow-proxd-s-memory-through-its-console-and-one-bad-byte-ends-that-console-s-log.md)** a VM guest can grow proxd's memory through its console, and one bad byte ends that console's log — Fixed · defect · moderate · cost. Fixed: PR #1064 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/console.rs::ConsoleLines; deviation the tests feed each backend's reader a made-up console, no real guest was made to write a line without an end, lines per second are not bounded, and a line that is not UTF-8 is left out whole, so its readable rest is lost; pin crates/proxenos-sandbox/src/backend/console.rs::a_console_without_a_newline_costs_a_bounded_buffer; run 20261224-110754Z-64043-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
 
 **[175](./175-the-advisory-scan-does-not-report-every-unsound-advisory-in-the-root-and-ee-locks.md)** The advisory scan does not report every unsound advisory in the root and ee/ locks — Owed · hardening · low · cost.
 
 **[176](./176-the-advisory-scan-does-not-read-spikes-iroh-mesh-whose-ceremony-tools-are-in-use.md)** The advisory scan does not read spikes/iroh-mesh, whose ceremony tools are in use — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/177: unfiled -->
+**[177](./177-the-appimage-s-daemon-refresh-has-not-run-from-a-real-appimage.md)** The AppImage's daemon refresh has not run from a real AppImage — Fixed · hardening · cost. Fixed: PR #1090 (2026-12-26) — shipped app/src-tauri/src/proxd_refresh.rs::in_an_appimage; deviation one run on one Linux desktop, and the first start at the new login failed and the service's restart brought it up (t9/178); pin none the item asks for a run of two built AppImages with a person at a desktop, which no test here does; run none; applies when the app runs from an AppImage and its login switch is on
 
-<!-- owed/release-readiness/t9/178: unfiled -->
+**[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/179: unfiled -->
 

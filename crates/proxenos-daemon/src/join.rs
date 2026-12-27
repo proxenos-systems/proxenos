@@ -446,8 +446,8 @@ fn join_with(
 }
 
 /// `proxd leave`: remove what this machine's join installed and proxd's own
-/// kept member list, and nothing else (G(b)). The keys, the identity file and
-/// `config.toml` stay.
+/// kept member list and kept grant set, and nothing else (G(b)). The keys, the
+/// identity file and `config.toml` stay.
 pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
     let _exclusion = exclude(state_dir)?;
     let paths = install::Paths::new(state_dir);

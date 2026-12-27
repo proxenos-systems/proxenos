@@ -46,7 +46,7 @@ If remote access is ever needed, it goes through a tunnel (SSH, tailnet) — nev
 
 Authority in the system is expressed as unforgeable capabilities, not as roles checked against an ACL at the point of use. Capabilities can be attenuated when delegated to a sub-agent: a parent task with broad filesystem read can hand a child a capability that reads only one file, and the child cannot widen it.
 
-Capabilities are issued by the kernel, carried as opaque handles, and resolved at use time. Agents never see secret material directly.
+Capabilities are issued by the kernel, carried as opaque handles, and resolved at use time. Agents never see secret material directly, unless the owner chooses to put a secret in their sandbox (Principle 8).
 
 ## 4. Trust is a structural property of context, and it never flows upward
 
@@ -86,7 +86,7 @@ The defense is containment, not validation: untrusted code runs in a sandbox wit
 
 ## 8. Secret material lives in the OS keychain, behind opaque handles
 
-Credentials are stored as metadata in SQLite, with secret material in the OS keychain via the `keyring` crate. Agents receive opaque handles, never the secrets themselves. The kernel attaches the secret at use-time inside the syscall gateway. The IPC surface deliberately has no `UseHandle` request — handle use is kernel-internal only, so an agent cannot ask for a secret to be revealed.
+Credentials are stored as metadata in SQLite, with secret material in the OS keychain via the `keyring` crate. Agents receive opaque handles, never the secrets themselves. The kernel attaches the secret at use-time inside the syscall gateway. The owner can still choose to put a secret in a sandbox, by naming it in a recipe. As with pasting it into that sandbox's terminal, every program there can then read it. The IPC surface deliberately has no `UseHandle` request — handle use is kernel-internal only, so an agent cannot ask for a secret to be revealed.
 
 The `Secret` type uses `Zeroizing` and a redacted `Debug` impl so that accidental logging or panics cannot exfiltrate secret material.
 

@@ -57,12 +57,13 @@ impl RecipeStore {
         &self,
         include_disabled: bool,
     ) -> Result<Vec<HarnessRecipe>, RecipeError> {
+        let by_time = proxenos_store::time_sort_key("created_at");
         let sql = if include_disabled {
-            "SELECT descriptor_blob FROM recipes ORDER BY created_at"
+            format!("SELECT descriptor_blob FROM recipes ORDER BY {by_time}")
         } else {
-            "SELECT descriptor_blob FROM recipes WHERE enabled = 1 ORDER BY created_at"
+            format!("SELECT descriptor_blob FROM recipes WHERE enabled = 1 ORDER BY {by_time}")
         };
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sql).fetch_all(&self.pool).await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&sql).fetch_all(&self.pool).await?;
         rows.into_iter().map(|(b,)| decode_recipe(&b)).collect()
     }
 

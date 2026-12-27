@@ -81,7 +81,7 @@ Full text + the phase↔version table: [`docs/versioning.md`](docs/versioning.md
 
 ## Prerequisites
 
-Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` (install
+Rust pinned in `rust-toolchain.toml` (MSRV **1.92**); plus `protoc` (install
 matrix: README.md → "Building from source"). The full gate and CI also need
 system `libz3`, for the prover's SMT tests (its `smt` feature, off by default).
 
@@ -150,16 +150,17 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   attribution to "the local operator" or assumes one user. `UserId` is the
   seat abstraction; multi-seat is additive, zero-migration.
 - `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
-  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
-  config write surface is KEY-SCOPED and enumerated: `http_listen` +
-  `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
+  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's config
+  write surface is KEY-SCOPED and enumerated: `http_listen`, `http_listen_require_key`
+  + `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
 - Join, leave and daemon startup share exclusion before reads or mutations;
   base join refuses installed roots and uses default trust paths; leave
-  removes only proven join-owned files and proxd's own kept member list.
+  removes only proven join-owned files and proxd's own kept member list and
+  kept grant set.
 - Windows state-dir custody: the state dir and store files (by name), and
-  `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
-  handle) are judged (owner + DACL) before use; only NotFound is absent; a
-  loose relay voucher cache is replaced or deleted, never refused.
+  `config.toml`, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on
+  the read handle) are judged (owner + DACL) before use; only NotFound is
+  absent; a loose relay voucher cache is replaced or deleted, never refused.
 - Only the account proxd runs as creates an empty store's owner; a proxd that
   runs as LocalSystem creates none, and any other peer is only looked up
   (`future/0301`).
@@ -196,8 +197,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 - The seat boundary is the mesh ingress, NOT the host listener: per-principal
-  auth is the `Requestor::FleetPeer` signed envelope; the host listener never
-  gains token/seat/RBAC logic (the IMDSv1 trap).
+  auth is the `Requestor::FleetPeer` signed envelope; the host listener has one
+  key that names no caller, and never gains seat/RBAC logic (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access;
@@ -233,29 +234,35 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Tag 50 is reserved permanently; `SandboxControlFrame.body` tags are
   append-only.
 - PTY attach (tag 91) adds no new authority: gated exactly like exec, refusals
-  BEFORE the mode switch; no reattach in v1.0 (`docs/future/0019`).
+  BEFORE the mode switch; a revoke, an expiry or a failed re-check ends a live
+  one; no reattach in v1.0 (`docs/future/0019`).
 - A captured exec keeps at most one IPC frame of output (less 64 KiB), a setup
   command's report 48 KiB: the end of each stream stays, the longer one gives
   way first, and the report says how many bytes were left out.
-- Writable ssh-hook binds, all state-dir binds, and runtime-dir binds that
-  reach its listeners (the dir, an ancestor, or a listener socket; read-only
-  included) WARN at create (N12), never refuse; lexical, no symlink
-  resolution. Owner-authority listeners live in the runtime dir only.
+- Writable ssh-hook binds, any `~/.ssh` or state-dir bind, and runtime-dir binds
+  that reach its listeners (the dir, an ancestor, or a listener socket;
+  read-only included) WARN at create (N12), never refuse; lexical, on the path as
+  given and as resolved. Owner-authority listeners live in the runtime dir only.
 - A container starts only when its init is in the sandbox's own cgroup, read
   between create and start; another or an unreadable one: killed, and the create
   refused (`unavailable`).
-- A container sandbox's bind source is a directory or a regular file (links
-  followed); a socket, pipe or device node, or a path proxd cannot check, is
-  refused at create. That is the tier's own rule: N12 still only warns, so a
-  single listener socket is warned about and then refused there.
+- A bind's host path holds no link: the create core follows root's own links in
+  root's folders and refuses any other, its target named (every link on Windows);
+  looked at only at create.
+- A container sandbox's bind source is a directory or a regular file; a socket,
+  pipe or device node, or a path proxd cannot check, is refused at create. That
+  is the tier's own rule: N12 still only warns, so a single listener socket is
+  warned about and then refused there.
 - Every guest mount path is validated at create (registry + each backend door;
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
   whitespace — refused, never rewritten.
-- A recipe launch refuses any role's host path inside or containing the
-  managed harness collection, unless it is the HARNESS role's path to the
-  recipe's own folder (lexical; configured + canonical collection spelling).
-  Stricter than N12's warn on purpose; raw create is unchecked (not a boundary).
+- `NetworkingMode::Host` is refused at the create door on every platform and
+  tier (`bad_request`).
+- A recipe launch refuses any role's host path inside or containing the managed
+  harness collection, unless it is the HARNESS role's path to the recipe's own folder
+  (lexical; configured, bound and canonical collection spellings). Stricter than
+  N12's warn on purpose; raw create is unchecked (not a boundary).
 - A harness image (`<collection>/<recipe id>/harness_image`, `.vhdx` on HCS) is
   created, locked, attached and deleted by proxd alone: no host component mounts
   or interprets its FILESYSTEM (antivirus still reads the bytes); raw create
@@ -280,6 +287,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `.claude/rules/vm-backends.md`) — never a raw `kill(pid)` (bar an init refused at
   or before its start), nor a path merely derived from a possibly-recycled PID.
 - `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
+- proxd writes no literal environment variable into a sandbox's row, neither its
+  name nor its value.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
@@ -288,7 +297,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
   agent door) holds one spare descriptor across `accept(2)` — best effort, never
   a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
-  one, at WARN or above (invariants.md).
+  one (WARN or above) or, for a 9p share, with its one mount (invariants.md).
 - The `sandbox.*` / `network.*` / `backend.*`+`pool.*` audit kinds and their
   reason/discriminant sets are append-only.
 - The 2 `agent.*` kinds + the closed-reason set are append-only;
@@ -311,13 +320,14 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   connection's permit until the OS resolver gives up).
 - Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
   in every accept loop (all four backends), held for the connection's whole life; a
-  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
+  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1) and
+  per target seat (16).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
-  `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
-  at unpack.
+  `EROFS`, not in-guest landlock/seccomp; the guest image is unpacked again when
+  its SHA-256 changes.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
   registry pins (`=0.7.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
   ONE Virtualization.framework edge, `proxenos-avf`) are each a security review.
@@ -366,10 +376,18 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   inference; client auth dies at ingress; the model rewrite is the ONLY body
   mutation; NO mid-stream failover; `RouterState` counters balance on every
   exit path.
-- The per-sandbox inference channel exists iff the recipe targets
-  `proxenos://broker` (fail-closed on both backends); the host listener is
-  loopback-only, no caller auth by design, gated only by the Origin/Host
-  allow-list (`future/0021`); NO_PROXY is injected, never assumed.
+- The per-sandbox inference channel exists iff the recipe targets `proxenos://broker`
+  (fail-closed on both backends); the host listener is loopback-only, gated by the
+  Origin/Host allow-list, then by one key that only the operator can read (on by default;
+  every route but `/healthz`; `future/0179`); NO_PROXY is injected, never assumed.
+- One sandbox's inference channel holds at most 256 open requests, 256 MiB of
+  request bodies and 288 HTTP/1 connections; a request over a limit waits up to
+  30 s, then gets a 429. No limit for all sandboxes together, none on the host
+  listener.
+- A request body is checked whole by serde_json and never parsed into a tree;
+  below its top level every byte goes out as it came; the key
+  `$serde_json::private::RawValue` is refused. One body read at a time per
+  sandbox, per mesh member and for the host listener.
 - `route.decided` attribution is structural (an append-only payload field, not
   a kind); the resolver consumer set
   (`backend_probe`/`pool_calibrate`/`endpoint_dispatch`/`mesh_dispatch`) is
@@ -471,8 +489,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `sqlx::migrate!` is fine). `Store::open` (and `Store::open_prepared`, its
   startup form) is the only migrations path; startup and every `proxd`
   subcommand that changes the state dir take the early lock beside the state
-  dir first, then `daemon.lock` (tests: `tempfile::TempDir`); never bypass
-  `SqliteAuditLog::open` (the genesis-hash check).
+  dir first, then `daemon.lock` (tests: `tempfile::TempDir`), bar
+  `proxd http-key renew`, which puts one whole file in place beside a running
+  daemon; never bypass `SqliteAuditLog::open` (the genesis-hash check).
 - **Property tests** live in `crates/<name>/tests/*_proptest.rs` (case count in
   code, `ProptestConfig::cases`; `PROPTEST_CASES` overrides; commit
   `proptest-regressions/`); table-driven twins live in `*_table.rs`. Both kinds

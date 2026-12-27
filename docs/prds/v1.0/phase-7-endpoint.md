@@ -33,6 +33,9 @@ The recipe arc completes: plain **`claude-code`** is seeded against `proxenos://
 4. Streaming: byte-level SSE pass-through, client-disconnect cancels the backend request, `RouterState` increments/decrements balanced on every exit path (completion, cancel, error, each failover hop).
 5. Failover **before-first-byte only**, walking the ranked chain; flavor-correct `NoEligiblePool`/exhaustion errors naming `allow_hosted` when hosted near-misses exist.
 6. `route.decided` per request with the append-only requestor-context field (`sandbox:<id>` / `host-loopback`); kinds stay **43**.
+
+   *Dated note (2026-12-24, the review of #1075):* a request that is refused before it reaches routing leaves no `route.decided` row. Since #1074 (rr-operator-sandbox-bound-1) that includes a request over one sandbox's limits; before it, a body over the cap, one that is no JSON and one without a model. The same holds for acceptance item 5 and for the line on attribution in the list of invariants. The text stands as recorded.
+
 7. The per-sandbox inference channel: `Mount::InferenceSocket` (`/run/proxenos/inference.sock`, the `DaemonSocket` precedent), the third AVF vsock port (the control+egress pattern), the agent's guest-loopback byte pump — all injected by `resolve_launch` as platform plumbing (the fix-#6 principle), present iff the recipe's `endpoint_config` targets the broker.
 8. `proxenos://broker` sentinel: validated at registration, translated at launch per the flavor's `/v1`-suffix convention (the third translation site; translate-never-concatenate).
 9. The recipe re-convergence: seed **`claude-code`** (broker, anthropic flavor, `model_override: "proxenos/small"`); `-local`/`-api` kept as documented variants.
@@ -73,6 +76,8 @@ In-sandbox Claude Code → daemon → local oMLX is the project's founding goal:
 
 Per request: lenient parse (`{model, stream}` via `serde_json::Value` — the body is otherwise opaque), build `RouteRequest` (target = the model string; flavor from the path; `allow_hosted` from the alias only — no request-level widening surface exists over HTTP in v1, deliberately), `decide()` against a fresh snapshot, emit `route.decided` (requestor-context appended), rewrite `model`, attach the backend credential iff bound (resolver, `"endpoint_dispatch"`), forward via `reqwest`, stream/return the response. `RouterState.increment(backend)` before the forward, balanced decrement on every exit. Failover per decision 6.
 
+*Dated note (2026-12-24, the review of #1069):* a body is no longer parsed into a `serde_json::Value`. It is checked as JSON whole, and only its top level is read (`docs/architecture/invariants.md`, the bullet on the model rewrite). The text above stands as recorded.
+
 ### Streaming (7.3)
 
 `stream: true` → the backend's SSE response body is forwarded as a byte stream (`reqwest` bytes stream → `axum` body), no SSE parsing, no buffering beyond transport chunks. Client disconnect drops the axum body → the reqwest request aborts → the backend sees cancellation → decrement. The wiremock suite covers: both flavors streaming, mid-stream backend death (propagates, no retry), client cancel (backend request observed-cancelled, counter balanced).
@@ -109,6 +114,7 @@ The Linux mount + AVF port + agent pump + sentinel translation + the `claude-cod
 
 - **The egress proxy is not on the inference path and is not modified.** The channel is dedicated per-sandbox plumbing; CONNECT-only stands.
 - **Client-supplied credentials die at ingress** — stripped, never logged, never forwarded, never compared. Backend credentials attach only via the bind-time resolver narrowing (consumers now `["backend_probe","pool_calibrate","endpoint_dispatch"]`, append-only).
+  *(2026-12-24, rr-operator-http-key-1: the host listener now asks every caller for one key. The key names no caller. See `future/0179`.)*
 - **The model rewrite is the only body mutation**; everything else forwards verbatim, both directions.
 - **No mid-stream failover, ever.** Before-first-byte chain-walking only.
 - **Attribution is structural** (the channel is the identity); `route.decided` fires per request.

@@ -62,7 +62,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use iroh_mesh_spike::publish_diff::{Membership, Revocations, durable_step, revocations};
 use iroh_mesh_spike::snapshot::hex_decode32;
 use prost::Message;
-use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshTransport};
+use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn};
 use proxenos_mesh::COORD_ALPN;
 use proxenos_mesh::coord::{
     CoordRequest, CoordResponse, FetchRequest, PublishRequest, coord_request, coord_response,
@@ -397,16 +397,7 @@ async fn main() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("bind endpoint: {e}"))?
     .0;
 
-    let dial = async {
-        match &args.relay_url {
-            Some(url) => {
-                transport
-                    .dial_with_relay(agora_id, url, &args.hints, COORD_ALPN)
-                    .await
-            }
-            None => transport.dial(agora_id, &args.hints, COORD_ALPN).await,
-        }
-    };
+    let dial = transport.dial_coordination(agora_id, args.relay_url.as_deref(), &args.hints);
     let conn: Arc<dyn MeshConn> = Arc::from(
         tokio::time::timeout(PATIENCE, dial)
             .await

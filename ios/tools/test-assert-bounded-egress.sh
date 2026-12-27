@@ -190,6 +190,8 @@ m25() {
     -v id="$APP_DEBUG_ID"
 }
 m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProduct = \"systems.proxenos.beta.relay.yearly\""; done = 1 }'; }
+m80() { edit "$SV" '{ print } /^import / && !done { print "private let bundleID = \"systems.proxenos.Root.beta\""; done = 1 }'; }
+m81() { edit "$SV" '{ print } /^import / && !done { print "private let oldService = \"systems.proxenos.ProxenosRoot\""; done = 1 }'; }
 m27() { edit "$SUB" '/^#endif/ && !done { print; print "    static var productIDs: [String] { [] }"; done = 1; next } { print }'; }
 m28() { edit "$SUB" '/^#endif/ && !done { print; print "    static let legacyID = \"systems.proxenos.relay.monthly\""; done = 1; next } { print }'; }
 m29() { edit "$CB" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.beta\.relay\.yearly"/, "\"systems.proxenos.relay.yearly\"") } { print }'; }
@@ -347,6 +349,7 @@ p10() {
 # entry git would record.
 p11() { git config core.fileMode false && chmod +x "$CE"; }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
+m82() { edit "$APP/SignedFiles.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
 m41() { ce_approved "" "" "$(git rev-parse main)"; }
@@ -454,6 +457,8 @@ CASES=(
   "M24|m24|$FAIL4|were not all found|Beta dropped from the app's configuration list"
   "M25|m25|$FAIL4|configuration $APP_DEBUG_ID's bundle id|Debug carrying the beta bundle id"
   "M26|m26|$FAIL5|outside Subscription.swift|a beta product id in SubscriptionView.swift"
+  "M80|m80|$FAIL5|outside Subscription.swift|the beta bundle id, which only extends the keychain name, in SubscriptionView.swift"
+  "M81|m81|$FAIL5|outside Subscription.swift|the retired keychain name, in SubscriptionView.swift"
   "M27|m27|$FAIL5|one 'static let productIDs = [' per arm|a second productIDs declaration"
   "M28|m28|$FAIL5|product id literal outside the ring block|a product id outside the ring block"
   "M29|m29|$FAIL5|compose.beta.yaml's product ids|compose.beta.yaml carrying the production id"
@@ -466,6 +471,7 @@ CASES=(
   "M36|m36|$FAIL4|the session is not used exactly as pinned|the call without RefuseRedirects (d41407e0's send)"
   "M37|m37|$FAIL4|the session is not used exactly as pinned|a delegate that follows the redirect"
   "M38|m38|$FAIL3|RootSigner.swift|an unlisted signing-file edit"
+  "M82|m82|$FAIL3|SignedFiles.swift|an unlisted edit to the file whose signers() a signing asks"
   "M39|m39|$FAIL3|CeremonyEngine.swift|a byte past an approved transition"
   "M40|m40|$FAIL3|CeremonyEngine.swift|an approved transition listed from another base blob"
   "M41|m41|$FAIL3|CeremonyEngine.swift|an approved transition cited to a commit that lacks its blob"

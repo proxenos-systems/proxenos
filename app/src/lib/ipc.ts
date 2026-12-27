@@ -279,10 +279,9 @@ export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
 }
 
-/** Decision-4 (Linux): compare the running daemon's version (pass the connected
- * session's daemon_version) to the proxd the app would deploy, to decide whether
- * to offer a service refresh. On macOS this always reports no-refresh-needed
- * (the daemon updates atomically with the app bundle). */
+/** Decision-4: compare the running daemon's version (pass the connected
+ * session's daemon_version) to the proxd the app would run, to decide whether
+ * to offer a refresh: an app update leaves the old daemon running. */
 export function proxdRefreshStatus(
   runningVersion?: string | null,
 ): Promise<ProxdRefreshState> {
@@ -291,9 +290,10 @@ export function proxdRefreshStatus(
   });
 }
 
-/** Decision-4 (Linux): refresh the user-service proxd to the app's bundled copy
- * (rewrite the unit + restart). Refuses for an externally-managed proxd. A
- * restart drops live sessions, so this is operator-initiated. No-op on macOS. */
+/** Decision-4: start the app's bundled proxd in place of the running one
+ * (rewrite the login service's file + restart). Refuses for a daemon that is
+ * not this app's to refresh. A restart drops live sessions, so this is
+ * operator-initiated. */
 export function proxdRefresh(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_refresh");
 }
@@ -322,6 +322,30 @@ export function endpointListenSet(
   enabled: boolean,
 ): Promise<EndpointListenStatus> {
   return invoke<EndpointListenStatus>("endpoint_listen_set", { enabled });
+}
+
+/** Turn the listener's key check on/off (`http_listen_require_key` in the
+ * CONNECTED daemon's config.toml); applies on that daemon's next restart. */
+export function endpointRequireKeySet(
+  require: boolean,
+): Promise<EndpointListenStatus> {
+  return invoke<EndpointListenStatus>("endpoint_require_key_set", { require });
+}
+
+/** The listener's key. Only for a person who asked to see it: the pane drops
+ * it again when they hide it. */
+export function endpointKeyShow(): Promise<string> {
+  return invoke<string>("endpoint_key_show");
+}
+
+/** Copy the listener's key; the app's core puts it on the clipboard. */
+export function endpointKeyCopy(): Promise<void> {
+  return invoke<void>("endpoint_key_copy");
+}
+
+/** Make a new key; the daemon asks for it from its next restart. */
+export function endpointKeyRenew(): Promise<void> {
+  return invoke<void>("endpoint_key_renew");
 }
 
 /** The route-alias table, name-ordered. */
@@ -389,8 +413,8 @@ export function fleetSelectionStatus(): Promise<FleetSelectionStatus> {
 }
 
 /** Write the relay selection (null = remove the key = the all-authorized
- * default; [] = the explicit opt-out). Key-scoped + format-preserving;
- * refuses a malformed file or a missing [mesh] table. Applies at the
+ * default; [] = the explicit opt-out). Key-scoped: the other keys keep what
+ * they say; refuses a malformed file or a missing [mesh] table. Applies at the
  * daemon's next restart. Guarded: `reviewed` is the status the change was
  * made against; a different connected config or a file changed since is
  * code `conflict` and writes nothing. */

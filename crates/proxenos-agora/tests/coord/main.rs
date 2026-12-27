@@ -42,6 +42,7 @@ mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
 mod relay_pages;
+mod relay_shares;
 mod seat_slots;
 mod starvation_measure;
 mod stranger_memory_measure;
@@ -317,12 +318,10 @@ async fn member_conn(
         .unwrap()
         .0,
     );
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        transport
-            .dial(agora.id, &agora.hints, COORD_ALPN)
-            .await
-            .unwrap(),
-    );
+    let conn: Arc<dyn MeshConn> = transport
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+        .unwrap();
     (transport, conn)
 }
 
@@ -431,6 +430,50 @@ async fn the_single_mesh_coordinator_admits_a_keyless_member() {
         Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
         other => panic!("expected newer, got {other:?}"),
     }
+    agora.stop().await;
+}
+
+/// owed/release-readiness/t13/85: agora coordinates when its OWN certificate
+/// holds no capability key. A control, not a pin: agora reads no capability
+/// slot, so it has no check of its own that this holds in place. It stands
+/// against a later change that would make the coordinator need a key.
+#[tokio::test]
+async fn the_single_mesh_coordinator_serves_with_no_capability_key_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let (id_a, id_b) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let members = [
+        (id_a, "00000000-0000-4000-8000-0000000000da"),
+        (id_b, "00000000-0000-4000-8000-0000000000db"),
+        agora_member(),
+    ];
+    let keyless = [agora_member().0];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &keyless);
+    let snap2 = snapshot_bytes_keyless(&root, 2, &members, &keyless);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+    let set = set_from(&snap1, &authority);
+    assert!(
+        set.is_keyless(&agora.id) && !set.is_keyless(&id_a) && !set.is_keyless(&id_b),
+        "the fixture's coordinator, and no other member, has an empty slot"
+    );
+
+    // Each member's own hook carries the seat's rule, and lets it dial a
+    // keyless member for coordination.
+    let (_ta, conn_a) = member_conn(1, set.clone(), &agora).await;
+    let (_tb, conn_b) = member_conn(2, set, &agora).await;
+    match request(&conn_a, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("expected newer, got {other:?}"),
+    }
+    match request(&conn_a, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    assert_eq!(await_notify(&conn_b).await.epoch, 2);
     agora.stop().await;
 }
 
@@ -579,7 +622,10 @@ async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
     .await
     .unwrap()
     .0;
-    match redial.dial(agora.id, &agora.hints, COORD_ALPN).await {
+    match redial
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+    {
         Err(_) => {}
         Ok(conn) => {
             let cause = tokio::time::timeout(PATIENCE, conn.closed())
@@ -632,7 +678,10 @@ async fn stranger_is_refused_at_admission_before_any_coord_byte() {
     .await
     .unwrap()
     .0;
-    match stranger.dial(agora.id, &agora.hints, COORD_ALPN).await {
+    match stranger
+        .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+        .await
+    {
         Err(_) => {}
         Ok(conn) => {
             let cause = tokio::time::timeout(PATIENCE, conn.closed())
@@ -713,7 +762,7 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
         .0
     };
     let lapsed = member(1).await;
-    match lapsed.dial(id_agora, &hints, COORD_ALPN).await {
+    match lapsed.dial_for_test(id_agora, &hints, COORD_ALPN).await {
         // A refusal that surfaces as the dial's own error must still be the
         // membership one: a refusal for another reason does not pass.
         Err(e) => {
@@ -738,7 +787,10 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
     }
 
     let live = member(2).await;
-    let _live_conn = live.dial(id_agora, &hints, COORD_ALPN).await.unwrap();
+    let _live_conn = live
+        .dial_for_test(id_agora, &hints, COORD_ALPN)
+        .await
+        .unwrap();
     let first = tokio::time::timeout(PATIENCE, yielded.recv())
         .await
         .expect("the live member is yielded")
@@ -1345,12 +1397,11 @@ async fn install_gate_parity_across_personas() {
     .await
     .unwrap()
     .0;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        tokio::time::timeout(PATIENCE, t.dial(id_sup, &sup_hints, COORD_ALPN))
+    let conn: Arc<dyn MeshConn> =
+        tokio::time::timeout(PATIENCE, t.dial_for_test(id_sup, &sup_hints, COORD_ALPN))
             .await
             .expect("coord dial timed out")
-            .unwrap(),
-    );
+            .unwrap();
     while ev_rx.try_recv().is_ok() {} // drain the boot install
 
     // Refusal attribution is asserted in aggregate, not per case: since
@@ -1523,12 +1574,10 @@ mod hosted_multitenant {
             .unwrap()
             .0,
         );
-        let conn: Arc<dyn MeshConn> = Arc::from(
-            transport
-                .dial(agora.id, &agora.hints, COORD_ALPN)
-                .await
-                .unwrap(),
-        );
+        let conn: Arc<dyn MeshConn> = transport
+            .dial_for_test(agora.id, &agora.hints, COORD_ALPN)
+            .await
+            .unwrap();
         (transport, conn)
     }
 
@@ -1580,6 +1629,57 @@ mod hosted_multitenant {
             request(&conn, fetch(&auth, 1)).await.body,
             Some(coord_response::Body::NotNewer(_))
         ));
+        agora.stop().await;
+    }
+
+    /// owed/release-readiness/t13/85, the hosted half: the hosted coordinator
+    /// takes a slot's first member list, and serves it, when that list gives
+    /// agora's own certificate no capability key. A control, not a pin, as
+    /// its single-mesh twin says.
+    #[tokio::test]
+    async fn the_hosted_coordinator_serves_with_no_capability_key_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let root = MeshRoot::generate();
+        let auth = root.root_public_sec1();
+        let id_m = *secret(0xc1).public().as_bytes();
+        agora.registry.get_or_create(&auth, now_unix());
+        let snap = snapshot_bytes_keyless(
+            &root,
+            1,
+            &[
+                (agora.id, "00000000-0000-4000-8000-00000000a90a"),
+                (id_m, "00000000-0000-4000-8000-0000000000dc"),
+            ],
+            &[agora.id],
+        );
+        let set = set_from(&snap, &auth);
+        assert!(
+            set.is_keyless(&agora.id) && !set.is_keyless(&id_m),
+            "the fixture's coordinator, and not its member, has an empty slot"
+        );
+
+        // The member fills the slot with the mesh's first list.
+        let (filler, conn) = dial(0xc1, set.clone(), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn, publish(&snap)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(slot.is_member(&id_m) && slot.is_member(&agora.id));
+        drop(conn);
+        drop(filler);
+
+        // A fresh connection is admitted and served the list from the slot.
+        let (_t, conn) = dial(0xc1, set, &agora).await;
+        match request(&conn, fetch(&auth, 0)).await.body {
+            Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap),
+            other => panic!("expected newer, got {other:?}"),
+        }
         agora.stop().await;
     }
 
@@ -1927,7 +2027,7 @@ mod hosted_multitenant {
     /// the directory (byzantion/10.6b).
     ///
     /// Every other hosted test drives crafted requests, so none of them could
-    /// observe the ORDER the real client uses. `coordinator::session` issues
+    /// observe the ORDER the real client uses. `coordinator::session` issued
     /// its self-publish once per session with no retry, and the hosted router
     /// refuses every directory op until a fetch binds the slot — so publishing
     /// first left the directory permanently empty on a hosted relay. That is
@@ -1936,7 +2036,10 @@ mod hosted_multitenant {
     /// seat-to-seat presence cannot re-form after any disruption. Observed
     /// live at the fsn1 flip, where the whole fleet went presence-dark.
     ///
-    /// Splice the publish back ahead of the fetch and this fails.
+    /// The client now publishes again after a refusal, so this test may pass with
+    /// that order broken. What pins the order is
+    /// `an_entry_is_published_after_the_first_fetch_that_is_taken` in
+    /// `proxenos-mesh`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_real_client_publishes_its_node_addr_to_a_hosted_directory() {
         use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};

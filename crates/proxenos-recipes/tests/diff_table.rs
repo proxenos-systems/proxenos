@@ -129,6 +129,30 @@ fn each_value_recorded_scalar_records_old_and_new() {
     scalar(&d, "enabled", "true", "false");
 }
 
+/// The audit chain gets no part of an address that can hold a secret, from the
+/// old side either: a recipe from before the user-name rule can still hold one.
+#[test]
+fn an_address_is_recorded_without_the_parts_that_can_hold_a_secret() {
+    let at = |url: &str| edited(|r| r.endpoint_config.base_url = url.into());
+    const PLAIN: &str = "https://h.example/v1";
+    for held in [
+        "https://SECRET:SECRET@h.example/v1",
+        "https://SECRET@h.example/v1",
+        "https://:SECRET@h.example/v1",
+        "https://h.example/v1?key=SECRET",
+        "https://h.example/v1#SECRET",
+        "https://SECRET:SECRET@h.example/v1?key=SECRET#SECRET",
+    ] {
+        let field = "endpoint_config.base_url";
+        scalar(&diff(&at(held), &at(PLAIN)), field, PLAIN, PLAIN);
+        scalar(&diff(&at(PLAIN), &at(held)), field, PLAIN, PLAIN);
+    }
+    // Written as it is when it has none of them, and never when it is no address.
+    let d = diff(&at("https://h.example"), &at("SECRET@ h"));
+    let field = "endpoint_config.base_url";
+    scalar(&d, field, "https://h.example", "(not an address)");
+}
+
 #[test]
 fn limits_record_the_whole_stored_message() {
     let d = diff(

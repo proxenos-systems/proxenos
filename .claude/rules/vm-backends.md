@@ -8,6 +8,13 @@ paths:
   - "crates/proxenos-agent-entrypoint/**"
   - "crates/proxenos-daemon/src/main.rs"
   - "crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs"
+  - "crates/proxenos-daemon/build.rs"
+  - "crates/proxenos-ssh/build.rs"
+  - "crates/proxenos-ssh/src/main.rs"
+  - "crates/proxenos-test-client/build.rs"
+  - "crates/proxenos-test-client/src/main.rs"
+  - "crates/proxenos-doctor/build.rs"
+  - "crates/proxenos-doctor/src/main.rs"
   - "assets/firecracker-guest/**"
   - "assets/windows-guest/**"
   - "third_party/p9/**"
@@ -37,7 +44,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan (check-then-signal,
+  reconcile runs at every start, also without the tier, on rows and on records
+  `fc/<id>/vmm`: identity-checked `killpg` then orphan (check-then-signal,
   `owed/release-readiness/t11/02`); `destroy` signals and observes the VMM
   only through the pidfd taken at spawn (a process, not its group — the group
   is the VMM alone, live-guarded; a jailer re-opens it); no `unsafe` but the
@@ -46,16 +54,19 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
-  typed); each connection serves on a dedicated landlocked thread — the SOLE
-  fs boundary, refused at create where landlock cannot be ARMED (the LSM's
-  answer, never a kernel-version parse); symlink policy per ADR 0027 via the
-  vendored `p9`.
+  typed); each share takes one connection for its VM's life, served on a
+  dedicated landlocked thread, refused at create where landlock cannot be ARMED
+  (the LSM's answer, never a kernel-version parse) or the source is missing, no
+  folder, a link or gives no answer in 30 s; names, attribute changes and the
+  symlink policy (ADR 0027: no link or folder moves nearer to the root, `EXDEV`)
+  are the vendored `p9`'s own checks.
 - The share ceiling and the descriptor budget are ONE change: the bounded fid
   table, the per-share reservation and `NOFILE_TARGET` move together, and a
   create that cannot reserve refuses with the existing `unavailable` code.
 - The per-VM mux accept loops (control/egress/inference/drop/9p) share the
   IPC listener's fault classification (`proxenos_ipc::UnixAcceptSupport`);
-  only a fatal `accept(2)` ends one, and never silently (WARN).
+  only a fatal `accept(2)` ends one, and never silently (WARN); the 9p one also
+  ends with its one connection.
 - A Firecracker guest's relays send their bytes in length-marked pieces, greeting
   first, an empty piece as the end (Firecracker swallows a half-close); proxd
   refuses a data connection without the greeting; both sides change together
@@ -65,8 +76,8 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   drops the `oom_kill` wake — no watcher works); the supervisor samples the
   slice at exit. On unsuccessful exits, unreadable evidence adds the
   `BackendError` suffix, or WARNs when a destroy hint preserves `Killed`.
-  Reconcile stops surviving rows' slices; its EMPTY-leftover sweep holds
-  the same per-uid flock as placement.
+  Reconcile stops the slices of surviving sandboxes; its EMPTY-leftover sweep
+  holds the same per-uid flock as placement.
 - Pre-placement cgroup failures degrade; from the request to systemd onward,
   failure kills/reaps the VMM and rolls back the scope/slice before create
   fails, a scope without its limits included. As root nothing is placed (WARN).
@@ -89,9 +100,11 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
-- The Windows helper starts Windows' own programs by full path and takes DLLs
-  from the system folder only, never from beside itself. It installs no helper and
-  registers no `proxd.exe` that another account can change.
+  The helper refuses a VM document that lists a share or names a RAM disk.
+- The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
+  `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
+  system folder only, never from beside themselves. The helper installs no helper
+  and registers no `proxd.exe` that another account can change.
 - The HOST named pipe is SDDL-scoped too (owner SID + `LocalSystem`, never the
   default DACL); `PeerInfo.sid` carries the client principal and the `"0"`
   placeholder is retired — an unreadable credential drops the client; a living
@@ -105,4 +118,5 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   Reached by `NativeVm` only (`Native` is refused): harness role = the
   recipe's harness image on SCSI LUN 1 (per-VM write ACE set by proxd, never
   the helper; READ handle + `LockFileEx`); workspace = vp9fs share when
-  supplied (the one 564 port), guest tmpfs otherwise.
+  supplied (the one 564 port; the helper adds it after the start with the
+  user's own token, never without), guest tmpfs otherwise.

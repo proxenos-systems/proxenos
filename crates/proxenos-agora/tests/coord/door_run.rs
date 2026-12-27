@@ -47,7 +47,7 @@ async fn coord_fetch(
         let conn: Arc<dyn MeshConn> = Arc::from(
             tokio::time::timeout(
                 PATIENCE,
-                seat.dial_with_relay(id(COORD_SEED), &rig.url, hints, proxenos_mesh::COORD_ALPN),
+                seat.dial_coordination(id(COORD_SEED), Some(&rig.url), hints),
             )
             .await
             .map_err(|_| "dial timed out".to_string())?
@@ -282,10 +282,10 @@ async fn leg_both_alpns_in_sequence_and_at_once() {
         };
         let member = rig.seat(MEMBER_SEED, hook, Posture::default()).await;
         let held: Arc<dyn MeshConn> = match member
-            .dial(id(COORD_SEED), &coord_hints, proxenos_mesh::COORD_ALPN)
+            .dial_for_test(id(COORD_SEED), &coord_hints, proxenos_mesh::COORD_ALPN)
             .await
         {
-            Ok(c) => Arc::from(c),
+            Ok(c) => c,
             Err(e) => {
                 row(
                     "both-alpns",
@@ -723,12 +723,10 @@ async fn leg_rebuild_under_both_forms() {
         };
         // A submission in flight: dialed, nothing sent yet.
         let joiner = rig.seat(JOINER_SEED, join_hook(), Posture::default()).await;
-        let inflight: Arc<dyn MeshConn> = Arc::from(
-            joiner
-                .dial(door_t.local_id(), &old_hints, proxenos_mesh::SUBMIT_ALPN)
-                .await
-                .expect("in-flight dial"),
-        );
+        let inflight: Arc<dyn MeshConn> = joiner
+            .dial_for_test(door_t.local_id(), &old_hints, proxenos_mesh::SUBMIT_ALPN)
+            .await
+            .expect("in-flight dial");
         assert!(wait_permits(&door, bounds().max_conns - 1).await);
         let started = Instant::now();
         door_t

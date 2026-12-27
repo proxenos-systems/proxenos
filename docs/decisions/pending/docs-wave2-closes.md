@@ -40,7 +40,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-guest-rebuild-gate-1
 - **Question:** #1005 fixed two of the causes that make a guest image differ between build hosts (owed t9/03). Its work found two more: a Rust toolchain with the `rust-src` component puts other source paths into the entrypoint, and an image exported with docker instead of podman holds other files. Does either hold the public release?
 - **Decision:** No, on the terms the first two causes had: the release claims equal bytes on the same host only. One condition: what the release publishes for a rebuild names podman and a toolchain without `rust-src`. The item stays open, and the package mirror still gates the release.
 - **Why:** The build scripts prefer podman, the pinned toolchain does not ask for `rust-src`, and the images work the same. Someone outside who rebuilds may well have docker, so the condition is needed.

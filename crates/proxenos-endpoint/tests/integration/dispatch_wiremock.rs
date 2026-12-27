@@ -857,9 +857,9 @@ async fn an_over_cap_body_is_a_flavor_shaped_413() {
 }
 
 /// A body built to nest past serde_json's depth limit must come back as a
-/// flavor-shaped 400, with the daemon still serving. `dispatch_inner` parses
-/// every body into a `serde_json::Value` before anything else reads it, and
-/// axum turns on serde_json's `raw_value` feature. Up to serde_json 1.0.156, a
+/// flavor-shaped 400, with the daemon still serving. `dispatch_inner` checks
+/// every body whole before anything else reads it. It used to parse each one into
+/// a `serde_json::Value`, with serde_json's `raw_value` feature on. Up to 1.0.156, a
 /// `"$serde_json::private::RawValue"` key let a body bypass the 128-level
 /// depth limit (RUSTSEC-2026-0650), so the parse overflowed the worker's
 /// stack and aborted the whole process. No unwind or catch can stop that. The

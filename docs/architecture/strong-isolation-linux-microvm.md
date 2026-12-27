@@ -58,13 +58,12 @@ most of what it needs:
    `SandboxRegistry::attribute_connection_vsock(cid)` is already on the
    trait (Linux returns `None` today) — it simply starts returning a
    sandbox on Linux.
-2. **Guest image — reuse the pipeline.** The SHA-256-validated guest-image
+2. **Guest image — reuse the pipeline.** The guest-image
    build (`base_image.rs`, `macos_guest_image.rs`; Debian-trixie base) is
    the model. A micro-VM needs a minimal rootfs (reuses the pipeline) plus
    a micro-VM-tuned **guest kernel** (the one genuinely new artifact),
-   pinned by digest and validated at unpack — the same discipline as the
-   macOS guest image (invariant: "embedded guest image is SHA-256-validated
-   at unpack").
+   pinned by digest and unpacked again when the archive's SHA-256 changes — the
+   same discipline as the macOS guest image.
 3. **In-guest hardening — reuse verbatim, as defense-in-depth.** The
    seccomp allow-list (`backend/seccomp.rs`), Landlock
    (`backend/landlock.rs`), cgroups, and `proxenos-agent-entrypoint` all
@@ -204,9 +203,9 @@ then — a different feature, not the counterpart to the Linux micro-VM.
 
 - **Wire:** no new `oneof` tags; reuse control frames 1–7 and vsock
   attribution. Append-only discipline intact.
-- **Guest kernel:** new artifact, pinned by digest, SHA-256-validated at
-  unpack (same rule as the macOS guest image); built via the existing
-  base-image pipeline where possible.
+- **Guest kernel:** new artifact, pinned by digest, unpacked again when the
+  archive's SHA-256 changes (same rule as the macOS guest image); built via the
+  existing base-image pipeline where possible.
 - **New dependency:** the Firecracker binary + a guest kernel build. A
   security review, like the `libcontainer`/`arcbox-vz` pins — flagged
   before adding, per the dependency rule.

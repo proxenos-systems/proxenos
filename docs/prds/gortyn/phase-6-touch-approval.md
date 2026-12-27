@@ -3202,7 +3202,9 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   `rr-ssh-port-owner-3`):* the counts above are this close's own.
   `target_service_unverified` has joined since: 17 denial reasons, 39 of the
   broker's, 46 registered, 37 of them accepted by the agent relay gate, and
-  thirteen passed on by the tag-102 relay.
+  thirteen passed on by the tag-102 relay. *2026-12-25 (coordinator-roles part
+  1; `rr-operator-e1-name-2`):* with `no_capability_key` the five are 18, 40,
+  47, 38 and fourteen.
 - **P6-17 — the audit appends.** Shipped (`514ec550`; one test row
   `33306fa5`). Q3, the next free numbers on each payload:
   `GrantAllowedPayload` 7 `optional bool human_in_loop`, 8 `string

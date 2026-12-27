@@ -67,8 +67,9 @@ const REASONS: &[&str] = &[
     "bound_connection_non_userauth",
     // coverage.
     "key_not_covered",
-    // the seventeen grant-plane deny reasons: gortyn/1.1's twelve, then
-    // future/0284's one and gortyn/phase-6's four approval outcomes below.
+    // the eighteen grant-plane deny reasons: gortyn/1.1's twelve, then
+    // future/0284's one, coordinator-roles part 1's one, and gortyn/phase-6's
+    // four approval outcomes below.
     "subject_user_unknown",
     "no_grant_set",
     "grant_set_stale",
@@ -82,6 +83,7 @@ const REASONS: &[&str] = &[
     "prompt_unavailable",
     "grant_set_scope_mismatch",
     "target_service_unverified",
+    "no_capability_key",
     // gortyn/phase-6: the four approval outcomes, also DenyReason strings the
     // core relays verbatim (local-only: no relay accepts one from a peer).
     "approval_timeout",
@@ -390,7 +392,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
         (BoundBy::Hostbound, "hostbound"),
         (BoundBy::None, "none"),
     ];
-    let deny: [(DenyReason, &str); 17] = [
+    let deny: [(DenyReason, &str); 18] = [
         (DenyReason::SubjectUserUnknown, "subject_user_unknown"),
         (DenyReason::NoGrantSet, "no_grant_set"),
         (DenyReason::GrantSetStale, "grant_set_stale"),
@@ -410,6 +412,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             DenyReason::TargetServiceUnverified,
             "target_service_unverified",
         ),
+        (DenyReason::NoCapabilityKey, "no_capability_key"),
         (DenyReason::ApprovalTimeout, "approval_timeout"),
         (DenyReason::ApprovalDeclined, "approval_declined"),
         (DenyReason::ApprovalFailed, "approval_failed"),
@@ -551,6 +554,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             DenyReason::PromptUnavailable,
             DenyReason::GrantSetScopeMismatch,
             DenyReason::TargetServiceUnverified,
+            DenyReason::NoCapabilityKey,
             DenyReason::ApprovalTimeout,
             DenyReason::ApprovalDeclined,
             DenyReason::ApprovalFailed,
@@ -632,7 +636,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
     details.extend(identities.iter().map(|(_, s)| *s));
     assert_eq!(details, set(DETAILS));
     // The cardinalities the close text and the invariants cite.
-    assert_eq!(REASONS.len(), 39);
+    assert_eq!(REASONS.len(), 40);
     assert_eq!(DETAILS.len(), 42);
 }
 
@@ -656,7 +660,7 @@ fn ssh_add_delete_all_sends_19_then_9_and_both_are_named_remove_all() {
 
 #[test]
 fn every_grant_deny_reason_is_in_the_reason_vocabulary() {
-    // The seventeen DenyReason strings are relayed verbatim — so each must be a
+    // The eighteen DenyReason strings are relayed verbatim — so each must be a
     // registered reason (drift between grants and this crate is caught here).
     for r in [
         DenyReason::SubjectUserUnknown,
@@ -672,6 +676,7 @@ fn every_grant_deny_reason_is_in_the_reason_vocabulary() {
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
         DenyReason::TargetServiceUnverified,
+        DenyReason::NoCapabilityKey,
         DenyReason::ApprovalTimeout,
         DenyReason::ApprovalDeclined,
         DenyReason::ApprovalFailed,
@@ -947,6 +952,7 @@ fn every_grant_deny_relays_its_string_and_the_fake_is_never_touched() {
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
         DenyReason::TargetServiceUnverified,
+        DenyReason::NoCapabilityKey,
         DenyReason::ApprovalTimeout,
         DenyReason::ApprovalDeclined,
         DenyReason::ApprovalFailed,

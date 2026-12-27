@@ -579,6 +579,8 @@ brackets; the new questions this session raised are in §Rulings.
     fallback rules of decision 5 unchanged. Reversibility: a config key
     is permanent once released; its default is the behaviour without it,
     so removing a value is always safe.
+    *(2026-12-24, rr-operator-http-key-1: the app also writes
+    `http_listen_require_key`.)*
 
 17. **One token, many seats [NEW, Q14; ruled 2026-10-12].** A YubiKey is
     the one factor kind that travels: the same slot-9c key MAY be

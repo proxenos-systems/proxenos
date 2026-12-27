@@ -63,6 +63,10 @@ pub struct EndpointState {
     /// outage (owed/release-readiness/t13/28). Every clone shares it, so an
     /// outage warns once across the host listener and every sandbox channel.
     pub down_warned: Arc<crate::down_warned::DownWarned>,
+    /// Who may use the host listener (`future/0179`). Read on the
+    /// `HostLoopback` path only; until [`EndpointState::with_host_access`] says
+    /// otherwise, that path refuses every caller.
+    pub host_access: crate::HostAccess,
 }
 
 /// Build the HTTP client dispatch forwards with: a short connect timeout so a
@@ -121,7 +125,15 @@ impl EndpointState {
             mesh_dialer: None,
             egress_authorizer: None,
             down_warned: Arc::default(),
+            host_access: crate::HostAccess::default(),
         }
+    }
+
+    /// Say who may use the host listener (`future/0179`). Builder style, for
+    /// the reason [`Self::with_mesh_dialer`] is.
+    pub fn with_host_access(mut self, access: crate::HostAccess) -> Self {
+        self.host_access = access;
+        self
     }
 
     /// Install the outbound mesh-inference dialer (byzantion/4.3). Builder

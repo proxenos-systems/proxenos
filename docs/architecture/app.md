@@ -148,12 +148,12 @@ without the (gitignored, build-only) sidecar.
   `<state_dir>/config.toml`, except the log file, which the plist names in
   `PROXENOS_LOG_FILE`.
 - **`config.toml`.** The daemon reads launch defaults (`http_listen`,
-  `pool_probe_interval_secs`, `route_policy`, `log_level`, `backend`)
-  from `<state_dir>/config.toml` with precedence **flag ▸ env ▸ file ▸
-  default** — so the dev loop (flags + `PROXENOS_*` env) is byte-for-byte
-  unchanged, and the signed plist needs no hardcoded flags. Enabling
-  launch-at-login writes a default `config.toml` (endpoint on) when none
-  exists. This is the one sanctioned daemon-behaviour addition outside
+  `http_listen_require_key`, `pool_probe_interval_secs`, `route_policy`,
+  `log_level`, `backend`) from `<state_dir>/config.toml` with precedence **flag
+  ▸ env ▸ file ▸ default** — so the dev loop (flags + `PROXENOS_*` env) is
+  byte-for-byte unchanged, and the signed plist needs no hardcoded flags.
+  Enabling launch-at-login writes a default `config.toml` (endpoint on) when
+  none exists. This is the one sanctioned daemon-behaviour addition outside
   8.1/8.2 (design-notes decision 6); kinds stay 43.
 - **Codesign self-probe.** The daemon's startup advisory is now gated on a
   real `codesign --verify -R="anchor apple generic"` self-check — a
@@ -162,7 +162,8 @@ without the (gitignored, build-only) sidecar.
   builds get the advisory.
 - **Updater.** `tauri-plugin-updater` + `tauri-plugin-process`: download +
   signature-verify in the Rust core (the CSP stays no-remote-content),
-  then relaunch — the bundled daemon updates alongside the app. Endpoint
+  then relaunch. The running daemon stays the old one until it is started
+  again, which Settings offers as a refresh. Endpoint
   is GitHub Releases `latest.json` (zero-infra); the public key is pinned
   in the app. Keygen, the `plugins.updater` config block, the signed
   manifest, and the end-to-end are in
@@ -196,6 +197,7 @@ analysis and the revisit rule are in [`landscape.md`](landscape.md).
 - The four oMLX tenets; zero engine-management UI.
 - The updater key is pinned, no remote content in the WebView, the
   lockfile is committed, `bun audit` runs in the scheduled advisories lane.
-- The daemon helper updates with the app — one version, one bundle.
+- The daemon helper ships with the app — one version, one bundle — and
+  the app never restarts a running one unasked.
 - `config.toml` is the only sanctioned daemon-behaviour addition outside
   8.1/8.2; the codesign self-probe is startup-logging only.

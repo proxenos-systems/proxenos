@@ -13,16 +13,15 @@
 //!    child, which is why the task (not `destroy()`) owns the
 //!    [`tokio::process::Child`]: `destroy()` signals via its pidfd and
 //!    this task's `wait()` collects the corpse, so no zombie outlives
-//!    the sequence. The Child is spawned `kill_on_drop(false)` —
-//!    S5's orphan-survival premise (a VMM must outlive a crashed
-//!    daemon; reconcile owns that path), so an aborted/dropped task
-//!    never takes the VM down implicitly.
-//! 2. **The walk-back aborts the accept tasks.** The per-VM mux
+//!    the sequence. The Child is spawned `kill_on_drop(false)`, so an
+//!    aborted or dropped task never takes the VM down implicitly. A VMM
+//!    that outlives proxd is the next start's to end (reconcile).
+//! 2. **The walk-back ends the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
-//!    (unlike AVF's in-VM socket device, whose accept loop errors out
-//!    when the VM dies) and never end on a transient accept fault
-//!    (future/0089), so the supervisor must take the `ActiveVm` entry
-//!    and abort its accept-loop tasks explicitly or they leak.
+//!    and never end on a transient accept fault (future/0089). The
+//!    supervisor takes the `ActiveVm` entry, whose `AcceptTasks` own
+//!    the loops, and waits for their end before it clears the
+//!    sandbox's control channel.
 //!
 //! VM-level OOM classification (byzantion/8.4, PRD ledger 14;
 //! future/0085): on exit, the task reads `memory.events` from the
@@ -36,13 +35,13 @@
 //! cgroup ⇒ the 8.1 arms stand (`Graceful`/`BackendError`); a placed
 //! cgroup whose evidence is still unreadable is recorded LEGIBLY — the
 //! `BackendError` reason carries
-//! `super::supervisor_task::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
+//! `super::oom_evidence::OOM_EVIDENCE_UNAVAILABLE_SUFFIX`, never a
 //! bare signal-9 exit. A destroy hint retains `Killed` but WARNs with the
 //! sandbox identity when that sample is unavailable. A failed spontaneous
 //! child wait records `BackendError` and exit code -1; it supplies no exit
 //! status. The task stops the slice on every exit path
 //! (after the sample); reconcile stops the slice of every surviving
-//! row at startup.
+//! sandbox at startup.
 //!
 //! future/0088: a `destroy()` that signalled the group but could not
 //! observe the VMM dead within its bound returns `Err` without claiming;
@@ -54,21 +53,20 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
-use crate::backend::gate::ExitGate;
-use crate::backend::supervisor_task::{
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
+use crate::backend::oom_evidence::{
     OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
 };
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
-use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_audit::AuditLog;
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use time::OffsetDateTime;
 use tokio::sync::RwLock;
 
 /// Inputs the supervisor task needs — the shape of
@@ -112,7 +110,8 @@ pub(super) struct Context {
     pub egress: Option<Arc<EgressProxy>>,
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::firecracker::ActiveVm>>>,
     /// The per-sandbox socket dir (`<state_dir>/fc/<id>`), removed
-    /// best-effort on supervisor-owned termination.
+    /// best-effort on supervisor-owned termination, once the VMM was seen
+    /// to end.
     pub sandbox_dir: PathBuf,
     /// The placed per-VMM cgroup (byzantion/8.4) — the OOM
     /// observation point, removed here on EVERY exit path. `None`
@@ -139,7 +138,17 @@ impl std::fmt::Debug for Context {
 /// backend's `ActiveVm`; `destroy()` deliberately does NOT abort it —
 /// the task must survive to reap the killed VMM (module doc).
 pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx))
+    tokio::spawn(run(ctx, wall_clock_retry_backoff))
+}
+
+/// [`spawn`] over an injected schedule for the terminal row's new tries, so
+/// the hermetic tests see them in milliseconds.
+#[cfg(test)]
+pub(super) fn spawn_with_backoff(
+    ctx: Context,
+    backoff: fn(u32) -> Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(run(ctx, backoff))
 }
 
 enum Outcome {
@@ -220,7 +229,17 @@ fn classify_outcome(
     result
 }
 
-async fn run(mut ctx: Context) {
+/// `backoff` is the schedule of the terminal row's new tries. They run after
+/// [`run_to_close`] has returned, and with it given the exit gate back.
+async fn run(mut ctx: Context, backoff: fn(u32) -> Duration) {
+    if let Some(row) = run_to_close(&mut ctx).await {
+        row.retry(&ctx.store, &*ctx.audit, backoff).await;
+    }
+}
+
+/// The task up to its close: `Some` is a terminal row that could not be
+/// written yet.
+async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
     let outcome = tokio::select! {
         status = ctx.child.wait() => {
             if let Err(error) = &status {
@@ -234,6 +253,7 @@ async fn run(mut ctx: Context) {
         },
         _ = tokio::time::sleep(ctx.wall_time) => Outcome::WallClock,
     };
+    let mut seen_to_end = matches!(outcome, Outcome::Exited(_));
 
     // byzantion/8.4 (ledger 14) + future/0085: sample the EVIDENCE
     // path's `memory.events` before any other await — the slice
@@ -290,7 +310,7 @@ async fn run(mut ctx: Context) {
         // the case destroy's pidfd exists to make safe; this
         // makes the wall-clock arm match it rather than trading a bounded
         // race for an unbounded stall.
-        let _ = ctx.child.wait().await;
+        seen_to_end = ctx.child.wait().await.is_ok();
     }
 
     // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
@@ -318,20 +338,29 @@ async fn run(mut ctx: Context) {
             sandbox_id = %ctx.sandbox_id,
             "firecracker supervisor exiting silently: destroy() owns cleanup"
         );
-        return;
+        return None;
     }
 
     let (reason, exit_code) =
         classify_outcome(ctx.sandbox_id, outcome, evidence, destroy_signalled);
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
-    // Taking the ActiveVm entry aborts the accept-loop tasks — the
-    // host-side mux listeners outlive the VMM and never error out on
-    // their own (module doc, difference 2). The entry's own
-    // `supervisor` handle is this task; dropping it here merely
-    // detaches a finishing task.
-    if let Some(active) = ctx.active_vms.write().await.remove(&ctx.sandbox_id) {
-        active.abort_accept_tasks();
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // The accept loops (`AcceptTasks`) end first: the host-side mux listeners
+    // outlive the VMM and never error out on their own (module doc,
+    // difference 2), and the control loop runs the handshake, which puts the
+    // channel in `live_control_channels`, so that map is cleared after it.
+    // Bound first, so the wait is not under the map's lock. The entry's own
+    // `supervisor` handle is this task; dropping it here merely detaches a
+    // finishing task.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        active.accept.end(ctx.sandbox_id).await;
     }
     ctx.attribution.unregister_vsock(ctx.cid).await;
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
@@ -339,7 +368,11 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    // The record of the VMM in the folder is all that a later start could find
+    // it by, once the row is closed: without a sight of its end, it stays.
+    if seen_to_end {
+        let _ = std::fs::remove_dir_all(&ctx.sandbox_dir);
+    }
     ctx.pending_credentials
         .write()
         .await
@@ -353,15 +386,8 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
-    let when = OffsetDateTime::now_utc();
-    let _ = ctx
-        .store
-        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await;
+    let unwritten = super::UnwrittenRow::write(&ctx.store, ctx.sandbox_id, &reason).await;
 
     let event = super::supervisor_terminal_event(
         &ctx.gate,
@@ -371,13 +397,13 @@ async fn run(mut ctx: Context) {
         ctx.actor_user,
         Some(ctx.sandbox_id),
     );
-    ctx.audit.append_or_log(event).await;
+    super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::supervisor_task::parse_oom_kill;
+    use crate::backend::oom_evidence::parse_oom_kill;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 

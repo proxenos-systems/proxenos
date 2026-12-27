@@ -75,10 +75,12 @@ impl PoolStore {
 
     /// All backend instances.
     pub async fn list_backends(&self) -> Result<Vec<BackendInstance>, PoolError> {
-        let rows: Vec<(Vec<u8>,)> =
-            sqlx::query_as("SELECT descriptor_blob FROM backend_instances ORDER BY created_at")
-                .fetch_all(&self.pool)
-                .await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&format!(
+            "SELECT descriptor_blob FROM backend_instances ORDER BY {}",
+            proxenos_store::time_sort_key("created_at")
+        ))
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter()
             .map(|(b,)| decode_backend_instance(&b))
             .collect()
@@ -86,12 +88,13 @@ impl PoolStore {
 
     /// All pools. `include_disabled = false` excludes operator-disabled pools.
     pub async fn list_pools(&self, include_disabled: bool) -> Result<Vec<Pool>, PoolError> {
+        let by_time = proxenos_store::time_sort_key("created_at");
         let sql = if include_disabled {
-            "SELECT descriptor_blob FROM pools ORDER BY created_at"
+            format!("SELECT descriptor_blob FROM pools ORDER BY {by_time}")
         } else {
-            "SELECT descriptor_blob FROM pools WHERE enabled = 1 ORDER BY created_at"
+            format!("SELECT descriptor_blob FROM pools WHERE enabled = 1 ORDER BY {by_time}")
         };
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sql).fetch_all(&self.pool).await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&sql).fetch_all(&self.pool).await?;
         rows.into_iter().map(|(b,)| decode_pool(&b)).collect()
     }
 
@@ -112,7 +115,8 @@ impl PoolStore {
             qb.push(" AND p.node_id = ")
                 .push_bind(n.as_str().to_string());
         }
-        qb.push(" ORDER BY p.created_at");
+        qb.push(" ORDER BY ")
+            .push(proxenos_store::time_sort_key("p.created_at"));
         let rows: Vec<(Vec<u8>,)> = qb.build_query_as().fetch_all(&self.pool).await?;
         rows.into_iter().map(|(b,)| decode_pool(&b)).collect()
     }

@@ -986,6 +986,200 @@ async fn create_emits_the_in_guest_mac_tokens() {
         .unwrap();
 }
 
+/// The guest's root drive is attached read-only: with a writable one, a guest
+/// could change the image that every other sandbox boots from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_attaches_the_root_drive_read_only() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    let drive = serde_json::json!({
+        "drive_id": "rootfs",
+        "path_on_host": fx.state_dir.join("rootdisk.ext4"),
+        "is_root_device": true,
+        "is_read_only": true,
+    });
+    assert!(capture.contains(&drive.to_string()), "captured:\n{capture}");
+    assert_eq!(capture.matches("PUT /drives/").count(), 1, "{capture}");
+}
+
+/// Every socket that the backend binds for a guest is the owner's only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mux_sockets_are_the_owners_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = build_agent_fixture(true).await;
+    let cap = proxenos_types::CapabilityId(Uuid::new_v4());
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(cap)),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let modes = [52000u32, 52001, 52002, 52007].map(|port| {
+        let mode = std::fs::metadata(mux_path(&fx, sandbox.id, port))
+            .unwrap()
+            .permissions()
+            .mode();
+        (port, mode & 0o777)
+    });
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        modes,
+        [
+            (52000, 0o600),
+            (52001, 0o600),
+            (52002, 0o600),
+            (52007, 0o600)
+        ]
+    );
+}
+
+/// A credential in the request reaches neither the VMM nor the broker during
+/// create: the handle here does not exist, so a create that resolved it would
+/// fail. It waits for the handshake, and nothing about it is in what the VMM
+/// was sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_neither_resolves_a_credential_nor_shows_it_to_the_vmm() {
+    let fx = build_fixture().await;
+    let handle_id = proxenos_types::HandleId(Uuid::new_v4());
+    let mut spec = native_vm_spec();
+    spec.env.push(EnvEntry {
+        name: "API_TOKEN".into(),
+        value: EnvValue::Credential {
+            handle_id,
+            operation: proxenos_capabilities::CredentialOperation::EnvInject("API_TOKEN".into()),
+        },
+    });
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let capture = capture_of(&fx, sandbox.id);
+    let waits = fx
+        .backend
+        .teardown_snapshot(sandbox.id)
+        .await
+        .pending_credentials;
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    assert!(waits, "the credential waits for the handshake");
+    assert!(
+        capture.contains("proxenos.seccomp=allowlist"),
+        "instrument: the command line was captured"
+    );
+    assert!(!capture.contains("API_TOKEN"), "captured:\n{capture}");
+    assert!(!capture.contains(&handle_id.to_string()), "{capture}");
+}
+
+/// A micro-VM past its wall time is stopped and recorded as that, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_past_its_wall_time_is_stopped_and_recorded_so() {
+    let fx = build_fixture().await;
+    let mut spec = native_vm_spec();
+    spec.limits.wall_time = Duration::from_millis(500);
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+
+    let ended = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert_eq!(ended.len(), 1);
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::WallClockExceeded)
+    );
+    assert!(!handle.identity_matches(), "the VMM is gone");
+    assert!(
+        entries_of_kind(&fx.audit, "sandbox.destroyed")
+            .await
+            .is_empty()
+    );
+}
+
+/// A create counts the harness image's drive in the command-line budget: the
+/// ceiling its refusal names is 35 bytes lower with one. Firecracker appends a
+/// token for each device, and would refuse the VM itself where proxd did not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_counts_the_harness_images_drive_in_the_command_line_budget() {
+    let fx = build_fixture().await;
+    let images = TempDir::new().unwrap();
+    let image = Mount::HarnessImage {
+        image: images.path().join("harness_image"),
+        guest: "/harness".into(),
+    };
+    for (mounts, ceiling) in [(vec![], 1952), (vec![image], 1917)] {
+        let refused = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                SandboxSpec {
+                    mounts,
+                    env: vec![EnvEntry {
+                        name: "PAD".into(),
+                        value: EnvValue::Literal("a".repeat(2000)),
+                    }],
+                    ..native_vm_spec()
+                },
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect_err("a line over the ceiling must be refused");
+        let wanted = format!("over this backend's {ceiling}-byte ceiling");
+        assert!(
+            matches!(&refused, proxenos_sandbox::SandboxError::InvalidSpec(m) if m.contains(&wanted)),
+            "wanted {wanted:?}, got {refused:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------
 // byzantion/8.4 — the egress + inference data planes on the muxes.
 // Hermetic: the fake VMM stands in for firecracker; the tests dial the
@@ -2417,7 +2611,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
     );
 
     // A writable Bind is served as a 9p share. Fail-closed: the per-thread
-    // landlock is the sole fs confinement for a share, so a host that cannot
+    // landlock confines every open a share makes, so a host that cannot
     // arm one refuses instead — that direction is
     // `create_refuses_writable_bind_when_landlock_is_unenforceable`.
     let host_share = fx.state_dir.join("share-host");
@@ -2465,6 +2659,73 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
         .await
         .unwrap();
+}
+
+/// A writable `Bind` shares a folder that exists, named by its own path. Any
+/// other is refused before a sandbox exists: no row, no per-sandbox directory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_a_writable_bind_that_is_no_folder() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
+    let folder = fx.state_dir.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let link = fx.state_dir.join("link");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let file = fx.state_dir.join("file");
+    std::fs::write(&file, b"x").unwrap();
+
+    let leads_to = format!("is a link to {folder:?}");
+    for (host, why) in [
+        (fx.state_dir.join("missing"), "cannot be opened"),
+        (file, "is not a folder"),
+        (link, leads_to.as_str()),
+    ] {
+        let mut spec = native_vm_spec();
+        spec.mounts = vec![Mount::Bind {
+            host: host.clone(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }];
+        let created = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        let err = match created {
+            Err(err) => err,
+            Ok(sandbox) => {
+                // A red run must not leave the fake VMM behind.
+                fx.backend
+                    .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+                    .await
+                    .unwrap();
+                panic!("{host:?} was shared");
+            }
+        };
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m)
+                if m.contains(why) && m.contains(&format!("{host:?}"))),
+            "{host:?}: {err:?}"
+        );
+    }
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty(),
+        "a refused create must leave no row"
+    );
+    let fc_dir = fx.state_dir.join("fc");
+    assert!(
+        !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+        "a refused create must leave no per-sandbox directory"
+    );
 }
 
 /// M1 / R1 acceptance (`docs/prds/repo-correctness-hardening.md`): with
@@ -2530,9 +2791,8 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
     );
 
     // Bounded, not a blanket outage: the SAME Landlock-less backend still
-    // creates a sandbox with no writable Bind. Only the share plane — whose
-    // sole filesystem boundary is the landlock the host cannot arm — is
-    // refused.
+    // creates a sandbox with no writable Bind. Only the share plane, whose
+    // opens are confined by the landlock the host cannot arm, is refused.
     let sandbox = fx
         .backend
         .create(
@@ -2576,9 +2836,9 @@ async fn reconcile_kills_a_surviving_vmm_process_group() {
     let fx = build_fixture().await;
 
     // Spawn a fake VMM DIRECTLY (owned by this test process, its own
-    // group) to stand in for a VMM that survived a daemon crash (spike
-    // S5). The test owns the Child, so it can reap deterministically
-    // after reconcile kills it — no zombie ambiguity.
+    // group) to stand in for a VMM that outlived its proxd. The test owns
+    // the Child, so it can reap deterministically after reconcile kills
+    // it — no zombie ambiguity.
     let api = fx.state_dir.join("survivor-api.sock");
     let mut child = std::process::Command::new(FAKE_VMM)
         .arg("--api-sock")
@@ -2611,6 +2871,54 @@ async fn reconcile_kills_a_surviving_vmm_process_group() {
             .unwrap()
             .is_empty(),
         "the row must be orphaned after the kill"
+    );
+}
+
+/// The state in `/proc/<pid>/stat` is the main thread's alone. A VMM whose main
+/// thread has ended while another still runs reads as a zombie there, and it
+/// keeps its memory and its lock on the harness image: the startup pass ends it
+/// like any other survivor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reconcile_kills_a_vmm_whose_main_thread_alone_has_ended() {
+    let fx = build_fixture().await;
+    let mut child = std::process::Command::new(FAKE_VMM)
+        .arg("--leader-exits")
+        .process_group(0)
+        .spawn()
+        .expect("spawn survivor fake VMM");
+    let pid = child.id() as i32;
+    let starttime = wait_starttime(pid).await.expect("survivor /proc readable");
+    let handle = FcHandle { pid, starttime };
+    let mut state = String::new();
+    for _ in 0..500 {
+        state = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        if state.contains("State:\tZ") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let premise = state.contains("State:\tZ") && child.try_wait().unwrap().is_none();
+
+    insert_vm_row(&fx, &handle.format()).await;
+    let report = fx.backend.reconcile_at_startup().await.unwrap();
+    let mut status = None;
+    for _ in 0..500 {
+        status = child.try_wait().unwrap();
+        if status.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if status.is_none() {
+        child.kill().expect("end the process that was left");
+        child.wait().expect("reap it");
+    }
+    assert!(premise, "a main thread that has ended, in a live process");
+    assert_eq!(report.orphaned_terminated, 1);
+    assert_eq!(
+        status.and_then(|status| status.signal()),
+        Some(9),
+        "reconcile must SIGKILL it"
     );
 }
 
@@ -2660,14 +2968,8 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 // byzantion/8.2 live lane (Odin, env-gated: PROXENOS_LIVE_FIRECRACKER_TESTS=1)
 // ============================================================
 
-/// How long every live arm waits for the guest's vsock handshake. TEMPORARY, for
-/// the nested CI machines: a guest there sometimes needs far more than the 10 s
-/// that stood here, and the cause is not known. Back to 10 s when the cause of
-/// owed/release-readiness/t13/199 is fixed. Until then a pass does not show a
-/// fast start, only the test's run time does. Kept below the VM's own wall clock
-/// (120 s from create in `live_vm_spec`), so that a missed handshake reads its
-/// figures from a VMM that still runs.
-const HANDSHAKE_LIMIT: Duration = Duration::from_secs(110);
+/// How long every live arm waits for the guest's vsock handshake.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
 
 /// Wait for the guest's vsock `SandboxControlHello` handshake, or
 /// panic after [`HANDSHAKE_LIMIT`] (shared by every live arm; byzantion/8.4 extracted
@@ -2803,11 +3105,12 @@ async fn wait_for_handshake_within(
 }
 
 /// What this machine says about itself, whole and unread, for a person to compare
-/// (owed/release-readiness/t13/199): load, pressure, the CPU line of `/proc/stat`
-/// (its eighth number is steal: only what the host underneath reports), and
-/// `stat` and `schedstat` of each thread of the VMM. `stat` holds a thread's
-/// state and its user, system and guest time, `schedstat` its nanoseconds run and
-/// its nanoseconds waiting for a CPU. A file that cannot be read says why.
+/// (owed/release-readiness/t13/199): load, pressure, its memory counters
+/// (`/proc/vmstat`), the CPU line of `/proc/stat` (its eighth number is steal: only
+/// what the host underneath reports), and `stat` and `schedstat` of each thread of
+/// the VMM. `stat` holds a thread's state and its user, system and guest time,
+/// `schedstat` its nanoseconds run and its nanoseconds waiting for a CPU. A file
+/// that cannot be read says why.
 fn machine_state(vmm: &Result<i32, String>) -> String {
     let read =
         |path: &str| std::fs::read_to_string(path).unwrap_or_else(|e| format!("unreadable: {e}\n"));
@@ -2817,6 +3120,7 @@ fn machine_state(vmm: &Result<i32, String>) -> String {
         "/proc/pressure/cpu",
         "/proc/pressure/io",
         "/proc/pressure/memory",
+        "/proc/vmstat",
     ] {
         out.push_str(&format!("{path}: {}", read(path)));
     }
@@ -2856,6 +3160,7 @@ fn assert_figures_twice(machine: &str, vmm: i32) {
         "/proc/pressure/cpu: ".to_string(),
         "/proc/pressure/io: ".to_string(),
         "/proc/pressure/memory: ".to_string(),
+        "/proc/vmstat: nr_".to_string(),
         "/proc/stat: cpu ".to_string(),
         format!("{main_thread}/stat: {vmm} (fc-fake-vmm) "),
         format!("{main_thread}/schedstat: "),
@@ -3402,6 +3707,56 @@ async fn live_fc_writable_bind_roundtrip() {
     }
 }
 
+/// A Unix socket of the host's in a folder that a micro-VM shares answers nobody in
+/// the guest (`crate::shared_folder_socket`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_host_socket_in_a_shared_folder_answers_no_guest() {
+    use crate::shared_folder_socket::HostSocket;
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let folder = TempDir::new().unwrap();
+    let socket = HostSocket::listen(folder.path());
+    let mut spec = live_vm_spec();
+    spec.mounts.push(Mount::Bind {
+        host: folder.path().to_path_buf(),
+        guest: "/workspace".into(),
+        readonly: false,
+    });
+    // Nothing between create and destroy may panic: see the round trip above.
+    let probe_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox with a shared folder");
+    let outcome: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        socket.answers_the_host().await?;
+        let probe = HostSocket::guest_probe("/workspace");
+        let argv = probe.each_ref().map(String::as_str);
+        let wall = Duration::from_secs(30);
+        let r = try_exec_with_wall(&fx, probe_pass, sandbox.id, &argv, vec![], wall).await?;
+        eprintln!("the guest: {:?} {}{}", r.exit_code, out(&r), err(&r));
+        socket.answers_the_host().await?;
+        socket.judge(&out(&r), "a socket, ECONNREFUSED")
+    }
+    .await;
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
+    outcome.unwrap();
+}
+
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
 /// production guest image, complete the vsock handshake (the happy path 8.1
 /// deferred), and prove the FULL in-guest MAC stack + exec via the guest's
@@ -3529,6 +3884,18 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         out(&dev)
     );
 
+    // The same rule on a file that exists: /proc is a writable mount, and this
+    // process owns its own oom_score_adj, so only landlock refuses to open it for
+    // writing and to truncate it (two rights), with EACCES. Reading it works.
+    let proc = perl_errnos(
+        &fx,
+        sandbox.id,
+        r#"$f = "/proc/self/oom_score_adj";
+           e(sysopen(F, $f, O_WRONLY)); e(truncate($f, 0)); e(open(G, "<", $f));"#,
+    )
+    .await;
+    assert_eq!(proc, "13 13 0", "want EACCES, EACCES and a read");
+
     // (d) RO rootdisk: EROFS on the ext4 rootfs.
     let etc = exec_sh(
         &fx,
@@ -3541,6 +3908,20 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         "the RO ext4 rootdisk should reject /etc writes: {}",
         out(&etc)
     );
+
+    // Landlock restricts none of these at any ABI: the mode, the owner, the times,
+    // an extended attribute (setxattr, 188) and the inode flags (FS_IOC_SETFLAGS).
+    // Only the read-only root disk refuses them, with EROFS.
+    let meta = perl_errnos(
+        &fx,
+        sandbox.id,
+        r#"$f = "/etc/debian_version"; $n = "user.proxenos"; $v = "x"; $l = pack("L", 0);
+           e(chmod(0600, $f)); e(chown(0, 0, $f)); e(utime(1, 1, $f));
+           e(syscall(188, $f, $n, $v, 1, 0) == 0);
+           open(F, "<", $f); e(ioctl(F, 0x40086602, $l));"#,
+    )
+    .await;
+    assert_eq!(meta, "30 30 30 30 30", "want EROFS for each");
 
     // (e) seccomp DENIES a non-allow-listed syscall: mount(2). As root the
     // guest could otherwise mount; the filter returns EPERM.
@@ -3581,6 +3962,143 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// All micro-VMs of an image share one root disk. What one tries to change on it,
+/// a truncation included, is refused with EROFS, and one that boots afterwards, with
+/// no cache of its own yet, finds the file as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_sandbox_cannot_change_the_root_disk_that_others_share() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    const FACTS: &str = "stat -c '%a %u %g %s %Y' /etc/debian_version; cksum /etc/debian_version";
+    let mut seen = Vec::new();
+    let mut tries = String::new();
+    for changes in [true, false] {
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                live_vm_spec(),
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create a real Firecracker sandbox");
+        wait_for_handshake(&fx, sandbox.id).await;
+        seen.push(out(&exec_sh(&fx, sandbox.id, FACTS).await));
+        if changes {
+            tries = perl_errnos(
+                &fx,
+                sandbox.id,
+                r#"$f = "/etc/debian_version";
+                   e(truncate($f, 0)); e(chmod(0600, $f)); e(chown(1, 1, $f));
+                   e(utime(1, 1, $f)); e(unlink($f)); e(sysopen(F, "$f.new", O_WRONLY | O_CREAT));"#,
+            )
+            .await;
+            // What a writable disk took would else be lost with this VM.
+            exec_sh(&fx, sandbox.id, "sync").await;
+        }
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+            .await
+            .expect("destroy");
+    }
+    assert_eq!(seen[0].lines().count(), 2, "INSTRUMENT: {seen:?}");
+    assert_eq!(
+        (tries.as_str(), &seen[1]),
+        ("30 30 30 30 30 30", &seen[0]),
+        "want EROFS for each, and the file unchanged"
+    );
+}
+
+/// Run `script` in the guest's perl (in every Debian image: perl-base), where
+/// `e(call)` prints 0 for a call that worked and else its errno.
+async fn perl_errnos(fx: &Fixture, id: SandboxId, script: &str) -> String {
+    let script =
+        format!(r#"use Fcntl; sub e {{ push @e, $_[0] ? 0 : $! + 0 }} {script} print "@e""#);
+    let r = exec_full(fx, id, &["perl", "-e", &script], vec![]).await;
+    assert_eq!(r.exit_code, Some(0), "perl; stderr={}", err(&r));
+    out(&r)
+}
+
+/// An exec that takes more memory than the guest's execs may have is killed, by
+/// the limit on the execs' own cgroup and not by a guest that ran out of memory;
+/// the sandbox lives on and runs the next exec. Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_an_exec_over_the_memory_limit_is_killed_and_the_sandbox_lives_on() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // 4 MiB at a time up to 1 GiB, twice the VM's memory; one piece of that size
+    // would be refused at once instead.
+    let hog = try_exec_with_wall(
+        &fx,
+        fx.mint_pass().await,
+        sandbox.id,
+        &[
+            "perl",
+            "-e",
+            r#"push @a, "a" x (1 << 22) for 1..256; print "all of it""#,
+        ],
+        vec![],
+        Duration::from_secs(60),
+    )
+    .await;
+    let kills = exec_sh(
+        &fx,
+        sandbox.id,
+        "cat /sys/fs/cgroup/proxenos-exec/memory.events",
+    )
+    .await;
+    let row = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+
+    let hog = hog.expect("the killed exec reports");
+    assert_eq!(
+        (hog.exit_code, &hog.termination),
+        (None, &Some(TerminationReason::Killed { signal: 9 })),
+        "stdout {:?} stderr {:?}",
+        out(&hog),
+        err(&hog)
+    );
+    // `oom_kill` alone counts a kill by a guest that ran out of memory too; `oom`
+    // counts only that this cgroup was at its own limit.
+    let kills = out(&kills);
+    for counter in ["oom", "oom_kill"] {
+        assert!(
+            kills
+                .lines()
+                .any(|l| l.starts_with(&format!("{counter} ")) && !l.ends_with(" 0")),
+            "want {counter} above 0: {kills:?}"
+        );
+    }
+    assert!(
+        row.sandbox.terminated_at.is_none(),
+        "the sandbox outlives its exec: {:?}",
+        row.sandbox.termination_reason
+    );
 }
 
 /// Landlock gates device ioctls in the Firecracker guest (`IoctlDev`, landlock
@@ -3657,7 +4175,7 @@ async fn live_fc_landlock_refuses_a_device_ioctl_outside_the_list() {
 /// `future/0187`: a non-ASCII spec env literal rides the Firecracker kernel
 /// command line whole and reaches an exec's environment, as on AVF and HCS.
 /// The refusal this replaced cited an ASCII-only loader that the shipped VMM
-/// (v1.16.2) does not have. The handshake and exec failures come back as
+/// (then v1.16.2) does not have. The handshake and exec failures come back as
 /// values and the VM is destroyed before the assertion, so a red run leaks no
 /// VMM. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3972,6 +4490,88 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
         "expected sandbox.unexpected_termination with memory_limit_exceeded"
     );
     eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
+}
+
+/// A file name or link target that is not UTF-8 is an error for the guest program
+/// that uses it, and the share goes on working. A file that the host has given
+/// such a name is missing from a listing, which gives the others. Skips unless
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_share_works_after_a_name_that_is_not_utf8() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let host_share = TempDir::new().unwrap();
+    let unreadable = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"h\xff");
+    std::fs::write(host_share.path().join(unreadable), b"x").unwrap();
+    std::fs::write(host_share.path().join("listed.txt"), b"x").unwrap();
+    let spec = SandboxSpec {
+        mounts: vec![Mount::Bind {
+            host: host_share.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        ..live_vm_spec()
+    };
+    let exec_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a Firecracker sandbox with a 9p share");
+    let script = r#"
+cd /workspace
+ls; echo "LS rc=$?"
+bad="$(printf '\377\376')"
+ln -s "$bad" link; echo "LINK rc=$?"
+echo x > "$bad"; echo "FILE rc=$?"
+echo after > after.txt; echo "WRITE rc=$?"
+echo "READ $(cat after.txt)"
+"#;
+    // Nothing between create and destroy may panic: the VM goes first.
+    let report = match try_wait_for_handshake(&fx, sandbox.id).await {
+        Ok(_) => {
+            try_exec_with_wall(
+                &fx,
+                exec_pass,
+                sandbox.id,
+                &["sh", "-c", script],
+                vec![],
+                Duration::from_secs(30),
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
+    let report = report.expect("the script runs in the guest");
+    let (stdout, stderr) = (out(&report), err(&report));
+    eprintln!("FC-LIVE-9P-NAMES:\n{stdout}{stderr}");
+    for (line, there) in [
+        ("listed.txt", true),
+        ("LS rc=0", true),
+        ("LINK rc=0", false),
+        ("FILE rc=0", false),
+        ("WRITE rc=0", true),
+        ("READ after", true),
+    ] {
+        assert_eq!(stdout.contains(line), there, "{line}:\n{stdout}{stderr}");
+    }
+    assert_eq!(
+        std::fs::read(host_share.path().join("after.txt")).unwrap(),
+        b"after\n"
+    );
 }
 
 /// Characterization: WHICH link operations the 9p share plane admits, and
@@ -4309,6 +4909,47 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     assert!(
         wo.contains("SHADOW-MOUNT rc=32"),
         "an exec'd guest process must not be able to mount; workarounds:\n{wo}"
+    );
+
+    // ---- 5. moves to a place nearer to the share's root ------------------
+    // The server does not move a link or a folder there (EXDEV), so `mv`
+    // copies: it ends well, and each link is made anew at its new place. One
+    // that the share refuses there stays where it is, and so does a folder that
+    // holds one: a link that would lead out, and an absolute one of the host's.
+    let up = host_share.path().join("up");
+    std::fs::create_dir_all(up.join("a/b/venv")).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", up.join("a/b/venv/tool")).unwrap();
+    let moves = r#"
+mkdir -p /workspace/up/a/b/tree && cd /workspace/up || exit 9
+echo file > a/b/file; ln -s file a/b/link
+echo leaf > a/b/tree/leaf; ln -s leaf a/b/tree/to-leaf
+echo top > /workspace/top; ln -s ../../../top a/b/to-top
+for name in file link tree to-top venv; do
+  mv "a/b/$name" "$name"; echo "MV-UP $name rc=$?"
+done
+"#;
+    let u = exec_with_wall(&fx, sandbox.id, &["sh", "-c", moves], vec![], long).await;
+    let uo = format!("{}--- stderr ---\n{}", out(&u), err(&u));
+    eprintln!("FC-LIVE-LINKS: moves up:\n{uo}");
+    for (name, read_at, text) in [
+        ("file", "file", "file\n"),
+        ("link", "link", "file\n"),
+        ("tree", "tree/to-leaf", "leaf\n"),
+    ] {
+        assert!(uo.contains(&format!("MV-UP {name} rc=0")), "{uo}");
+        assert!(up.join("a/b").join(name).symlink_metadata().is_err());
+        assert_eq!(std::fs::read_to_string(up.join(read_at)).unwrap(), text);
+    }
+    assert!(uo.contains("MV-UP to-top rc=1"), "{uo}");
+    assert!(uo.contains("MV-UP venv rc=1"), "{uo}");
+    assert_eq!(
+        std::fs::read_link(up.join("a/b/venv/tool")).unwrap(),
+        std::path::Path::new("/usr/bin/env")
+    );
+    assert!(up.join("to-top").symlink_metadata().is_err());
+    assert_eq!(
+        std::fs::read_to_string(up.join("a/b/to-top")).unwrap(),
+        "top\n"
     );
 
     // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers

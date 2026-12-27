@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/104 — the mesh's fleet operations move off the a2a channel to a stoa channel in one cutover sitting
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-23 — docs-lane-h, on the operator's ruling rr-fleet-plan2-2 (2026-11-19);
 > number assigned by the orchestrator
+> **Fixed:** PR #878 (2026-11-27) — shipped crates/proxenos-mesh/src/lib.rs::STOA_ALPN; deviation the company's seats were not moved in one sitting, and the test mesh is taken out of the item; pin proxenos-mesh::a_seat_refuses_the_unbound_a2a_literal; run 20261126-210218Z-76523-000000 MET 0/1; applies when a seat runs a build that holds #878
 > **Blocking:** **Outside distribution**: before the first proxd build distributed outside the PBC
 > (the operator's ruling rr-fleet-plan2-2, 2026-11-19).
 
@@ -51,6 +52,14 @@ company runs a build that speaks the old name (rr-fleet-plan2-2). What the rulin
   take a new meaning. The registered count goes from 61 to 63. A one-line normative rule defines a
   retired kind; no registered kind is retired in the tree today.
 - **Not decided.** The petname questions of the plan (its Q3 to Q6) wait for the petname plan.
+
+*2026-12-26: the change is on `main` (#878), and each of the company's three running seats has a build
+that holds it. They were not moved in one sitting, as the ruling had planned: one of them followed
+later. The test mesh is taken out of this item (rr-operator-177-180). Two of its three seats ran, when
+last read on 2026-12-16, a build that speaks only the old name; until such a seat is updated, fleet
+reads between it and a newer seat do not work. No one outside the company is affected: a new build
+offers and dials only the new names (`crates/proxenos-mesh/src/supervisor.rs`, the tests on the two
+former names).*
 
 ## What the build lane touches
 

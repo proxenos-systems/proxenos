@@ -64,10 +64,14 @@
 use crate::Kernel;
 use crate::grant_plane::EnforcePosture;
 use crate::harness_folder::{self, CreatedLevels, HarnessFolderError, Reservation};
-use crate::sandbox_create::{CreateOrigin, CreateRefusal, create_sandbox_in_process, tier_of};
+use crate::sandbox_create::{
+    CreateOrigin, CreateRefusal, create_sandbox_in_process, look_at, look_at_shares,
+    resolve_shared_path, tier_of,
+};
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
+use proxenos_ipc::SharedPathError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
     HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, ResolvedLaunch,
@@ -78,7 +82,7 @@ use proxenos_sandbox::{
     SandboxRegistry, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -179,6 +183,11 @@ pub enum RecipeLaunchError {
     /// B-lite). Checked BEFORE any capability is minted.
     #[error(transparent)]
     HarnessFolder(#[from] HarnessFolderError),
+
+    /// A supplied host path is a link, goes through one, or could not be looked
+    /// at. Checked BEFORE any capability is minted.
+    #[error(transparent)]
+    SharedPath(#[from] SharedPathError),
 
     /// The registry read or the launch resolution failed (invalid
     /// descriptor, bad launch params, the v1 `credential_handles`
@@ -351,14 +360,67 @@ pub async fn recipe_launch_until(
     // on every tier, for every supplied role, whatever the recipe mounts,
     // and before any mint. Skipped only when the collection has no location
     // (kernel-level rigs; an unset HOME/LOCALAPPDATA).
-    if let Some(Ok(collection)) = kernel.harness_collection.get() {
-        let own = proxenos_recipes::harness_folder::payload_path(collection, &recipe.id);
-        let spellings: Vec<PathBuf> = std::iter::once(collection.clone())
-            .chain(kernel.harness_collection_canonical.get().cloned())
-            .collect();
-        harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
+    //
+    // The refusal is lexical, so it runs on the paths as given and again on
+    // what they resolve to. A link on one is refused in between, before the
+    // mint and the folder reservation. The create door gets the paths as given,
+    // the managed folder's by its place, and looks once more: its N12 warn tests
+    // both spellings.
+    let collection = kernel
+        .harness_collection
+        .get()
+        .and_then(|c| c.as_ref().ok());
+    let bound = kernel.harness_collection_bound.get().or(collection);
+    let own_in = |collection: &PathBuf| {
+        proxenos_recipes::harness_folder::payload_path(collection, &recipe.id)
+    };
+    let spellings: Vec<PathBuf> = collection
+        .into_iter()
+        .chain(bound)
+        .chain(kernel.harness_collection_canonical.get())
+        .cloned()
+        .collect();
+    if let Some(collection) = collection {
+        harness_folder::check_supplied_paths(&spellings, &own_in(collection), &params.host_paths)?;
     }
-    let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
+    let mut resolved_paths = Vec::with_capacity(params.host_paths.len());
+    // The recipe's own folder, where it is and if it is the one supplied. It is
+    // the daemon's, so what stands above the collection is the operator's to link.
+    let mut own = None;
+    for (role, path) in &params.host_paths {
+        let resolved = match collection {
+            Some(collection)
+                if *role == MountRole::Harness
+                    && harness_folder::inside(path, &own_in(collection)) =>
+            {
+                let place = own_place(kernel, collection, own_in(collection)).await?;
+                own.insert(place).clone()
+            }
+            _ => resolve_shared_path(kernel, path.clone()).await?,
+        };
+        resolved_paths.push((*role, resolved));
+    }
+    // Named by a link of the system's, the own folder is where it is bound.
+    let own = own.or_else(|| bound.map(own_in));
+    if let Some(own) = &own {
+        harness_folder::check_supplied_paths(&spellings, own, &resolved_paths)?;
+    }
+    let resolved_path = |role: MountRole| {
+        let found = resolved_paths.iter().find(|(r, _)| *r == role);
+        found.map(|(_, path)| path.as_path())
+    };
+    let supplied_own = own.filter(|own| {
+        resolved_path(MountRole::Harness).is_some_and(|path| harness_folder::inside(path, own))
+    });
+    let managed = managed_harness(
+        kernel,
+        sandboxes,
+        &recipe,
+        harness_binds,
+        supplied_own,
+        &mut params,
+    )
+    .await?;
     let image = managed_image(
         kernel,
         sandboxes,
@@ -423,6 +485,10 @@ pub async fn recipe_launch_until(
             .iter()
             .find(|rm| rm.guest_path.to_string_lossy() == rec.guest_path)
         {
+            // The spec has the path as given; a record has the resolved one.
+            if let Some(path) = resolved_path(rm.role) {
+                rec.host_path = path.to_string_lossy().into_owned();
+            }
             rec.role = match rm.role {
                 MountRole::Workspace => "workspace",
                 MountRole::Harness => "harness",
@@ -450,28 +516,37 @@ pub async fn recipe_launch_until(
     )
     .await
     {
-        // The shared gate validates the lifecycle and network-policy grants.
-        Ok(ids) => match create_sandbox_in_process(
-            kernel,
-            user_id,
-            session_id,
-            resolved.spec,
-            resolved.owning_task,
-            &ids.lifecycle.0.to_string(),
-            &ids.network_policy.0.to_string(),
-            CreateOrigin::Recipe {
-                ssh_dial: ids.ssh_dial,
-            },
-        )
-        .await
-        {
-            Ok(Ok(sandbox)) => Ok((sandbox, ids)),
-            Ok(Err(refusal)) => Err((
-                RecipeLaunchError::Create(refusal),
-                REVOKE_REASON_CREATE_FAILED,
-            )),
-            Err(e) => Err((e.into(), REVOKE_REASON_CREATE_FAILED)),
-        },
+        Ok(ids) => {
+            let looked_at = look_at_shares(kernel, resolved.spec).await;
+            // Nor does a caller gone during the pre-issues or the look start a
+            // create no one will hold (t13/22).
+            if stop.is_stopped() {
+                Err((RecipeLaunchError::Stopped, REVOKE_REASON_CALLER_GONE))
+            } else {
+                // The shared gate validates the lifecycle and network-policy grants.
+                match create_sandbox_in_process(
+                    kernel,
+                    user_id,
+                    session_id,
+                    looked_at,
+                    resolved.owning_task,
+                    &ids.lifecycle.0.to_string(),
+                    &ids.network_policy.0.to_string(),
+                    CreateOrigin::Recipe {
+                        ssh_dial: ids.ssh_dial,
+                    },
+                )
+                .await
+                {
+                    Ok(Ok(sandbox)) => Ok((sandbox, ids)),
+                    Ok(Err(refusal)) => Err((
+                        RecipeLaunchError::Create(refusal),
+                        REVOKE_REASON_CREATE_FAILED,
+                    )),
+                    Err(e) => Err((e.into(), REVOKE_REASON_CREATE_FAILED)),
+                }
+            }
+        }
         Err(e @ RecipeLaunchError::Stopped) => Err((e, REVOKE_REASON_CALLER_GONE)),
         Err(e) => Err((e, REVOKE_REASON_PREISSUE_FAILED)),
     };
@@ -851,11 +926,6 @@ async fn preissue(
         });
     }
 
-    // Nor does a caller gone during the pre-issues start a create no one will
-    // hold (t13/22).
-    if stop.is_stopped() {
-        return Err(RecipeLaunchError::Stopped);
-    }
     Ok(PreIssued {
         lifecycle,
         network_policy,
@@ -863,12 +933,35 @@ async fn preissue(
     })
 }
 
+/// Where `own`, the recipe's folder or image in `collection`, lies today
+/// ([`harness_folder::look_at_own`]).
+async fn own_place(
+    kernel: &Kernel,
+    collection: &Path,
+    own: PathBuf,
+) -> Result<PathBuf, SharedPathError> {
+    let at_start = kernel.harness_collection_bound.get();
+    let at_start = at_start.map_or(collection, PathBuf::as_path).to_owned();
+    let collection = collection.to_owned();
+    look_at(kernel, own, move |own| {
+        harness_folder::look_at_own(&collection, &at_start, own)
+    })
+    .await
+}
+
+/// The collection that holds `own`, a recipe's folder or image:
+/// `<collection>/<recipe id>/<name>`.
+fn collection_of(own: &Path) -> &Path {
+    own.ancestors().nth(2).unwrap_or(own)
+}
+
 /// The managed harness folder for this launch, if it takes one: supplies
 /// the path when the harness role binds and none was given, and applies the
 /// same coordination to a supplied path that IS this recipe's folder. A path
 /// outside the collection is today's explicit override, untouched. (Any
 /// other path inside or containing the collection was already refused by
-/// the launch's collection step.)
+/// the launch's collection step.) `supplied_own` is the recipe's own folder, as
+/// that step found it, if it is the one supplied.
 ///
 /// With no collection configured (kernel-level rigs), an omitted path falls
 /// through to `resolve_launch`'s missing-path refusal.
@@ -877,43 +970,47 @@ async fn managed_harness(
     sandboxes: &dyn SandboxRegistry,
     recipe: &HarnessRecipe,
     harness_binds: bool,
+    supplied_own: Option<PathBuf>,
     params: &mut LaunchParams,
 ) -> Result<Option<(Reservation, PathBuf)>, RecipeLaunchError> {
     if !harness_binds || !declares_harness(recipe) {
         return Ok(None);
     }
-    let supplied: Option<PathBuf> = params
-        .host_paths
-        .iter()
-        .find(|(role, _)| *role == MountRole::Harness)
-        .map(|(_, path)| path.clone());
-    let collection = match (kernel.harness_collection.get(), &supplied) {
-        (Some(Ok(collection)), _) => collection,
-        (Some(Err(unavailable)), None) => {
+    let supplied = |(role, _): &(MountRole, PathBuf)| *role == MountRole::Harness;
+    let supplied = params.host_paths.iter().any(supplied);
+    let collection = match kernel.harness_collection.get() {
+        Some(Ok(collection)) if supplied_own.is_some() || !supplied => collection,
+        Some(Err(unavailable)) if !supplied => {
             return Err(HarnessFolderError::CollectionUnavailable(*unavailable).into());
         }
         _ => return Ok(None),
     };
-    if supplied
-        .as_deref()
-        .is_some_and(|path| !harness_folder::inside(path, collection))
-    {
-        return Ok(None);
-    }
-    let payload = harness_folder::plan_payload(
-        collection,
-        &recipe.id,
-        kernel.state_dir.get().map(PathBuf::as_path),
-        kernel
-            .runtime_dir
-            .get()
-            .map(Vec::as_slice)
-            .unwrap_or_default(),
-    )?;
-    // Reserve BEFORE touching the folder: a folder in use is not adopted.
-    let reservation = kernel.harness_folders.reserve(&payload, sandboxes).await?;
-    // Bind the canonical spelling `prepare` checks, never the caller's (a
-    // `..` through a link would otherwise bind somewhere else).
+    // The placement check is lexical, so it runs on the configured spelling and
+    // on the place itself: the state directory may be spelled like either.
+    let plan = |collection: &Path| {
+        harness_folder::plan_payload(
+            collection,
+            &recipe.id,
+            kernel.state_dir.get().map(PathBuf::as_path),
+            kernel
+                .runtime_dir
+                .get()
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        )
+    };
+    let name = plan(collection)?;
+    // Prepared and bound where it is: the create door follows no link of the
+    // operator's. Looked at before a folder is made behind one.
+    let payload = match supplied_own {
+        Some(place) => place,
+        None => own_place(kernel, collection, name.clone()).await?,
+    };
+    plan(collection_of(&payload))?;
+    // Reserve BEFORE touching the folder: a folder in use is not adopted. By its
+    // name, which stays when the operator moves the place.
+    let reservation = kernel.harness_folders.reserve(&name, sandboxes).await?;
+    // Bind the spelling `prepare` checks, never the caller's.
     params
         .host_paths
         .retain(|(role, _)| *role != MountRole::Harness);
@@ -953,21 +1050,33 @@ async fn managed_image(
         }
         None => return Ok(None),
     };
-    let image = harness_folder::plan_image(
-        collection,
-        &recipe.id,
-        windows,
-        kernel.state_dir.get().map(PathBuf::as_path),
-        kernel
-            .runtime_dir
-            .get()
-            .map(Vec::as_slice)
-            .unwrap_or_default(),
-    )
-    .map_err(harness_folder::for_image)?;
+    let plan = |collection: &Path| {
+        harness_folder::plan_image(
+            collection,
+            &recipe.id,
+            windows,
+            kernel.state_dir.get().map(PathBuf::as_path),
+            kernel
+                .runtime_dir
+                .get()
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        )
+        .map_err(harness_folder::for_image)
+    };
+    let name = plan(collection)?;
+    // The folder's way (`managed_harness`). Windows keeps the configured spelling:
+    // the resolved one is a verbatim path there.
+    let image = if windows {
+        name.clone()
+    } else {
+        let place = own_place(kernel, collection, name.clone()).await?;
+        plan(collection_of(&place))?;
+        place
+    };
     let reservation = kernel
         .harness_folders
-        .reserve(&image, sandboxes)
+        .reserve(&name, sandboxes)
         .await
         .map_err(harness_folder::for_image)?;
     params.harness_image = Some(image.clone());

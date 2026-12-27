@@ -10,6 +10,8 @@ mod baseline;
 mod decode;
 #[path = "table/diff.rs"]
 mod diff;
+#[path = "table/first_request.rs"]
+mod first_request;
 #[path = "table/grant_diff.rs"]
 mod grant_diff;
 #[path = "table/messages.rs"]

@@ -46,6 +46,8 @@ mod mesh_ssh_agent;
 // mesh-less one rather than being structurally absent.
 mod grants;
 mod host_clock;
+// future/0179: the key of the local model port, at the start and `proxd http-key`.
+mod http_key;
 // byzantion/10.5a: the seat's relay-entitlement half — voucher fetch, cache,
 // and the dormancy gate. The `MeshEntitlementConfig` TYPE stays unconditional
 // in `config` beside its siblings, for the same reason.
@@ -86,7 +88,7 @@ mod ssh_listener;
 mod wildcard_egress;
 
 use anyhow::Context;
-use clap::{CommandFactory, FromArgMatches};
+use clap::FromArgMatches;
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, AuditLogExt as _, SqliteAuditLog};
 use proxenos_backends::{
@@ -118,11 +120,23 @@ use tracing_subscriber::EnvFilter;
 /// The runtime `#[tokio::main(flavor = "multi_thread")]` built, built by hand
 /// so that its shutdown is bounded (Astra review A8-04). Every platform.
 fn main() -> anyhow::Result<()> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
+    // Second: `advapi32.dll`, which waits for its first use (`build.rs`), hands a
+    // function on to this one. Whether that load obeys the rule above is not known;
+    // a DLL that is loaded already is not looked for again. And a missing one is an
+    // error here, not in the middle of a run.
+    #[cfg(windows)]
+    proxenos_ipc::load_system_dll("cryptbase.dll")
+        .context("load cryptbase.dll from the Windows system folder")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("Failed building the Runtime");
-    run_then_shut_down(runtime, daemon_main()).inspect_err(log_file::keep_last_error)
+    let ended = run_then_shut_down(runtime, daemon_main()).map_err(http_key::without_keys);
+    ended.inspect_err(log_file::keep_last_error)
 }
 
 /// How long the process waits at exit for the runtime's blocking jobs, once
@@ -143,7 +157,8 @@ fn main() -> anyhow::Result<()> {
 /// job still running returns. Every blocking job `proxenos-daemon`'s own code
 /// starts is a read (the agent pipe's open and owner, the pin store, the
 /// enrollment, the sheet's `known_hosts`, the grant-set poll, the look at who
-/// holds the SSH port), but one: the kept member list's write. The library
+/// holds the SSH port), but two: the writes of the kept member list and of the
+/// kept grant set. The library
 /// crates proxd links run blocking WRITES on the same pool too — the keyring's
 /// put and delete, the container door's refusal-notice write, Firecracker's
 /// cgroup create, remove and sweep on Linux. Each write is awaited by its
@@ -151,7 +166,7 @@ fn main() -> anyhow::Result<()> {
 /// aborted that caller, and it then gets at most this bound.
 /// The worst a cut one leaves is an orphaned keychain item (no worse than
 /// before: its aborted caller writes no metadata row either), a stray staged
-/// notice file, the kept list's temporary file, which the next write
+/// notice file, a kept file's temporary file, which the next write
 /// replaces, or an empty cgroup that the next start sweeps.
 ///
 /// The bound is the dial's own, [`agent::upstream::UPSTREAM_DIAL_BOUND`]
@@ -188,7 +203,8 @@ impl Drop for BoundedShutdown {
     }
 }
 
-/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// Run one `proxd <step>` (the join ceremony's machine side, or `http-key`) to
+/// completion.
 /// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
 /// `identity` proposes as the daemon's first start would pin it.
 #[cfg(feature = "mesh")]
@@ -224,6 +240,7 @@ fn run_ceremony_step(
             )
         }
         cli::Command::Leave => join::leave(state_dir, &mut out),
+        cli::Command::HttpKey(command) => http_key::run(command, state_dir, &mut out),
     }
 }
 
@@ -231,7 +248,7 @@ fn run_ceremony_step(
 #[cfg(not(feature = "mesh"))]
 fn run_ceremony_step(
     command: &cli::Command,
-    _state_dir: &std::path::Path,
+    state_dir: &std::path::Path,
     _node_name: Option<&str>,
 ) -> anyhow::Result<()> {
     // The step as the CLI spells it, never its Debug form.
@@ -239,6 +256,9 @@ fn run_ceremony_step(
         cli::Command::Identity => "identity",
         cli::Command::Join { .. } => "join",
         cli::Command::Leave => "leave",
+        cli::Command::HttpKey(command) => {
+            return http_key::run(command, state_dir, &mut std::io::stdout().lock());
+        }
     };
     anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
 }
@@ -266,9 +286,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
     // over the file, a clap default does not (v1.0/8.6, `config`).
-    let matches = cli::Args::command().get_matches();
+    let matches = cli::matches_or_exit();
     let args = cli::Args::from_arg_matches(&matches)
-        .expect("from_arg_matches after a successful get_matches cannot fail");
+        .expect("from_arg_matches after a successful parse cannot fail");
 
     // Resolve the state dir before anything else: the launch-defaults
     // config file lives at `<state_dir>/config.toml`, so we need the dir
@@ -280,7 +300,8 @@ async fn daemon_main() -> anyhow::Result<()> {
     };
 
     // A join-ceremony step runs INSTEAD of the daemon: it takes its own
-    // exclusion (or, for `identity` with nothing to change, none) and never
+    // exclusion (or, for `identity` with nothing to change, and for `http-key`,
+    // none) and never
     // reaches the config layer, the store or a listener below.
     if let Some(command) = &args.command {
         return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
@@ -499,9 +520,17 @@ async fn daemon_main() -> anyhow::Result<()> {
     // task is spawned or any sandbox reconciled, so the refusal leaves nothing
     // to drain. Absent is the poller's to retry. Mesh seats only, like the
     // poller that reads it.
+    //
+    // The set this seat kept of its own is read beside it, for the poller's
+    // first offer: one that cannot be read, or is damaged, refuses startup
+    // here too.
+    #[cfg(feature = "mesh")]
+    let mut kept_grant_set = None;
     #[cfg(feature = "mesh")]
     if mesh_file.is_some() {
         grants::refuse_grant_set_out_of_custody(&grant_settings.set_path).await?;
+        kept_grant_set =
+            grants::read_kept_grant_set(&state_dir.join("mesh"), &grant_settings.set_path).await?;
     }
 
     // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
@@ -546,30 +575,6 @@ async fn daemon_main() -> anyhow::Result<()> {
         }
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
             tracing::debug!("Windows guest image: skipped on non-Windows target");
-        }
-    }
-
-    // byzantion/8.2: unpack the bundled Firecracker micro-VM guest image
-    // (vmlinux + rootdisk.ext4) if the embedded archive's hash differs from the
-    // on-disk `.hash`. The Linux Firecracker backend wires the two files into
-    // every micro-VM it spawns. On non-Linux daemons — and on a Linux daemon
-    // built without the embedded image — this is `NotApplicable`, and the
-    // micro-VM tier is left absent (below).
-    let firecracker_unpack =
-        proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
-            .context("unpack bundled Firecracker guest image")?;
-    match &firecracker_unpack {
-        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-            tracing::info!(hash = %hash, "Firecracker guest image unpacked");
-        }
-        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-            tracing::info!("Firecracker guest image up-to-date");
-        }
-        proxenos_sandbox::UnpackOutcome::NotApplicable => {
-            tracing::debug!(
-                "Firecracker guest image: empty embedded archive (skipped on non-Linux, \
-                 or a Linux build without PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
-            );
         }
     }
 
@@ -1212,18 +1217,81 @@ async fn daemon_main() -> anyhow::Result<()> {
                 config::firecracker_beside_exe(),
             );
             // Guest artifacts come from the embedded, digest-pinned image
-            // (byzantion/8.2), unpacked above via
-            // `firecracker_guest_image::unpack_if_needed`. There is no runtime
-            // path override: the embedded image is the only source, so a real
-            // sandbox always runs the SHA-256-validated guest (an env override
-            // would bypass that validation). The tier is OFFERED iff the probe
-            // passes AND the image unpacked; every check runs, so an ABSENT
-            // reason names each missing prerequisite (`future/0185`).
-            let image_ready = matches!(
-                firecracker_unpack,
-                proxenos_sandbox::UnpackOutcome::Unpacked { .. }
-                    | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
+            // (byzantion/8.2), unpacked below; the backend takes only their
+            // paths. There is no runtime path override: the embedded image is
+            // the only source, so a real sandbox always runs the guest that
+            // this build carries (an env override would run another).
+            let paths = proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
+            let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+                state_dir: state_dir.clone(),
+                store: Arc::new(SandboxStore::new(store.pool().clone())),
+                audit: audit.clone(),
+                attribution: attribution.clone(),
+                broker: broker.clone(),
+                firecracker_binary: fc_binary.clone(),
+                guest_kernel: paths.kernel,
+                guest_rootdisk: paths.rootdisk,
+                // byzantion/8.4: the egress + inference data
+                // planes — the SAME shared proxy + sink the
+                // youki backend gets (one policy registry, one
+                // endpoint dispatch; the per-VM muxes feed them).
+                egress: Some(egress),
+                inference: Some(inference_sink.clone()),
+                // gortyn/3.3: the same door the container backend
+                // gets, fed by the `_52007` mux; the same trust
+                // stores, delivered over the control channel.
+                agent: Some(agent_sink.clone()),
+                operator_known_hosts: operator_known_hosts_sources(),
+                seat_pins: Some(seat_pin_lookup(&ssh_pins)),
+            }));
+            // Before the tier decision, and whatever it says: proxd ends no
+            // VMM when it stops, so one can outlive the run that started it,
+            // and a start without the tier would leave it running and its row
+            // ACTIVE. The pass needs neither `/dev/kvm` nor the Firecracker
+            // program (owed/release-readiness/t11/16).
+            let fc_report = fc
+                .reconcile_at_startup()
+                .await
+                .context("reconcile firecracker sandbox backend on startup")?;
+            tracing::info!(
+                probed = fc_report.probed,
+                orphaned_terminated = fc_report.orphaned_terminated,
+                "firecracker sandbox backend reconcile complete"
             );
+            // byzantion/8.2: unpack the bundled guest image (vmlinux +
+            // rootdisk.ext4) if the embedded archive's hash differs from the
+            // on-disk `.hash`. After the pass above, since a failure here ends
+            // the start, and then nothing would end the micro-VMs of the run
+            // before. A build without the image is `NotApplicable`, and the
+            // tier stays absent.
+            let unpack = proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
+                .context("unpack bundled Firecracker guest image")?;
+            match &unpack {
+                proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+                    tracing::info!(hash = %hash, "Firecracker guest image unpacked");
+                }
+                proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+                    tracing::info!("Firecracker guest image up-to-date");
+                }
+                proxenos_sandbox::UnpackOutcome::NotApplicable => {
+                    tracing::debug!(
+                        "Firecracker guest image: empty embedded archive (built without \
+                         PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
+                    );
+                }
+            }
+            // What the placement of a VMM asks too (`fc_cgroup::no_placement`).
+            if rustix::process::geteuid().is_root() {
+                tracing::warn!(
+                    "proxd runs as root, which is not supported: only root could use it, and \
+                     its micro-VMs would run without a memory limit on the host. Run it as your \
+                     own user (the systemd --user unit that ships with it)."
+                );
+            }
+            // The tier is OFFERED iff the probe passes AND the image unpacked;
+            // every check runs, so an ABSENT reason names each missing
+            // prerequisite (`future/0185`).
+            let image_ready = !matches!(unpack, proxenos_sandbox::UnpackOutcome::NotApplicable);
             match tier_decision(
                 probe_kvm(),
                 probe_binary_version(&fc_binary),
@@ -1232,40 +1300,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 image_ready,
             ) {
                 TierDecision::Offered => {
-                    let paths =
-                        proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
-                    let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
-                    let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
-                        state_dir: state_dir.clone(),
-                        store: fc_store,
-                        audit: audit.clone(),
-                        attribution: attribution.clone(),
-                        broker: broker.clone(),
-                        firecracker_binary: fc_binary,
-                        guest_kernel: paths.kernel,
-                        guest_rootdisk: paths.rootdisk,
-                        // byzantion/8.4: the egress + inference data
-                        // planes — the SAME shared proxy + sink the
-                        // youki backend gets (one policy registry, one
-                        // endpoint dispatch; the per-VM muxes feed them).
-                        egress: Some(egress),
-                        inference: Some(inference_sink.clone()),
-                        // gortyn/3.3: the same door the container backend
-                        // gets, fed by the `_52007` mux; the same trust
-                        // stores, delivered over the control channel.
-                        agent: Some(agent_sink.clone()),
-                        operator_known_hosts: operator_known_hosts_sources(),
-                        seat_pins: Some(seat_pin_lookup(&ssh_pins)),
-                    }));
-                    let fc_report = fc
-                        .reconcile_at_startup()
-                        .await
-                        .context("reconcile firecracker sandbox backend on startup")?;
-                    tracing::info!(
-                        probed = fc_report.probed,
-                        orphaned_terminated = fc_report.orphaned_terminated,
-                        "firecracker (micro-VM) tier OFFERED; reconcile complete"
-                    );
+                    tracing::info!("firecracker (micro-VM) tier OFFERED");
                     registry = registry.with_firecracker(fc);
                 }
                 // WARN on every arm: an operator reads this line to learn why
@@ -1672,15 +1707,10 @@ async fn daemon_main() -> anyhow::Result<()> {
             .map(std::path::PathBuf::from)
             .as_deref(),
     );
-    // release-readiness T13 (Q5): the collection's canonical spelling too,
-    // once, so the launch's collection refusal catches a collection-side
-    // alias (`/home` -> `/var/home`) — the runtime-dir precedent below.
-    if let Ok(collection) = &collection
-        && let Some(canonical) = proxenos_kernel::harness_folder::canonical_spelling(collection)
-    {
-        let _ = kernel.harness_collection_canonical.set(canonical);
-    }
-    let _ = kernel.harness_collection.set(collection);
+    // release-readiness T13 (Q5): its other spellings too, once, so the
+    // launch's collection refusal catches a collection-side alias (`/home` ->
+    // `/var/home`) — the runtime-dir precedent below.
+    proxenos_kernel::harness_folder::record_collection(&kernel, collection);
     // release-readiness T7f: the launch's pre-mint copy of the registry's
     // container-tier gate, the same value.
     let _ = kernel.container_opt_in.set(container_opt_in);
@@ -1906,9 +1936,14 @@ async fn daemon_main() -> anyhow::Result<()> {
     // 7.4; 7.2 wired live non-streaming dispatch behind these surfaces.
     if let Some(listen) = &launch.http_listen {
         let addr: std::net::SocketAddr = listen.parse().with_context(|| {
+            let value = if proxenos_ipc::shows_a_key(listen) {
+                "the value is left out, it would show a key".to_string()
+            } else {
+                format!("{listen:?}")
+            };
             format!(
                 "parse --http-listen / PROXENOS_HTTP_LISTEN / config.toml http_listen \
-                 ({listen:?}) as an IP:port socket address"
+                 ({value}) as an IP:port socket address"
             )
         })?;
         if !addr.ip().is_loopback() {
@@ -1917,15 +1952,20 @@ async fn daemon_main() -> anyhow::Result<()> {
                  the inference endpoint never listens off-box in v1"
             );
         }
-        let state = endpoint_state.clone();
-        let shutdown = shutdown.clone();
-        tasks.spawn(async move {
-            if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await {
-                tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
-            }
-            tracing::debug!("inference endpoint host listener stopped");
-        });
-        tracing::info!(%addr, "inference endpoint host listener enabled");
+        // future/0179: without a usable key the listener does not start.
+        if let Some(access) = http_key::access_at_start(&state_dir, launch.http_listen_require_key)
+        {
+            let state = endpoint_state.clone().with_host_access(access);
+            let shutdown = shutdown.clone();
+            tasks.spawn(async move {
+                if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await
+                {
+                    tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
+                }
+                tracing::debug!("inference endpoint host listener stopped");
+            });
+            tracing::info!(%addr, "inference endpoint host listener enabled");
+        }
     }
 
     // byzantion/1.3: the mesh connection supervisor — teardown-on-revocation
@@ -2216,6 +2256,12 @@ async fn daemon_main() -> anyhow::Result<()> {
         // install gate on, refusing startup had that read failed. ONE root: no
         // second read that could disagree with it, or fail into a seat that
         // runs with no poller and so denies every grant under `on`.
+        //
+        // The set it installs is there again after a restart: the writer of
+        // the seat's own kept set ends when the poller, which holds the
+        // keeper, has ended.
+        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        tasks.spawn(grant_set_writer);
         tasks.spawn(grants::grant_set_file_task(
             grant_plane.clone(),
             audit.clone(),
@@ -2227,6 +2273,8 @@ async fn daemon_main() -> anyhow::Result<()> {
             // a revocation-by-omission never waits out a poll tick.
             Some(supervisor.grant_sweep_client()),
             serve_ssh_agent,
+            kept_grant_set,
+            grant_set_keeper,
             shutdown.clone(),
         ));
         // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
@@ -3104,6 +3152,12 @@ mod main_rs_code_tests {
         let gated = at("if mesh_file.is_some() {", opened);
         let check = at(check_call, gated);
         assert!(opened < gated && gated < check, "after the store opens");
+        // The seat's own kept set is read in the same gated block, next.
+        let kept_read = at("grants::read_kept_grant_set(", check);
+        assert!(
+            !code[check..kept_read].contains('}'),
+            "the kept set is read under the mesh table's gate too"
+        );
         // Before anything that leaves work to drain or state changed: the
         // first task, the first detached spawn, the first blocking spawn
         // (none today), and the sandbox reconcile.
@@ -3114,7 +3168,10 @@ mod main_rs_code_tests {
             ("the sandbox reconcile", ".reconcile_at_startup()", true),
         ] {
             match code[opened..].find(needle).map(|i| opened + i) {
-                Some(found) => assert!(check < found, "the check precedes {what}"),
+                Some(found) => assert!(
+                    check < found && kept_read < found,
+                    "the check and the kept set's read precede {what}"
+                ),
                 None => assert!(!required, "main.rs lost {what} (`{needle}`)"),
             }
         }
@@ -3161,6 +3218,26 @@ mod main_rs_code_tests {
         assert!(
             task.contains("audit.clone(),supervisor.root_pub_sec1(),grant_settings.set_path"),
             "the poller verifies against the supervisor's root: {task}"
+        );
+        // The poller holds what the start read from the kept set, and the
+        // keeper; the keeper's writer is spawned with it, under the same gate.
+        assert!(
+            task.contains("kept_grant_set,grant_set_keeper,shutdown.clone()"),
+            "the poller takes the kept set and the keeper: {task}"
+        );
+        assert!(
+            bare.contains(concat!(
+                "tasks.spawn(grant_set_writer);tasks.spawn(grants::",
+                "grant_set_file_task("
+            )),
+            "the kept set's writer is spawned beside the poller"
+        );
+        // One folder: a keeper that wrote elsewhere than the start reads
+        // would keep a set that no start finds.
+        assert!(
+            bare.contains("grants::read_kept_grant_set(&state_dir.join(\"mesh\"),")
+                && bare.contains("grants::keep_grant_set(&state_dir.join(\"mesh\"))"),
+            "the keeper writes the kept set where the start reads it"
         );
     }
 
@@ -3470,13 +3547,17 @@ mod runtime_shutdown_tests {
         assert_eq!(code.matches(start).count(), 1, "one synchronous main");
         let body = code.split_once(start).unwrap().1;
         let body = body.split_once("\n}\n").expect("main is unclosed").0;
-        assert_eq!(
-            body.lines().map(str::trim).next_back(),
-            Some(concat!(
-                "run_then_shut_down(",
-                "runtime, daemon_main()).inspect_err(log_file::keep_last_error)"
-            )),
-            "main ends in the bounded run, keeps its error and returns its result: {body}"
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        assert!(
+            lines.ends_with(&[
+                concat!(
+                    "let ended = run_then_shut_down(",
+                    "runtime, daemon_main()).map_err(http_key::without_keys);"
+                ),
+                "ended.inspect_err(log_file::keep_last_error)",
+            ]),
+            "main ends in the bounded run, takes a key out of its error, keeps the error and \
+             returns its result: {body}"
         );
         assert_eq!(
             code.matches(concat!(".block_on", "(")).count(),

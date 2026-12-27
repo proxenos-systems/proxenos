@@ -36,8 +36,17 @@ use serde_json::{Value, json};
 #[cfg(unix)]
 use std::path::PathBuf;
 
+/// Not `#[tokio::main]` itself: that builds the runtime before `main`'s first line.
+fn main() -> anyhow::Result<std::process::ExitCode> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
+    run()
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<std::process::ExitCode> {
+async fn run() -> anyhow::Result<std::process::ExitCode> {
     let args = cli::Args::parse();
     refuse_raw_attach_on_terminal(&args.command)?;
     // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a

@@ -95,16 +95,20 @@ directory.
   `found` names what was there. That includes the case where the owner and the
   entries could not be read at all.
 - **A cache that could not be checked** causes a WARN of its own, and the next
-  start checks again. One that cannot be opened at all (another program holds
-  it, say) is not used at that start either. A file that is empty or no text
-  counts as no cache, and nothing is logged.
+  start checks again. One that cannot be opened at all is not used at that
+  start either, and since `t9/168`'s pull request a second WARN says so, on macOS
+  and Linux too. Since then the first read is also tried again on Windows, for
+  just under a second, while another program holds the file. A file that is
+  empty or no text counts as no cache, and nothing is logged.
+- **When the service declines the mesh,** a cache that the start could not read is
+  removed too, since `t9/168`'s pull request. Before, the next start used it again.
 - **A temporary file that a stopped write left behind** holds a voucher too. On
   Windows a start removes it, with a cache or without one. That is silent when
   it works, and a WARN when it does not. On macOS and Linux it stays until the
   next write; other accounts cannot enter the state directory there.
 - **A write that fails** removes its own temporary file, on every platform, and a
-  WARN names one that it cannot remove. This is the one change for macOS and
-  Linux.
+  WARN names one that it cannot remove. This was the one change for macOS and
+  Linux until `t9/168`'s pull request.
 - **On Windows the new file is synced** before the rename, so that a power cut
   leaves no empty cache. No test can show that.
 - **A seat whose config has no `[mesh]` table** does not look at the file. It gets
@@ -134,9 +138,25 @@ one test run each:
 The eleventh, `a_closed_cache_is_left_alone`, has only passed: no part of the fix
 was taken out for it.
 
+What `t9/168`'s pull request changed here was shown in the same way on 2026-12-24,
+at `b7a752ad1d65aa329054f239762ffe643877e164`, on a Windows machine without
+administrator rights. The runs of the table were made again there too, and each
+test failed as before.
+
+| What was taken out | Test that failed | Run |
+|---|---|---|
+| the second WARN, for a cache that cannot be read | `a_cache_that_cannot_be_read_is_named_at_the_start` | `20261224-090419Z-32976-000000` |
+| the WARN for a withheld cache that cannot be read | `an_unreadable_cache_path_is_left_in_place_and_holds_nothing` | `20261224-090442Z-15132-000000` |
+| the new try of the first read | `a_cache_that_is_let_go_in_time_is_used` | `20261224-090030Z-16824-000000` |
+| the WARN after a failed write, on every platform | `a_failed_write_names_what_it_cannot_remove` | `20261224-090016Z-1752-000000` |
+| the new try of a removal after a refusal | `a_refusal_clears_a_cache_that_the_start_did_not_read` | `20261224-090245Z-5052-000000` |
+| the look whether there was a cache at the start | the same | `20261224-090320Z-32448-000000` |
+| the silence after the first WARN of a removal | the same | `20261224-090347Z-21680-000000` |
+
 Not shown: another account reading the file (the tests read its entries); a
 running proxd (they call the daemon's own config path); the WARN for a cache
 that opens for the first read and not for the check; that nothing is logged for a
-file that is no text; the WARN after a failed write on macOS and Linux (its test
-runs on Windows only); and that this WARN stays silent for a file that is not
-there on a Linux file system that went read-only.
+file that is no text; and that the WARN after a failed write stays silent for a
+file that is not there on a Linux file system that went read-only. That WARN
+itself has a test on every platform since `t9/168`'s pull request
+(`a_failed_write_names_what_it_cannot_remove`).

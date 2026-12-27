@@ -19,9 +19,9 @@ exclude-dev = true
 [bans]
 multiple-versions = "allow" # deny.toml's question, not this file's
 
-# `test-seams` moves the host pipe by env var and opens an accepted mesh
-# connection with no registration; `raw-endpoint` hands out the raw iroh
-# endpoint under the transport seam.
+# `test-seams` moves the host pipe by env var and opens a mesh connection,
+# accepted or dialed, with no registration; `raw-endpoint` hands out the raw
+# iroh endpoint under the transport seam, and opens a connection the same way.
 [[bans.features]]
 crate = "proxenos-ipc"
 deny = ["test-seams", "raw-endpoint"]

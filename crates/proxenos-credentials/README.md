@@ -6,9 +6,11 @@ in-memory for tests), exposes opaque `HandleId` values to agents
 and tasks, and attaches the actual secret to outbound operations
 at the moment of use.
 
-> Defining property: **secrets never enter agent context, agent
-> process memory, log files, or persistent state outside the
-> OS-protected backend**.
+> Defining property: **stored secrets lie in the OS-protected
+> backend, and proxd writes them to no log file and no state of its
+> own**. The owner can choose to put a secret into a sandbox, by
+> naming it in a recipe; then every program in that sandbox can
+> read it.
 
 The architecture deep-dive lives in
 [`docs/architecture/credentials.md`](../../docs/architecture/credentials.md).

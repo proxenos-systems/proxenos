@@ -241,6 +241,13 @@ grant signed. This is the last cheap moment.
    write throws, the artifacts drop, and the retry is refused as
    already-signed — recovery is a fresh ceremony id at the next epoch:
    annoying, never unsafe.*
+   *Amended 2026-12-25: the artifacts no longer drop once the baseline is
+   written. After a failed save the phone's record decides, as after a stop
+   of the app: the files of a recorded epoch are listed, those that it shows
+   were never recorded are removed, and where it cannot tell they wait. The
+   error is still shown. Once the baseline is written, the open review is
+   refused as changed and a new import as already-signed; before that, the
+   retry signs.*
    *Amended 2026-08-11 (session H — threat-model M3): recovery of a
    corrupt-or-absent baseline blob beside a surviving anchor SEEDS the
    rebuild from the anchor's monotonic quantities

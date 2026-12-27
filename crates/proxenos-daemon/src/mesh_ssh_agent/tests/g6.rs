@@ -51,7 +51,7 @@
 
 use super::*;
 use prost::Message as _;
-use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport};
+use proxenos_ipc::{AdmissionHook, IrohTransport};
 use proxenos_mesh::ssh_agent::{
     AgentDecision, AgentFrame, AgentOpenFrame, AgentRequest, AttestedPrincipalProto,
     agent_decision, agent_frame,
@@ -133,7 +133,7 @@ fn spawn_held_upstream(mut listener: FakeAgentListener) -> HeldUpstream {
 
 /// The two-endpoint G6 rig.
 struct G6 {
-    conn: Box<dyn proxenos_ipc::MeshConn>,
+    conn: Arc<dyn proxenos_ipc::MeshConn>,
     stream: Box<dyn proxenos_ipc::MeshStream>,
     upstream: HeldUpstream,
     plane: Arc<GrantPlane>,
@@ -292,10 +292,13 @@ impl G6 {
             .expect("dialer bind")
             .0,
         );
-        let conn = tokio::time::timeout(PATIENCE, dialer.dial(seat_ep, &hints, SSH_AGENT_ALPN))
-            .await
-            .expect("dial within patience")
-            .expect("dial the key-holding seat");
+        let conn = tokio::time::timeout(
+            PATIENCE,
+            dialer.dial_for_test(seat_ep, &hints, SSH_AGENT_ALPN),
+        )
+        .await
+        .expect("dial within patience")
+        .expect("dial the key-holding seat");
         let mut stream = conn.open_stream().await.expect("open an agent stream");
         write_frame(
             &mut stream,

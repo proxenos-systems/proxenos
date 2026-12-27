@@ -81,7 +81,7 @@ fn each_right_counts_at_the_steps_where_it_changes_what_runs_table() {
         ),
         ("execute / traverse", 0x0020, false, false, false, false),
         ("read attributes", 0x0080, false, false, false, false),
-        ("write attributes", 0x0100, false, false, false, false),
+        ("write attributes", 0x0100, false, false, false, true),
         ("read control", 0x0002_0000, false, false, false, false),
         ("synchronize", 0x0010_0000, false, false, false, false),
         ("generic execute", 0x2000_0000, false, false, false, false),

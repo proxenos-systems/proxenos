@@ -45,6 +45,8 @@ use crate::peer::{self, PeerInfo};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(windows)]
+use crate::peer::PipeClientProcess;
 #[cfg(unix)]
 use crate::peer::{current_uid, verify_uid};
 #[cfg(windows)]
@@ -994,16 +996,44 @@ impl Listener {
         }
     }
 
+    /// [`Self::accept`] on a named pipe, with the client's process held open
+    /// ([`PipeClientProcess`], owed release-readiness/t6/03).
+    ///
+    /// A process that cannot be opened is an answer and not a failed accept: the
+    /// client is attributed all the same, and the HCS helper must still stop a VM
+    /// for it. Only a request that needs the process refuses for want of it.
+    #[cfg(windows)]
+    pub async fn accept_with_client_process(
+        &self,
+    ) -> Result<(PeerInfo, Connection, std::io::Result<PipeClientProcess>), IpcError> {
+        match &self.inner {
+            ListenerInner::NamedPipe(state) => {
+                let (peer, server) = self.accept_attributed(state).await?;
+                let process = PipeClientProcess::open(&server, &peer);
+                let conn = Connection::from_parts(server, peer.clone());
+                Ok((peer, conn, process))
+            }
+        }
+    }
+
     #[cfg(windows)]
     async fn accept_pipe(
         &self,
         state: &NamedPipeState,
     ) -> Result<(PeerInfo, Connection), IpcError> {
+        let (peer, server) = self.accept_attributed(state).await?;
+        Ok((peer.clone(), Connection::from_parts(server, peer)))
+    }
+
+    /// The next client whose SID could be read, on its pipe instance.
+    #[cfg(windows)]
+    async fn accept_attributed(
+        &self,
+        state: &NamedPipeState,
+    ) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
         loop {
             match self.accept_pipe_server(state).await? {
-                RawPipeClient::Attributed(peer, server) => {
-                    return Ok((peer.clone(), Connection::from_parts(server, peer)));
-                }
+                RawPipeClient::Attributed(peer, server) => return Ok((peer, server)),
                 // R39: a client without a readable SID is never served here.
                 // Each pid WARNs once, as the door's refusals do (review N4):
                 // a process opening this pipe anonymously in a loop must not
@@ -2182,6 +2212,33 @@ mod pipe_refill_tests {
             .expect("read in time")
             .expect("read");
         got
+    }
+
+    /// Owed release-readiness/t6/03: the accept that hands out the client's
+    /// process attributes and frames as [`Listener::accept`] does.
+    #[tokio::test]
+    async fn an_accept_with_the_clients_process_serves_the_same_connection() {
+        use crate::Connection;
+        use proxenos_proto::ipc::PingRequest;
+
+        let rig = Rig::bind("process");
+        let name = rig.name.to_str().expect("utf-8").to_owned();
+        let client = async {
+            let mut client = Connection::connect_pipe(&name).await.expect("connect");
+            client.send(&PingRequest {}).await.expect("send");
+            client
+        };
+        let (accepted, _client) = tokio::time::timeout(PATIENCE, async {
+            tokio::join!(rig.listener.accept_with_client_process(), client)
+        })
+        .await
+        .expect("in time");
+        let (peer, mut conn, process) = accepted.expect("accept");
+        assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+        assert_eq!(conn.peer().sid, peer.sid);
+        process.expect("the client is connected, so its process is held");
+        let request: Option<PingRequest> = conn.recv().await.expect("recv");
+        assert!(request.is_some(), "the request arrives");
     }
 
     /// While the refill fails, the connected instance keeps the name; when it

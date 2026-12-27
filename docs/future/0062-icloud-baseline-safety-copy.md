@@ -10,12 +10,13 @@
 > deliberate d9 identity-reset path (new UUIDs, every grant re-issued),
 > with no trust-the-composer shortcut. Today's mitigation is the runbook's
 > manual rule — back up the whole phone AFTER each ceremony; restore only
-> from a backup taken at the current epoch. This entry is the sanctioned
-> AUTHENTICATED-RESTORE realization that makes "rare, loud" also cheap
-> again: an in-app safety copy of the Baseline written at ceremony close.
-> Operator-flagged at the epoch-18 close that this should be BUILT-IN
-> (iCloud or another provider), replacing the manual full-device backup as
-> the recovery story.
+> from a backup taken at the current epoch. A backup does not save the root
+> itself: in the drill of 2026-09-30 a restored root could not sign. This
+> entry is the sanctioned AUTHENTICATED-RESTORE realization that makes
+> "rare, loud" also cheap again: an in-app safety copy of the Baseline
+> written at ceremony close. Operator-flagged at the epoch-18 close that
+> this should be BUILT-IN (iCloud or another provider), replacing the
+> manual full-device backup as the recovery story.
 
 ## Shape
 

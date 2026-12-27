@@ -163,7 +163,7 @@ use iroh_mesh_spike::snapshot::{
     ArtifactsDir, hex_decode32, hex_encode, load_signed_snapshot, save_signed_snapshot,
 };
 use prost::Message as _;
-use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshTransport as _};
+use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn};
 use proxenos_mesh::coord::{
     CoordRequest, CoordResponse, FetchRequest, PublishRequest, coord_request, coord_response,
     read_frame, write_frame,
@@ -1163,16 +1163,7 @@ fn drive_v1feed(flags: &Flags) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
         .0;
-        let dial = async {
-            match &relay_url {
-                Some(url) => {
-                    transport
-                        .dial_with_relay(target_id, url, &[], COORD_ALPN)
-                        .await
-                }
-                None => transport.dial(target_id, &[], COORD_ALPN).await,
-            }
-        };
+        let dial = transport.dial_coordination(target_id, relay_url.as_deref(), &[]);
         let conn: Arc<dyn MeshConn> = Arc::from(
             tokio::time::timeout(PATIENCE, dial)
                 .await

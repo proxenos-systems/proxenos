@@ -93,7 +93,8 @@ pub trait SshDialer: Send + Sync {
     /// real caller; tests synthesize one) — see [`SshDialActor`].
     ///
     /// `slot` is a caller-held bound on concurrent streams — the egress
-    /// branch's per-sandbox cap (gortyn/5.3 P5-7); the host door has none. It
+    /// branch's caps, per sandbox (gortyn/5.3 P5-7) and per target seat
+    /// (`future/0165`); the host door has none. It
     /// belongs to the dial's WORK, not to the caller (the Codex review's Q1):
     /// an implementation drops it at once if the call is cancelled before the
     /// dial is enqueued, and otherwise moves it into whatever outlives the
@@ -105,7 +106,7 @@ pub trait SshDialer: Send + Sync {
         peer_device_uuid: String,
         target_service: String,
         actor: SshDialActor,
-        slot: Option<tokio::sync::OwnedSemaphorePermit>,
+        slot: Option<proxenos_sandbox::egress::MeshStreamSlot>,
     ) -> Result<SshDialed, SshDialError>;
 }
 

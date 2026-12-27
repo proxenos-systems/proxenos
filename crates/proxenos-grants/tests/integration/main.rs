@@ -14,6 +14,7 @@ mod factor_copy_tripwire;
 mod failure_table_tripwire;
 mod fixtures;
 mod key_coverage_proptest;
+mod keyless_table;
 mod order_proptest;
 mod pairing_provenance_tripwire;
 mod relay_host_parity_table;

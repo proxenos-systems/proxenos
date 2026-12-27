@@ -41,3 +41,6 @@ no stalled client.
   hold the reader.
 - For the relay that outlives its sandbox: once input has met a dead control channel, a deadline on
   the downstream loop's send to the client, so a client that does not read cannot keep the relay.
+- For an attach whose start waits for room in the full FIFO: `exec_in`'s way, a send that a stop can
+  cancel. Today it is judged again only once its request is queued, so after a revoke in that wait the
+  program still starts, gets no terminal and is hung up (read from the code).

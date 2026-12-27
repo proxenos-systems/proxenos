@@ -102,8 +102,17 @@ enum Command {
     },
 }
 
+/// Not `#[tokio::main]` itself: that builds the runtime before `main`'s first line.
+fn main() -> Result<()> {
+    // First: before anything loads a DLL by its name (owed release-readiness/t9/168).
+    #[cfg(windows)]
+    proxenos_ipc::load_dlls_from_system_dir_only()
+        .context("limit DLL loading to the Windows system folder")?;
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -330,7 +339,7 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     }
 }
 
-/// The Firecracker version rule (the pinned line, its v1.16.2 floor and the
+/// The Firecracker version rule (the pinned line, its patch floor and the
 /// pure check), compiled in from the daemon's own source via `#[path]` so
 /// the doctor and the startup probe run ONE function (rr-fc-version-floor-6,
 /// the `sandbox.rs` / `host_posture.rs` precedent; this binary stays
@@ -342,6 +351,28 @@ mod firecracker_version;
 use firecracker_version::{
     FIRECRACKER_MIN_PATCH, FIRECRACKER_PINNED_VERSION_LINE, version_line_matches_pin,
 };
+
+/// The refusal of a `firecracker` whose `--version` line is `first`.
+#[cfg(target_os = "linux")]
+fn version_refusal(binary: &str, first: &str) -> String {
+    format!(
+        "firecracker at `{binary}` reports {first:?}, but the micro-VM tier requires \
+         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+         {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this \
+         build supports — {FIRECRACKER_BINARY_REMEDY}"
+    )
+}
+
+/// The path of `firecracker` for a line of this report, unless it would show a
+/// key of proxd's local model port that was pasted into the setting.
+#[cfg(target_os = "linux")]
+fn shown_binary(binary: &std::path::Path) -> String {
+    let path = binary.display().to_string();
+    if proxenos_ipc::shows_a_key(&path) {
+        return "the path is left out, it would show a key".to_string();
+    }
+    path
+}
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
 /// `proxenos_sandbox::backend::firecracker::FIRECRACKER_BINARY_REMEDY`, the
@@ -406,10 +437,16 @@ fn default_state_dir_linux() -> Option<std::path::PathBuf> {
 
 /// `firecracker_binary` from a config.toml body. `Ok(None)` when the key is
 /// absent; `Err` when the file does not parse or the key is not a string —
-/// the daemon refuses to start on either, so the doctor reports it.
+/// the daemon refuses to start on either, so the doctor reports it, a parse
+/// error in the daemon's own form (`proxenos_ipc::config_error`).
 #[cfg(target_os = "linux")]
 fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
-    let table: toml::Table = toml::from_str(body).context("parse config.toml")?;
+    let table: toml::Table = toml::from_str(body)
+        .map_err(|mut e: toml::de::Error| {
+            e.set_input(None);
+            anyhow::Error::msg(proxenos_ipc::config_error(body, e.span(), &e.to_string()))
+        })
+        .context("parse config.toml")?;
     match table.get("firecracker_binary") {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
@@ -507,6 +544,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
         config_value.as_deref(),
         firecracker_beside_exe(),
     );
+    let shown = shown_binary(&binary);
     match ProcCommand::new(&binary).arg("--version").output() {
         Ok(out) => {
             let first = String::from_utf8_lossy(&out.stdout)
@@ -515,27 +553,16 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                 .unwrap_or_default()
                 .to_string();
             if version_line_matches_pin(&first).is_ok() {
-                println!("  firecracker `{}`: {first} (OK)", binary.display());
+                println!("  firecracker `{shown}`: {first} (OK)");
             } else {
-                println!(
-                    "  firecracker `{}`: {first:?} (version refused)",
-                    binary.display()
-                );
-                failures.push(format!(
-                    "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
-                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
-                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry \
-                     CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) — {FIRECRACKER_BINARY_REMEDY}",
-                    binary.display()
-                ));
+                println!("  firecracker `{shown}`: {first:?} (version refused)");
+                failures.push(version_refusal(&shown, &first));
             }
         }
         Err(e) => {
-            println!("  firecracker `{}`: NOT runnable ({e})", binary.display());
+            println!("  firecracker `{shown}`: NOT runnable ({e})");
             failures.push(format!(
-                "firecracker binary `{}` is not runnable ({e}) — {FIRECRACKER_BINARY_REMEDY}",
-                binary.display()
+                "firecracker binary `{shown}` is not runnable ({e}) — {FIRECRACKER_BINARY_REMEDY}"
             ));
         }
     }
@@ -563,8 +590,8 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     // (5) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
     // without it; what it gates is writable host `Bind` shares, which the
     // daemon refuses at create on a host that cannot arm a ruleset (the 9p
-    // share server's per-thread landlock is that plane's SOLE filesystem
-    // confinement — ADR 0026). So a landlock-less host loses one feature,
+    // share server's per-thread landlock confines every open it makes,
+    // ADR 0026). So a landlock-less host loses one feature,
     // not the tier, and reporting it as a tier failure would be wrong.
     let armed = landlock_can_be_armed();
     println!(
@@ -640,11 +667,10 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
     Some(
         "ADVISORY: Landlock cannot be armed on this host, so WRITABLE host Bind \
          shares are refused at sandbox-create on the micro-VM tier.\n  \
-         Why: the 9p share server's per-thread Landlock restriction is that \
-         plane's SOLE filesystem confinement (ADR 0026) — the p9 crate confines \
-         no paths itself — so serving a share here would give a guest \
-         daemon-euid filesystem reach. It is refused rather than served \
-         unconfined.\n  \
+         Why: the 9p share server's per-thread Landlock restriction is what \
+         keeps the files it opens inside the shared folder (ADR 0026), so \
+         serving a share here would give a guest daemon-euid filesystem \
+         reach. It is refused rather than served unconfined.\n  \
          Scope: per writable Bind, NOT per sandbox. Everything else on the \
          micro-VM tier still works, and read-only recipes and the container tier \
          are unaffected.\n  \
@@ -942,6 +968,15 @@ mod tests {
         );
         assert!(firecracker_binary_from_config("firecracker_binary = 7\n").is_err());
         assert!(firecracker_binary_from_config("not = [toml").is_err());
+        for body in ["pxk_0a0a\n", "http_listen = pxk_0a0a\n"] {
+            let error = firecracker_binary_from_config(&format!("# one\n{body}")).unwrap_err();
+            let shown = format!("{error:#} {error:?}");
+            assert!(!shown.contains("pxk_"), "{error:#}");
+            assert!(shown.contains("line 2: "), "{error:#}");
+        }
+        assert_eq!(shown_binary("/opt/fc".as_ref()), "/opt/fc");
+        let shown = shown_binary("pxk_0a0a".as_ref());
+        assert!(!shown.contains("pxk_"), "{shown}");
     }
 
     /// `future/0185`: the doctor and the daemon give one remedy per failure.
@@ -1023,6 +1058,20 @@ mod tests {
         }
         assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
         assert!(version_line_matches_pin("").is_err());
+    }
+
+    /// The refusal names the one line this build takes, and no fault that
+    /// v1.17 and v1.18 do not carry.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_version_refusal_names_the_supported_line() {
+        let text = version_refusal("firecracker", "Firecracker v1.18.0");
+        assert!(
+            text.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
+            "{text}"
+        );
+        assert!(!text.contains("CVE"), "{text}");
+        assert!(text.contains(FIRECRACKER_BINARY_REMEDY), "{text}");
     }
 
     /// Lockstep with the daemon's test of the same name: the bundled VMM's

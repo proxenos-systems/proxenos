@@ -24,7 +24,7 @@ PACKAGE="${PACKAGE_UNDER_TEST:-$here/package-proxd-bundle.sh}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/package-helpers-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
-unset PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES
+unset PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES PROXENOS_REQUIRE_SPDX_SBOM
 # The .sha256 row commits in a scratch repository, never in the caller's.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 

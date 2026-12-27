@@ -42,6 +42,15 @@ pub fn isolated_proxd(state_dir: &Path, scratch: &Path) -> std::process::Command
     cmd
 }
 
+/// [`isolated_proxd`] for a daemon that is to run, or that ends only after it
+/// has unpacked its images. On unix it finds the images that the test daemons
+/// share, and does not unpack a guest and a base image of its own into `/tmp`.
+pub fn isolated_daemon(state_dir: &Path, scratch: &Path) -> Result<std::process::Command> {
+    #[cfg(unix)]
+    crate::common::link_shared_images(state_dir)?;
+    Ok(isolated_proxd(state_dir, scratch))
+}
+
 /// A daemon pipe name of the caller's own, for `TEST_PIPE_NAME_ENV`: no other
 /// test's daemon and no live seat serves it.
 #[cfg(windows)]

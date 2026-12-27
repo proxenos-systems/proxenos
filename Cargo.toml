@@ -36,7 +36,7 @@ exclude = [
 # version at first seed.
 version = "0.31.1"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.92"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 # Guardrail: no workspace crate is published to crates.io (the core ships as the
@@ -81,7 +81,7 @@ toml = "0.9"
 # daemon keeps its strict serde parse and never gains this dep. MIT/Apache-2.0
 # (already in the lock transitively via proc-macro-crate).
 toml_edit = "0.25"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
 bytes = "1"
@@ -206,6 +206,13 @@ wiremock = "0.6"
 # features (json + tokio + http1) are exactly what a loopback JSON server needs —
 # no http2 (loopback plain-HTTP clients are HTTP/1.1), no form/multipart.
 axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
+# The connection server under `axum::serve`, in the tree through it. Named for the
+# sandbox channel, which serves HTTP/1 only: another crate turns on hyper-util's
+# `http2`, and `axum::serve` then accepts HTTP/2 and has no switch against it. MIT.
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "server", "service", "tokio"] }
+# The trait of the bodies that axum and hyper hand over, in the tree through both.
+# Named for the two bodies of a sandbox channel that carry a limit's place. MIT.
+http-body = "1"
 # proxenos-prover's `smt` feature (off by default): high-level bindings for
 # the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature is
 # deliberately NOT enabled; crates/proxenos-prover/README.md). Needed only to
@@ -214,6 +221,9 @@ axum = { version = "0.8", default-features = false, features = ["json", "tokio",
 z3 = "0.21"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "windows-native", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
+# future/0179: the constant-time comparison of the host listener's key. Already
+# in the lock through the RustCrypto stack.
+subtle = "2.6"
 rpassword = "7"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }
@@ -287,9 +297,10 @@ seccompiler = { version = "0.5", default-features = false }
 # may be long-lived. A SECOND default-off knob, `max_fids`, bounds the
 # per-connection fid table (repo-correctness R3): upstream leaves it
 # unbounded on both insert paths, which is self-contained in crosvm's
-# minijailed server process but daemon-wide fd exhaustion here. See
-# `third_party/p9-server-hardening.patch` for both diffs + rationale;
-# symlink threat model in ADR 0027.
+# minijailed server process but daemon-wide fd exhaustion here. The rules
+# that hold without a knob, and `Server::with_root`, are described with the
+# knobs in `third_party/p9-server-hardening.patch`; symlink threat model in
+# ADR 0027.
 p9 = "0.3"
 # Phase 4.5b: vsock socket transport. Cross-platform (Linux +
 # macOS); Linux exposes the full `VMADDR_CID_LOCAL` constant via
@@ -353,8 +364,10 @@ windows-service = "0.8"
 # macOS-gated in proxenos-app's manifest — the v1.0 app ships macOS-only
 # (phase-8 PRD), and gating keeps the Linux CI/dev-container builds free
 # of the webkit2gtk system-dep tree. MIT/Apache-2.0. The Linux fast-follow
-# flips the cfg gates, not the dependency declarations.
-tauri = { version = "2", features = [] }
+# flips the cfg gates, not the dependency declarations. 2.13.1 is a floor: with
+# "2" cargo may stay on 2.12, whose GTK crates take the unsound glib 0.18
+# (RUSTSEC-2024-0429).
+tauri = { version = "2.13.1", features = [] }
 tauri-build = { version = "2", features = [] }
 # v1.0/8.3: single-source-of-truth TS types for the app frontend —
 # `#[derive(TS)]` on the command DTOs generates app/src/lib/bindings/*.ts
@@ -438,6 +451,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # gains the der / spki / const-oid stack too). Default features off: no PEM,
 # no builder.
 x509-cert = { version = "0.3", default-features = false }
+# Test-only: proxenos-doctor's test reads the names of the DLLs that the built
+# doctor is linked to (owed release-readiness/t9/168). Its one dependency, memchr,
+# is in the lock already.
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "pe"] }
 # Test-only: proxenos-agora's certificate check reads a served certificate of a
 # chosen lifetime from a relay spawned in-process (owed release-readiness/t8/16).
 # Already in the lock through iroh-relay's ACME and test certificates; this
@@ -517,6 +534,14 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
 [patch.crates-io]
 p9 = { path = "third_party/p9" }
+
+# Smaller debug info in dev and test builds: a backtrace names file and line in this
+# workspace's own crates, and only function names in the dependencies. A debugger shows
+# no local variables; CARGO_PROFILE_DEV_DEBUG=2 brings them back for our crates.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
 # scalar math made the crypto-heavy mesh tests bind on ECDSA (the agora

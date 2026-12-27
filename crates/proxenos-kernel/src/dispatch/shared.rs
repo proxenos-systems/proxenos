@@ -281,6 +281,29 @@ pub(crate) fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::
     }
 }
 
+/// Test support: a connected pair, the door's end first, whose client reads
+/// nothing and whose buffers have no room left for one more byte.
+#[cfg(all(test, unix))]
+pub(crate) fn full_client_socket() -> (tokio::net::UnixStream, tokio::net::UnixStream) {
+    use std::io::{ErrorKind, Write as _};
+    let (mut door, client) = std::os::unix::net::UnixStream::pair().unwrap();
+    door.set_nonblocking(true).unwrap();
+    client.set_nonblocking(true).unwrap();
+    for chunk in [&[0u8; 4096][..], &[0u8; 1][..]] {
+        loop {
+            match door.write(chunk) {
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) => panic!("filling the client's socket: {e}"),
+            }
+        }
+    }
+    (
+        tokio::net::UnixStream::from_std(door).unwrap(),
+        tokio::net::UnixStream::from_std(client).unwrap(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -94,7 +94,8 @@ pub mod routing {
 /// Privileged HCS-lifecycle helper protocol (v1.0/phase-12 M12.5b, Windows).
 /// `HelperRequest` / `HelperResponse` carry the three VM-lifecycle ops
 /// (`CreateUvm` / `StartUvm` / `ShutdownUvm`) the per-user daemon delegates to the
-/// narrow privileged helper over a scoped named pipe. A SEPARATE message family
+/// narrow privileged helper over a scoped named pipe; a start also names the folders
+/// to share. A SEPARATE message family
 /// (the `sandbox_control` pattern) — adds no [`crate::ipc`] oneof tag. See
 /// `proto/hcs_helper.proto`.
 #[allow(missing_docs)]

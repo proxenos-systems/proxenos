@@ -32,4 +32,9 @@ remembered_workspace: string | null,
 /**
  * A workspace was remembered but is no longer a folder: re-select.
  */
-remembered_missing: boolean, };
+remembered_missing: boolean, 
+/**
+ * A workspace was remembered, but its path is a link or goes through one,
+ * which proxd does not share: re-select.
+ */
+remembered_link: boolean, };

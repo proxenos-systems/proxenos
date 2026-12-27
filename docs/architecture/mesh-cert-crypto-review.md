@@ -259,6 +259,11 @@ re-derive them.
   witness does not — is the entire restore detector.** Requires a
   passcode, which any signing-capable phone already has (`.userPresence`
   on the SE root is unevaluable without one).
+  It covers only records under the name the app reads. Since #1085
+  (2026-12-25) that is `systems.proxenos.Root` alone: after a restore from
+  a backup made before the keychain move, the app shows no root and no
+  restore warning, and signs nothing from the old records, as it does not
+  read them (`owed/release-readiness/t13/98`).
 - **Secure Enclave keys**: the private key never leaves the enclave; what
   the keychain holds is a wrapped blob only that specific SE iteration can
   use. "Erase All Content and Settings" is an SE **anti-replay boundary**

@@ -7,7 +7,8 @@
 # process-global guards only serialize WITHIN one binary; this group serializes
 # ACROSS the whole run.
 #
-# The daemon live suites (sandbox_live_e2e, recipes_live_e2e, attach_live_e2e)
+# The daemon live suites (sandbox_live_e2e, sandbox_live_e2e_firecracker,
+# recipes_live_e2e, attach_live_e2e)
 # are now MODULES in the single `proxenos-daemon` `integration` binary (their
 # files moved under tests/integration/; see that binary's main.rs and
 # docs/future/0024), so the group is keyed by TEST NAME — the module path —
@@ -52,7 +53,7 @@
 # `a_failed_build_leaves_no_console_descriptor` — the stated exception: their
 # claim IS the effect (rr-process-4's boundary)), which a sibling thread would
 # disturb (its log-level pins read the pure `refusal_level` table instead and
-# run anywhere); proxenos-hcs's `a_planted_dll_is_not_found_after_the_call`
+# run anywhere); proxenos-ipc's `a_planted_dll_is_not_found_after_the_call`
 # (Windows) limits the process's DLL search for good and moves its working
 # directory — the stated exception: its claim IS the effect. Each self-skips when
 # `NEXTEST` is unset rather than starving or misleading its siblings.
@@ -95,7 +96,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|sandbox_live_e2e_firecracker|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
@@ -136,9 +137,8 @@ path = "junit.xml"
 filter = 'package(proxenos-sandbox) & test(=firecracker::live_boot_handshake_exec_and_mac_stack)'
 success-output = "immediate"
 
-# The same item: this test waits up to 120 s for its guest, so a pass does not
-# show a fast start. Its output says after how many ms the guest answered. No
-# `default` twin, for the same reason.
+# The same item: this test's output says after how many ms its guest answered.
+# No `default` twin, for the same reason.
 [[profile.ci.overrides]]
 filter = 'package(proxenos-daemon) & test(=ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured)'
 success-output = "immediate"
@@ -159,7 +159,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|sandbox_live_e2e_firecracker|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |

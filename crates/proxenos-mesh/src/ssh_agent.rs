@@ -39,10 +39,11 @@
 //! length, then the message. Two reasons the shared `coord` reader is not
 //! reused, either of which alone would be sufficient:
 //!
-//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]) and both
-//!    existing tenants call it verbatim. Following "the shared coord framing"
-//!    literally would hand this tenant a 16× cap on a plane ANY member
-//!    reaches before membership is resolved.
+//! 1. **Its cap is a fixed 4 MiB** ([`crate::coord::MAX_FRAME_LEN`]), and the
+//!    tenants that use it read under that cap; only `ssh.rs` holds one frame,
+//!    its open frame, to less, with a `take` around the read. Following "the
+//!    shared coord framing" literally would hand this tenant a 16× cap on a
+//!    plane ANY member reaches before membership is resolved.
 //! 2. **It is not cancellation-safe.** `read_exact` that loses a select race
 //!    drops the bytes it already consumed. This tenant's serving loop selects
 //!    a frame read against the progress cadence and against a pending
@@ -117,7 +118,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use prost::Message;
-use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
+use proxenos_ipc::{Candidate, IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, is_canonical_device_uuid};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot};
@@ -209,8 +210,8 @@ const GAP_TIMEOUT: Duration = Duration::from_secs(60);
 /// `AGENT_DRIVEN_LIMIT + AGENT_QUEUE_DEPTH`, counting queued connections as
 /// streams; they are not, as M4.1's own `handed_to_4_3` records.) It also
 /// sits below the transport's own limit of 100 concurrent
-/// incoming bidirectional streams per CONNECTION (noq's `TransportConfig`
-/// default, which iroh does not override), which is why this bound is
+/// incoming bidirectional streams per CONNECTION
+/// (`proxenos_ipc::MESH_CONNECTION_STREAMS`), which is why this bound is
 /// load-bearing rather than decorative: the transport bounds one connection,
 /// this bounds a peer across all of them.
 ///
@@ -1050,8 +1051,9 @@ impl Drop for AgentStreamSlot {
 ///   judged first, as anywhere else — see `refuse_open`). It holds no
 ///   slot, because it will never serve.
 ///   That refusal population is bounded by the transport itself — at most
-///   100 concurrent incoming bidirectional streams per connection (noq's
-///   default) times [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
+///   100 concurrent incoming bidirectional streams per connection
+///   (`proxenos_ipc::MESH_CONNECTION_STREAMS`) times
+///   [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
 ///   each living at most [`FIRST_FRAME_TIMEOUT`] and holding at most one
 ///   1 KiB buffer. A refusal still owes a peer the carrier check admits an
 ///   answer, so it cannot be an unread reset; it must not be able to
@@ -1919,10 +1921,16 @@ impl AgentClientStream {
                     message: std::mem::take(&mut *message),
                 })),
             };
-            self.wire
-                .write_frame(&frame)
-                .await
-                .map_err(|e| AgentClientError::Lost(e.to_string()))?;
+            // Under the reads' own deadline: a key-holding seat that does not read
+            // holds this write as one that says nothing holds a read.
+            let written = tokio::time::timeout_at(self.gap_deadline, self.wire.write_frame(&frame));
+            match written.await {
+                Ok(written) => written.map_err(|e| AgentClientError::Lost(e.to_string()))?,
+                Err(_) => {
+                    self.wire.reset();
+                    return Err(AgentClientError::Lost("gap timeout".into()));
+                }
+            }
             loop {
                 match self.read_body().await? {
                     Some(agent_frame::Body::Reply(mut reply)) => {
@@ -2221,7 +2229,7 @@ pub(crate) async fn dial(
             return;
         }
     };
-    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let conn = Arc::new(conn);
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &open, false).await);
@@ -2240,7 +2248,7 @@ pub(crate) async fn dial(
 /// and `register()`'s insert-then-check tears down a revoked peer's fresh
 /// connection immediately.
 pub(crate) async fn open_registered_stream(
-    candidate: Arc<dyn MeshConn>,
+    candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
@@ -2278,7 +2286,8 @@ pub(crate) async fn open_registered_stream(
         let Some(selected) = selected else {
             // `register()` already removed and closed the candidate.
             return Err(MeshCallError::Unreachable(
-                "the installed authorized set stopped admitting the peer during agent dial".into(),
+                "the installed authorized set stopped admitting this connection during agent dial"
+                    .into(),
             ));
         };
 
@@ -2292,7 +2301,7 @@ pub(crate) async fn open_registered_stream(
                 })
             }
             _ = loop_tx.closed() => {
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
                 }
                 return Err(MeshCallError::SupervisorStopped);
@@ -2300,12 +2309,12 @@ pub(crate) async fn open_registered_stream(
         };
         match opened {
             Ok(stream) => {
-                if !Arc::ptr_eq(&selected, &candidate) {
+                if !candidate.is(&selected) {
                     candidate.close(CLOSE_SHUTDOWN, b"agent-cache-coalesced");
                 }
                 return Ok((selected, stream));
             }
-            Err(e) if Arc::ptr_eq(&selected, &candidate) => {
+            Err(e) if candidate.is(&selected) => {
                 return Err(MeshCallError::Unreachable(e.to_string()));
             }
             Err(_) => {
@@ -6551,7 +6560,7 @@ mod tests {
         let (accepted, dialed) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
                 server.accept(),
-                client.dial(peer, &hints, crate::SSH_AGENT_ALPN)
+                client.dial_for_test(peer, &hints, crate::SSH_AGENT_ALPN)
             )
         })
         .await
@@ -6631,7 +6640,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -6727,7 +6736,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -7048,7 +7057,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
+            client.dial_for_test(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial")
@@ -7357,6 +7366,27 @@ mod tests {
         }
     }
 
+    /// A key-holding seat that does not read a request loses its stream when the gap
+    /// deadline passes, as one that does not answer: reset, and the caller told.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_nobody_reads_ends_at_the_gap_deadline() {
+        let (_unread, ours) = tokio::io::duplex(8);
+        let ours = PlainMeshStream::new(ours);
+        let reset = ours.reset_observer();
+        let mut stream = AgentClientStream::accepted(AgentWire::new(Box::new(ours)));
+        let started = tokio::time::Instant::now();
+        let answer = tokio::time::timeout(GAP_TIMEOUT * 2, stream.request(vec![11; 64]))
+            .await
+            .expect("the request's write has a limit");
+        assert!(
+            matches!(&answer, Err(AgentClientError::Lost(m)) if m == "gap timeout"),
+            "{:?}",
+            answer.map(|_| ())
+        );
+        assert_eq!(started.elapsed(), GAP_TIMEOUT);
+        assert!(reset.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
     /// A connection whose `open_stream` never completes: a peer that grants
     /// no stream credit.
     struct WedgedConn;
@@ -7396,7 +7426,9 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let open = {
             let candidate = candidate.clone();
-            tokio::spawn(async move { open_registered_stream(candidate, None, &loop_tx).await })
+            tokio::spawn(async move {
+                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+            })
         };
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
@@ -7678,10 +7710,9 @@ mod tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let queued = loop_rx.recv().await.unwrap();
         let Event::AgentOutbound { registered, .. } = queued else {
             panic!("expected AgentOutbound");
@@ -7736,10 +7767,9 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
@@ -7783,10 +7813,9 @@ mod tests {
         ]);
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
-        let open =
-            tokio::spawn(
-                async move { open_registered_stream(conn_for_open, None, &loop_tx).await },
-            );
+        let open = tokio::spawn(async move {
+            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+        });
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
         };
@@ -7871,16 +7900,14 @@ mod tests {
         let id_dialer = *sk_dialer.public().as_bytes();
         let id_target = *sk_target.public().as_bytes();
         let set = two_member_set(id_dialer, id_target);
-        let dialer_transport = Arc::new(
-            IrohTransport::bind_local(
-                sk_dialer,
-                vec![SSH_AGENT_ALPN.to_vec()],
-                proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
-            )
-            .await
-            .unwrap()
-            .0,
-        );
+        let (dialer_transport, registrar) = IrohTransport::bind_local(
+            sk_dialer,
+            vec![SSH_AGENT_ALPN.to_vec()],
+            proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
+        )
+        .await
+        .unwrap();
+        let dialer_transport = Arc::new(dialer_transport);
         let target_transport = Arc::new(
             IrohTransport::bind_local(
                 sk_target,
@@ -7952,7 +7979,7 @@ mod tests {
                         .is_some_and(|stale| Arc::ptr_eq(stale, &dead_for_assert)),
                     "the failed cached Arc is carried as exact replacement evidence"
                 );
-                assert!(registered.send(Some(conn)).is_ok());
+                assert!(registered.send(registrar.promote(&conn)).is_ok());
             }
             Some(_) => panic!("expected the queued AgentOutbound, got another event"),
             None => panic!("registration channel closed before AgentOutbound"),

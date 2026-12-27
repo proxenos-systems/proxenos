@@ -201,8 +201,6 @@ async fn a_list_from_a_coordinator_survives_a_restart() {
 /// member's publish.
 #[tokio::test]
 async fn a_published_list_survives_a_restart() {
-    use proxenos_ipc::MeshTransport as _;
-
     let root = MeshRoot::generate();
     let (dir, id) = state(&root);
     let (_, removed) = endpoint(0x52);
@@ -233,7 +231,7 @@ async fn a_published_list_survives_a_restart() {
     .unwrap();
     let answer: CoordResponse = tokio::time::timeout(PATIENCE, async {
         let conn = transport
-            .dial(id, &seat.peer.hints, COORD_ALPN)
+            .dial_for_test(id, &seat.peer.hints, COORD_ALPN)
             .await
             .unwrap();
         let mut stream = conn.open_stream().await.unwrap();
@@ -279,7 +277,7 @@ async fn the_writer_makes_a_missing_mesh_folder_and_the_reader_accepts_what_it_w
         "INSTRUMENT: no folder yet"
     );
     for list in [&b"one"[..], b"two, longer"] {
-        write_list(&path, list).unwrap();
+        write_kept(&path, KEPT_LIST_TEMP, list).unwrap();
         // The start's own reader: on Windows it judges the file and its folder.
         let read = proxenos_ipc::read_trusted_file_and_dir_at_boot(&path).await;
         assert_eq!(read.unwrap(), list);
@@ -302,7 +300,7 @@ fn a_stale_temporary_file_is_replaced() {
     let path = kept(dir.path());
     proxenos_mesh::create_mesh_dir(path.parent().unwrap()).unwrap();
     std::fs::write(path.with_file_name(KEPT_LIST_TEMP), b"half").unwrap();
-    write_list(&path, b"whole").unwrap();
+    write_kept(&path, KEPT_LIST_TEMP, b"whole").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"whole");
 }
 
@@ -337,6 +335,7 @@ async fn a_failed_write_warns_once_and_is_tried_again() {
                 Ok(())
             }
         },
+        list_not_saved,
     ));
     installs.send_replace(Some(b"a list".to_vec()));
     let list = tokio::time::timeout(PATIENCE, landed.recv())
@@ -365,7 +364,13 @@ async fn a_list_that_waits_when_the_supervisor_ends_is_still_written() {
     drop(installs);
     tokio::time::timeout(
         PATIENCE,
-        write_installs(path.clone(), installed, RETRY, write_list),
+        write_installs(
+            path.clone(),
+            installed,
+            RETRY,
+            |to, list| write_kept(to, KEPT_LIST_TEMP, list),
+            list_not_saved,
+        ),
     )
     .await
     .expect("the writer ends when the sender is gone");
@@ -402,7 +407,13 @@ async fn the_last_write_is_tried_again_and_given_up_aloud() {
         };
         tokio::time::timeout(
             PATIENCE,
-            write_installs(PathBuf::from("kept"), installed, RETRY, write),
+            write_installs(
+                PathBuf::from("kept"),
+                installed,
+                RETRY,
+                write,
+                list_not_saved,
+            ),
         )
         .await
         .expect("the writer ends");
@@ -463,6 +474,18 @@ fn a_config_path_that_names_the_kept_list_is_refused() {
     refused(&kept(dir).with_file_name(KEPT_LIST_TEMP), dir);
     accepted(&dir.join("mesh/snapshot.bin"), dir);
     accepted(&dir.join(KEPT_LIST_FILE), dir);
+    // The kept grant set and its temporary file, on the same terms.
+    for own in [KEPT_SET_FILE, KEPT_SET_TEMP] {
+        for (key, resolve) in keys {
+            let said = resolve(&dir.join("mesh").join(own), dir)
+                .expect_err(key)
+                .to_string();
+            assert!(said.starts_with(key), "{said}");
+            assert!(said.contains(own) && said.contains("grant set"), "{said}");
+        }
+    }
+    accepted(&dir.join("mesh/grant-set.bin"), dir);
+    accepted(&dir.join(KEPT_SET_FILE), dir);
 
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();

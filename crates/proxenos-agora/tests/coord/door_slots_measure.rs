@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport, SourceCap};
+use proxenos_ipc::{IrohTransport, MeshConn, SourceCap};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
@@ -289,24 +289,15 @@ impl Dialer {
         shape: Shape,
         relay_url: &str,
     ) -> (Duration, Result<Box<dyn MeshConn>, String>) {
-        let (coordinator, alpn) = (id(COORD_SEED), proxenos_mesh::COORD_ALPN);
-        let hints = [self.direct];
+        let coordinator = id(COORD_SEED);
+        let direct = [self.direct];
         let started = Instant::now();
-        let dial = async {
-            match shape {
-                Shape::Direct => self.seat.dial(coordinator, &hints, alpn).await,
-                Shape::Relay => {
-                    self.seat
-                        .dial_with_relay(coordinator, relay_url, &[], alpn)
-                        .await
-                }
-                Shape::Both => {
-                    self.seat
-                        .dial_with_relay(coordinator, relay_url, &hints, alpn)
-                        .await
-                }
-            }
+        let (relay_url, hints): (_, &[SocketAddr]) = match shape {
+            Shape::Direct => (None, &direct),
+            Shape::Relay => (Some(relay_url), &[]),
+            Shape::Both => (Some(relay_url), &direct),
         };
+        let dial = self.seat.dial_coordination(coordinator, relay_url, hints);
         let done = tokio::time::timeout(DIAL_BOUND, dial).await;
         let result = match done {
             Ok(dialed) => dialed.map_err(|e| e.to_string()),
@@ -395,7 +386,7 @@ async fn dial_all(arm: Arm) -> Ran {
     let _held = match arm.share {
         1 => Some(
             holder
-                .dial(id(COORD_SEED), &[direct], proxenos_mesh::COORD_ALPN)
+                .dial_for_test(id(COORD_SEED), &[direct], proxenos_mesh::COORD_ALPN)
                 .await
                 .expect("rig: the holder takes the share"),
         ),

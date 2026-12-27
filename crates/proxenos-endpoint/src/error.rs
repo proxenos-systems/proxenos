@@ -63,6 +63,16 @@ impl EndpointError {
         )
     }
 
+    /// `401` — a request to the host listener without its key (`host_key.rs`).
+    pub fn unauthorized(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+        Self::new(
+            flavor,
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            message,
+        )
+    }
+
     /// `404` — the requested model/alias is unknown, or resolved to no pool
     /// that could ever serve it here (a pool only on an unreachable peer, or on
     /// a known-but-down backend (future/0194), is [`Self::service_unavailable`]
@@ -102,6 +112,17 @@ impl EndpointError {
             flavor,
             StatusCode::PAYLOAD_TOO_LARGE,
             "invalid_request_error",
+            message,
+        )
+    }
+
+    /// `429` — the sandbox already holds as much as it may (`admission.rs`).
+    /// Clients try a 429 again after a pause.
+    pub fn too_many_requests(flavor: ApiFlavor, message: impl Into<String>) -> Self {
+        Self::new(
+            flavor,
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_error",
             message,
         )
     }

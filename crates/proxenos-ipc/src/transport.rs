@@ -106,9 +106,10 @@ fn dial_error(error: &ConnectError) -> MeshError {
 
 /// The stream error code [`MeshStream::reset`] aborts with. QUIC stream
 /// error codes are a SEPARATE space from the connection close codes in
-/// `proxenos-mesh`'s table, and like them this value is informational only —
-/// never trust-bearing. The number echoes `CLOSE_PROTOCOL_ERROR` because a
-/// reset is what a wire violation earns.
+/// `proxenos-mesh`'s table, and like them this value is never trust-bearing.
+/// It does tell an ssh target that its dialer has cut the stream, and not only
+/// dropped it (code 0), so it cannot change. The number echoes
+/// `CLOSE_PROTOCOL_ERROR` because a reset is what a wire violation earns.
 pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
 
 /// A mesh bidirectional stream. The read/write bound is identical to the
@@ -135,11 +136,24 @@ pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {
     ///
     /// After `reset` the stream is unusable; reads and writes fail.
     fn reset(&mut self);
+
+    /// Resolves once the peer has told us to stop sending: nobody there reads this
+    /// stream any more. The code is [`STREAM_RESET_PROTOCOL_ERROR`] from a
+    /// [`Self::reset`], and 0 from a peer that dropped its end. It does not resolve
+    /// because our own direction ended, and never on a transport without such a
+    /// signal. Owned, so that it is taken before the stream is split.
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        Box::pin(std::future::pending())
+    }
 }
 
 impl MeshStream for Box<dyn MeshStream> {
     fn reset(&mut self) {
         (**self).reset();
+    }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        (**self).stopped_by_peer()
     }
 }
 
@@ -265,6 +279,18 @@ impl MeshStream for IrohBiStream {
         let _ = self.inner.writer_mut().reset(code);
         let _ = self.inner.reader_mut().stop(code);
     }
+
+    fn stopped_by_peer(&self) -> Pin<Box<dyn Future<Output = u64> + Send>> {
+        let stopped = self.inner.writer().stopped();
+        Box::pin(async move {
+            // `None` is our own end, finished and acknowledged; an error is the
+            // connection's end, which the stream's reads and writes report.
+            let Ok(Some(code)) = stopped.await else {
+                return std::future::pending().await;
+            };
+            code.into_inner()
+        })
+    }
 }
 
 /// How a connection currently reaches its peer.
@@ -333,13 +359,15 @@ pub trait MeshTransport: Send + Sync {
 
     /// Dial `peer` (with optional direct-address `hints` for offline/LAN
     /// determinism — discovery, hole-punch, and relay fallback are otherwise
-    /// the transport's concern). ALPN selects the protocol.
+    /// the transport's concern). ALPN selects the protocol. The connection
+    /// comes back as a [`Candidate`], like an accepted one: it carries no
+    /// stream until the [`Registrar`] of this endpoint's bind promotes it.
     async fn dial(
         &self,
         peer: MeshId,
         hints: &[SocketAddr],
         alpn: &[u8],
-    ) -> Result<Box<dyn MeshConn>, MeshError>;
+    ) -> Result<Candidate, MeshError>;
 
     /// Accept the next **admitted** inbound connection, as a [`Candidate`]:
     /// it carries no stream until the [`Registrar`] of this endpoint's bind
@@ -355,13 +383,13 @@ pub trait MeshTransport: Send + Sync {
 /// inner endpoint, so a rebind keeps it.
 type BindMark = Arc<()>;
 
-/// An accepted connection that nothing may serve yet (coordinator-roles
-/// part 1, H1). The handshake admitted its peer by the set of that moment; an
-/// install can change the set before the connection is registered. So it can be
-/// identified, observed and closed, and it has no stream: only
-/// [`Registrar::promote`] gives the usable connection, and registration calls
-/// that after its check of the current set. A caller that forgets the step
-/// holds something it cannot serve.
+/// A connection, accepted or dialed, that nothing may use yet
+/// (coordinator-roles part 1, H1 and J1). The handshake admitted its peer by
+/// the set of that moment; an install can change the set before the connection
+/// is registered. So it can be identified, observed and closed, and it has no
+/// stream: only [`Registrar::promote`] gives the usable connection, and
+/// registration calls that after its check of the current set. A caller that
+/// forgets the step holds something it can neither serve nor send on.
 ///
 /// Dropped before a promotion, it closes its connection.
 ///
@@ -385,8 +413,28 @@ type BindMark = Arc<()>;
 /// fn usable<T: proxenos_ipc::MeshConn>() {}
 /// usable::<proxenos_ipc::Candidate>();
 /// ```
+///
+/// Both dials return one, so a dialer has no stream before registration
+/// either:
+///
+/// ```compile_fail,E0599
+/// use proxenos_ipc::{IrohTransport, MeshError, MeshTransport};
+/// # async fn send(seat: IrohTransport) -> Result<(), MeshError> {
+/// let _ = seat.dial([0; 32], &[], b"alpn").await?.open_stream().await;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use proxenos_ipc::{IrohTransport, MeshError};
+/// # async fn send(seat: IrohTransport) -> Result<(), MeshError> {
+/// let _ = seat.dial_with_relay([0; 32], "url", &[], b"alpn").await?.open_stream().await;
+/// # Ok(())
+/// # }
+/// ```
 pub struct Candidate {
     conn: Arc<dyn MeshConn>,
+    side: ConnSide,
     bind: BindMark,
 }
 
@@ -401,9 +449,16 @@ impl Candidate {
         self.conn.alpn()
     }
 
-    /// Which end opened it: the remote one, always.
+    /// Which end opened it: the remote one for an accepted connection, this
+    /// one for a dialed one.
     pub fn side(&self) -> ConnSide {
-        ConnSide::Incoming
+        self.side
+    }
+
+    /// Whether `conn` is the connection under this candidate, as opposed to
+    /// another one to the same peer.
+    pub fn is(&self, conn: &Arc<dyn MeshConn>) -> bool {
+        Arc::ptr_eq(&self.conn, conn)
     }
 
     /// Current path observability for this connection.
@@ -417,17 +472,19 @@ impl Candidate {
     }
 
     /// The connection, with no registration: for a test that plays the peer
-    /// and serves by hand.
-    #[cfg(any(test, feature = "test-seams"))]
+    /// and serves or sends by hand, and for the `spikes/` binaries, which run
+    /// no supervisor.
+    #[cfg(any(test, feature = "test-seams", feature = "raw-endpoint"))]
     pub fn into_conn_for_test(self) -> Arc<dyn MeshConn> {
         self.conn
     }
 }
 
 /// The right to turn a bind's [`Candidate`]s into usable connections
-/// (coordinator-roles part 1, H1). Binding returns the transport together with
-/// its one `Registrar`, so whoever binds decides who holds it: on a seat, the
-/// supervisor's registration, which promotes only after its check passes.
+/// (coordinator-roles part 1, H1 and J1). Binding returns the transport
+/// together with its one `Registrar`, so whoever binds decides who holds it: on
+/// a seat, the supervisor's registration, which promotes only after its check
+/// passes.
 ///
 /// It is neither `Clone` nor constructible outside this crate, and it promotes
 /// no other bind's candidates. It outlives a
@@ -448,8 +505,8 @@ pub struct Registrar {
 }
 
 impl Registrar {
-    /// The usable connection under `candidate`, or `None` when another bind
-    /// accepted it. The caller has made its check; this asks nothing about the
+    /// The usable connection under `candidate`, or `None` when it came from
+    /// another bind. The caller has made its check; this asks nothing about the
     /// peer.
     pub fn promote(&self, candidate: &Candidate) -> Option<Arc<dyn MeshConn>> {
         Arc::ptr_eq(&self.bind, &candidate.bind).then(|| candidate.conn.clone())
@@ -466,9 +523,10 @@ impl Registrar {
 
     /// A candidate of this registrar's bind over a test's own connection.
     #[cfg(any(test, feature = "test-seams"))]
-    pub fn candidate_over(&self, conn: Arc<dyn MeshConn>) -> Candidate {
+    pub fn candidate_over(&self, conn: Arc<dyn MeshConn>, side: ConnSide) -> Candidate {
         Candidate {
             conn,
+            side,
             bind: self.bind.clone(),
         }
     }
@@ -515,7 +573,9 @@ pub struct ExemptTransport {
 
 impl ExemptTransport {
     /// The transport, for everything but accepting: its own
-    /// [`accept`](MeshTransport::accept) yields candidates nobody can promote.
+    /// [`accept`](MeshTransport::accept) yields candidates nobody can promote,
+    /// and so do its dials, but for
+    /// [`dial_coordination`](IrohTransport::dial_coordination).
     pub fn transport(&self) -> &Arc<IrohTransport> {
         &self.transport
     }
@@ -643,6 +703,14 @@ pub trait MembershipView: Send + Sync + std::fmt::Debug {
     /// Whether `id` may be admitted at `after_handshake`.
     fn admits(&self, id: &MeshId) -> bool;
 
+    /// The meshes that a relayed dial from `id` may be counted in before its
+    /// handshake, each as a key of the view's own: the hosted relay names the
+    /// slots that let `id` in. A view that does not tell meshes apart names
+    /// none, and its endpoint then shares out no handshake slots by mesh. `id`
+    /// is the relay's word, not verified yet: the answer chooses a count and
+    /// admits nobody. Required, with no default, as the keyless answer is.
+    fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]>;
+
     /// The keyless rule's answer for a connection between `local` (the
     /// endpoint carrying the hook) and `peer`, on protocol `alpn`, opened from
     /// `side`. Asked after the handshake, and before an outgoing connect sends
@@ -696,6 +764,11 @@ impl MembershipView for RwLock<AuthorizedSet> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.read().map(|s| s.contains_at(id, now)).unwrap_or(false)
+    }
+
+    /// One mesh: there is nothing to share out between meshes.
+    fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
     }
 
     fn keyless_answer(
@@ -922,6 +995,8 @@ enum SourceGate {
     Retry,
     /// Over its share: refuse before any handshake.
     Refuse,
+    /// A relayed dial over its share: no answer, and no handshake.
+    LeaveUnanswered,
 }
 
 /// One live connection's hold on its source's share; released on drop.
@@ -1074,9 +1149,10 @@ enum DialedFrom {
     Unproven,
     /// Directly, from an address the dialer receives at.
     Proven(IpAddr),
-    /// Over a relay. A custom transport's address falls here too, as it is no
-    /// IP address; no endpoint of ours has such a transport.
-    Relayed,
+    /// Over a relay, from the endpoint id that the relay names. A custom
+    /// transport's address falls here too, with no id, as it is no IP address;
+    /// no endpoint of ours has such a transport.
+    Relayed(Option<MeshId>),
 }
 
 impl DialedFrom {
@@ -1084,7 +1160,8 @@ impl DialedFrom {
         match addr {
             IncomingAddr::Ip(addr) if validated => Self::Proven(handshake_source_of(addr.ip())),
             IncomingAddr::Ip(_) => Self::Unproven,
-            _ => Self::Relayed,
+            IncomingAddr::Relay { endpoint_id, .. } => Self::Relayed(Some(*endpoint_id.as_bytes())),
+            _ => Self::Relayed(None),
         }
     }
 }
@@ -1103,7 +1180,32 @@ fn handshake_source_of(ip: IpAddr) -> IpAddr {
 struct HandshakeCounts {
     unproven: usize,
     proven: HashMap<IpAddr, usize>,
-    relayed: usize,
+    relayed: HashMap<Option<MeshId>, usize>,
+    /// The relayed ones again, by the mesh each is counted in, where the view
+    /// names one.
+    meshes: HashMap<[u8; 32], usize>,
+}
+
+impl HandshakeCounts {
+    /// Every handshake in flight, wherever it came from.
+    fn all(&self) -> usize {
+        self.unproven + self.proven.values().sum::<usize>() + self.relayed.values().sum::<usize>()
+    }
+}
+
+/// Counts one more of `key`'s handshakes.
+fn count_one<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: K) {
+    *held.entry(key).or_insert(0) += 1;
+}
+
+/// Gives one of `key`'s handshakes back; a key with none left is forgotten.
+fn give_one_back<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: &K) {
+    if let Some(n) = held.get_mut(key) {
+        *n -= 1;
+        if *n == 0 {
+            held.remove(key);
+        }
+    }
 }
 
 /// One handshake's place in the counts; released on drop, with the future that
@@ -1111,16 +1213,25 @@ struct HandshakeCounts {
 struct HandshakePlace {
     counts: Arc<Mutex<HandshakeCounts>>,
     from: DialedFrom,
+    mesh: Option<[u8; 32]>,
 }
 
 impl HandshakePlace {
-    /// Counts a dial from `from`, or says why `shares` turns it away.
+    /// Counts a dial from `from`, or says why `shares`, or the share of one
+    /// relayed endpoint id or of its mesh, turns it away. `meshes` is asked only
+    /// once the id's share has room: on a hosted relay it walks every slot, and a
+    /// dial over its share must not cost that. A dial that several of them let in
+    /// is counted in the one that holds the fewest: so a mesh that lists another's
+    /// machine takes nothing from that machine.
     fn take(
         counts: &Arc<Mutex<HandshakeCounts>>,
         from: DialedFrom,
         shares: Option<HandshakeShares>,
+        relayed_per_id: Option<usize>,
+        meshes: impl FnOnce() -> Vec<[u8; 32]>,
     ) -> Result<Self, SourceGate> {
         let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mesh = None;
         let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
         match from {
             DialedFrom::Unproven => {
@@ -1134,13 +1245,37 @@ impl HandshakePlace {
                 if n >= share(|s| s.per_source) {
                     return Err(SourceGate::Refuse);
                 }
-                held.proven.insert(source, n + 1);
+                count_one(&mut held.proven, source);
             }
-            DialedFrom::Relayed => held.relayed += 1,
+            DialedFrom::Relayed(id) => {
+                let n = held.relayed.get(&id).copied().unwrap_or(0);
+                if id.is_some() && relayed_per_id.is_some_and(|share| n >= share) {
+                    return Err(SourceGate::LeaveUnanswered);
+                }
+                let of = |mesh: &[u8; 32]| held.meshes.get(mesh).copied().unwrap_or(0);
+                mesh = meshes().into_iter().min_by_key(of);
+                if let Some(mesh) = mesh {
+                    let few_left =
+                        held.all() >= MAX_INFLIGHT_HANDSHAKES - LAST_SLOTS_FOR_NEW_MESHES;
+                    let share = if few_left {
+                        1
+                    } else {
+                        COORDINATOR_RELAYED_PER_MESH
+                    };
+                    if of(&mesh) >= share {
+                        return Err(SourceGate::LeaveUnanswered);
+                    }
+                }
+                count_one(&mut held.relayed, id);
+                if let Some(mesh) = mesh {
+                    count_one(&mut held.meshes, mesh);
+                }
+            }
         }
         Ok(Self {
             counts: counts.clone(),
             from,
+            mesh,
         })
     }
 }
@@ -1150,18 +1285,44 @@ impl Drop for HandshakePlace {
         let mut held = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         match self.from {
             DialedFrom::Unproven => held.unproven -= 1,
-            DialedFrom::Proven(source) => {
-                if let Some(n) = held.proven.get_mut(&source) {
-                    *n -= 1;
-                    if *n == 0 {
-                        held.proven.remove(&source);
-                    }
-                }
-            }
-            DialedFrom::Relayed => held.relayed -= 1,
+            DialedFrom::Proven(source) => give_one_back(&mut held.proven, &source),
+            DialedFrom::Relayed(id) => give_one_back(&mut held.relayed, &id),
+        }
+        if let Some(mesh) = self.mesh {
+            give_one_back(&mut held.meshes, &mesh);
         }
     }
 }
+
+/// Handshake slots that one endpoint id may hold by relay on a relay box's
+/// coordinator. A choice, not a measurement: a seat has one coordinator dial at a
+/// time, and the rest is room for dials it gave up less than
+/// [`INBOUND_HANDSHAKE_DEADLINE`] ago.
+///
+/// Past it a dial is left unanswered, not refused. Its dialer sends again after
+/// waits that grow from one second to seven, and gets in on the same dial if a slot
+/// frees in time, otherwise on its next one; a refusal would end the dial. The id
+/// is the relay's word, not verified yet: a wrong one can cost the endpoint it
+/// names its share, and admits nobody.
+const COORDINATOR_RELAYED_PER_ID: usize = 4;
+
+/// The same on a seat. Half of the slots, as for direct dialers that have proved
+/// nothing: one member may open many inference and stoa connections at once. A seat
+/// has one mesh, so nothing is shared out by mesh.
+const SEAT_RELAYED_PER_ID: usize = 32;
+
+/// Handshake slots that one mesh may hold by relay on a hosted relay's
+/// coordinator, whichever of its endpoints dial. A choice, not a measurement: four
+/// endpoints at their own share. After a relay restart all of a mesh's seats dial at
+/// once; those past it get in when they send again, or on their next dial.
+const COORDINATOR_RELAYED_PER_MESH: usize = 16;
+
+/// The last of [`MAX_INFLIGHT_HANDSHAKES`] on a hosted relay's coordinator: once
+/// only these are free, a relayed dial is taken only if its mesh holds no place. So
+/// a few meshes at their share leave room for one that has nothing yet. What is
+/// taken counts whole, direct dials too; the rule itself is asked only where the
+/// view names a mesh.
+const LAST_SLOTS_FOR_NEW_MESHES: usize = 16;
 
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1201,20 +1362,39 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The least time between two of one endpoint's lines that every handshake
-/// slot is held: whoever fills the slots must not choose how fast the log grows.
+/// slot is held, and between two on relayed dials left unanswered: whoever
+/// fills the slots must not choose how fast the log grows.
 const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
 
-/// Whether that line is due at `now`, the previous one written at `last`.
+/// Writes such a line where the endpoint's operator reads it: a seat's (one that
+/// has `HandshakeShares`) under `mesh`, a relay box's under `agora`, the only
+/// target of ours that its journal shows. That journal prints only the fields in
+/// agora's `JOURNAL_FIELDS`, so a field new to such a line goes there too.
+macro_rules! warn_on_slots {
+    ($seat:expr, $($line:tt)+) => {
+        if $seat {
+            tracing::warn!(target: "mesh", $($line)+);
+        } else {
+            tracing::warn!(target: "agora", $($line)+);
+        }
+    };
+}
+
+/// Whether such a line is due at `now`, the previous one written at `last`.
 fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.duration_since(last) >= FULL_SLOTS_LINE_EVERY)
 }
 
-/// The handshakes in flight, and when the line that every slot is held was
-/// last written.
+/// The handshakes in flight, when the line that every slot is held was last
+/// written, and the same for the line on relayed dials left unanswered, with
+/// the number of attempts left so since: a dial counts again each time it sends
+/// again, and can count twice for one flight (see [`SourceCap::refused`]).
 #[derive(Default)]
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
     full_line_at: Option<Instant>,
+    unanswered_line_at: Option<Instant>,
+    unanswered: u64,
 }
 
 /// What the accept loop does with an `Incoming` before its handshake.
@@ -1245,6 +1425,47 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
         }
         _ => Early::Handshake,
     }
+}
+
+/// Streams both ways that a peer may have open at once on one mesh connection.
+/// noq's default, set here because the `proxenos/ssh-agent/1` bounds count on
+/// it and `proxenos/ssh/1` has no number of its own.
+pub const MESH_CONNECTION_STREAMS: u32 = 100;
+
+/// Bytes that a peer may have sent on one stream of a mesh connection and
+/// nobody has read yet. noq's default, set here because it decides how fast a
+/// single transfer can be on a long path.
+pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
+
+/// Bytes that a peer may have sent on one mesh connection and nobody has read
+/// yet, all its streams together: 26 full streams fit.
+///
+/// The number is a trade. One cached connection carries all SSH from this seat
+/// to another, so streams that nobody reads take from what the other sessions
+/// have. noq tells the peer of new room only in steps of an eighth of this
+/// window, 4 MiB (noq-proto 1.7.0, `StreamsState::add_read_credits`). So once
+/// more than 28 MiB stays unread, the others use up what room is left and then
+/// stand still, until enough is read or closed: 23 full streams leave them
+/// running, 24 do not. A suspended ssh client holds one such stream. Sandboxes
+/// together hold at most 16 to one target (`MESH_TARGET_STREAM_LIMIT`), so the
+/// ones they hold cannot do it alone.
+pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
+
+/// The QUIC limits of every mesh endpoint but the snapshot door's, for the
+/// connections it accepts and the ones it dials. No one-way stream and no
+/// datagram: nothing here uses them. The rest stays iroh's: the builder starts
+/// from its values, the keep-alive and the idle times among them.
+///
+/// They are set when an endpoint binds because the first limits go out in the
+/// handshake, and QUIC cannot take back what a peer was once allowed.
+pub fn mesh_transport_config() -> iroh::endpoint::QuicTransportConfig {
+    iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(MESH_CONNECTION_STREAMS.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(MESH_STREAM_WINDOW.into())
+        .receive_window(MESH_CONNECTION_WINDOW.into())
+        .datagram_receive_buffer_size(None)
+        .build()
 }
 
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
@@ -1373,6 +1594,9 @@ struct BindRecipe {
     /// `Some` on a seat's endpoint only; a relay's endpoints have
     /// `source_cap`.
     handshake_shares: Option<HandshakeShares>,
+    /// Handshake slots that one endpoint id may hold by relay; `None` on the
+    /// snapshot door's endpoint, which is on no relay.
+    relayed_per_id: Option<usize>,
     /// The door's request cap: `Some` only for the snapshot door's
     /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
     /// and no port mapping.
@@ -1404,7 +1628,8 @@ pub struct IrohTransport {
     // a bound endpoint, and the admission hook must be the SAME hook (the
     // shared membership view) or a rebind would silently fork enforcement.
     recipe: BindRecipe,
-    // Shared with this bind's one `Registrar` and every candidate it accepts.
+    // Shared with this bind's one `Registrar` and every candidate it accepts
+    // or dials.
     bind: BindMark,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
@@ -1414,8 +1639,9 @@ pub struct IrohTransport {
     // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
     // serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<Inflight>,
-    // Where those came from: what `handshake_shares` limits, and what the line
-    // that every slot is held reports. Never held across an await.
+    // Where those came from: what `handshake_shares`, `relayed_per_id` and the
+    // shares by mesh limit, and what the line that every slot is held reports.
+    // Never held across an await.
     handshake_counts: Arc<Mutex<HandshakeCounts>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
@@ -1467,7 +1693,8 @@ impl IrohTransport {
     /// must not broadcast).
     ///
     /// The [`Registrar`] it returns is the only one this bind will have: a
-    /// caller that drops it has an endpoint that dials and serves nothing.
+    /// caller that drops it has an endpoint that serves nothing and dials for
+    /// coordination only ([`dial_coordination`](Self::dial_coordination)).
     ///
     /// The signature is the real guard; this doctest documents it and
     /// catches an `Option`/default creeping back:
@@ -1540,25 +1767,28 @@ impl IrohTransport {
         lan_discovery: Option<&str>,
         source_cap: SourceCap,
     ) -> Result<ExemptTransport, MeshError> {
-        let transport = Self::bind_at(
-            secret,
-            vec![exemption.alpn().to_vec()],
-            relay,
-            AdmissionHook::with_view(view),
+        let relayed_per_id = match exemption {
+            RegistrationExemption::SingleMeshCoordinator
+            | RegistrationExemption::HostedCoordinator => Some(COORDINATOR_RELAYED_PER_ID),
+            RegistrationExemption::SnapshotDoor => None,
+        };
+        let recipe = BindRecipe {
+            alpns: vec![exemption.alpn().to_vec()],
+            admission: AdmissionHook::with_view(view),
             bind_addr,
-            lan_discovery,
+            lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
-            None,
-        )
-        .await?;
+            handshake_shares: None,
+            relayed_per_id,
+            door_request_cap: None,
+        };
+        let transport = Self::bind_recipe(secret, relay, recipe).await?;
         Ok(ExemptTransport {
             transport: Arc::new(transport),
         })
     }
 
-    /// The bind behind [`bind`](Self::bind) and
-    /// [`bind_exempt`](Self::bind_exempt). It returns no [`Registrar`] and no
-    /// [`ExemptTransport`]: those two each add their own.
+    /// The bind behind [`bind`](Self::bind), which adds the [`Registrar`].
     #[allow(clippy::too_many_arguments)]
     async fn bind_at(
         secret: SecretKey,
@@ -1577,6 +1807,7 @@ impl IrohTransport {
             lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
             handshake_shares,
+            relayed_per_id: handshake_shares.map(|_| SEAT_RELAYED_PER_ID),
             door_request_cap: None,
         };
         Self::bind_recipe(secret, relay, recipe).await
@@ -1607,6 +1838,7 @@ impl IrohTransport {
             lan_source: None,
             source_cap,
             handshake_shares: None,
+            relayed_per_id: None,
             door_request_cap: Some(request_cap),
         };
         let transport = Self::bind_recipe(secret, RelayMode::Disabled, recipe).await?;
@@ -1646,15 +1878,26 @@ impl IrohTransport {
         })
     }
 
-    /// What a seat's shares, then the per-source cap, say to one dial; with
-    /// `Take`, its place in the counts.
+    /// What the shares of the handshake slots, then the per-source cap, say to
+    /// one dial; with `Take`, its place in the counts.
     fn gate(
         &self,
         addr: &IncomingAddr,
         incoming: &Incoming,
     ) -> (Option<HandshakePlace>, SourceGate) {
         let from = DialedFrom::of(addr, incoming.remote_addr_validated());
-        match HandshakePlace::take(&self.handshake_counts, from, self.recipe.handshake_shares) {
+        let meshes = || match from {
+            DialedFrom::Relayed(Some(id)) => self.recipe.admission.view.relayed_meshes(&id),
+            _ => Vec::new(),
+        };
+        let place = HandshakePlace::take(
+            &self.handshake_counts,
+            from,
+            self.recipe.handshake_shares,
+            self.recipe.relayed_per_id,
+            meshes,
+        );
+        match place {
             Ok(place) => (Some(place), self.recipe.source_cap.gate(incoming)),
             Err(turned_away) => (None, turned_away),
         }
@@ -1703,7 +1946,9 @@ impl IrohTransport {
                     .disable_fallback()
                     .build(),
             )
-            .hooks(admission.for_endpoint(local));
+            .hooks(admission.for_endpoint(local))
+            .transport_config(mesh_transport_config());
+        // In place of the mesh's limits.
         if let Some(request_cap) = door_request_cap {
             builder = builder
                 .transport_config(door_transport_config(request_cap))
@@ -1857,22 +2102,68 @@ impl IrohTransport {
         relay_url: &str,
         hints: &[SocketAddr],
         alpn: &[u8],
+    ) -> Result<Candidate, MeshError> {
+        let conn = self.connect(peer, Some(relay_url), hints, alpn).await?;
+        Ok(self.dialed(conn))
+    }
+
+    /// Dial `peer` for coordination: the one dial whose connection is usable
+    /// at once (coordinator-roles part 1, J1). An outgoing coordinator client
+    /// is never registered (it runs its own membership check before every
+    /// request), and a keyless member may be dialed for this protocol, so the
+    /// route has [`COORD_ALPN`] built in and takes no protocol:
+    ///
+    /// ```compile_fail,E0061
+    /// # async fn send(seat: proxenos_ipc::IrohTransport) {
+    /// let _ = seat.dial_coordination([0; 32], None, &[], b"alpn").await;
+    /// # }
+    /// ```
+    pub async fn dial_coordination(
+        &self,
+        peer: MeshId,
+        relay_url: Option<&str>,
+        hints: &[SocketAddr],
     ) -> Result<Box<dyn MeshConn>, MeshError> {
+        let conn = self.connect(peer, relay_url, hints, COORD_ALPN).await?;
+        Ok(Box::new(IrohConn { conn }))
+    }
+
+    /// Dial `peer` with no registration: for a test that plays the peer and
+    /// sends by hand.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn dial_for_test(
+        &self,
+        peer: MeshId,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Arc<dyn MeshConn>, MeshError> {
+        Ok(self.dial(peer, hints, alpn).await?.into_conn_for_test())
+    }
+
+    /// The one connect behind every dial.
+    async fn connect(
+        &self,
+        peer: MeshId,
+        relay_url: Option<&str>,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Connection, MeshError> {
         let id = iroh::PublicKey::from_bytes(&peer)
             .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
-        let url: RelayUrl = relay_url
-            .parse()
-            .map_err(|e| MeshError::Dial(format!("bad relay url {relay_url:?}: {e}")))?;
-        let mut addr = EndpointAddr::new(id).with_relay_url(url);
+        let mut addr = EndpointAddr::new(id);
+        if let Some(relay_url) = relay_url {
+            let url: RelayUrl = relay_url
+                .parse()
+                .map_err(|e| MeshError::Dial(format!("bad relay url {relay_url:?}: {e}")))?;
+            addr = addr.with_relay_url(url);
+        }
         for hint in hints {
             addr = addr.with_ip_addr(*hint);
         }
-        let conn = self
-            .current()
+        self.current()
             .connect(addr, alpn)
             .await
-            .map_err(|e| dial_error(&e))?;
-        Ok(Box::new(IrohConn { conn }))
+            .map_err(|e| dial_error(&e))
     }
 
     /// Insert `url` into the endpoint's live relay map (byzantion/5.3),
@@ -1968,19 +2259,9 @@ impl MeshTransport for IrohTransport {
         peer: MeshId,
         hints: &[SocketAddr],
         alpn: &[u8],
-    ) -> Result<Box<dyn MeshConn>, MeshError> {
-        let id = iroh::PublicKey::from_bytes(&peer)
-            .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
-        let mut addr = EndpointAddr::new(id);
-        for hint in hints {
-            addr = addr.with_ip_addr(*hint);
-        }
-        let conn = self
-            .current()
-            .connect(addr, alpn)
-            .await
-            .map_err(|e| dial_error(&e))?;
-        Ok(Box::new(IrohConn { conn }))
+    ) -> Result<Candidate, MeshError> {
+        let conn = self.connect(peer, None, hints, alpn).await?;
+        Ok(self.dialed(conn))
     }
 
     async fn accept(&self) -> Result<Candidate, MeshError> {
@@ -1996,6 +2277,8 @@ impl MeshTransport for IrohTransport {
         let Inflight {
             handshakes: inflight,
             full_line_at,
+            unanswered_line_at,
+            unanswered,
         } = &mut *inflight;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
@@ -2003,12 +2286,12 @@ impl MeshTransport for IrohTransport {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
                         Some(incoming) => {
-                            // The order is safe: the check ignores only relay
-                            // dials, and the cap and a seat's shares turn away
-                            // only direct ones (pinned by agora's
+                            // The order is safe: the check leaves a non-member's
+                            // relayed dial before the share of its id is asked, and
+                            // the cap and a seat's shares by address turn away only
+                            // direct dials (pinned by agora's
                             // `a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`
-                            // and by `a_seats_shares_by_source` here),
-                            // so none decides a dial another would.
+                            // and by `a_seats_shares_by_source` here).
                             let addr = incoming.remote_addr();
                             match early_admission(&addr, &self.recipe.admission) {
                                 Early::Ignore => {
@@ -2053,12 +2336,12 @@ impl MeshTransport for IrohTransport {
                                                 (
                                                     held.unproven,
                                                     held.proven.values().sum::<usize>(),
-                                                    held.relayed,
+                                                    held.relayed.values().sum::<usize>(),
                                                 )
                                             };
                                             // Counts only: no address and no peer id.
-                                            tracing::warn!(
-                                                target: "mesh",
+                                            warn_on_slots!(
+                                                self.recipe.handshake_shares.is_some(),
                                                 unproven,
                                                 proven,
                                                 relayed,
@@ -2077,6 +2360,21 @@ impl MeshTransport for IrohTransport {
                                         self.recipe.source_cap.inner.refused.fetch_add(1, Ordering::Relaxed);
                                         tracing::debug!("mesh inbound dial refused: its source is at its limit");
                                         incoming.refuse();
+                                    }
+                                    (_, SourceGate::LeaveUnanswered) => {
+                                        incoming.ignore();
+                                        *unanswered += 1;
+                                        let now = Instant::now();
+                                        if full_slots_line_due(*unanswered_line_at, now) {
+                                            *unanswered_line_at = Some(now);
+                                            // A count only: no peer id.
+                                            let count = std::mem::take(unanswered);
+                                            warn_on_slots!(
+                                                self.recipe.handshake_shares.is_some(),
+                                                count,
+                                                "relayed dials left unanswered: their endpoint or their mesh already holds its share of the handshake slots"
+                                            );
+                                        }
                                     }
                                 },
                             }
@@ -2148,6 +2446,15 @@ impl IrohTransport {
     fn candidate(&self, conn: Connection, slot: Option<SourceSlot>) -> Candidate {
         Candidate {
             conn: Arc::new(IrohConn::admitted(conn, slot)),
+            side: ConnSide::Incoming,
+            bind: self.bind.clone(),
+        }
+    }
+
+    fn dialed(&self, conn: Connection) -> Candidate {
+        Candidate {
+            conn: Arc::new(IrohConn { conn }),
+            side: ConnSide::Outgoing,
             bind: self.bind.clone(),
         }
     }
@@ -2280,6 +2587,7 @@ impl MeshConn for IrohConn {
 mod tests {
     use super::*;
     use crate::Connection as IpcConnection;
+    use iroh::endpoint::{RecvStream, SendStream};
     use proxenos_mesh_cert::{AuthorizedSet, MeshRoot, VerifierPolicy};
     use proxenos_proto::ipc::PingResponse;
     use std::sync::atomic::AtomicUsize;
@@ -2309,6 +2617,10 @@ mod tests {
     impl MembershipView for AdmitsOnly {
         fn admits(&self, id: &MeshId) -> bool {
             *id == self.0
+        }
+
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
         }
 
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -2578,7 +2890,7 @@ mod tests {
         hints: &[SocketAddr],
     ) -> Result<(), String> {
         let d = Duration::from_secs(10);
-        let conn = tokio::time::timeout(d, t.dial(peer, hints, ALPN))
+        let conn = tokio::time::timeout(d, t.dial_for_test(peer, hints, ALPN))
             .await
             .map_err(|_| "dial timed out".to_string())?
             .map_err(|e| e.to_string())?;
@@ -2841,7 +3153,7 @@ mod tests {
             cause
         });
 
-        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+        let conn = tokio::time::timeout(d, b.dial_for_test(a_id, &a_hints, ALPN))
             .await
             .unwrap()
             .unwrap();
@@ -2950,7 +3262,7 @@ mod tests {
             conn
         });
 
-        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+        let conn = tokio::time::timeout(d, b.dial_for_test(a_id, &a_hints, ALPN))
             .await
             .unwrap()
             .unwrap();
@@ -3158,7 +3470,7 @@ mod tests {
             }
             let hints = a.bound_sockets();
             let (dialed, candidate) = tokio::time::timeout(d, async {
-                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+                tokio::join!(b.dial_for_test(id_a, &hints, ALPN), a.accept())
             })
             .await
             .expect("the pair connects");
@@ -3209,7 +3521,7 @@ mod tests {
         let d = Duration::from_secs(10);
         for refused in [true, false] {
             let (dialed, candidate) = tokio::time::timeout(d, async {
-                tokio::join!(b.dial(id_a, &hints, ALPN), a.accept())
+                tokio::join!(b.dial_for_test(id_a, &hints, ALPN), a.accept())
             })
             .await
             .expect("the pair connects");
@@ -3453,6 +3765,7 @@ mod tests {
             lan_source: Some(LanSource::Fixed(Arc::new(source))),
             source_cap: SourceCap::off(),
             handshake_shares: Some(SEAT_HANDSHAKE_SHARES),
+            relayed_per_id: None,
             door_request_cap: None,
         };
         IrohTransport::bind_recipe(secret, relay, recipe)
@@ -3562,7 +3875,8 @@ mod tests {
         )
         .await;
 
-        let dialed = tokio::time::timeout(Duration::from_secs(10), a.dial(id_b, &[], ALPN)).await;
+        let dialed =
+            tokio::time::timeout(Duration::from_secs(10), a.dial_for_test(id_b, &[], ALPN)).await;
         let contacts = contacts.load(Ordering::SeqCst);
         assert_eq!(contacts, 0, "the relay was contacted");
         let error = dialed
@@ -3710,7 +4024,7 @@ mod tests {
         });
 
         // Member: NO hints, NO relay — the address came from mDNS alone.
-        let conn = tokio::time::timeout(Duration::from_secs(30), b.dial(id_a, &[], ALPN))
+        let conn = tokio::time::timeout(Duration::from_secs(30), b.dial_for_test(id_a, &[], ALPN))
             .await
             .expect("mDNS resolve+dial timed out")
             .expect("member dial via mDNS");
@@ -3719,7 +4033,8 @@ mod tests {
 
         // Stranger (valid endpoint, same service name, NOT in the set):
         // discovery finds the address; admission refuses the connection.
-        match tokio::time::timeout(Duration::from_secs(30), c.dial(id_a, &[], ALPN)).await {
+        match tokio::time::timeout(Duration::from_secs(30), c.dial_for_test(id_a, &[], ALPN)).await
+        {
             Err(_) => panic!("stranger dial should resolve via mDNS and be REFUSED, not hang"),
             Ok(Err(_)) => {} // surfaced as a dial error
             Ok(Ok(conn)) => {
@@ -3945,6 +4260,10 @@ mod tests {
             true
         }
 
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
+        }
+
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
             if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
                 KeylessAnswer::Allowed
@@ -3979,7 +4298,11 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(10), conn.closed()).await
         });
 
-        let _ = tokio::time::timeout(d, seat.dial(id_t, &t_hints, b"proxenos/presence/1")).await;
+        let _ = tokio::time::timeout(
+            d,
+            seat.dial_for_test(id_t, &t_hints, b"proxenos/presence/1"),
+        )
+        .await;
         let observed = tokio::time::timeout(2 * d, observed)
             .await
             .expect("the dial never reached the target");
@@ -4181,7 +4504,7 @@ mod tests {
                 .0;
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            member.dial(id_s, &hints, COORD_ALPN),
+            member.dial_for_test(id_s, &hints, COORD_ALPN),
         )
         .await
         .unwrap()
@@ -4221,14 +4544,14 @@ mod tests {
 
         for alpn in SEAT_ALPNS.iter().filter(|a| **a != COORD_ALPN) {
             let label = String::from_utf8_lossy(alpn).into_owned();
-            let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, alpn)).await;
+            let dial = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, alpn)).await;
             assert!(matches!(dial, Ok(Err(_))), "{label}: dial");
             let dial =
                 tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, alpn)).await;
             assert!(matches!(dial, Ok(Err(_))), "{label}: dial_with_relay");
         }
 
-        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("coordination dial");
@@ -4236,12 +4559,22 @@ mod tests {
         let conn = tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, COORD_ALPN))
             .await
             .unwrap()
-            .expect("coordination dial_with_relay");
+            .expect("coordination dial_with_relay")
+            .into_conn_for_test();
         one_byte_roundtrip(&*conn).await.unwrap();
+        // The coordinator client's own route, by address and by relay.
+        for relay in [None, Some(relay)] {
+            let conn = tokio::time::timeout(d, seat.dial_coordination(id_t, relay, &t_hints))
+                .await
+                .unwrap()
+                .expect("dial_coordination");
+            assert_eq!(conn.alpn(), COORD_ALPN);
+            one_byte_roundtrip(&*conn).await.unwrap();
+        }
         assert_eq!(
             attempts.load(Ordering::SeqCst),
-            2,
-            "only the two coordination dials reached the target"
+            4,
+            "only the four coordination dials reached the target"
         );
     }
 
@@ -4302,7 +4635,7 @@ mod tests {
                 .await
                 .unwrap()
                 .0;
-        let conn = tokio::time::timeout(d, member.dial(id_s, &hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, member.dial_for_test(id_s, &hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("a keyed member's coordination dial");
@@ -4323,7 +4656,7 @@ mod tests {
         // dial calls.
         let relay = "https://127.0.0.1:1";
         let (t_hints, t_attempts) = counting_target(sk_t).await;
-        let dial = tokio::time::timeout(d, seat.dial(id_t, &t_hints, presence)).await;
+        let dial = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, presence)).await;
         assert!(matches!(dial, Ok(Err(_))), "dial to a keyless target");
         let dial =
             tokio::time::timeout(d, seat.dial_with_relay(id_t, relay, &t_hints, presence)).await;
@@ -4331,7 +4664,7 @@ mod tests {
             matches!(dial, Ok(Err(_))),
             "dial_with_relay to a keyless target"
         );
-        let conn = tokio::time::timeout(d, seat.dial(id_t, &t_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, seat.dial_for_test(id_t, &t_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("coordination dial to a keyless target");
@@ -4344,7 +4677,8 @@ mod tests {
 
         // The keyless seat's own dials, from its successor endpoint.
         let (u_hints, u_attempts) = counting_target(sk_u).await;
-        let dial = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, presence)).await;
+        let dial =
+            tokio::time::timeout(d, keyless_seat.dial_for_test(id_u, &u_hints, presence)).await;
         assert!(matches!(dial, Ok(Err(_))), "a keyless seat's presence dial");
         let dial = tokio::time::timeout(
             d,
@@ -4355,7 +4689,7 @@ mod tests {
             matches!(dial, Ok(Err(_))),
             "a keyless seat's presence dial_with_relay"
         );
-        let conn = tokio::time::timeout(d, keyless_seat.dial(id_u, &u_hints, COORD_ALPN))
+        let conn = tokio::time::timeout(d, keyless_seat.dial_for_test(id_u, &u_hints, COORD_ALPN))
             .await
             .unwrap()
             .expect("a keyless seat's coordination dial");
@@ -4382,6 +4716,10 @@ mod tests {
         fn admits(&self, _id: &MeshId) -> bool {
             let n = self.asked.fetch_add(1, Ordering::Relaxed);
             n >= self.refuse_first.load(Ordering::Relaxed)
+        }
+
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
         }
 
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -5144,7 +5482,7 @@ mod tests {
                 .expect("rig: a forwarder ended early");
         }
 
-        let conn = tokio::time::timeout(PATIENCE, b.dial(id_a, &a_hints, ALPN))
+        let conn = tokio::time::timeout(PATIENCE, b.dial_for_test(id_a, &a_hints, ALPN))
             .await
             .expect("an honest dial is accepted after a stalled handshake started for each slot")
             .expect("the honest dial is admitted");
@@ -5170,8 +5508,9 @@ mod tests {
     /// it again when they fill again within the minute. Twice as many stalled
     /// dials as slots wait before the first accept; a shortened deadline then
     /// ends the first ones, so the rest fill the slots a second time. The
-    /// endpoint shares out no slots by source, so that one address can hold them
-    /// all. The proven and relayed counts are not exercised here.
+    /// endpoint is a seat's, its shares as wide as the slots, so that one address
+    /// can hold them all; a relay box's line is pinned in agora's `relay_shares`.
+    /// The proven and relayed counts are not exercised here.
     #[tokio::test]
     async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
         #[derive(Clone, Default)]
@@ -5213,7 +5552,10 @@ mod tests {
             BindAddr::LoopbackOnly,
             None,
             SourceCap::off(),
-            None,
+            Some(HandshakeShares {
+                unproven: MAX_INFLIGHT_HANDSHAKES,
+                per_source: MAX_INFLIGHT_HANDSHAKES,
+            }),
         )
         .await
         .unwrap();
@@ -5242,7 +5584,7 @@ mod tests {
         .await;
         let said = said();
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
-        assert!(said[0].contains(" WARN "), "{said:?}");
+        assert!(said[0].contains(" WARN mesh: "), "{said:?}");
         assert!(
             said[0].contains("unproven=64 proven=0 relayed=0"),
             "{said:?}"
@@ -5254,17 +5596,26 @@ mod tests {
     /// The handshakes in flight: unproven, proven, relayed.
     fn in_flight(counts: &Mutex<HandshakeCounts>) -> (usize, usize, usize) {
         let held = counts.lock().unwrap();
-        (held.unproven, held.proven.values().sum(), held.relayed)
+        (
+            held.unproven,
+            held.proven.values().sum(),
+            held.relayed.values().sum(),
+        )
     }
 
     #[test]
     fn a_handshake_is_counted_by_where_it_came_from_until_it_is_dropped() {
         let counts = Arc::default();
         let source = DialedFrom::Proven("203.0.113.7".parse().unwrap());
-        let take = |from| HandshakePlace::take(&counts, from, None).ok().unwrap();
+        let take = |from| {
+            HandshakePlace::take(&counts, from, None, None, || vec![[9; 32]])
+                .ok()
+                .unwrap()
+        };
+        let relayed = DialedFrom::Relayed(Some([7; 32]));
         let unproven = [take(DialedFrom::Unproven), take(DialedFrom::Unproven)];
         let proven = [take(source), take(source)];
-        let relayed = [take(DialedFrom::Relayed), take(DialedFrom::Relayed)];
+        let relayed = [take(relayed), take(relayed)];
         assert_eq!(in_flight(&counts), (2, 2, 2));
         let [first, second] = unproven;
         drop(first);
@@ -5279,8 +5630,9 @@ mod tests {
         assert_eq!(in_flight(&counts), (0, 0, 1));
         drop(second);
         assert_eq!(in_flight(&counts), (0, 0, 0));
+        let held = counts.lock().unwrap();
         assert!(
-            counts.lock().unwrap().proven.is_empty(),
+            held.proven.is_empty() && held.relayed.is_empty() && held.meshes.is_empty(),
             "a source with no handshake in flight is forgotten"
         );
     }
@@ -5303,16 +5655,26 @@ mod tests {
             assert_eq!(ip(one, true) == ip(other, true), same, "{one} and {other}");
         }
         assert_eq!(ip("203.0.113.7", false), DialedFrom::Unproven);
+        let dialer = random_secret().public();
         let relayed = IncomingAddr::Relay {
             url: "https://relay.example.test".parse().unwrap(),
-            endpoint_id: random_secret().public(),
+            endpoint_id: dialer,
         };
+        let from_dialer = DialedFrom::Relayed(Some(*dialer.as_bytes()));
         for validated in [false, true] {
-            assert_eq!(DialedFrom::of(&relayed, validated), DialedFrom::Relayed);
+            assert_eq!(DialedFrom::of(&relayed, validated), from_dialer);
         }
 
         let counts = Arc::default();
-        let take = |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES));
+        let take = |from| {
+            HandshakePlace::take(
+                &counts,
+                from,
+                Some(SEAT_HANDSHAKE_SHARES),
+                Some(SEAT_RELAYED_PER_ID),
+                Vec::new,
+            )
+        };
         let mut held = Vec::new();
         for n in 1..=32 {
             let place = take(DialedFrom::Unproven);
@@ -5329,11 +5691,126 @@ mod tests {
             take(ip("2001:db8:2::1", true)).is_ok(),
             "another source gets in"
         );
-        for n in 1..=MAX_INFLIGHT_HANDSHAKES {
-            let place = take(DialedFrom::Relayed);
+        for n in 1..=32 {
+            let place = take(from_dialer);
             held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
         }
+        assert!(matches!(
+            take(from_dialer),
+            Err(SourceGate::LeaveUnanswered)
+        ));
+        for n in 1..=32 {
+            let place = take(DialedFrom::Relayed(Some([7; 32])));
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} of another id")));
+        }
         assert_eq!(in_flight(&counts), (32, 8, MAX_INFLIGHT_HANDSHAKES));
+    }
+
+    /// One endpoint id holds as many relayed handshakes as its share, and its next
+    /// dial is left unanswered; another id's is taken, and so is this one's once a
+    /// place is given back. An address that names no id has no share.
+    #[test]
+    fn one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share() {
+        let counts = Arc::default();
+        let take = |from| HandshakePlace::take(&counts, from, None, Some(4), Vec::new);
+        let (one, other) = ([1; 32], [2; 32]);
+        let mut held = Vec::new();
+        for n in 1..=4 {
+            let place = take(DialedFrom::Relayed(Some(one)));
+            held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
+        }
+        let over = take(DialedFrom::Relayed(Some(one)));
+        assert!(matches!(over, Err(SourceGate::LeaveUnanswered)));
+        assert!(take(DialedFrom::Relayed(Some(other))).is_ok());
+        for n in 1..=5 {
+            let place = take(DialedFrom::Relayed(None));
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} with no id")));
+        }
+        held.remove(0);
+        assert!(take(DialedFrom::Relayed(Some(one))).is_ok());
+    }
+
+    /// One mesh holds as many relayed handshakes as its share, whichever endpoints
+    /// dial, and the next is left unanswered; another mesh's is taken. A dial that two
+    /// meshes let in is counted in the one that holds fewer, so it is turned away
+    /// only once both are full.
+    #[test]
+    fn one_mesh_holds_no_more_relayed_handshakes_than_its_share() {
+        let counts = Arc::default();
+        let mut ids = 0u8..;
+        let mut take = |meshes: &[[u8; 32]]| {
+            let id = [ids.next().unwrap(); 32];
+            HandshakePlace::take(
+                &counts,
+                DialedFrom::Relayed(Some(id)),
+                None,
+                Some(4),
+                || meshes.to_vec(),
+            )
+        };
+        let (one, other) = ([1; 32], [2; 32]);
+        let mut held = Vec::new();
+        for n in 1..=16 {
+            let place = take(&[one]);
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} of one mesh")));
+        }
+        assert!(matches!(take(&[one]), Err(SourceGate::LeaveUnanswered)));
+        for n in 1..=16 {
+            let place = take(&[one, other]);
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} that both let in")));
+        }
+        assert_eq!(
+            counts.lock().unwrap().meshes,
+            HashMap::from([(one, 16), (other, 16)])
+        );
+        assert!(matches!(
+            take(&[one, other]),
+            Err(SourceGate::LeaveUnanswered)
+        ));
+        held.remove(0);
+        assert!(take(&[one]).is_ok(), "a place given back");
+    }
+
+    /// Once 48 of the 64 slots are held, by relayed and direct dials together, a mesh
+    /// that holds one gets no more, and one that holds none still gets its first.
+    /// Where the view names no mesh, as on a seat and on a relay of one mesh, the
+    /// rule is not asked.
+    #[test]
+    fn the_last_slots_go_to_meshes_that_hold_none() {
+        let counts = Arc::default();
+        let mut ids = 0u8..;
+        let mut take = |from: Option<DialedFrom>, meshes: &[[u8; 32]]| {
+            let id = [ids.next().unwrap(); 32];
+            let from = from.unwrap_or(DialedFrom::Relayed(Some(id)));
+            HandshakePlace::take(&counts, from, None, Some(4), || meshes.to_vec())
+        };
+        let mut held = Vec::new();
+        for n in 1..=47 {
+            // Two meshes at their share, one a dial short of it, and a direct one.
+            let place = match n {
+                1..=16 => take(None, &[[1; 32]]),
+                17..=32 => take(None, &[[2; 32]]),
+                33..=46 => take(None, &[[3; 32]]),
+                _ => take(Some(DialedFrom::Unproven), &[]),
+            };
+            held.push(place.unwrap_or_else(|_| panic!("dial {n}")));
+        }
+        held.push(take(None, &[[3; 32]]).unwrap_or_else(|_| panic!("the 48th")));
+        assert!(
+            matches!(take(None, &[[3; 32]]), Err(SourceGate::LeaveUnanswered)),
+            "a mesh that holds 15 is under its share, and gets no 49th"
+        );
+        for mesh in 4..=19 {
+            let place = take(None, &[[mesh; 32]]);
+            held.push(place.unwrap_or_else(|_| panic!("the first dial of mesh {mesh}")));
+        }
+        assert_eq!(counts.lock().unwrap().all(), MAX_INFLIGHT_HANDSHAKES);
+
+        assert!(take(None, &[]).is_ok(), "a view that names no mesh");
+        assert!(
+            take(Some(DialedFrom::Unproven), &[]).is_ok(),
+            "a direct dial"
+        );
     }
 
     /// Owed release-readiness/t13/109: on a seat's endpoint the 32nd dial that
@@ -5556,8 +6033,10 @@ mod tests {
         stalled
     }
 
-    /// The operator's ruling rr-t13-109-slots-1: seats only. A relay's two
-    /// endpoints keep the per-source cap they are given and share out no slots.
+    /// Which endpoint shares out its handshake slots, and how: a seat's by the
+    /// address of a direct dial, a relay's coordinators' by the endpoint id of a
+    /// relayed one. A relay's two endpoints keep the per-source cap they are given
+    /// and share out nothing by address.
     #[tokio::test]
     async fn only_a_seats_endpoint_shares_out_its_handshake_slots() {
         let seat = CapRig::start_seat().await;
@@ -5568,21 +6047,32 @@ mod tests {
                 per_source: 8
             })
         );
+        assert_eq!(seat.server.recipe.relayed_per_id, Some(32));
         let view = || Arc::new(CountingView::default());
-        let coordinator = IrohTransport::bind_exempt(
-            RegistrationExemption::HostedCoordinator,
-            random_secret(),
-            RelayMode::Disabled,
-            view(),
-            BindAddr::LoopbackOnly,
-            None,
-            SourceCap::off(),
-        );
+        let coordinator = |exemption| {
+            IrohTransport::bind_exempt(
+                exemption,
+                random_secret(),
+                RelayMode::Disabled,
+                view(),
+                BindAddr::LoopbackOnly,
+                None,
+                SourceCap::off(),
+            )
+        };
+        let hosted = coordinator(RegistrationExemption::HostedCoordinator);
+        let single = coordinator(RegistrationExemption::SingleMeshCoordinator);
         let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let door =
             IrohTransport::bind_door(random_secret(), view(), any_port, SourceCap::off(), 16);
-        for relays in [coordinator.await.unwrap(), door.await.unwrap()] {
-            assert_eq!(relays.transport().recipe.handshake_shares, None);
+        for (relays, relayed_per_id) in [
+            (hosted.await.unwrap(), Some(4)),
+            (single.await.unwrap(), Some(4)),
+            (door.await.unwrap(), None),
+        ] {
+            let recipe = &relays.transport().recipe;
+            assert_eq!(recipe.handshake_shares, None);
+            assert_eq!(recipe.relayed_per_id, relayed_per_id);
         }
     }
 
@@ -5597,6 +6087,249 @@ mod tests {
         ] {
             let now = last.unwrap_or_else(Instant::now) + Duration::from_secs(after);
             assert_eq!(full_slots_line_due(last, now), due, "{what}");
+        }
+    }
+
+    /// A seat bound by our own constructor, and a member on a raw iroh
+    /// connection to it: the raw side can open what this crate never does.
+    struct UnreadRig {
+        at_seat: Candidate,
+        member: Connection,
+        _seat: IrohTransport,
+        _peer: Endpoint,
+    }
+
+    impl UnreadRig {
+        async fn start(rebound: bool) -> Self {
+            let (sk_seat, sk_peer) = (random_secret(), random_secret());
+            let set = rule_set(&[(id_of(&sk_seat), true), (id_of(&sk_peer), true)]);
+            let seat =
+                IrohTransport::bind_local(sk_seat, vec![ALPN.to_vec()], AdmissionHook::new(set))
+                    .await
+                    .unwrap()
+                    .0;
+            if rebound {
+                seat.rebind(RelayMode::Disabled).await.unwrap();
+            }
+            let peer = raw_stranger_endpoint(sk_peer).await;
+            let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&seat.local_id()).unwrap())
+                .with_ip_addr(seat.bound_sockets()[0]);
+            let (at_seat, member) = tokio::time::timeout(Duration::from_secs(60), async {
+                tokio::join!(seat.accept(), peer.connect(addr, ALPN))
+            })
+            .await
+            .expect("no connection in time");
+            Self {
+                at_seat: at_seat.unwrap(),
+                member: member.unwrap(),
+                _seat: seat,
+                _peer: peer,
+            }
+        }
+
+        /// As many streams both ways, and one-way streams, as the seat allows,
+        /// up to `most` of each.
+        async fn open(&self, most: usize) -> (Vec<SendStream>, Vec<SendStream>, Vec<RecvStream>) {
+            let d = Duration::from_millis(500);
+            let (mut both_ways, mut one_way, mut answers) = (vec![], vec![], vec![]);
+            while both_ways.len() < most
+                && let Ok(Ok((send, recv))) = tokio::time::timeout(d, self.member.open_bi()).await
+            {
+                both_ways.push(send);
+                answers.push(recv);
+            }
+            while one_way.len() < most
+                && let Ok(Ok(send)) = tokio::time::timeout(d, self.member.open_uni()).await
+            {
+                one_way.push(send);
+            }
+            (both_ways, one_way, answers)
+        }
+    }
+
+    /// Write on every stream until `expected` bytes are out, for at most 60 s,
+    /// and then until nothing more has gone out for 3 s. In that order, because
+    /// a busy machine can stand still for seconds on the way to `expected`.
+    /// Gives the bytes that the other side let go, and the writers, which hold
+    /// the streams open.
+    async fn fill(streams: Vec<SendStream>, expected: usize) -> (usize, tokio::task::JoinSet<()>) {
+        let taken = Arc::new(AtomicUsize::new(0));
+        let mut writers = tokio::task::JoinSet::new();
+        for mut stream in streams {
+            let taken = taken.clone();
+            writers.spawn(async move {
+                while let Ok(n) = stream.write(&[7u8; 64 * 1024]).await {
+                    taken.fetch_add(n, Ordering::Relaxed);
+                }
+            });
+        }
+        let reached = async {
+            while taken.load(Ordering::Relaxed) < expected {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        // Past the deadline the caller's assert shows how far it came.
+        let _ = tokio::time::timeout(Duration::from_secs(60), reached).await;
+        loop {
+            let before = taken.load(Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if taken.load(Ordering::Relaxed) == before {
+                return (before, writers);
+            }
+        }
+    }
+
+    /// A seat that reads nothing takes 32 MiB on one connection and no more,
+    /// over 100 streams both ways; a one-way stream does not open. A rebind
+    /// keeps the limits.
+    #[tokio::test]
+    async fn unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind() {
+        const LIMIT: usize = 32 * 1024 * 1024;
+        for rebound in [false, true] {
+            let rig = UnreadRig::start(rebound).await;
+            let (mut streams, one_way, _answers) = rig.open(101).await;
+            let opened = (streams.len(), one_way.len());
+            streams.extend(one_way);
+            let (taken, _writers) = fill(streams, LIMIT).await;
+            assert_eq!((opened, taken), ((100, 0), LIMIT), "rebound: {rebound}");
+        }
+    }
+
+    /// 23 full streams that nobody reads leave the next one running: a 24th
+    /// carries 8 MiB, more than the room that is left (about 4.8 MB), so the
+    /// seat has to announce new room while the 23 stay unread. One more full
+    /// stream and it would not (`MESH_CONNECTION_WINDOW`).
+    #[tokio::test]
+    async fn streams_that_nobody_reads_do_not_hold_up_the_next_one() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let rig = UnreadRig::start(false).await;
+        let (streams, _, _answers) = rig.open(23).await;
+        let full = 23 * 1_250_000;
+        let (taken, _writers) = fill(streams, full).await;
+        assert_eq!(taken, full, "23 full streams");
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let exchange = async {
+            let (mut send, mut recv) = rig.member.open_bi().await.unwrap();
+            let mut unread = vec![];
+            for _ in 0..23 {
+                unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
+            }
+            let mut asked = vec![0u8; ask.len()];
+            // Side by side: the ask is larger than what may stay unread.
+            let ((), mut last) =
+                tokio::join!(async { send.write_all(&ask).await.unwrap() }, async {
+                    let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+                    last.read_exact(&mut asked).await.unwrap();
+                    last
+                });
+            let mut answer = vec![0u8; 64 * 1024];
+            last.write_all(&asked[..answer.len()]).await.unwrap();
+            recv.read_exact(&mut answer).await.unwrap();
+            (asked, answer)
+        };
+        let (asked, answer) = tokio::time::timeout(Duration::from_secs(60), exchange)
+            .await
+            .expect("the 24th stream stands still");
+        assert!(
+            asked == ask && answer == ask[..answer.len()],
+            "the bytes changed"
+        );
+    }
+
+    /// The other side of that number: with 24 full streams that nobody reads the
+    /// next one stands still, because less is left than the step in which noq
+    /// announces new room. Once one of the 24 is read, it goes on.
+    #[tokio::test]
+    async fn a_24th_full_stream_holds_up_the_others_until_one_is_read() {
+        use tokio::io::AsyncReadExt as _;
+        let rig = UnreadRig::start(false).await;
+        let (streams, _, _answers) = rig.open(24).await;
+        let full = 24 * 1_250_000;
+        let (taken, _writers) = fill(streams, full).await;
+        assert_eq!(taken, full, "24 full streams");
+        let (mut send, _recv) = rig.member.open_bi().await.unwrap();
+        let ask = vec![5u8; 8 * 1024 * 1024];
+        let sent = ask.clone();
+        let _writer = tokio::spawn(async move {
+            send.write_all(&sent).await.unwrap();
+            send
+        });
+        let mut unread = vec![];
+        for _ in 0..24 {
+            unread.push(rig.at_seat.conn.accept_stream().await.unwrap());
+        }
+        let read = async {
+            let mut asked = vec![0u8; ask.len()];
+            let mut last = rig.at_seat.conn.accept_stream().await.unwrap();
+            last.read_exact(&mut asked).await.unwrap();
+            asked
+        };
+        tokio::pin!(read);
+        let still = tokio::time::timeout(Duration::from_secs(5), &mut read).await;
+        assert!(
+            still.is_err(),
+            "the 25th stream went on beside 24 full ones"
+        );
+        // Its writer goes on for as long as somebody reads.
+        let mut one = unread.pop().unwrap();
+        let _reader = tokio::spawn(async move {
+            let mut piece = vec![0u8; 64 * 1024];
+            while one.read(&mut piece).await.is_ok_and(|n| n > 0) {}
+        });
+        let asked = tokio::time::timeout(Duration::from_secs(60), &mut read)
+            .await
+            .expect("the 25th stream stands still although one of the 24 is read");
+        assert!(asked == ask, "the bytes changed");
+    }
+
+    /// What is read makes room again: 64 MiB, twice the connection's limit, go
+    /// over one stream, read in pieces of 4 MiB, the largest frame of the
+    /// coordination protocol and more than one stream may hold.
+    #[tokio::test]
+    async fn a_transfer_larger_than_the_limits_goes_through_while_it_is_read() {
+        use tokio::io::AsyncReadExt as _;
+        const PIECE: usize = 4 * 1024 * 1024;
+        let rig = UnreadRig::start(false).await;
+        let (mut send, _recv) = rig.member.open_bi().await.unwrap();
+        let writer = tokio::spawn(async move {
+            for n in 0..16u8 {
+                send.write_all(&vec![n; PIECE]).await.unwrap();
+            }
+            send
+        });
+        let read = async {
+            let mut stream = rig.at_seat.conn.accept_stream().await.unwrap();
+            for n in 0..16u8 {
+                let mut piece = vec![0u8; PIECE];
+                stream.read_exact(&mut piece).await.unwrap();
+                assert!(piece.iter().all(|b| *b == n), "piece {n}");
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .expect("the transfer stands still");
+        drop(writer.await.unwrap());
+    }
+
+    /// The limits, and iroh's own values beside them: a builder that started
+    /// from noq's would lose the keep-alive and the path idle time. Read
+    /// through the config's `Debug`, as it has no getters.
+    #[test]
+    fn the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values() {
+        let shown = format!("{:?}", mesh_transport_config());
+        for expected in [
+            "max_concurrent_bidi_streams: 100,",
+            "max_concurrent_uni_streams: 0,",
+            " stream_receive_window: 1250000,",
+            " receive_window: 33554432,",
+            "datagram_receive_buffer_size: None,",
+            "max_idle_timeout: Some(30000),",
+            " keep_alive_interval: Some(5s),",
+            "default_path_keep_alive_interval: Some(5s),",
+            "default_path_max_idle_timeout: Some(15s),",
+            "max_remote_nat_traversal_addresses: Some(32),",
+        ] {
+            assert!(shown.contains(expected), "no `{expected}` in {shown}");
         }
     }
 

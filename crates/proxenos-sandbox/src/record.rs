@@ -28,8 +28,8 @@ pub struct SandboxRecord {
     /// [`crate::SandboxRegistry::get`] returns to callers.
     pub sandbox: Sandbox,
     /// `prost`-encoded `SandboxSpec` (see
-    /// [`crate::codec::encode_spec`]). Held verbatim so we can
-    /// round-trip without re-encoding.
+    /// [`crate::codec::encode_spec`]). The row gets it without its literal
+    /// environment variables.
     pub spec_payload: Vec<u8>,
     /// `prost`-encoded `ResourceLimits`. Duplicates the spec's
     /// embedded copy; the schema separates them so query-by-limit

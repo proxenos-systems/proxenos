@@ -178,6 +178,10 @@ pub struct WasiFeatures {
 }
 ```
 
+> **Implementation note, 2026-12-24 (#1071).** A create that asks for `NetworkingMode::Host` is
+> refused on every platform and tier, whatever the grant says. The value stays in the enum and in the
+> wire format (ruling rr-operator-host-network-1).
+
 ### The registry
 
 ```rust
@@ -358,7 +362,7 @@ Key Linux implementation choices:
 - **Landlock for filesystem.** On kernel 5.13+ with landlock enabled. Layer on top of the mount namespace: even if a mount is bind-mounted, landlock can restrict the operations allowed against it. Redundant with mount-namespace restrictions but cheap defense-in-depth.
 - **seccomp-BPF default profile.** A conservative allowlist derived from Docker's default, minus features that don't make sense for Proxenos's workloads (block keyctl, add_key, request_key; block most namespace-manipulation syscalls so a compromised agent can't break out; block bpf; block ptrace).
 - **No new privileges flag.** `prctl(PR_SET_NO_NEW_PRIVS, 1)` is set on every container init. Required for seccomp and for defense against setuid binaries.
-- **Network namespace is empty by default.** `NetworkingMode::DaemonOnly` gets only a lo interface and the daemon socket bind-mount; no veth to the host. `NetworkingMode::Host` shares the host's namespace and should be reserved for edge cases.
+- **Network namespace is empty by default.** `NetworkingMode::DaemonOnly` gets only a lo interface and the daemon socket bind-mount; no veth to the host. `NetworkingMode::Host` shares the host's namespace and should be reserved for edge cases. *As-built note, 2026-12-24 (#1071): a create that asks for `Host` is refused (ruling rr-operator-host-network-1).*
 - **Daemon socket mount.** The daemon's UDS at `$XDG_RUNTIME_DIR/proxenos-${uid}.sock` is bind-mounted into the container at `/run/proxenos/daemon.sock` (fixed path). Agents inside connect to this path. Phase 1's forward-compat note on bind-mounting from tmpfs becomes relevant here: smoke-test on the lowest supported kernel at Milestone 4.1.
 - **The bundled base image.** A minimal Debian slim rootfs with a statically-linked `proxenos-agent-entrypoint` binary that:
   - Reads a spec from stdin describing the actual command to run.

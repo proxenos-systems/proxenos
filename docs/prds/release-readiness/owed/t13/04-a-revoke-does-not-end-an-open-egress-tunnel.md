@@ -24,6 +24,9 @@ but leaves every open one running:
   *Later (2026-12-22, PR #1009): the field is now `shutdown`, and a plain
   tunnel sees it too. The text above describes the code before this item's
   fix.*
+  *Later (2026-12-24, PR #1068): a `.mesh` tunnel that is cut is now reset, so
+  the target drops what it had not read. A TCP tunnel still ends with a FIN, as
+  the close line says of both.*
 
 Neither the revocation's audit rows nor option 3's WARN
 (`warn_if_revoked`, proxy.rs ~570) says a tunnel is still open; the WARN

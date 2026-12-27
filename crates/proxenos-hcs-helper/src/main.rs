@@ -99,7 +99,7 @@ fn main() -> anyhow::Result<()> {
 
     // First: every mode runs as an administrator or LocalSystem, or may (owed
     // release-readiness/t9/156).
-    proxenos_hcs::load_dlls_from_system_dir_only()
+    proxenos_ipc::load_dlls_from_system_dir_only()
         .context("limit DLL loading to the Windows system folder")?;
 
     tracing_subscriber::fmt()

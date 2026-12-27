@@ -643,6 +643,119 @@ mod tests {
         );
     }
 
+    /// What the guest's list must leave out, and what a program cannot run
+    /// without, as literals: the tests above compare the list only with tables
+    /// of this crate, so a name added to both would pass them.
+    #[test]
+    fn the_allow_list_leaves_out_the_dangerous_calls_and_keeps_the_basic_ones() {
+        for denied in [
+            "keyctl",
+            "add_key",
+            "request_key",
+            "bpf",
+            "unshare",
+            "setns",
+            "ptrace",
+            "kexec_load",
+            "init_module",
+            "delete_module",
+            "swapon",
+            "swapoff",
+            "reboot",
+            "mount",
+            "umount2",
+            "pivot_root",
+        ] {
+            assert!(
+                !crate::SECCOMP_ALLOWLIST.contains(&denied),
+                "{denied} must not be in the allow-list"
+            );
+        }
+        for required in [
+            "read",
+            "write",
+            "openat",
+            "close",
+            "mmap",
+            "mprotect",
+            "munmap",
+            "futex",
+            "clock_nanosleep",
+            "epoll_wait",
+            "execve",
+            "exit_group",
+            "rt_sigaction",
+            "rt_sigprocmask",
+            "set_tid_address",
+            "landlock_restrict_self",
+        ] {
+            assert!(
+                crate::SECCOMP_ALLOWLIST.contains(&required),
+                "{required} must be in the allow-list"
+            );
+        }
+    }
+
+    /// The whole list once more, as a literal: a call that is added to the list and to
+    /// this crate's tables passes the tests above, and it fails here until somebody
+    /// writes it down a second time. Adding one is a security review.
+    #[test]
+    fn the_allow_list_is_exactly_this_one() {
+        let reviewed: BTreeSet<&str> = "
+            _llseek _newselect accept accept4 access adjtimex alarm arch_prctl bind
+            brk capget capset chdir chmod chown clock_adjtime clock_getres
+            clock_gettime clock_nanosleep close close_range connect copy_file_range
+            creat dup dup2 dup3 epoll_create epoll_create1 epoll_ctl epoll_ctl_old
+            epoll_pwait epoll_pwait2 epoll_wait epoll_wait_old eventfd eventfd2
+            execve execveat exit exit_group faccessat faccessat2 fadvise64
+            fadvise64_64 fallocate fchdir fchmod fchmodat fchown fchownat fcntl
+            fcntl64 fdatasync fgetxattr flistxattr flock fork fremovexattr fsetxattr
+            fstat fstat64 fstatat64 fstatfs fstatfs64 fsync ftruncate ftruncate64
+            futex futex_time64 futex_waitv futimesat get_mempolicy get_robust_list
+            get_thread_area getcwd getdents getdents64 getegid geteuid getgid
+            getgroups gethostname getitimer getpeername getpgid getpgrp getpid
+            getppid getpriority getrandom getresgid getresuid getrlimit getrusage
+            getsid getsockname getsockopt gettid gettimeofday getuid getxattr ioctl
+            kill landlock_add_rule landlock_create_ruleset landlock_restrict_self
+            lchown lgetxattr link linkat listen listxattr llistxattr lremovexattr
+            lseek lsetxattr lstat lstat64 madvise mbind membarrier memfd_create
+            mincore mkdir mkdirat mlock mlock2 mlockall mmap mmap2 mprotect
+            mq_getsetattr mq_notify mq_open mq_timedreceive mq_timedsend mq_unlink
+            mremap msgctl msgget msgrcv msgsnd msync munlock munlockall munmap
+            name_to_handle_at nanosleep newfstatat open open_by_handle_at openat
+            openat2 pause personality pipe pipe2 poll ppoll prctl pread64 preadv
+            preadv2 prlimit64 pselect6 pselect6_time64 pwrite64 pwritev pwritev2
+            read readahead readlink readlinkat readv recv recvfrom recvmmsg recvmsg
+            removexattr rename renameat renameat2 restart_syscall rmdir rt_sigaction
+            rt_sigpending rt_sigprocmask rt_sigqueueinfo rt_sigreturn rt_sigsuspend
+            rt_sigtimedwait rt_tgsigqueueinfo sched_get_priority_max
+            sched_get_priority_min sched_getaffinity sched_getattr sched_getparam
+            sched_getscheduler sched_rr_get_interval sched_setaffinity sched_setattr
+            sched_setparam sched_setscheduler sched_yield seccomp select semctl
+            semget semop semtimedop send sendmmsg sendmsg sendto set_mempolicy
+            set_robust_list set_thread_area set_tid_address setgid setgroups
+            setitimer setpgid setpriority setregid setresgid setresuid setreuid
+            setrlimit setsid setsockopt settimeofday setuid setxattr shmat shmctl
+            shmdt shmget shutdown sigaltstack signalfd signalfd4 socket socketpair
+            splice stat stat64 statfs statfs64 statx symlink symlinkat sync
+            sync_file_range syncfs sysinfo tee tgkill time timerfd_create
+            timerfd_gettime timerfd_gettime64 timerfd_settime timerfd_settime64
+            times tkill truncate truncate64 ugetrlimit umask uname unlink unlinkat
+            utime utimensat utimensat_time64 utimes vfork vmsplice wait4 waitid
+            write writev
+        "
+        .split_whitespace()
+        .collect();
+        let listed: BTreeSet<&str> = crate::SECCOMP_ALLOWLIST.iter().copied().collect();
+        assert_eq!(
+            listed,
+            reviewed,
+            "not reviewed: {:?}; gone: {:?}",
+            listed.difference(&reviewed).collect::<Vec<_>>(),
+            reviewed.difference(&listed).collect::<Vec<_>>(),
+        );
+    }
+
     /// `clone3` must stay OUT of the allow-list: the `clone3` override filter
     /// relies on the allow-list denying it (its `EPERM` default is the
     /// fail-safe if the override never installs). Allow-listing `clone3` would
@@ -975,6 +1088,57 @@ mod tests {
             }
         }
     }
+
+    /// After arming the full stack, `keyctl` returns `EPERM`: the kernel's
+    /// keyrings are out of reach. The operation number does not exist, which a
+    /// kernel answers with another error (`EOPNOTSUPP`, or `ENOSYS` without
+    /// keyrings), so `EPERM` can only come from the filter. Forked and
+    /// alloc-free after the fork, like the test above.
+    #[test]
+    fn keyctl_returns_eperm_after_arming() {
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+        let tty_ioctls = build_tty_ioctl_deny_program().expect("terminal-ioctl filter assembles");
+        // SAFETY: fork() in a test process; the child performs only
+        // async-signal-safe operations (seccomp/prctl via apply_filter over
+        // pre-built programs, one raw syscall with scalar arguments, an errno
+        // read, _exit) and never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok()
+                    && seccompiler::apply_filter(&tty_ioctls).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                // SAFETY: scalar arguments; no such operation, so nothing is
+                // read or written.
+                let rc = unsafe { libc::syscall(libc::SYS_keyctl, i32::MAX, 0, 0, 0, 0) };
+                let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                let code = if rc == -1 && errno == libc::EPERM {
+                    0
+                } else {
+                    10
+                };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                assert_eq!(
+                    libc::WEXITSTATUS(status),
+                    0,
+                    "0=EPERM, 70=arming failed, 10=the call reached the kernel"
+                );
+            }
+        }
+    }
+
     /// A real thread and a real spawn work under the PRODUCTION in-guest
     /// stack (`apply_allowlist`, the call `run` makes on the Firecracker
     /// tier): glibc ≥ 2.34 tries `clone3`, gets `ENOSYS` from the override,

@@ -32,8 +32,8 @@ use proxenos_types::SandboxId;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressOp {
     /// The sandbox whose per-sandbox channel carried the request, or `None`
-    /// for a host-loopback request (the host listener performs no caller
-    /// authentication BY DESIGN, `docs/future/0021`) and for a mesh serve.
+    /// for a host-loopback request (the host listener's one key names no
+    /// caller, BY DESIGN, `docs/future/0021`) and for a mesh serve.
     /// The channel is the identity, so this is structural, never read from
     /// the request.
     ///

@@ -37,6 +37,9 @@ Steps 1 and 3, on a Windows seat under an elevated token, at 15f96b23 (PR #1036'
 The owners of the key files on both installed Windows seats were read on 2026-12-16: each is the
 account that runs proxd, an owner this check admits.
 
+Since `future/0179` the refusal stands in `check_owner_only` (`crates/proxenos-ipc/src/owner_only.rs`), and no
+longer in `check_permissions`.
+
 Not run: proxd itself, neither unelevated nor elevated nor as SYSTEM. The tests call the key
 loaders.
 

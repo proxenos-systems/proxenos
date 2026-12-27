@@ -330,7 +330,7 @@ async fn a_coordinator_rebuilt_after_each_cycle() {
         let before = box_.memory();
         let held: Arc<dyn MeshConn> = Arc::from(
             member
-                .dial_with_relay(id(COORD_SEED), &relay_url, &[], proxenos_mesh::COORD_ALPN)
+                .dial_coordination(id(COORD_SEED), Some(&relay_url), &[])
                 .await
                 .expect("rig: the member connects"),
         );

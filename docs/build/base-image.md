@@ -233,6 +233,8 @@ The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
 from the same commit and points the hatch at it for the whole job. The daemon's
 Firecracker-tier tests then run against this commit's guest, and the lane's
 Firecracker live step unpacks it once into `RUNNER_TEMP` and boots its two files.
+Where the `linux` job is hosted and main's kernel is in the cache, its last steps
+build a copy too, for `proxenos-sandbox`'s live tests alone; they block nothing.
 
 In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
 configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
@@ -252,12 +254,12 @@ offered only when the startup probe also passes:
 
 - `/dev/kvm` opens read-write for the daemon's user (Fedora-family ships it
   0666; elsewhere add the user to the `kvm` group);
-- the pinned `firecracker` VMM (`v1.16.2` or a later `v1.16.x`) resolves. The
+- the pinned `firecracker` VMM (`v1.19.0` or a later `v1.19.x`) resolves. The
   daemon looks in this order: `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml
   `firecracker_binary` ▸ the `firecracker` beside the running `proxd` ▸
   `PATH`. **A Linux bundle ships it beside `proxd`** (since 2026-10-01; ADR
   0023 decision 7, as built): `assets/firecracker-vmm/fetch.sh` fetches
-  upstream's x86_64 release (v1.16.2 today), checks the tarball and the
+  upstream's x86_64 release (v1.19.0 today), checks the tarball and the
   binary against sha256 pins, and never extracts the jailer. selfhost stages
   it as `bin/builds/<sha>/firecracker`, beside that build's `proxd` (a flat
   install from before the build directories kept `bin/firecracker-<sha>`
@@ -322,10 +324,12 @@ Two results are newer than T9, both of 2026-12-21, with their hashes in that
 date's blocks under "Verifying a rebuild": the macOS guest is stable cold on one
 Mac; and on Odin a pair of each Linux-built image matched although every build
 ran its own package install.
-Across hosts, two pairs are measured: a Firecracker guest's (after the table),
-and a macOS guest's, where the entrypoint is the only file whose content differs
-between a CI build and a Mac's (`owed/release-readiness/t9/02` lists what was not
-compared). Nothing more is claimed, two Macs included.
+Across hosts, three pairs are measured: a Firecracker guest's (after the table);
+a macOS guest's between a CI build and a Mac's, where the entrypoint is the only
+file whose content differs; and a macOS guest's between two CI runners of one
+dispatch run, equal down to the archive (2026-12-24).
+`owed/release-readiness/t9/02` has the last two and lists what was not compared.
+Nothing more is claimed, two Macs included.
 
 | Image | Host | Result |
 |---|---|---|
@@ -933,7 +937,7 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (two copies),
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (three copies),
 #     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on

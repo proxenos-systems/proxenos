@@ -748,11 +748,11 @@ async fn flood_once(
         tasks.push(tokio::spawn(async move {
             while Instant::now() < stop {
                 match client
-                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .dial_for_test(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
                     .await
                 {
                     Ok(conn) => {
-                        let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                        let conn: Arc<dyn MeshConn> = conn;
                         match kind {
                             Flood::Silent => {
                                 let _ = conn.closed().await;
@@ -922,10 +922,10 @@ async fn fresh_key_handshakes(child: &Child_, n: u64, salt: u64) {
                 .unwrap()
                 .0;
                 if let Ok(conn) = t
-                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .dial_for_test(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
                     .await
                 {
-                    let _ = submit_on(Arc::from(conn), &body).await;
+                    let _ = submit_on(conn, &body).await;
                 }
                 t.close().await;
             }
@@ -1430,10 +1430,10 @@ async fn m3_long_flood_then_ninety_seconds() {
             tasks.push(tokio::spawn(async move {
                 while Instant::now() < stop {
                     if let Ok(conn) = client
-                        .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                        .dial_for_test(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
                         .await
                     {
-                        let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                        let conn: Arc<dyn MeshConn> = conn;
                         match kind {
                             Flood::Silent => {
                                 let _ = conn.closed().await;

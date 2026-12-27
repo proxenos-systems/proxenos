@@ -15,11 +15,19 @@ ambient-authority model where any process running as the user can
 read every secret in the user's keyring is exactly the failure mode
 prompt injection makes urgent.
 
-The broker's defining property: **secrets never enter agent context,
-agent process memory, log files, or persistent state outside the
-OS-protected backend**. Agents and tasks receive `HandleId` UUIDs;
-the broker attaches the secret bytes to outbound operations at the
-moment of use and zeroizes them immediately after.
+The broker's defining property: **stored secrets lie in the
+OS-protected backend, and proxd writes them to no log file and no
+state of its own**. Agents and tasks receive `HandleId` UUIDs. For an
+operation that proxd does itself, such as a model request, proxd adds
+the secret outside the sandbox; the agent never has it. proxd keeps a
+hosted model's key in its own memory after the first use, until the
+key is found revoked or missing, or proxd stops. When a provider
+refuses the key in a probe, proxd reads it from the backend again and
+keeps that copy. It checks at every use that the key is not revoked.
+The owner can choose to put a secret into a sandbox, by naming it in a
+recipe; then every program in that sandbox can read it. A recipe that
+calls a provider directly does this, and so does the interactive
+Claude Code recipe ([`harness-recipes.md`](harness-recipes.md)).
 
 This property extends to the **network egress path**. A
 `DnsAllowList` sandbox's only off-box byte-stream route is the daemon's

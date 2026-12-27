@@ -171,6 +171,11 @@
    > the unedited decision because editing a closed phase's PRD body
    > rewrites the record of what that phase believed.
 
+   > **Errata (2026-12-25, coordinator-roles part 1).** A target that is a
+   > member but has lost its own capability key labels those closes `revoked`
+   > too, and its log says `keyless(local)`. Under the `audit` posture its
+   > grant clause still closes nothing.
+
 6. **Authorization stays three-layer.** ALPN admission (may this seat reach
    sshd at all — `ssh-admission`) → agent signing policy (may this key sign
    for this host — `ssh-signing`, phase-3) → target `authorized_keys` (may

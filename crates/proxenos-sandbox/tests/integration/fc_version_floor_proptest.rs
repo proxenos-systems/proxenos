@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The Firecracker version floor as a property (CVE-2026-122192 /
-//! GHSA-48ww-rqpp-2mgm): a `--version` first line `Firecracker v1.16.<n><tail>`
+//! The Firecracker version floor as a property: a `--version` first line
+//! `Firecracker <the pinned line><n><tail>`
 //! passes the startup probe iff the tail ends the patch (nothing or
 //! whitespace) and `n >= FIRECRACKER_MIN_PATCH`, or the tail is a `-`
 //! pre-release suffix and `n > FIRECRACKER_MIN_PATCH`; any other character
@@ -51,9 +51,11 @@ proptest! {
         zero_padded in prop::bool::weighted(0.2),
         tail in tail(),
     ) {
+        // Not `>=`: clippy denies it against a floor of 0.
+        let at_floor = patch.cmp(&FIRECRACKER_MIN_PATCH).is_ge();
         let (suffix, want) = match &tail {
-            Tail::End => (String::new(), patch >= FIRECRACKER_MIN_PATCH),
-            Tail::Space(s) => (s.clone(), patch >= FIRECRACKER_MIN_PATCH),
+            Tail::End => (String::new(), at_floor),
+            Tail::Space(s) => (s.clone(), at_floor),
             Tail::PreRelease(s) => (s.clone(), patch > FIRECRACKER_MIN_PATCH),
             Tail::Other(c, s) => (format!("{c}{s}"), false),
         };

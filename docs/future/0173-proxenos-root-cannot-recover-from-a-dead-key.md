@@ -46,7 +46,7 @@ key's keychain blob, but not a usable key.
   | to root-2 | 23m36s | 15m44s |
   | to root-3 | 16m20s | 8m39s |
 
-## The proposal (two parts, separable)
+## The proposal (three parts, separable)
 
 1. **Offer a reset only after the key has proven dead.** When `signer.sign`
    fails with the SE's refusal, replace the raw alert with plain words, for
@@ -62,6 +62,11 @@ key's keychain blob, but not a usable key.
    check has to sign, and the key's `.userPresence` access control makes every
    sign prompt for Touch ID. So a proactive check costs a prompt per use.
    Option 1's in-context message may be enough on its own.
+
+3. **Never seed a baseline beside a key that was already there** (added 2026-12-25, from the review of
+   #1085). `createRoot` (`ContentView.swift`) writes an epoch-0 baseline whenever it finds none, also
+   when the signer loaded an existing key. It takes a keychain read that fails at launch and a lost
+   baseline together. Fix: write it only for a key just made, which the signer has to report.
 
 **Not proposed here:** a general "retire this root" for a *live* key. It
 destroys the only root. It adds little for an attacker, since anyone holding the

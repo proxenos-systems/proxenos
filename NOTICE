@@ -53,7 +53,7 @@ artifacts carry them, each with its license texts:
 
 - firecracker  (assets/firecracker-vmm)
   The Firecracker micro-VM monitor, upstream x86_64 release binary, version
-  v1.16.2, fetched and sha256-verified by assets/firecracker-vmm/fetch.sh.
+  v1.19.0, fetched and sha256-verified by assets/firecracker-vmm/fetch.sh.
   The jailer from the same release is not redistributed.
   Upstream: https://github.com/firecracker-microvm/firecracker
   License:  Apache-2.0; the portions from The Chromium OS Authors are under

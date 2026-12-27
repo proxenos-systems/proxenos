@@ -1649,16 +1649,6 @@ struct ErrorPresentation {
         #expect(!text.contains("alreadySigned("))
     }
 
-    /// The floor refusal speaks identity-event language: it names both
-    /// epochs and says refuse-not-skip.
-    @Test func floorRefusalNamesBothEpochsAndTheResolution() {
-        let text = presentableDescription(
-            CeremonyError.epochBehindFleet(signing: 6, installed: 8))
-        #expect(text.contains("epoch 6") && text.contains("epoch 8"))
-        #expect(text.contains("BEHIND"))
-        #expect(text.contains("identity reset"))
-    }
-
     @Test func foreignErrorsKeepTheirRawDetail() {
         struct Opaque: Error {}
         #expect(presentableDescription(Opaque()).contains("Opaque"))
@@ -1812,7 +1802,7 @@ struct AnchorSeededRecovery {
             request: request(new: [newMember("11")], id: "y", installedEpoch: 6),
             baseline: seed, recovering: true)
         try #require(floor.count == 1)
-        #expect(floor[0].contains("BEHIND"))
+        #expect(floor[0].contains("given as 6, but this phone would sign epoch 6 next"))
     }
 }
 

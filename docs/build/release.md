@@ -53,6 +53,9 @@ then follow §3. `tools/licences/README.md`, "The sources", says what is in each
 Before a release PR, read kernel.org's newest release of the line that both `build-kernel.sh` name
 (6.18). If it is newer than ours, move both guest kernels to it in that PR, or write there why not.
 
+Before a release PR, read the table in Firecracker's `docs/RELEASE_POLICY.md` too. If the line we ship
+(v1.19) ends within three months, file an owed item for the move to a newer one.
+
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
 often a generic text; re-pin or drop each entry (`tools/licences/README.md`). It never fails the run
@@ -176,7 +179,27 @@ The first line must print exactly one release, with `isDraft` true.
    version that `Cargo.lock` pins, named in its header. A bump of that plugin re-checks it
    against the plugin's verify code before the next publish.
 4. **Step 1 again.** Re-run its checks: the tag must still point at `<sha>`.
-5. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+5. **The Linux guest boots.** On a Linux machine with `/dev/kvm`, in the download directory, with a checkout at `<sha>` in
+   `$CHECKOUT`:
+
+       mkdir -m 700 guest guest/bundle guest/home guest/state guest/run && zstd -dc proxd-linux-*.tar.zst | tar -C guest/bundle --strip-components=1 -xf -
+       G="$PWD/guest"
+       env -i PATH=/usr/bin:/bin HOME="$G/home" XDG_RUNTIME_DIR="$G/run" DBUS_SESSION_BUS_ADDRESS="unix:path=$G/run/no-bus" \
+         "$G/bundle/proxd" --state-dir "$G/state" --node-name guest-check
+
+   It must stop with `backend doctor probe failed`. That is meant: the bus address leads nowhere, so this `proxd`
+   unpacks its guest and ends before it can touch a seat on the same machine. `cat "$G/state/firecracker-guest/.hash"`
+   must print the Firecracker guest's sha256 from the draft's text. Then, in `$CHECKOUT`:
+
+       : > "$G/empty"
+       PROXENOS_PREBUILT_BASE_IMAGE="$G/empty" PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
+       PROXENOS_FIRECRACKER_BINARY="$G/bundle/firecracker" \
+       PROXENOS_FIRECRACKER_GUEST_KERNEL="$G/state/firecracker-guest/vmlinux" \
+       PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$G/state/firecracker-guest/rootdisk.ext4" \
+         cargo nextest run --locked -p proxenos-sandbox --test integration -E 'test(/^firecracker::live_/)'
+
+   Every test must pass, in about a minute once built. The AppImage carries the same guest archive in a `proxd` of its own; this check does not start that one.
+6. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
    draft stops here: it was the rehearsal.
 
 Publish only if every check passes:

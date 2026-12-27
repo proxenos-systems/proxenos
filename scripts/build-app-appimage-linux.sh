@@ -106,6 +106,11 @@ trap 'rm -rf "${TOOLING}"' EXIT
 mkdir "${TOOLING}/tauri"
 "${REPO_ROOT}/scripts/fetch-appimage-tooling.sh" "${TOOLING}/tauri"
 RUNTIME="${TOOLING}/tauri/runtime-x86_64"
+# tauri-cli 2.13 looks for these two in a folder of their own.
+mkdir "${TOOLING}/tauri/linuxdeploy-07333c6-x86_64" "${TOOLING}/tauri/linuxdeploy-plugin-appimage-x86_64"
+mv "${TOOLING}/tauri/linuxdeploy-07333c6-x86_64.AppImage" "${TOOLING}/tauri/linuxdeploy-07333c6-x86_64/"
+PLUGIN="${TOOLING}/tauri/linuxdeploy-plugin-appimage-x86_64/linuxdeploy-plugin-appimage.AppImage"
+mv "${TOOLING}/tauri/linuxdeploy-plugin-appimage.AppImage" "${PLUGIN}"
 
 # A check build (PRs, the merge queue) needs to know the app compiles, bundles
 # and repacks, not that its code is fast. Unoptimized, our crates compile ~8x
@@ -195,7 +200,7 @@ TAURI_CFG="${TAURI_CFG}}"
 # tauri finds the checked tools in its cache and downloads nothing. The mirror
 # host does not exist, so a GitHub release file a later tauri-cli adds or renames
 # fails to download instead of arriving unchecked. The switch covers no other
-# URL; tauri-cli 2.12.3 fetches these tools from no other. LDAI_RUNTIME_FILE is
+# URL; tauri-cli 2.13.1 fetches these tools from no other. LDAI_RUNTIME_FILE is
 # the AppImage plugin's own switch: without it the plugin downloads a runtime
 # itself.
 ( cd "${REPO_ROOT}/app" && bun install \
@@ -210,6 +215,12 @@ BUNDLE_DIR="${TARGET_DIR}/release/bundle/appimage"
 APPIMAGE="$(find "${BUNDLE_DIR}" -maxdepth 1 -type f -name '*.AppImage' 2>/dev/null | head -1)" || true
 if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then
     echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${BUNDLE_DIR}" >&2
+    exit 1
+fi
+# tauri copies its tools here. Without a plugin in its cache it only logs an
+# error and goes on with the one inside linuxdeploy, so that is checked.
+if ! cmp "${PLUGIN}" "${BUNDLE_DIR}/tools/linuxdeploy-plugin-appimage.AppImage" >&2; then
+    echo "build-app-appimage-linux.sh: tauri did not use the checked linuxdeploy-plugin-appimage: does this tauri-cli look for it elsewhere?" >&2
     exit 1
 fi
 
@@ -365,7 +376,6 @@ install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxen
 # appimagetool ships inside the checked linuxdeploy-plugin-appimage.AppImage;
 # extract it (--appimage-extract needs no FUSE, unlike a normal run).
 # --runtime-file below: without it appimagetool downloads a runtime itself.
-PLUGIN="${TOOLING}/tauri/linuxdeploy-plugin-appimage.AppImage"
 ( cd "${WORK}" && mkdir -p tool && cd tool && "${PLUGIN}" --appimage-extract >/dev/null )
 APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
 

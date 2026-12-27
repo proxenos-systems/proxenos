@@ -410,8 +410,10 @@ fn prepare_service(
 /// folder and the folders above by the time these are looked at.
 ///
 /// `account` defaults to `LocalSystem` at the CLI layer. **Privilege floor:** the
-/// helper only needs the HCS VM-lifecycle rights, which `LocalSystem` has; the
-/// narrower target is the `Hyper-V Administrators` group (`S-1-5-32-578`). That is
+/// helper needs the HCS VM-lifecycle rights and has to add shared folders with the
+/// connecting user's token (owed release-readiness/t6/03), which `LocalSystem` can; the
+/// narrower target is the `Hyper-V Administrators` group (`S-1-5-32-578`; whether an
+/// account in that group can add the shares was not measured). That is
 /// a *group*, not a runnable service account, so narrowing isn't a one-liner — it
 /// means a dedicated service account (or a virtual account) ADDED to that group,
 /// and whether the HvSocket/HCS rights survive that drop has to be measured on a
@@ -518,7 +520,7 @@ fn vmcompute_autostart_command() -> anyhow::Result<Command> {
 /// this exe's own folder first, and whoever can write there would choose what an
 /// administrator runs (owed release-readiness/t9/156).
 fn windows_program(name: &str) -> anyhow::Result<Command> {
-    let folder = proxenos_hcs::system_dir().context("find the Windows system folder")?;
+    let folder = proxenos_ipc::system_dir().context("find the Windows system folder")?;
     Ok(Command::new(folder.join(name)))
 }
 
@@ -663,8 +665,15 @@ fn judge_program(
         matches!(part, Component::Normal(name)
             if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
     });
-    // First, so that the advice below names a path that has just passed.
-    judge(resolved)?;
+    let leads = format!("{} leads to {}", given.display(), resolved.display());
+    // First, so that the advice below names a path that has just passed. A refusal
+    // here says how the path as given led to this one, and gives no advice.
+    judge(resolved).map_err(|refusal| {
+        if given == resolved {
+            return refusal;
+        }
+        refusal.context(leads.clone())
+    })?;
     let as_given = if trimmed {
         Err(anyhow::anyhow!("a name on it ends in a dot or a space"))
     } else {
@@ -675,9 +684,7 @@ fn judge_program(
             return refusal;
         }
         refusal.context(format!(
-            "{} leads to {}. If that is the program you mean, start it or name it by that path",
-            given.display(),
-            resolved.display()
+            "{leads}. If that is the program you mean, start it or name it by that path"
         ))
     })?;
     // Nobody else can change either path now. But a link may have been on the
@@ -719,9 +726,9 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
         return Ok(());
     }
     anyhow::bail!(
-        "another account can change what runs from {}:\n{}\nThey may have changed it already. Get it \
-         again, into a folder that only you can change, such as one under your user folder, and \
-         use that one.",
+        "another account may be able to change what runs from {}:\n{}\nThey may have changed it \
+         already. Get it again, into a folder that only you can change, such as one under your \
+         user folder, and use that one.",
         program.display(),
         found.join("\n")
     )
@@ -1207,7 +1214,7 @@ mod tests {
     /// beside this exe first.
     #[test]
     fn windows_programs_are_started_from_the_system_folder() {
-        let system = proxenos_hcs::system_dir().unwrap();
+        let system = proxenos_ipc::system_dir().unwrap();
         for (command, exe) in [
             (vmcompute_autostart_command(), "sc.exe"),
             (
@@ -1284,7 +1291,7 @@ mod tests {
     /// the temp folder's access list is the machine's.
     #[test]
     fn a_program_that_only_windows_can_change_gets_a_logon_task() {
-        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let program = proxenos_ipc::system_dir().unwrap().join("schtasks.exe");
         let (registered, command) = daemon_task(program.to_str(), &account()).unwrap();
         assert_eq!(registered, resolve_program(&program).unwrap());
         let quoted = format!("\"{}\"", registered.display());
@@ -1295,7 +1302,8 @@ mod tests {
     }
 
     /// The advice to name a program by its own path is not given when that path is
-    /// refused as well. Here it differs from the one given only in the letters' case.
+    /// refused as well, but the path as given is named. Here the two differ only in
+    /// the letters' case.
     #[test]
     fn a_program_that_is_refused_by_its_own_path_gets_no_advice_to_use_it() {
         let root = Folder::new("proxenos-t9-156-advice");
@@ -1307,11 +1315,11 @@ mod tests {
             "{:#}",
             daemon_task(Some(&given), &account()).expect_err("refused")
         );
-        let own = format!(
-            "another account can change what runs from {}:",
-            proxd.display()
+        let own = proxd.display();
+        let both = format!(
+            "{given} leads to {own}: another account may be able to change what runs from {own}:"
         );
-        assert!(refusal.starts_with(&own), "{refusal}");
+        assert!(refusal.starts_with(&both), "{refusal}");
     }
 
     /// The root is a step of its own, unless the program lies in it.
@@ -1344,7 +1352,7 @@ mod tests {
     #[test]
     fn a_program_that_a_link_leads_to_is_refused() {
         let root = Folder::new("proxenos-t9-156-followed");
-        let program = proxenos_hcs::system_dir().unwrap().join("schtasks.exe");
+        let program = proxenos_ipc::system_dir().unwrap().join("schtasks.exe");
         let link = root.0.join("link");
         mklink_junction(&link, program.parent().unwrap());
         let given = link.join("schtasks.exe");

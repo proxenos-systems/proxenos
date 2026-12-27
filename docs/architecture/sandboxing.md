@@ -14,16 +14,23 @@ A sandbox is a unit of isolated execution with a host-OS-native implementation,
 composed behind the [`SandboxRegistry`](capabilities.md) trait
 ([`registry_impl.rs`](../../crates/proxenos-sandbox/src/registry_impl.rs)):
 
-- **Linux / WSL** — a `libcontainer`-managed container: cgroup v2 resource
-  limits, an allow-list seccomp profile, landlock RO/RW path partitioning, and
-  a user namespace that maps the container's `uid 0` to the daemon's host UID
+- **Linux / WSL** — by default a Firecracker micro-VM, reached over hybrid
+  vsock ([ADR 0023](../decisions/0023-linux-microvm-firecracker-backend.md)).
+  Only when the owner opts in
+  ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)), a
+  `libcontainer`-managed container: cgroup v2 resource limits, an allow-list
+  seccomp profile, landlock RO/RW path partitioning, and a user namespace that
+  maps the container's `uid 0` to the daemon's host UID
   ("root inside, daemon outside").
 - **macOS** — an Apple Virtualization Framework VM (`proxenos-avf`), reached over
   a per-VM virtio-vsock listener.
+- **Windows** — a Linux virtual machine of the Host Compute Service, reached
+  over HvSocket.
 - **WASM** — a Wasmtime instance (deferred to milestone 4.6).
 
-The two native backends are `cfg`-mutually-exclusive; the registry holds the
-single host-OS backend behind a per-target type alias.
+The native backends are `cfg`-mutually-exclusive; the registry holds the
+host-OS backend behind a per-target type alias, and on Linux the micro-VM
+backend beside it.
 
 ### Filesystem mounts
 
@@ -69,20 +76,26 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   9P2000.L (the vendored `p9` crate, `backend/fc_shares.rs`) over one
   per-share hybrid-vsock mux listener (`52003`–`52006`, `MAX_P9_SHARES = 4`);
   a read-only `Bind` is refused typed (rw-only on this tier). Each serving
-  connection runs on a dedicated landlocked `std::thread` — the sole fs
-  boundary; fail-closed on landlock-less kernels. The guest mounts via the
-  `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
-  CREATION is admitted under the ADR 0027 target-containment policy.
+  connection runs on a dedicated landlocked `std::thread`, which confines every
+  open, create, remove, rename and link; fail-closed on landlock-less kernels.
+  One connection per share for the VM's life. A listing leaves out a name that
+  is not valid UTF-8 (one WARN per share) and a file that vanishes meanwhile.
+  The guest mounts via the `proxenos.mount9p.<i>` cmdline branch (`trans=fd`,
+  `cache=mmap`); symlink CREATION is admitted under the ADR 0027
+  target-containment policy.
   `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before
   `InstanceStart` iff the directive (an unrequested channel has no listener)
   and served by the container tier's own accept loop; `/run/proxenos` is a
   backend-synthesized tmpfs over the rootdisk's baked directory and in the
   guest's landlock RW set unconditionally.
-- **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share entry in the
-  compute-system document (`Devices.Plan9.Shares[]`): the PLATFORM serves, the
-  daemon runs no file server. ALL of a UVM's shares mux on HvSocket port 564,
+- **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share that the
+  helper adds to the started VM with the user's own token, without admin
+  rights: the PLATFORM serves, with that user's rights, and the daemon runs
+  no file server. A folder that the user may not open fails the create. ALL
+  of a UVM's shares mux on HvSocket port 564,
   distinguished by `AccessName` (the 9p `aname`); flags
-  `LinuxMetadata | CaseSensitive (| ReadOnly)` — rw→12, ro→13 (RO admitted,
+  `LinuxMetadata | CaseSensitive | UseShareRootIdentity (| ReadOnly)` —
+  rw→28, ro→29 (RO admitted,
   enforced host-side by vp9fs). Same guest `proxenos.mount9p.<i>` branch as
   Firecracker (dial CID 2:564 over hv_sock). `AgentSocket` is **refused
   typed** at two doors with one text (`WINDOWS_AGENT_SOCKET_REFUSAL`: the
@@ -99,8 +112,10 @@ such as `/run/proxenos-data` is outside this reservation. The declared-path
 check does not resolve arbitrary symlinks in guest shares or consult the host filesystem.
 
 On the read-only-root VM tiers (FC + HCS) the recipe ROLE mounts split per
-`launch_realization` (byzantion/9.5/9.10): harness → writable guest tmpfs
-ALWAYS; workspace → share iff a host path is supplied, guest tmpfs otherwise.
+`launch_realization` (byzantion/9.5/9.10; the harness image since
+2026-10-20): harness → the recipe's harness image, kept for later launches, or
+guest tmpfs when the launch's lifecycle does not admit `allow_writable_binds`;
+workspace → share iff a host path is supplied, guest tmpfs otherwise.
 
 **AVF enforces read-only at the mount/device layer, not in-guest.** A write to
 the RO rootdisk or a RO virtio-fs share is denied with `EROFS`, where the Linux
@@ -117,9 +132,10 @@ remain a separate, deferred decision
 
 Per [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md), a
 sandboxed harness has no ambient network, filesystem, keychain, or host-process
-access. Everything it obtains from the platform arrives over **one** channel —
-the daemon socket, bind-mounted into the sandbox (Linux) or reached over vsock
-(macOS):
+access. Everything it obtains from the platform arrives over the daemon channels
+of its own sandbox (control, network egress, inference): vsock on macOS and in
+the Linux micro-VM, HvSocket on Windows, and sockets that are bind-mounted into
+it only in the Linux container tier:
 
 - **Credentials** arrive as environment variables, resolved by the daemon via
   `Broker::use_handle_from_sandbox` and pushed over the control channel as a
@@ -199,7 +215,9 @@ identities and signatures only. Per PRD decisions 2–6
   gate's qualifier. Create WARNs (advisory, the N12 shape) on a `.ssh` bind
   into an agent-brokered sandbox, read-only binds included (ADR 0037; a
   writable one names both hazards) — pinned by
-  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`.
+  `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`. With or
+  without the broker, a read-only one also WARNs that the sandbox can read the
+  private keys there.
 - **Attribution by listener, never by peer credential.** The per-sandbox
   `agent.sock` attributes every request to the sandbox whose control
   directory holds it; nothing reads `SO_PEERCRED`. A process at the daemon's
@@ -409,7 +427,7 @@ The daemon never bind-mounts the **shared** host socket into a sandbox. Instead,
 each sandbox gets its **own** daemon socket whose listener speaks **only** the
 control-channel handshake protocol:
 
-- **Linux** — the backend binds a per-sandbox Unix socket at
+- **Linux container tier** — the backend binds a per-sandbox Unix socket at
   `${state_dir}/sandbox-sockets/<sandbox_id>.sock`, owns its accept loop, and
   bind-mounts *that* socket into the one sandbox at `/run/proxenos/daemon.sock`.
   The accept loop hands a first-frame `SandboxControlHello` to the supervisor
@@ -417,6 +435,8 @@ control-channel handshake protocol:
 - **macOS** — the per-VM virtio-vsock listener (`run_vsock_listener_loop`) is
   the same shape: control-channel-only, owned by the backend. macOS is the
   reference model the Linux listener mirrors.
+- **Linux micro-VM and Windows** — the same shape again: one control listener
+  per VM, over hybrid vsock and HvSocket.
 
 So a sandbox's only daemon byte-path is a listener that *cannot* yield a session:
 the property is structural (by construction the sandbox can never reach an

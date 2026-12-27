@@ -126,15 +126,14 @@ pub mod store;
 pub mod supervisor;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod unpack;
 pub mod wasm;
 pub mod windows_guest_image;
 
 pub use attach::{AttachCommand, AttachEvent, AttachInput, AttachSession};
 pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
-pub use base_image::{
-    BASE_IMAGE_TARBALL, UnpackOutcome, embedded_hash, rootfs_path, unpack_if_needed,
-};
+pub use base_image::{BASE_IMAGE_TARBALL, embedded_hash, rootfs_path, unpack_if_needed};
 pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
@@ -154,4 +153,5 @@ pub use ssh_plumbing::SeatPinLookup;
 pub use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 pub use store::{NetworkConnectionRow, SandboxStore};
 pub use supervisor::{SandboxControlHello, SandboxSupervisor};
+pub use unpack::UnpackOutcome;
 pub use wasm::{DaemonBridge, InstanceHandle, RuntimeCapabilities, WasmError, WasmRuntime};

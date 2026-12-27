@@ -1,0 +1,22 @@
+diff --git a/crates/proxenos-hcs-helper/src/shares.rs b/crates/proxenos-hcs-helper/src/shares.rs
+index 3a8137033..653aeae61 100644
+--- a/crates/proxenos-hcs-helper/src/shares.rs
++++ b/crates/proxenos-hcs-helper/src/shares.rs
+@@ -117,17 +117,6 @@ fn open_in_place(token: &UserToken, path: &str) -> anyhow::Result<File> {
+     let file = token
+         .open_file(Path::new(path))
+         .map_err(|e| anyhow::anyhow!("refusing a VM that boots from {path}: {}", why(&e)))?;
+-    let own =
+-        proxenos_ipc::opened_path(&file).with_context(|| format!("find where {path} lies"))?;
+-    let own = proxenos_ipc::without_verbatim_drive_prefix(&own);
+-    let given = proxenos_ipc::without_verbatim_drive_prefix(Path::new(path));
+-    // Windows gives the name as it is on the disk. proxd sends that name; one from before
+-    // owed release-readiness/t6/03 sent the path as it stood, perhaps in another case.
+-    anyhow::ensure!(
+-        own.as_os_str().eq_ignore_ascii_case(given.as_os_str()),
+-        "refusing a VM that boots from {path}: that leads to {}",
+-        own.display()
+-    );
+     Ok(file)
+ }
+ 

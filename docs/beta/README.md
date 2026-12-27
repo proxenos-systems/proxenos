@@ -31,7 +31,8 @@ renew.
 | The entitlement service's log | a note each time your machines fetch their daily pass, one each time the app ties a purchase to your root, and one each time Apple sends a notification about your purchase. None of them names your root, your machines or your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
 | The web proxy's error log | your IP address, only if a request fails at the proxy (for example during the few seconds of the weekly restart) | the entitlement host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the entitlement host restarts |
 | Who you are ↔ your root's fingerprint | your name or email beside your fingerprint | the operator's private notes, never the repository | deleted within 30 days of the beta's end |
-| The relay's memory | which meshes and machines are connected, and the IP address and port each machine connects from | memory only | while the relay runs |
+| Your first member list and your root's public key | the two files your phone shares when you sign: the list (for each machine its two ids, its public key, two fixed labels that are the same for every tester, and the date its certificate ends; and the relay) and your root's public key. Nothing secret is in them, and the names you typed on the phone are not in the list | the operator's computer, for the check before your machines join | deleted at the end of the setup session |
+| The relay's memory | which meshes and machines are connected, your root's public key and its fingerprint, the IP address and port each machine connects from, and the newest member list that one of your machines has handed to it, with every machine in it, connected or not (what a list holds: the row above), and that list's number | memory only | while the relay runs |
 | The relay's system log | the relay's own status messages, and notes of connections it failed to set up. Your machines' IP addresses, their mesh ids and your root's fingerprint are not written there, though an error message is not filtered and could include an IP address or a mesh id | the relay host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the relay host restarts |
 | TestFlight | your Apple identity as a tester, crash reports, and any feedback or screenshots you send | Apple; the crash reports and feedback Apple passes on to us are kept in App Store Connect | Apple's policy |
 
@@ -42,8 +43,8 @@ anyone.
 
 ## The desktop app
 
-- **It doesn't update itself during the beta.** Its updater looks for
-  releases in a repository that is still private, so it can't find them.
+- **It doesn't update itself for now.** Its updater looks for
+  a published release, and there is none yet, so it finds nothing.
   When a new build is ready, the operator sends it to you and you install
   it by hand.
 - **On Linux, the AppImage is not signed.** It comes from the operator
@@ -56,6 +57,23 @@ anyone.
   yet: its ceremony composer only handles changes that touch no grants, and
   the tool that composes a new mesh doesn't ship in any download. So
   onboarding is a session with the operator.
+- **Check four things on the phone before you sign your mesh's first member
+  list.** The "Add machine" rows are your machines plus one. Each of your
+  machines' rows shows the first 16 characters of the endpoint id and of the
+  capability key that `proxd identity` printed on that machine. The
+  remaining row is the beta relay's coordinator: it reads "No capability
+  key" and shows `7b430383ad6895d1`. Its whole endpoint id is
+  `7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b`. The
+  relay's row reads `usw1-1 · Relay authorized` and
+  `https://usw1-1.relay.beta.proxenos.systems  (us-west)`. If one of these
+  is not so, close without signing and tell the operator.
+- **What the coordinator does.** Your phone signs the list of machines in your
+  mesh, but it isn't always on, and it sends the list nowhere itself. Once a
+  new list is on one of your machines, the coordinator gets it from there,
+  holds it and hands it to the others, and it helps them find each other.
+  When you remove a machine, that is how the others find out. It can't change
+  the list: only your phone can sign it, and every machine checks the
+  signature.
 - **Your machines' certificates last 90 days.** Before they lapse, you sign a
   renewal ceremony on your phone. If they lapse, your machines stop reaching
   each other until you do.
@@ -73,9 +91,10 @@ a new grant, and maybe a new ceremony.
 ---
 
 **For the operator:** don't send this page to a tester until
-[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks prove
-the retention rows above are true on the live hosts; if one fails, edit
-the row first. This directory also holds the ring's kit.
+[`operator-runbook.md`](operator-runbook.md) Part D passes. Its checks cover
+the retention rows above that a command on the live hosts can show; the
+runbook names the others. If one fails, edit the row first. This directory
+also holds the ring's kit.
 [`operator-runbook.md`](operator-runbook.md) is the ordered stand-up and
 decommission. [`agora-beta.toml`](agora-beta.toml) and
 [`proxenos-agora-beta.service`](proxenos-agora-beta.service) are the relay's

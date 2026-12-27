@@ -15,17 +15,21 @@ devices reach your models through the mesh, never through this listener (see
 
 ## Read this first: who can use it
 
-The endpoint has **no caller authentication**. It listens on loopback only, and
-it refuses browser pages, but any program running on this machine can use it.
-That includes programs run by **other user accounts on the same machine**.
-Anything that reaches it can:
+The endpoint listens on loopback only, refuses browser pages, and asks for
+**a key**. proxd makes the key and keeps it in a file that only your account can
+read (`http-listen.key` in the state directory). So your own programs can use
+the endpoint, and other accounts on this machine cannot, unless you give them
+the key. Whoever has the key can:
 
 - run prompts on your local backends and on your fleet's GPUs;
 - spend money on any hosted provider that one of your aliases allows.
 
-On a machine you share with other people, turn it off (Settings, or remove
-`http_listen`). The audit log can't tell callers apart: every request through
-this listener is recorded as `host-loopback`.
+The key does not stop programs that run as you, or an administrator. If it may
+have leaked, make a new one (Settings, or `proxd http-key renew`) and restart
+the daemon. You can turn the check off (Settings, or
+`http_listen_require_key = false` in `config.toml`); then every account on this
+machine can do the above. The audit log can't tell callers apart: every request
+through this listener is recorded as `host-loopback`.
 
 ## Turn it on
 
@@ -39,24 +43,44 @@ this listener is recorded as `host-loopback`.
 Check it from a terminal:
 
 ```sh
-curl http://127.0.0.1:8645/v1/models
+curl -H @<(proxd http-key --header) http://127.0.0.1:8645/v1/models
 ```
+
+This works in bash and zsh. Don't type the key into a command: other accounts
+can see a command's arguments. A `401` means that the key is missing or wrong.
+`GET /healthz` needs none.
+
+The packaged app doesn't put `proxd` on your `PATH`. Copy the key in Settings,
+or write the full path in place of `proxd` in the commands on this page:
+
+- **Mac:** `/Applications/Proxenos.app/Contents/MacOS/proxd`, if the app is in
+  Applications.
+- **Linux:** `~/.local/share/proxenos/bin/proxd`, or under `$XDG_DATA_HOME` if
+  you set that. The app puts it there when you turn on launch at login.
 
 ## Point an app at it
 
 | API | Base URL | API key |
 |---|---|---|
-| OpenAI-compatible | `http://127.0.0.1:8645/v1` | any non-empty string |
-| Anthropic-compatible | `http://127.0.0.1:8645` (the SDK adds `/v1/messages`) | any non-empty string |
+| OpenAI-compatible | `http://127.0.0.1:8645/v1` | the endpoint's key |
+| Anthropic-compatible | `http://127.0.0.1:8645` (the SDK adds `/v1/messages`) | the endpoint's key |
 
-The key is only there because clients insist on sending one. proxd removes it
-on arrival: it is never logged, never compared and never forwarded. Your real
-provider keys stay in the credential broker and are attached per backend.
+Copy the key in Settings, or run `proxd http-key`. proxd compares it and removes
+it on arrival: it is never logged and never forwarded. Your real provider keys
+stay in the credential broker and are attached per backend.
+
+For this Python program, set the key in the terminal that starts it:
+`export PROXENOS_KEY="$(proxd http-key)"`.
 
 ```python
+import os
+
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8645/v1", api_key="unused")
+client = OpenAI(
+    base_url="http://127.0.0.1:8645/v1",
+    api_key=os.environ["PROXENOS_KEY"],
+)
 reply = client.chat.completions.create(
     model="proxenos/default",
     messages=[{"role": "user", "content": "Hello"}],
@@ -64,7 +88,7 @@ reply = client.chat.completions.create(
 ```
 
 ```sh
-ANTHROPIC_BASE_URL=http://127.0.0.1:8645 ANTHROPIC_API_KEY=unused my-anthropic-app
+ANTHROPIC_BASE_URL=http://127.0.0.1:8645 ANTHROPIC_API_KEY="$(proxd http-key)" my-anthropic-app
 ```
 
 ### Routes
@@ -75,7 +99,7 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8645 ANTHROPIC_API_KEY=unused my-anthropic-a
 | `POST /v1/messages` | Anthropic messages, streaming or not |
 | `GET /v1/models` | The model names you can ask for (below) |
 | `POST /v1/embeddings` | Not supported; returns a typed error |
-| `GET /healthz` | Liveness |
+| `GET /healthz` | Liveness; needs no key |
 
 There is no translation between the two APIs. The local engines (oMLX, vLLM,
 LM Studio, llama.cpp) are reachable through both. A hosted Anthropic model is
@@ -173,7 +197,7 @@ checked with Open WebUI 0.11.4 on macOS (2026-10-02).
 
    ```sh
    OPENAI_API_BASE_URL=http://127.0.0.1:8645/v1 \
-   OPENAI_API_KEY=unused \
+   OPENAI_API_KEY="$(proxd http-key)" \
    ENABLE_OLLAMA_API=false \
    ENABLE_DIRECT_CONNECTIONS=false \
    ENABLE_SIGNUP=false \
@@ -195,8 +219,9 @@ checked with Open WebUI 0.11.4 on macOS (2026-10-02).
 3. **Open `http://127.0.0.1:8080` straight away and create your account.**
    Until you do, the first visitor to create one becomes the admin.
 
-Open WebUI keeps its settings in its own database. Once a setting has been
-saved in its Admin Panel, that value wins over the variable above.
+Open WebUI keeps its settings in its own database. Once a setting has been saved
+in its Admin Panel, that value wins over the variable above. Open WebUI stores
+the key in its own database. After you make a new key, change it there too.
 
 **Fleet models go through this endpoint.** proxd reaches your fleet's GPUs over
 the mesh (see [Model names](#model-names)). Don't point Open WebUI, or any other

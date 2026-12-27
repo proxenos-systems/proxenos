@@ -25,7 +25,9 @@ discovery does not cross to it, and an address in a static peer list holds
 only until that machine restarts.
 
 **Distribution + naming, never enforcement, never a signer.** Agora holds no
-root key and no device keys (only its own transport key). It verifies ingest
+root key and no device keys (only its own transport key). As a mesh member it
+holds no capability key and needs none: it serves the same when its own
+certificate's capability slot is empty. It verifies ingest
 against its pinned anchor as *hygiene* — every consumer re-verifies every
 snapshot against its own pinned root under its own explicitly-chosen policy
 (H9). The relay half's admission gate and the coordinator half's served

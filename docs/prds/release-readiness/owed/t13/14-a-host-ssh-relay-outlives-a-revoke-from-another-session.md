@@ -22,6 +22,11 @@ outlives a revocation of that `SshDial` made anywhere but the session that
 holds the relay: an owner's `RevokeCapability` from another session, or a
 revoke of a user-bound `SshDial`.
 
+*Later (2026-12-24): a client that does not read may get no `closed` frame, and so
+no reason. Since PR #1066 a refusal that comes while the OK still waits for such a
+client closes the connection without the frame; since PR #1068 the frame itself
+waits 10 s at most. The cut does not wait: the stream to the target is reset first.*
+
 owed/release-readiness/t13/04 closed the same gap for the sandbox egress
 `.mesh` branch, the other of the two doors into a seat. So until this item
 is fixed, "a revoke cuts every live SSH session into a seat" holds only for

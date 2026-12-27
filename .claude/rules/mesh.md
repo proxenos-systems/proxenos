@@ -43,7 +43,14 @@ only cross-cutting rules.
   unanswered before the handshake; relays are self-hosted only.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
-  IPv4 address, an IPv6 /48); relayed dials uncounted by address.
+  IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
+  unanswered. A relay's coordinator gives relayed dials 4 per endpoint id and,
+  hosted, 16 per mesh, the last 16 only to a mesh that holds none.
+- A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
+  and not yet read, 100 streams both ways, no one-way stream, no datagram.
+- One member's connections that a seat keeps at a time: 16 stoa, 288 inference
+  (256 served), 4 each for SSH, SSH agent, presence and coordinator; one more is
+  closed before it is registered, `<protocol>-connection-limit`.
 - iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
@@ -63,14 +70,17 @@ only cross-cutting rules.
   file-only, `verifier_policy` absent = Production.
 - A member with no capability key (an empty slot in the installed snapshot) is
   refused at every door a seat serves, `proxenos/coord/1` included, and dialled
-  for `proxenos/coord/1` only; a keyless seat itself dials for that only. The
-  admission hook decides it on every endpoint whose bind names no exemption, and
-  every membership view states its answer. The sweep closes supervised
-  connections whose peer became keyless; outgoing coordinator clients survive.
-  agora names its exemption; its admission is unchanged. Incoming service
-  requires positive registration through a mandatory handoff. A mandatory
-  service boundary denies fresh admission to a keyless or absent carrier; prior
-  admissions are not undone.
+  for `proxenos/coord/1` only; a keyless seat itself dials for that only, and
+  its sweep closes what it dialled. The admission hook decides it on every
+  endpoint whose bind names no exemption, and every membership view states its
+  answer. The sweep closes supervised connections whose peer became keyless;
+  outgoing coordinator clients survive. A grant denies an operation when its
+  enforcing seat or operation-named peer is keyless. agora names its exemption;
+  its admission is unchanged. Incoming service requires positive registration
+  through a mandatory handoff. A mandatory service boundary denies fresh
+  admission to a keyless or absent carrier; prior admissions are not undone.
+  Ordinary outbound first use requires positive registration through a
+  mandatory handoff.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install
@@ -84,7 +94,7 @@ only cross-cutting rules.
   marshaling-only; the committed mesh-cert vectors are the cross-language
   conformance contract.
 - Proxenos Root's egress is BOUNDED, its only system URL hand-offs are the
-  two pinned policy links, and the nine ceremony/signing files stay
+  two pinned policy links, and the ten ceremony/signing files stay
   byte-unchanged apart from listed, exact transitions — asserted by
   `ios/tools/assert-bounded-egress.sh`, on the real tree in CI.
 - The ceremony request schema is v5 (ADR 0030 + the Chunk-E grant block):
@@ -92,6 +102,9 @@ only cross-cutting rules.
   `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
   by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
   accepts v5 ONLY.
+- The phone signs only from the records its review showed, with the stored root,
+  and never an epoch at or below one whose files its export list holds from this
+  root; a signing's files reach that list in one step, after its record is saved.
 - The relay ceiling is seat-side: effective = authorized ∩ `relay_selection`,
   never widens; out-of-ceiling dial hints STRIP, never refuse; a relay URL from
   LAN discovery is dropped, always.
@@ -99,7 +112,10 @@ only cross-cutting rules.
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
   per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
-  a refused re-evaluate's row is bounded by its per-epoch latch instead).
+  a refused re-evaluate's row is bounded by its per-epoch latch instead). A
+  live listing counts before a kept one, a coordinator's own word first; a
+  member that the seat had a session with is dropped only on a live word, and
+  not within 72 h of its last session.
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path (QUIC address discovery on
   UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
@@ -120,7 +136,8 @@ only cross-cutting rules.
 - The app's ceremony composer is ceiling-only over unchanged membership; the
   phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
-  (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
+  (`proxenos/inference/1`, grant 25); hosted never offered cross-node; one
+  member has 256 connections and 256 MiB of request bodies, then `saturated`.
 - On Windows an `ssh/1` stream reaches only the running `sshd` service's
   process: its port's holders are checked before the spend, its connection
   before any byte; unreadable refuses, at every posture (`future/0284`).
@@ -128,9 +145,9 @@ only cross-cutting rules.
   its own seat `bad_request`); the pin store (`<state_dir>/ssh/host-pins`)
   pins first connect AT THIS DOOR, refuses a mismatch pre-splice, re-pins on
   removal; unset ⇒ `unavailable`; relayed reasons only the registered
-  `DenyReason` strings a target can author (the 12 and
-  `target_service_unverified`; the 4 `LOCAL_ONLY_REASONS` approval outcomes are
-  refused).
+  `DenyReason` strings a target can author (the 12,
+  `target_service_unverified` and `no_capability_key`; the 4
+  `LOCAL_ONLY_REASONS` approval outcomes are refused).
 - Two doors, one ladder (gortyn/phase-5): tag 102 and the egress `.mesh` branch
   share the dialer, `SshDial` and the pin store, with ONE trust divergence —
   the branch refuses an unpinned seat and never pins; the cap is the branch's
@@ -152,9 +169,11 @@ only cross-cutting rules.
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
 - Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
   refuses startup.
-- An unreadable mesh snapshot, kept member list or grant set refuses start on
-  every OS (only NotFound is absent); a start never goes back behind the newest
-  root-signed list.
+- An unreadable mesh snapshot, kept member list, grant set or kept grant set
+  refuses start on every OS (only NotFound is absent), and so does a kept grant
+  set that does not verify; a start never goes back behind the newest
+  root-signed list, nor behind the newest grant set the seat had installed
+  (invariants.md names the cases where either does not hold).
 - Install is iff-strictly-greater on `seq`, a park is not a rejection, and a
   strictly-newer install wakes the mesh sweep (the tick is the backstop); the
   seat names itself by SOLE binding (a tie resolves to none) and an unownable
@@ -190,7 +209,7 @@ only cross-cutting rules.
   local connection (a dialer-seen violation RESETS); a refusal is final for
   its request; nothing ever falls back to this seat's own agent.
 - The relay gate records a remote reason only if registered here AND not one
-  the door authors nor a local-only approval outcome (the 37 of 46; the 5
+  the door authors nor a local-only approval outcome (the 38 of 47; the 5
   `DOOR_AUTHORED_REASONS` and the 4 `LOCAL_ONLY_REASONS`, each scraped), else
   `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
   `stream_lost`, never `upstream_*`.

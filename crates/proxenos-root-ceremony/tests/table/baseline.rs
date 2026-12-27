@@ -483,7 +483,7 @@ fn preflight_mirrors_the_recovery_semantics() {
         true,
     );
     assert_eq!(floor.len(), 1);
-    assert!(floor[0].contains("BEHIND"));
+    assert!(floor[0].contains("given as 6, but this phone would sign epoch 6 next"));
 }
 
 #[test]

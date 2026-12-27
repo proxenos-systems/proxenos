@@ -14,7 +14,7 @@ On the frigg guests, each run in which S8 of `live_fc_writable_bind_roundtrip` f
 hypothesis-grade). The failing step panicked before the test's `destroy`, and the test runtime then
 dropped with the sandbox's supervisor still live, so nothing reached the slice's stop.
 
-The backend knows this case: `fc_cgroup.rs`'s module doc and `sweep_empty_slices` name "a test
+The backend knows this case: `fc_cgroup.rs`'s module doc and `stop_left_slices` name "a test
 runtime dropped under a live supervisor", and the sweep stops such an empty slice. But the sweep runs
 only in a backend's `reconcile_at_startup`, so on a CI runner the slice stays until a later daemon or
 test backend of the same uid reconciles.

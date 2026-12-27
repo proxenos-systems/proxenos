@@ -1158,15 +1158,13 @@ async fn run_arm_presentations(
     .map_err(|e| anyhow::anyhow!("bind the presenter endpoint: {e}"))?
     .0;
     let serving_id = read_id32(artifacts, SERVING)?;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        tokio::time::timeout(
+    let conn: Arc<dyn MeshConn> = tokio::time::timeout(
             PATIENCE,
             transport.dial_with_relay(serving_id, relay, &[], STOA_ALPN),
         )
         .await
         .map_err(|_| anyhow::anyhow!("a2a dial to {SERVING} timed out"))?
-        .map_err(|e| anyhow::anyhow!("a2a dial to {SERVING}: {e}"))?,
-    );
+        .map_err(|e| anyhow::anyhow!("a2a dial to {SERVING}: {e}"))?.into_conn_for_test();
 
     let mut outcomes = Vec::new();
     for (arm, issuer, audience, envelope) in presentations {

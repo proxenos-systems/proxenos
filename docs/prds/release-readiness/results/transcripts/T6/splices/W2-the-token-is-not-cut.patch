@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-hcs/src/user_token.rs b/crates/proxenos-hcs/src/user_token.rs
+index c4ebd90b4..9956a29c6 100644
+--- a/crates/proxenos-hcs/src/user_token.rs
++++ b/crates/proxenos-hcs/src/user_token.rs
+@@ -77,7 +77,7 @@ impl UserToken {
+         let own = unsafe { OwnedHandle::from_raw_handle(own) };
+         check_user(&user_of(&own)?, pipe_user)?;
+ 
+-        let cut = without_admin_rights(&own)?;
++        let cut = own;
+         if level_of(&cut)? > MEDIUM_LEVEL {
+             lower_to_medium(&cut)?;
+         }

@@ -252,7 +252,7 @@ impl Rig {
             .await
     }
 
-    async fn serve_coordinator(
+    pub(crate) async fn serve_coordinator(
         &mut self,
         view: Arc<dyn proxenos_ipc::MembershipView>,
         posture: Posture,
@@ -411,6 +411,10 @@ impl proxenos_ipc::MembershipView for SetAnd {
         *id == self.extra || self.set.contains(id)
     }
 
+    fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
+    }
+
     /// A seat's join endpoint carries the seat's rule (coordinator-roles part
     /// 1); the door's id names no member, so it is never keyless.
     fn keyless_answer(
@@ -485,8 +489,11 @@ pub(crate) async fn submit(
     hints: &[SocketAddr],
     body: &[u8],
 ) -> Reply {
-    match seat.dial(door_id, hints, proxenos_mesh::SUBMIT_ALPN).await {
-        Ok(conn) => submit_on(Arc::from(conn), body).await,
+    match seat
+        .dial_for_test(door_id, hints, proxenos_mesh::SUBMIT_ALPN)
+        .await
+    {
+        Ok(conn) => submit_on(conn, body).await,
         Err(e) => Reply::Failed(format!("dial: {e}")),
     }
 }
@@ -508,11 +515,10 @@ pub(crate) async fn member_fetch_epoch(
     coord_hints: &[SocketAddr],
     authority: &[u8],
 ) -> Result<u64, String> {
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        seat.dial(id(COORD_SEED), coord_hints, proxenos_mesh::COORD_ALPN)
-            .await
-            .map_err(|e| format!("dial: {e}"))?,
-    );
+    let conn: Arc<dyn MeshConn> = seat
+        .dial_for_test(id(COORD_SEED), coord_hints, proxenos_mesh::COORD_ALPN)
+        .await
+        .map_err(|e| format!("dial: {e}"))?;
     if conn.alpn() != proxenos_mesh::COORD_ALPN {
         return Err(format!(
             "negotiated {:?}",
@@ -718,12 +724,10 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let snap2 = rig.snap2();
 
     // A connection that sends nothing holds the one permit.
-    let silent: Arc<dyn MeshConn> = Arc::from(
-        joiner
-            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
-            .await
-            .expect("dial"),
-    );
+    let silent: Arc<dyn MeshConn> = joiner
+        .dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
+        .await
+        .expect("dial");
     assert!(
         wait_permits(&door, 0).await,
         "the silent connection holds the permit"
@@ -805,12 +809,10 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
         )
         .await;
     let (hints, door_id) = (door_t.bound_sockets(), door_t.local_id());
-    let silent: Arc<dyn MeshConn> = Arc::from(
-        joiner
-            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
-            .await
-            .expect("dial the second door"),
-    );
+    let silent: Arc<dyn MeshConn> = joiner
+        .dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
+        .await
+        .expect("dial the second door");
     let cause = tokio::time::timeout(PATIENCE, silent.closed())
         .await
         .expect("the read deadline closed the silent connection");
@@ -895,7 +897,7 @@ async fn a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is() {
         .await;
     let _ = tokio::time::timeout(
         PATIENCE,
-        direct.dial(
+        direct.dial_for_test(
             id(COORD_SEED),
             &coord.bound_sockets(),
             proxenos_mesh::COORD_ALPN,
@@ -1248,7 +1250,7 @@ async fn the_wired_door_carries_the_relay_boxs_cap() {
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
     let held = first
-        .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
+        .dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
         .await
         .expect("the first connection from 127.0.0.1");
     let second = rig
@@ -1256,7 +1258,7 @@ async fn the_wired_door_carries_the_relay_boxs_cap() {
         .await;
     let refused = tokio::time::timeout(
         PATIENCE,
-        second.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+        second.dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
     )
     .await
     .expect("the second dial finished");
@@ -1301,7 +1303,7 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
         .await;
     let held_coord = tokio::time::timeout(
         PATIENCE,
-        member.dial(
+        member.dial_for_test(
             id(COORD_SEED),
             &coord.bound_sockets(),
             proxenos_mesh::COORD_ALPN,
@@ -1325,14 +1327,14 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
         .await;
     let held_door = tokio::time::timeout(
         PATIENCE,
-        joiner.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+        joiner.dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
     )
     .await
     .expect("the first door dial finished")
     .expect("the address's coordinator connection spent its door allowance");
     let refused = tokio::time::timeout(
         PATIENCE,
-        member.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+        member.dial_for_test(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
     )
     .await
     .expect("the second door dial finished");
@@ -1546,16 +1548,14 @@ async fn an_answered_submitter_that_never_closes_sees_the_refusal_code_after_the
     let joiner = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        joiner
-            .dial(
-                door_t.local_id(),
-                &door_t.bound_sockets(),
-                proxenos_mesh::SUBMIT_ALPN,
-            )
-            .await
-            .expect("dial"),
-    );
+    let conn: Arc<dyn MeshConn> = joiner
+        .dial_for_test(
+            door_t.local_id(),
+            &door_t.bound_sockets(),
+            proxenos_mesh::SUBMIT_ALPN,
+        )
+        .await
+        .expect("dial");
     let mut stream = conn.open_stream().await.expect("a stream");
     stream
         .write_all(&encode_request(&rig.token, &rig.snap2()))
@@ -1599,16 +1599,14 @@ async fn a_delivered_answer_holds_its_permit_through_the_configured_linger() {
     let joiner = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        joiner
-            .dial(
-                door_t.local_id(),
-                &door_t.bound_sockets(),
-                proxenos_mesh::SUBMIT_ALPN,
-            )
-            .await
-            .expect("dial"),
-    );
+    let conn: Arc<dyn MeshConn> = joiner
+        .dial_for_test(
+            door_t.local_id(),
+            &door_t.bound_sockets(),
+            proxenos_mesh::SUBMIT_ALPN,
+        )
+        .await
+        .expect("dial");
     let mut stream = conn.open_stream().await.expect("a stream");
     stream
         .write_all(&encode_request(&rig.token, &rig.snap2()))
@@ -1663,16 +1661,14 @@ async fn a_submitter_in_the_linger_sees_the_refusal_code_when_the_door_shuts_dow
     let joiner = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
-    let conn: Arc<dyn MeshConn> = Arc::from(
-        joiner
-            .dial(
-                door_t.local_id(),
-                &door_t.bound_sockets(),
-                proxenos_mesh::SUBMIT_ALPN,
-            )
-            .await
-            .expect("dial"),
-    );
+    let conn: Arc<dyn MeshConn> = joiner
+        .dial_for_test(
+            door_t.local_id(),
+            &door_t.bound_sockets(),
+            proxenos_mesh::SUBMIT_ALPN,
+        )
+        .await
+        .expect("dial");
     let mut stream = conn.open_stream().await.expect("a stream");
     stream
         .write_all(&encode_request(&rig.token, &rig.snap2()))

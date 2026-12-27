@@ -13,7 +13,7 @@ GitHub with a write-enabled SSH key.
 
 **Pre-1.0 · Source builds only.** We're preparing for external testing.
 [Issues and feedback](CONTRIBUTING.md) are welcome. Outside pull requests are closed for now.
-[Open security items](docs/security-posture.md) · [Report a vulnerability privately](SECURITY.md)
+[What Proxenos protects](docs/threat-model.md) · [Open security items](docs/security-posture.md) · [Report a vulnerability privately](SECURITY.md)
 
 [Platform support](#whats-supported) · [Build and run](#getting-started-running-it-from-a-clone) · [Architecture](#architecture-at-a-glance) · [License](#license)
 
@@ -202,13 +202,14 @@ guidelines the code tries to honor.
    Unix-domain sockets, a named pipe on Windows — with no TCP control listener
    anywhere, which makes the whole class of
    browser-hijacks-your-localhost-daemon attacks structurally impossible. The inference
-   endpoint adds at most a loopback-only, Origin/Host-guarded HTTP listener — off by
-   default from source, on by default in the packaged app, where the Origin/Host guard
-   (not its on/off state) is the protection and Settings exposes the switch. Secrets
-   live in the OS credential store. The mesh, when you enable it, connects only machines
-   your phone-held root key has signed into membership, over membership-enforced
-   relays that you or Proxenos run — never iroh's public relays, and no third-party
-   rendezvous service in the path. It runs on your machines.
+   endpoint adds at most a loopback-only HTTP listener behind an Origin/Host guard and a
+   key that only your account can read — off by default from source, on by default in
+   the packaged app, where guard and key (not its on/off state) are the protection and
+   Settings exposes the switches. Secrets live in the OS credential store. The mesh,
+   when you enable it, connects only machines your phone-held root key has signed into
+   membership, over membership-enforced relays that you or Proxenos run — never iroh's
+   public relays, and no third-party rendezvous service in the path. It runs on your
+   machines.
 
 ### Audit guarantees and limits
 
@@ -386,7 +387,7 @@ so install a [Z3 release](https://github.com/Z3Prover/z3/releases) there; on Win
 `cargo nextest run -p proxenos-prover --features smt`.
 
 One Linux *runtime* prerequisite is separate from the build: the virtualized
-(micro-VM) tier runs an external `firecracker` binary (v1.16.2 or a later v1.16.x —
+(micro-VM) tier runs an external `firecracker` binary (v1.19.0 or a later v1.19.x —
 version-checked at daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
 `PATH`). Recipes and the CLI request this virtualized tier by default; without the
@@ -458,9 +459,10 @@ installing the app brings up the node.
 
 Since Byzantion the app is also the fleet's operator surface: a read-only **Fleet pane**
 (peers and presence, direct-vs-relay path attribution, membership epoch, relays,
-coordinator state), a **relay-selection editor** — one of exactly two daemon-config keys
-the app may write (the endpoint's `http_listen` is the other; key-scoped,
-format-preserving, applied through a real in-app daemon restart) — and an in-app
+coordinator state), a **relay-selection editor** — one of exactly three daemon-config keys
+the app may write (the endpoint's `http_listen` and `http_listen_require_key` are the
+others; key-scoped, format-preserving, applied through a real in-app daemon restart) —
+and an in-app
 **ceremony composer** for relay changes, where the phone remains the only signer.
 Recipe launch is isolation-tier-aware: container vs micro-VM labels, and on the Linux
 micro-VM tier sharing a workspace folder is optional — pick one and the sandbox edits
@@ -806,9 +808,9 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 
 ## How it's built
 
-- **Rust 2024**, MSRV `1.91` (raised from the edition-2024 floor of 1.85 by
-  `time` ≥0.3.47 / RUSTSEC-2026-0009 and by iroh); the toolchain itself is pinned in
-  `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
+- **Rust 2024**, MSRV `1.92` (raised from the edition-2024 floor of 1.85 by
+  `time` ≥0.3.47 / RUSTSEC-2026-0009, by iroh, and by Tauri 2.13); the toolchain itself
+  is pinned in `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
 - **Sandboxing:** `libcontainer` from youki (pinned `=0.7.0`) and Firecracker (an
@@ -864,8 +866,9 @@ codenames are in [`docs/naming.md`](docs/naming.md).
   [`docs/prds/gortyn/README.md`](docs/prds/gortyn/README.md) — the Gortyn (grant plane +
   fleet SSH) phase plan, eight phases closed.
 - [`docs/user/`](docs/user/README.md) — setup guides for people running Proxenos.
-- [`SECURITY.md`](SECURITY.md) and [`docs/security-posture.md`](docs/security-posture.md)
-  — reporting a vulnerability, and what the project does and does not claim.
+- [`SECURITY.md`](SECURITY.md), [`docs/threat-model.md`](docs/threat-model.md) and
+  [`docs/security-posture.md`](docs/security-posture.md) — reporting a vulnerability,
+  what Proxenos protects and what it does not, and the open security items.
 - [`docs/versioning.md`](docs/versioning.md) — the SemVer convention and the full
   phase↔version history table.
 - [`docs/naming.md`](docs/naming.md) — the Proxenos naming story and spelling rules.

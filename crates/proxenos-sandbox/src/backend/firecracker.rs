@@ -24,10 +24,14 @@
 //! Structural deltas from the VM twins, each deliberate:
 //!
 //! - **Reconcile is kill-based** (PRD ledger 8): a `firecracker` child
-//!   OUTLIVES a crashed daemon (spike S5) — unlike AVF's in-process
-//!   VMs — so `reconcile_at_startup` identity-checks each surviving
-//!   row's `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
+//!   can outlive proxd, unlike AVF's in-process VMs (the VM of an idle
+//!   guest ends itself about a second after proxd, one whose guest is
+//!   stuck does not: owed/release-readiness/t11/16). So
+//!   `reconcile_at_startup` identity-checks each surviving row's
+//!   `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
 //!   `killpg`s matching groups before the shared orphan body runs.
+//!   A VMM whose create never reached its row is found by the record
+//!   of that handle in its folder.
 //!   Its kills are group-scoped, never a raw `kill(pid)`; `destroy`
 //!   signals the VMM through the pidfd it took at spawn.
 //! - **The supervisor owns the child** and gets a REAL exit signal
@@ -55,15 +59,14 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
-    ControlHost, PeerAttribution, PendingClientFiles, PendingCredentials, ReconcileReport,
-    orphan_active_rows, read_bound_control_hello,
+    ControlHost, ControlListener, PeerAttribution, PendingClientFiles, PendingCredentials,
+    ReconcileReport, orphan_active_rows, serve_control_listener,
 };
 use crate::backend::fc_api::FcApiClient;
-use crate::backend::gate::{DestroyRecord, ExitGate};
+use crate::backend::gate::{DESTROY_KILL_BOUND, DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, VMM_PIDFD_REQUIREMENT};
 use crate::backend::kernel_features::{LandlockSupport, probe_landlock_support};
-use crate::backend::native_linux::DESTROY_KILL_BOUND;
-use crate::backend::supervisor_task::read_proc_stat;
+use crate::backend::proc_stat::read_proc_stat;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecStop, ExecutionReport, Signal};
@@ -83,6 +86,7 @@ use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -165,9 +169,8 @@ pub enum FirecrackerProbeError {
     #[error(
         "firecracker version refused: `{path}` reports {found:?}; the micro-VM tier \
          requires {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
-         {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
-         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry CVE-2026-122192 / \
-         GHSA-48ww-rqpp-2mgm) ({FIRECRACKER_BINARY_REMEDY})"
+         {FIRECRACKER_PINNED_VERSION_LINE}x, the one release line that this proxd supports \
+         ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -187,6 +190,12 @@ pub enum TierDecision {
     Absent(String),
 }
 
+/// The reason that takes the place of one whose path would show a key of the
+/// local model port: the reasons go into the log and into a refusal.
+const KEY_IN_A_PATH_REASON: &str = "the path of firecracker or of the state directory holds what \
+    looks like a key, and is not shown: take the key out of firecracker_binary in config.toml, \
+    PROXENOS_FIRECRACKER_BINARY or --state-dir";
+
 /// The tier decision over the five startup checks. Pure, so every
 /// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
 /// `/dev/kvm` opens read-write AND the pinned binary answers AND the host
@@ -204,6 +213,10 @@ pub fn tier_decision(
         .into_iter()
         .flatten()
         .map(|e| e.to_string())
+        .map(|reason| match proxenos_ipc::shows_a_key(&reason) {
+            true => KEY_IN_A_PATH_REASON.to_string(),
+            false => reason,
+        })
         .collect();
     if !image_ready {
         reasons.push(EMPTY_GUEST_IMAGE_REASON.to_string());
@@ -324,6 +337,26 @@ impl FcHandle {
     fn identity_matches_checked(&self) -> std::io::Result<bool> {
         Ok(read_proc_stat(self.pid)?.is_some_and(|stat| stat.starttime == self.starttime))
     }
+
+    /// [`Self::identity_matches_checked`], and the process has not ended. A
+    /// zombie only waits to be reaped, but the state is the main thread's alone:
+    /// while another thread is stuck, the process keeps its memory and its locks.
+    fn still_runs(&self) -> std::io::Result<bool> {
+        let Some(stat) = read_proc_stat(self.pid)? else {
+            return Ok(false);
+        };
+        if stat.starttime != self.starttime {
+            return Ok(false);
+        }
+        if !matches!(stat.state, b'Z' | b'X') {
+            return Ok(true);
+        }
+        match std::fs::read_dir(format!("/proc/{}/task", self.pid)) {
+            Ok(threads) => Ok(threads.count() > 1),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// `starttime` (field 22) from `/proc/<pid>/stat`, or `None` when the
@@ -348,8 +381,110 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
     rustix::process::kill_process_group(pid, rustix::process::Signal::KILL)
 }
 
+/// How long `create` waits for Firecracker's API as a whole, from its socket to
+/// the answer to `InstanceStart`. A whole live test on a nested machine, a start
+/// included, takes seconds; the bound only ends a create that would never end.
+const CONFIGURE_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Reap the VMM that a create rollback has just killed, and say whether its end
+/// was seen. Bounded, so that a VMM which does not end cannot hold the create;
+/// tokio reaps it later then.
+async fn reap_killed_vmm(child: &mut tokio::process::Child, sandbox_id: SandboxId) -> bool {
+    let ended = tokio::time::timeout(DESTROY_KILL_BOUND, child.wait())
+        .await
+        .is_ok_and(|status| status.is_ok());
+    if !ended {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = ?child.id(),
+            "create: the killed VMM was not seen to end within {}s; until it does, it keeps \
+             its memory and the lock on its harness image. Its folder stays: the next start \
+             of proxd finds it by the record there, if that could be written",
+            DESTROY_KILL_BOUND.as_secs()
+        );
+    }
+    ended
+}
+
+/// The file in a sandbox's folder that names its VMM, from the spawn on. The
+/// `sandboxes` row is written only after `InstanceStart`, so without it a proxd
+/// that ends in the middle of a create would leave a VMM that no later start
+/// finds (owed/release-readiness/t11/17).
+const VMM_RECORD: &str = "vmm";
+
+/// Longer than any handle: `fc_`, two numbers and a separator.
+const VMM_RECORD_MAX: u64 = 64;
+
+fn write_vmm_record(dir: &Path, handle: FcHandle) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join(VMM_RECORD))?
+        .write_all(handle.format().as_bytes())
+}
+
+/// The handle in `dir`'s record. Only a regular file is read, no link is
+/// followed, and anything that is not one whole handle is an error.
+fn read_vmm_record(dir: &Path) -> std::io::Result<FcHandle> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let invalid = |why| std::io::Error::new(std::io::ErrorKind::InvalidData, why);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(VMM_RECORD))?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("not a regular file"));
+    }
+    let mut text = String::new();
+    file.take(VMM_RECORD_MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > VMM_RECORD_MAX {
+        return Err(invalid("too long"));
+    }
+    FcHandle::parse(&text).ok_or_else(|| invalid("not a VMM handle"))
+}
+
+/// Make sure that `dir` holds a record of a VMM that the startup pass did not
+/// see end, and that `dir` is there at all. Its row is closed all the same, and
+/// a proxd from before these records wrote none.
+fn keep_vmm_record(dir: &Path, handle: FcHandle, sandbox_id: SandboxId) {
+    if read_vmm_record(dir).is_ok() {
+        return;
+    }
+    let written = std::fs::create_dir_all(dir).and_then(|()| write_vmm_record(dir, handle));
+    if let Err(error) = written {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            pid = handle.pid,
+            %error,
+            "firecracker reconcile: could not record the VMM; no later start looks for it"
+        );
+    }
+}
+
+/// Remove a sandbox's folder once its VMM is known to have ended.
+fn remove_sandbox_dir(dir: &Path, sandbox_id: SandboxId) {
+    if let Err(error) = std::fs::remove_dir_all(dir)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            dir = %dir.display(),
+            %error,
+            "firecracker: could not remove the sandbox's folder; the next start of proxd \
+             tries again if the record of the VMM is still in it"
+        );
+    }
+}
+
 /// [`killpg_sigkill`] gated on the handle still naming the process it
-/// was minted for (R16). Returns whether the signal was sent.
+/// was minted for (R16). `Ok(false)`: that process has ended, and nothing was
+/// signalled. `Ok(true)`: it was there, and its group got the signal, or a WARN
+/// says why not; the caller watches [`FcHandle::still_runs`] for the end.
+/// `Err`: `/proc` could not be read, so nothing is known and nothing signalled.
 ///
 /// Being process-GROUP-scoped is not on its own a PID-reuse guard: a
 /// recycled PID that has since become a group leader (a shell, a
@@ -361,23 +496,22 @@ pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
 /// (`owed/release-readiness/t11/02`). `destroy` holds a pidfd instead
 /// and never comes here; the wall-clock arm and the create rollbacks
 /// own the un-`wait()`ed child, whose PID cannot be reused.
-pub(super) fn killpg_if_identity_matches(handle: FcHandle, context: &str) -> bool {
-    if !handle.identity_matches() {
+pub(super) fn killpg_if_identity_matches(
+    handle: FcHandle,
+    sandbox_id: SandboxId,
+) -> std::io::Result<bool> {
+    if !handle.still_runs()? {
+        return Ok(false);
+    }
+    if let Err(error) = killpg_sigkill(handle.pid) {
         tracing::warn!(
-            context,
+            sandbox_id = %sandbox_id,
             pid = handle.pid,
-            "firecracker: VMM handle no longer identifies its process (reaped and the PID \
-             recycled); not signalling"
+            %error,
+            "firecracker: group kill failed"
         );
-        return false;
     }
-    match killpg_sigkill(handle.pid) {
-        Ok(()) => true,
-        Err(error) => {
-            tracing::warn!(context, pid = handle.pid, %error, "firecracker: group kill failed");
-            false
-        }
-    }
+    Ok(true)
 }
 
 /// Per-sandbox runtime state after a successful `create()` — the
@@ -407,31 +541,14 @@ pub(super) struct ActiveVm {
     /// it — the supervisor must survive to reap the killed VMM.
     #[allow(dead_code)] // held for ownership; the supervisor self-terminates
     supervisor: tokio::task::JoinHandle<()>,
-    /// Control-mux (`<uds>_52000`) accept-loop handle.
-    control_accept_task: tokio::task::JoinHandle<()>,
-    /// Egress-mux (`_52001`) accept loop: feeds the per-sandbox
-    /// CONNECT proxy when the egress dep is wired and the sandbox is
-    /// `DnsAllowList` (byzantion/8.4); the drop loop otherwise
-    /// (fail-closed).
-    egress_task: Option<tokio::task::JoinHandle<()>>,
-    /// Inference-mux (`_52002`) accept loop: pushes into the sandbox's
-    /// inference channel when wired (`Mount::InferenceSocket` + a
-    /// sink); the drop loop otherwise.
-    inference_task: Option<tokio::task::JoinHandle<()>>,
-    /// SSH-agent-mux (`_52007`) accept loop (gortyn/3.3 P3-30b): the
-    /// shared [`crate::agent::run_uds_agent_listener_loop`] over the mux
-    /// `UnixListener`, pushing into the sandbox's agent channel. `Some`
-    /// iff the spec carried a resolved `Mount::AgentSocket` (the mux is
-    /// bound only then — no drop loop: an unrequested channel has no
-    /// listener at all). Aborting it drops the sandbox's
-    /// `AgentChannelHandle`, cancelling every accepted agent connection.
-    agent_task: Option<tokio::task::JoinHandle<()>>,
-    /// Per-writable-`Bind` 9p-share-mux accept loops (`_5200{3+i}`,
-    /// byzantion/9.3). Each serves the `p9::Server` on dedicated
-    /// landlocked threads; aborted on teardown like the other mux loops
-    /// (the serving threads themselves exit when the VMM's death closes
-    /// the UDS peers).
-    p9_share_tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// The accept loops of this VM's muxes: control (`<uds>_52000`), egress
+    /// (`_52001`) and inference (`_52002`), each the drop loop when its channel
+    /// is not wired, the SSH agent (`_52007`, only when the spec asked for it:
+    /// an unrequested channel has no listener at all) and one per writable
+    /// `Bind` (`_5200{3+i}`, byzantion/9.3; its serving threads exit when the
+    /// VMM's death closes their peers). The listeners outlive the VMM: a
+    /// close ends the loops, and dropping the entry aborts them.
+    pub(super) accept: super::AcceptTasks,
     /// Daemon-wide descriptor permits for this VM's share listeners. Dropping
     /// the active entry releases the whole create-time reservation atomically.
     _p9_fd_reservation: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -440,28 +557,6 @@ pub(super) struct ActiveVm {
     /// Whether the VM has the recipe's harness image attached, so every
     /// stop flushes it before the kill (R1).
     harness_image: bool,
-}
-
-impl ActiveVm {
-    /// Abort the accept-loop tasks (NOT the supervisor). The host-side
-    /// mux listeners outlive the VMM and never end on a transient fault
-    /// (future/0089: only a fatal accept fault ends one, at WARN), so
-    /// every teardown path must abort them explicitly.
-    pub(super) fn abort_accept_tasks(&self) {
-        self.control_accept_task.abort();
-        if let Some(t) = &self.egress_task {
-            t.abort();
-        }
-        if let Some(t) = &self.inference_task {
-            t.abort();
-        }
-        if let Some(t) = &self.agent_task {
-            t.abort();
-        }
-        for t in &self.p9_share_tasks {
-            t.abort();
-        }
-    }
 }
 
 /// Constructor inputs for [`FirecrackerBackend::new`] — the
@@ -482,8 +577,8 @@ pub struct FirecrackerBackendDeps {
     /// Credential broker; pending `EnvValue::Credential` entries
     /// resolve post-handshake via the `CredentialEnv` frame (H.3).
     pub broker: Arc<dyn Broker>,
-    /// The pinned VMM binary (probe-verified by the daemon wiring
-    /// before this backend is constructed).
+    /// The pinned VMM binary. The daemon wiring probes it after this backend
+    /// is constructed, and offers the backend for creates only if it passes.
     pub firecracker_binary: PathBuf,
     /// The ELF `vmlinux` (Firecracker's x86_64 boot format).
     pub guest_kernel: PathBuf,
@@ -710,6 +805,7 @@ impl FirecrackerBackend {
             by_session,
             egress_caps,
             super::fc_cgroup::place_vmm,
+            CONFIGURE_DEADLINE,
         )
         .await
     }
@@ -724,6 +820,7 @@ impl FirecrackerBackend {
         by_session: SessionId,
         egress_caps: crate::EgressCapabilities,
         place: F,
+        configure_deadline: Duration,
     ) -> Result<Sandbox, SandboxError>
     where
         F: FnOnce(
@@ -759,10 +856,10 @@ impl FirecrackerBackend {
         // (ADR-0007 D1, the AVF arm). NO `proxenos.mount.<i>` token is ever
         // emitted by this backend (those are virtiofs-specific).
         //
-        // Fail-closed on a landlock-less host: the p9 crate does not
-        // confine paths itself (ADR 0026 as-built — it is designed to run
-        // inside a minijail), so the daemon's per-thread landlock is the
-        // sole filesystem-confinement boundary for a share. A host that
+        // Fail-closed on a landlock-less host: the p9 crate is designed to
+        // run inside a minijail (ADR 0026 as-built), so the daemon's
+        // per-thread landlock is what confines every open a share makes
+        // (`fc_shares`'s module doc has the rest). A host that
         // cannot arm a Landlock ruleset cannot serve a writable share
         // safely, so it is refused at create rather than served
         // unconfined. The answer is the LSM's own — `self.landlock` was
@@ -820,11 +917,19 @@ impl FirecrackerBackend {
             landlock_for_shares,
             opened_image.as_ref().map(|o| o.format.as_ref()),
         )?;
+        // Each shared folder is opened once, here; from now on the share is that
+        // handle.
+        let mut p9_roots = Vec::with_capacity(p9_shares.len());
+        for (index, host) in p9_shares {
+            let limit = proxenos_ipc::SHARED_PATH_LIMIT;
+            let root = super::fc_shares::open_share_root_within(host, limit).await?;
+            p9_roots.push((index, root));
+        }
 
-        let p9_fd_reservation = if p9_shares.is_empty() {
+        let p9_fd_reservation = if p9_roots.is_empty() {
             None
         } else {
-            let requested = p9_shares.len();
+            let requested = p9_roots.len();
             Some(
                 Arc::clone(&self.p9_share_admission)
                     .try_acquire_many_owned(requested as u32)
@@ -887,6 +992,7 @@ impl FirecrackerBackend {
             spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
+            opened_image.is_some(),
         )?;
 
         // The per-sandbox socket dir + the mux trio, bound BEFORE the
@@ -906,8 +1012,14 @@ impl FirecrackerBackend {
         let bind_mux = |port: u32| -> Result<UnixListener, SandboxError> {
             let path = dir.join(format!("v.sock_{port}"));
             let _ = std::fs::remove_file(&path);
-            UnixListener::bind(&path)
-                .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))
+            let listener = UnixListener::bind(&path)
+                .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))?;
+            // The owner's only, as the container tier's is: a second guard under
+            // the state folder, which proxd sets to 0700 at every start.
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(
+                |e| SandboxError::Backend(format!("restrict mux {}: {e}", path.display())),
+            )?;
+            Ok(listener)
         };
         let (control_listener, egress_listener, inference_listener) = match (
             bind_mux(Self::CONTROL_PORT),
@@ -949,14 +1061,14 @@ impl FirecrackerBackend {
 
         // byzantion/9.3: one more mux listener per writable Bind (the 9p
         // share plane, `v.sock_5200{3+i}`), bound BEFORE InstanceStart like
-        // the trio. Carries `(listener, host root, share index)` for the
+        // the trio. Carries `(listener, share root, share index)` for the
         // accept loops spawned after the VMM configures.
-        let mut p9_listeners: Vec<(UnixListener, PathBuf, usize)> =
-            Vec::with_capacity(p9_shares.len());
-        for (index, host_root) in &p9_shares {
-            let port = super::fc_shares::P9_SHARE_PORT_BASE + *index as u32;
+        let mut p9_listeners: Vec<(UnixListener, std::fs::File, usize)> =
+            Vec::with_capacity(p9_roots.len());
+        for (index, share_root) in p9_roots {
+            let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
             match bind_mux(port) {
-                Ok(listener) => p9_listeners.push((listener, host_root.clone(), *index)),
+                Ok(listener) => p9_listeners.push((listener, share_root, index)),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
                     self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
@@ -1023,29 +1135,11 @@ impl FirecrackerBackend {
             None
         };
 
-        // Roll back every pre-start registration + kill the VMM group
-        // if it was spawned — the HCS "every failure path actively
-        // tears the VM down" discipline (a `firecracker` child does
-        // NOT die with the daemon's Arc drops).
-        let rollback = |pgid: Option<i32>| {
-            let backend = Arc::clone(self);
-            let dir = dir.clone();
-            async move {
-                if let Some(pgid) = pgid {
-                    let _ = killpg_sigkill(pgid);
-                }
-                backend.attribution.unregister_vsock(cid).await;
-                backend.forfeit_pending_handshake(sandbox_id).await;
-                let _ = std::fs::remove_dir_all(&dir);
-            }
-        };
-
         // Spawn the VMM into its OWN process group (`process_group(0)`
         // — the safe std/tokio API; pgid == pid), stdout/stderr piped
         // to tracing drainers (the spike's free boot-diagnostics
-        // channel). `kill_on_drop(false)`: S5's orphan-survival
-        // premise — a daemon crash must orphan the VMM, never kill it;
-        // reconcile owns that path.
+        // channel). `kill_on_drop(false)`: a dropped handle never kills
+        // the VMM; destroy, the supervisor and the startup reconcile do.
         let mut command = tokio::process::Command::new(&self.firecracker_binary);
         command
             .arg("--api-sock")
@@ -1082,7 +1176,7 @@ impl FirecrackerBackend {
                     "spawn firecracker at {}: {e}",
                     self.firecracker_binary.display()
                 ));
-                rollback(None).await;
+                self.roll_back_create(cid, sandbox_id, None).await;
                 self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
@@ -1096,9 +1190,27 @@ impl FirecrackerBackend {
         });
         let pid = child.id().unwrap_or_default() as i32;
         let pgid = pid; // process_group(0): the child leads its own group
-        let handle = FcHandle {
-            pid,
-            starttime: read_proc_starttime(pid).unwrap_or_default(),
+        // On disk before anything else is asked of the VMM: until its row
+        // exists, this record is all that a later start could find it by.
+        let recorded = read_proc_stat(pid)
+            .and_then(|stat| stat.ok_or_else(|| std::io::ErrorKind::NotFound.into()))
+            .and_then(|stat| {
+                let handle = FcHandle {
+                    pid,
+                    starttime: stat.starttime,
+                };
+                write_vmm_record(&dir, handle).map(|()| handle)
+            });
+        let handle = match recorded {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
+                let err = SandboxError::Backend(format!("record the firecracker VMM: {error}"));
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
         };
         spawn_console_drainers(&mut child, sandbox_id);
         // Open the pidfd now, while the child is ours and not yet
@@ -1111,8 +1223,8 @@ impl FirecrackerBackend {
         {
             Ok(fd) => Arc::new(fd),
             Err(error) => {
-                rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
                 let err =
                     SandboxError::Backend(format!("pidfd_open for the firecracker VMM: {error}"));
                 self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
@@ -1144,8 +1256,8 @@ impl FirecrackerBackend {
                 None
             }
             failed => {
-                rollback(Some(pgid)).await;
-                let _ = child.wait().await;
+                self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                    .await;
                 // A placement that panicked may already have created units too.
                 let _ = tokio::task::spawn_blocking(move || {
                     super::fc_cgroup::remove_units_best_effort(sandbox_id)
@@ -1241,12 +1353,23 @@ impl FirecrackerBackend {
             }
             Ok::<(), crate::backend::fc_api::FcApiError>(())
         };
-        if let Err(e) = configure.await {
+        // Bounded as a whole: a VMM that takes a request and never answers
+        // would hold this create, its memory and the harness image's lock for
+        // good (owed/release-readiness/t11/17).
+        let configured = match tokio::time::timeout(configure_deadline, configure).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err(format!(
+                "the VMM did not answer within {configure_deadline:?}"
+            )),
+        };
+        if let Err(e) = configured {
             let err = SandboxError::Backend(format!("firecracker configure: {e}"));
-            rollback(Some(pgid)).await;
-            let _ = child.wait().await; // reap the killed VMM
+            self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                .await;
             if let Some(cg) = vmm_cgroup {
-                // Reaped ⇒ the scope is empty; reap it too.
+                // The scope is empty once the VMM is reaped; the stop also
+                // takes one that has not ended yet.
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
@@ -1294,15 +1417,23 @@ impl FirecrackerBackend {
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
-            rollback(Some(pgid)).await;
-            let _ = child.wait().await;
+            self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
+                .await;
             if let Some(cg) = vmm_cgroup {
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
             return Err(insert_err);
         }
 
+        // The exit gate is held from before the supervisor's start until the
+        // entry is in the map. The supervisor takes it before it removes the
+        // entry, so a VMM that ends in between leaves nothing behind. The
+        // supervisor starts first all the same: the VMM is
+        // `kill_on_drop(false)`, and a `create` cancelled at an await below
+        // must not leave one that nobody observes. It gives the gate back then.
         let gate = Arc::new(ExitGate::default());
+        let creating = Arc::clone(&gate);
+        let until_inserted = creating.cleanup_in_progress.lock().await;
         let supervisor = super::fc_supervisor_task::spawn(super::fc_supervisor_task::Context {
             sandbox_id,
             child,
@@ -1328,7 +1459,10 @@ impl FirecrackerBackend {
                 .is_some()
                 .then(|| self.control.next_flush_id.clone()),
         });
-        let control_accept_task = tokio::spawn(run_control_accept_loop(
+        // A `create` cancelled from here on drops these, which ends them
+        // (`AcceptTasks`).
+        let mut accept = super::AcceptTasks::new();
+        accept.spawn(run_control_accept_loop(
             control_listener,
             Arc::clone(self),
             sandbox_id,
@@ -1366,27 +1500,27 @@ impl FirecrackerBackend {
         // fail-closed, never a silent bypass.
         // What the guest's relays send on these three ports comes in pieces.
         let data_ports = DataPorts::new(sandbox_id);
-        let egress_task = Some(match (egress_wired, self.egress.clone()) {
-            (true, Some(egress)) => tokio::spawn(run_egress_accept_loop(
+        match (egress_wired, self.egress.clone()) {
+            (true, Some(egress)) => accept.spawn(run_egress_accept_loop(
                 egress_listener,
                 egress,
                 sandbox_id,
                 Arc::clone(&data_ports),
             )),
-            _ => tokio::spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
-        });
-        let inference_task = Some(match &self.inference {
+            _ => accept.spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
+        }
+        match &self.inference {
             Some(sink) if inference_wired => {
                 let handle = sink.open(sandbox_id);
-                tokio::spawn(run_inference_accept_loop(
+                accept.spawn(run_inference_accept_loop(
                     inference_listener,
                     handle,
                     sandbox_id,
                     Arc::clone(&data_ports),
-                ))
+                ));
             }
-            _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
-        });
+            _ => accept.spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
+        }
         // gortyn/3.3 (P3-30b): open the per-sandbox agent channel and serve
         // the `_52007` mux with the SHARED Linux accept loop — the mux is a
         // `UnixListener`, exactly what the container tier's `agent.sock`
@@ -1396,37 +1530,33 @@ impl FirecrackerBackend {
         // audit row can carry its FK; the `AgentScope` is fixed HERE, by
         // this listener — the one production constructor on this tier,
         // never reachable from a guest byte.
-        let agent_task = match (agent_listener, self.agent.as_ref(), agent, notice) {
-            (Some(listener), Some(sink), Some(channel), Some(notice)) => {
-                let handle = channel.open_on(
-                    sink.as_ref(),
-                    crate::agent::AgentScope {
-                        sandbox: sandbox_id,
-                        session: by_session,
-                        capability: channel.capability,
-                    },
-                    notice,
-                );
-                Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
-                    listener,
-                    handle,
-                    sandbox_id,
-                    move |stream| Box::new(data_ports.wrap(stream)),
-                )))
-            }
-            _ => None,
-        };
+        if let (Some(listener), Some(sink), Some(channel), Some(notice)) =
+            (agent_listener, self.agent.as_ref(), agent, notice)
+        {
+            let handle = channel.open_on(
+                sink.as_ref(),
+                crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability: channel.capability,
+                },
+                notice,
+            );
+            accept.spawn(crate::agent::run_uds_agent_listener_loop(
+                listener,
+                handle,
+                sandbox_id,
+                move |stream| Box::new(data_ports.wrap(stream)),
+            ));
+        }
 
         // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
-        // individual listener admits one live mount connection.
-        let p9_share_tasks: Vec<tokio::task::JoinHandle<()>> = p9_listeners
-            .into_iter()
-            .map(|(listener, host_root, index)| {
-                tokio::spawn(super::fc_shares::run_p9_share_accept_loop(
-                    listener, host_root, sandbox_id, index,
-                ))
-            })
-            .collect();
+        // takes one connection, the guest's mount.
+        for (listener, share_root, index) in p9_listeners {
+            accept.spawn(super::fc_shares::run_p9_share_accept_loop(
+                listener, share_root, sandbox_id, index,
+            ));
+        }
 
         self.active_vms.write().await.insert(
             sandbox_id,
@@ -1436,16 +1566,14 @@ impl FirecrackerBackend {
                 cid,
                 gate,
                 supervisor,
-                control_accept_task,
-                egress_task,
-                inference_task,
-                agent_task,
-                p9_share_tasks,
+                accept,
                 _p9_fd_reservation: p9_fd_reservation,
                 sandbox_dir: dir,
                 harness_image: image_fd.is_some(),
             },
         );
+        // Before the append below, whose rollback takes the gate.
+        drop(until_inserted);
 
         // Mount records are backend truth (byzantion/9.1). byzantion/9.3
         // flipped the Bind arm: a writable Bind is served as a 9p share, so
@@ -1520,6 +1648,32 @@ impl FirecrackerBackend {
             ));
         }
         SandboxError::Backend(format!("audit append: {audit_err}"))
+    }
+
+    /// Roll back a create that has no row yet: end the VMM, if one was spawned
+    /// (its group and its child), and undo every pre-start registration. A
+    /// `firecracker` child does not die with proxd's own references to it.
+    ///
+    /// The folder goes last, and only once the VMM was seen to end: the record
+    /// in it is what the next start finds a VMM by that outlived its kill.
+    async fn roll_back_create(
+        &self,
+        cid: u32,
+        sandbox_id: SandboxId,
+        vmm: Option<(i32, &mut tokio::process::Child)>,
+    ) {
+        if let Some((pgid, _)) = &vmm {
+            let _ = killpg_sigkill(*pgid);
+        }
+        self.attribution.unregister_vsock(cid).await;
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let ended = match vmm {
+            Some((_, child)) => reap_killed_vmm(child, sandbox_id).await,
+            None => true,
+        };
+        if ended {
+            remove_sandbox_dir(&self.sandbox_dir(sandbox_id), sandbox_id);
+        }
     }
 
     /// Drop a sandbox's pending handshake: the nonce, so no hello from then
@@ -1646,8 +1800,8 @@ impl FirecrackerBackend {
     ///   event, an earlier destroy's own where the gate's rule names it).
     ///   Destroy returns while the supervisor may still be in its
     ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
-    ///   ACTIVE row for a sub-100 ms window; it converges without
-    ///   operator action.
+    ///   ACTIVE row for a sub-100 ms window, or up to 5 s longer when an
+    ///   accept loop does not end; it converges without operator action.
     /// - otherwise ⇒ `destroy_signalled` if the signal was sent, then
     ///   the pidfd's readability within `DESTROY_KILL_BOUND` (it fires
     ///   on exit, so a zombie made by this signal counts: the supervisor
@@ -1834,17 +1988,19 @@ impl FirecrackerBackend {
             )));
         }
 
-        let active = {
+        let mut active = {
             let mut active_vms = self.active_vms.write().await;
             gate.destroy_owns_cleanup.store(true, Ordering::Release);
             active_vms
                 .remove(&sandbox_id)
                 .expect("active entry was rechecked while holding its cleanup gate")
         };
-        active.abort_accept_tasks();
+        // The policy goes first: a connection that a loop accepted lives on in
+        // a task of its own, and the wait for the loops can take its bound.
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
+        active.accept.end(sandbox_id).await;
 
         self.attribution.unregister_vsock(active.cid).await;
         self.forfeit_pending_handshake(sandbox_id).await;
@@ -1867,48 +2023,159 @@ impl FirecrackerBackend {
 
     /// Reconcile Firecracker sandboxes at daemon startup — the ONE
     /// rule that diverges from the VM twins' pure orphaning (ledger
-    /// 8): a `firecracker` child SURVIVES a daemon crash (spike S5),
-    /// so each surviving row's handle is identity-checked (PID alive
+    /// 8): a `firecracker` child can outlive proxd, so each surviving
+    /// row's handle is identity-checked (PID alive
     /// AND `/proc` start-time matches — the PID-reuse guard) and a
     /// matching group is `killpg(SIGKILL)`ed before the shared orphan
     /// body marks the rows `Orphaned`/`daemon_restart`.
     /// Identity-mismatch or already-dead goes straight to orphan —
-    /// never a kill at a recycled PID (the youki idiom).
+    /// never a kill at a recycled PID (the youki idiom). The same goes for
+    /// a VMM that only the record in its folder names; it has no row to
+    /// close. A folder stays until its VMM was seen to end.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
-        let active = self.store.list_active_native_linux_vm().await?;
-        for record in &active {
-            let Some(handle) = record.backend_handle.as_deref().and_then(FcHandle::parse) else {
+        self.reconcile_with(|surviving| super::fc_cgroup::stop_left_slices(&surviving))
+            .await
+    }
+
+    /// The VMMs named by the record in a sandbox's folder and by no row of
+    /// `active`: a create that never finished, or an earlier pass that did not
+    /// see the VMM end. A folder without a readable record is left alone.
+    fn vmms_without_a_row(&self, active: &[SandboxRecord]) -> Vec<(SandboxId, FcHandle)> {
+        let root = host_posture::micro_vm_socket_dir(&self.state_dir, "");
+        let entries = match std::fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(error) => {
                 tracing::warn!(
+                    dir = %root.display(),
+                    %error,
+                    "firecracker reconcile: could not list the sandboxes' folders"
+                );
+                return Vec::new();
+            }
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| {
+                    Uuid::parse_str(name)
+                        .ok()
+                        .filter(|id| id.to_string() == name)
+                })
+                .map(SandboxId)
+            else {
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || active.iter().any(|record| record.sandbox.id == id)
+            {
+                continue;
+            }
+            match read_vmm_record(&entry.path()) {
+                Ok(handle) => found.push((id, handle)),
+                Err(error) => tracing::warn!(
+                    sandbox_id = %id,
+                    dir = %entry.path().display(),
+                    %error,
+                    "firecracker reconcile: a sandbox's folder without a row and without a \
+                     readable record of its VMM; left alone. It can be deleted once no \
+                     firecracker process runs"
+                ),
+            }
+        }
+        found
+    }
+
+    // Inject the stops of the slices, the one step that waits for another
+    // program: what a silent systemd must not touch stays real.
+    async fn reconcile_with(
+        &self,
+        stop_left_slices: impl FnOnce(Vec<SandboxId>) -> usize + Send + 'static,
+    ) -> Result<ReconcileReport, SandboxError> {
+        let active = self.store.list_active_native_linux_vm().await?;
+        // Every VMM that an earlier run may have left: those that a row names,
+        // then those that only the record in their folder names.
+        let mut left = Vec::new();
+        for record in &active {
+            match record.backend_handle.as_deref().and_then(FcHandle::parse) {
+                Some(handle) => left.push((record.sandbox.id, handle)),
+                None => tracing::warn!(
                     sandbox_id = %record.sandbox.id,
                     handle = ?record.backend_handle,
                     "firecracker reconcile: unparseable backend handle; orphaning without kill"
-                );
-                continue;
-            };
-            if killpg_if_identity_matches(handle, "reconcile") {
-                tracing::info!(
-                    sandbox_id = %record.sandbox.id,
-                    pgid = handle.pid,
-                    "firecracker reconcile: killed surviving VMM process group"
-                );
+                ),
             }
-            let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
-            // future/0085: the per-VM SLICE outlives its scope
-            // by design, and the supervisor task that would have stopped
-            // it died with the daemon — stop it here. Row-scoped, never
-            // a listing of `proxenos-vm.slice` (a concurrent daemon of
-            // the same uid may be running VMs there).
-            let sandbox_id = record.sandbox.id;
-            let _ = tokio::task::spawn_blocking(move || {
-                super::fc_cgroup::stop_slice_best_effort(sandbox_id)
-            })
-            .await;
         }
-        // future/0085: and every EMPTY per-VM slice of this uid — the
-        // ones whose row is already terminal but whose supervisor never
-        // reached its stop (shutdown or crash in that window). Empty
-        // means no scope inside, so nothing running is touched.
-        let _ = tokio::task::spawn_blocking(super::fc_cgroup::sweep_empty_slices).await;
+        let mut surviving: Vec<SandboxId> = left.iter().map(|(id, _)| *id).collect();
+        let with_a_row = left.len();
+        left.extend(self.vmms_without_a_row(&active));
+
+        let mut ended = Vec::new();
+        let mut signalled = Vec::new();
+        for (index, (sandbox_id, handle)) in left.into_iter().enumerate() {
+            match killpg_if_identity_matches(handle, sandbox_id) {
+                Ok(false) => ended.push(sandbox_id),
+                Ok(true) => {
+                    signalled.push((sandbox_id, handle));
+                    if index < with_a_row {
+                        tracing::info!(
+                            sandbox_id = %sandbox_id,
+                            pgid = handle.pid,
+                            "firecracker reconcile: ending a surviving VMM process group"
+                        );
+                    } else {
+                        surviving.push(sandbox_id);
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            pgid = handle.pid,
+                            "firecracker reconcile: ending a VMM that no active row names"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        pid = handle.pid,
+                        %error,
+                        "firecracker reconcile: could not read whether the VMM still runs; its \
+                         folder stays for the next start"
+                    );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
+                }
+            }
+        }
+        // A folder goes only once its VMM was seen to end. One bound for all.
+        let deadline = tokio::time::Instant::now() + DESTROY_KILL_BOUND;
+        for (sandbox_id, handle) in signalled {
+            loop {
+                if matches!(handle.still_runs(), Ok(false)) {
+                    ended.push(sandbox_id);
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        pid = handle.pid,
+                        "firecracker reconcile: the VMM was not seen to end within {}s; its \
+                         folder stays for the next start",
+                        DESTROY_KILL_BOUND.as_secs()
+                    );
+                    keep_vmm_record(&self.sandbox_dir(sandbox_id), handle, sandbox_id);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        for sandbox_id in ended {
+            remove_sandbox_dir(&self.sandbox_dir(sandbox_id), sandbox_id);
+        }
+        // future/0085: the per-VM SLICE outlives its scope by design, and the
+        // supervisor task that would have stopped it died with the daemon —
+        // stop them here. After every kill: this is the one step that waits for
+        // systemd, and it may end early.
+        let _ = tokio::task::spawn_blocking(move || stop_left_slices(surviving)).await;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
@@ -1991,60 +2258,55 @@ impl PeerAttribution for FirecrackerBackend {
     }
 }
 
-/// Per-VM control-mux accept loop (`<uds>_52000`). Each accepted
-/// `UnixStream` is a guest dial of `AF_VSOCK` CID2:52000 that
-/// Firecracker surfaced on this VM's mux; the CID is implied by the
-/// socket, so the loop stamps the CID it was spawned with (fixed per
-/// VM) via the safe `from_uds_with_cid` constructor and runs the
-/// shared bound-hello + handshake sequence.
+/// Per-VM control-mux accept loop (`<uds>_52000`): the shared
+/// [`serve_control_listener`] over this VM's mux socket.
 async fn run_control_accept_loop(
     listener: UnixListener,
     backend: Arc<FirecrackerBackend>,
     sandbox_id: SandboxId,
     cid: u32,
 ) {
-    // future/0089: the shared IPC accept support — a spare descriptor,
-    // transient-fault classification, exhaustion backoff — so a host-wide
-    // EMFILE or a guest connection reset between readiness and accept
-    // does not end this VM's control plane while the VM keeps running.
-    // Only a fault retrying cannot repair returns, and that exit is WARN:
-    // the daemon's default level is `info`, so a `debug!` here was silent.
-    let accepting = proxenos_ipc::UnixAcceptSupport::new();
-    loop {
-        let stream = match accepting.accept(&listener).await {
-            Ok((s, _)) => s,
+    let nonces = backend.control.pending_nonces.clone();
+    let mux = ControlMux {
+        listener,
+        accepting: proxenos_ipc::UnixAcceptSupport::new(),
+        sandbox_id,
+        cid,
+    };
+    serve_control_listener(mux, backend, nonces, sandbox_id).await;
+}
+
+/// The control mux: each accepted `UnixStream` is a guest dial of `AF_VSOCK`
+/// CID2:52000 that Firecracker surfaced on this VM's mux. The CID is implied by
+/// the socket, so every connection is stamped with the one of this VM.
+struct ControlMux {
+    listener: UnixListener,
+    /// future/0089: the shared IPC accept support — a spare descriptor,
+    /// transient-fault classification, exhaustion backoff — so a host-wide
+    /// EMFILE or a guest connection reset between readiness and accept
+    /// does not end this VM's control plane while the VM keeps running.
+    accepting: proxenos_ipc::UnixAcceptSupport,
+    sandbox_id: SandboxId,
+    cid: u32,
+}
+
+impl ControlListener for ControlMux {
+    const LABEL: &'static str = "this listener's VM";
+
+    async fn accept(&mut self) -> Option<Result<Connection, SandboxError>> {
+        match self.accepting.accept(&self.listener).await {
+            Ok((stream, _)) => Some(Ok(Connection::from_uds_with_cid(stream, self.cid))),
             Err(e) => {
+                // Only a fault retrying cannot repair returns, and that exit is
+                // WARN: the daemon's default level is `info`.
                 tracing::warn!(
-                    sandbox_id = %sandbox_id,
+                    sandbox_id = %self.sandbox_id,
                     error = %e,
                     "firecracker control mux accept loop closed on a fatal accept fault"
                 );
-                break;
+                None
             }
-        };
-        let backend = Arc::clone(&backend);
-        tokio::spawn(async move {
-            let mut conn = Connection::from_uds_with_cid(stream, cid);
-            let hello =
-                match read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await {
-                    Ok(h) => h,
-                    Err(e) => {
-                        tracing::warn!(
-                            sandbox_id = %sandbox_id,
-                            error = %e,
-                            "firecracker guest handshake failed"
-                        );
-                        return;
-                    }
-                };
-            if let Err(e) = backend.accept_control_handshake(conn, hello).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "firecracker guest handshake failed"
-                );
-            }
-        });
+        }
     }
 }
 
@@ -2170,40 +2432,45 @@ async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'s
 /// sandbox id — the guest serial console rides stdout (the spike's
 /// free boot-diagnostics channel; ADR 0023 consequences).
 fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: SandboxId) {
-    use tokio::io::AsyncBufReadExt;
     if let Some(stdout) = child.stdout.take() {
-        tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = super::cmdline::loggable(&line);
-                tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
-            }
-        });
+        tokio::spawn(drain_console(stdout, move |line| {
+            tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
+        }));
     }
     if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = super::cmdline::loggable(&line);
-                tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
-            }
-        });
+        tokio::spawn(drain_console(stderr, move |line| {
+            tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
+        }));
     }
+}
+
+/// Hand each line of one of the VMM's streams to `log` until it ends or fails.
+async fn drain_console(mut output: impl tokio::io::AsyncRead + Unpin, mut log: impl FnMut(&str)) {
+    use tokio::io::AsyncReadExt;
+    let mut lines = super::console::ConsoleLines::new();
+    let mut piece = [0u8; super::console::PIECE_BYTES];
+    while let Ok(n @ 1..) = output.read(&mut piece).await {
+        lines.feed(&piece[..n], false, &mut log);
+    }
+    lines.feed(&[], true, log);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::UnixStream;
 
-    /// owed/release-readiness/t9/172: a guest's start line, on the VMM's stdout or
-    /// its stderr, reaches proxd's log without the nonce and the env values; the
-    /// lines around it are logged.
+    /// owed/release-readiness/t9/172 and t9/174: a guest's start line, on the VMM's
+    /// stdout or its stderr, reaches proxd's log without the nonce and the env
+    /// values, and neither a bad byte nor a long line ends the reading.
     #[tokio::test]
     async fn the_vmm_output_is_logged_without_the_start_values() {
-        use super::super::cmdline::console_rig::{Log, PLAIN_LINE, START_LINE};
+        use super::super::cmdline::console_rig::{self, Log, START_LINE};
         let dir = tempfile::TempDir::new().unwrap();
         let output = dir.path().join("output");
-        std::fs::write(&output, format!("{START_LINE}\n{PLAIN_LINE}\n")).unwrap();
+        // It ends in the middle of a line.
+        let console = [console_rig::console(), START_LINE.into()].concat();
+        std::fs::write(&output, console).unwrap();
         let (log, _guard) = Log::of_this_thread();
         let mut child = tokio::process::Command::new("sh")
             .args(["-c", "cat \"$1\"; cat \"$1\" >&2", "sh"])
@@ -2214,16 +2481,18 @@ mod tests {
             .unwrap();
         spawn_console_drainers(&mut child, SandboxId(uuid::Uuid::new_v4()));
         assert!(child.wait().await.unwrap().success());
+        let from = ["guest console: ", "firecracker stderr: "];
         for _ in 0..400 {
-            if log.text().matches(PLAIN_LINE).count() == 2 {
+            let text = log.text();
+            if from.iter().all(|from| text.matches(from).count() == 5) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        log.assert_holds(2, 2);
+        log.assert_holds(4, 2);
         let text = log.text();
-        for from in ["guest console: ", "firecracker stderr: "] {
-            assert_eq!(text.matches(from).count(), 2, "{from:?} in\n{text}");
+        for from in from {
+            assert_eq!(text.matches(from).count(), 5, "{from:?} in\n{text}");
         }
     }
 
@@ -2318,6 +2587,19 @@ mod tests {
                  image_ready={image_ready}"
             );
         }
+        // A key of the local model port in a path goes with its own reason, and
+        // the others stay.
+        let with_a_key = Err(FirecrackerProbeError::Binary {
+            path: "pxk_0a0a".into(),
+            detail: "No such file or directory (os error 2)".into(),
+        });
+        assert_eq!(
+            tier_decision(Err(kvm_err()), with_a_key, Ok(()), Ok(()), true),
+            absent(format!(
+                "2 prerequisites missing: (1) {kvm} | (2) {KEY_IN_A_PATH_REASON}"
+            ))
+        );
+        assert!(!KEY_IN_A_PATH_REASON.contains("pxk_"));
     }
 
     /// owed/release-readiness/t7/07: a state directory of 54 bytes leaves room
@@ -2423,6 +2705,17 @@ mod tests {
             );
         }
         assert!(EMPTY_GUEST_IMAGE_REASON.contains("Linux proxd bundle embeds it"));
+        let refused = FirecrackerProbeError::Version {
+            path: PathBuf::from("firecracker"),
+            found: "Firecracker v1.18.0".into(),
+        }
+        .to_string();
+        assert!(
+            refused.contains("requires v1.19.0 or a later v1.19.x, the one release line that"),
+            "{refused}"
+        );
+        // v1.17 and v1.18 do not carry the fault that the old floor named.
+        assert!(!refused.contains("CVE"), "{refused}");
     }
 
     struct DestroyFixture {
@@ -2501,21 +2794,25 @@ mod tests {
                 !self.gate.destroy_signalled.load(Ordering::Acquire),
                 "a failed kill is not a reason hint"
             );
-            let active = self.backend.active_vms.read().await;
-            let entry = active.get(&self.id).expect("entry retained");
+            let mut active = self.backend.active_vms.write().await;
+            let entry = active.get_mut(&self.id).expect("entry retained");
             assert!(!entry.supervisor.is_finished());
-            assert!(!entry.control_accept_task.is_finished());
+            assert!(entry.accept.are_running());
             assert!(self.dir.exists());
         }
 
-        /// Signal only this fixture's child, independently of destroy, and
-        /// wait for the real supervisor's terminal event.
-        async fn sigkill_and_await_the_supervisor(&self) {
+        /// Signal only this fixture's child, independently of destroy.
+        fn sigkill(&self) {
             rustix::process::kill_process(
                 rustix::process::Pid::from_raw(self.pid).unwrap(),
                 rustix::process::Signal::KILL,
             )
             .unwrap();
+        }
+
+        /// [`Self::sigkill`], then wait for the real supervisor's terminal event.
+        async fn sigkill_and_await_the_supervisor(&self) {
+            self.sigkill();
             tokio::time::timeout(Duration::from_secs(5), async {
                 while self.terminal_events().await.is_empty() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2636,7 +2933,6 @@ mod tests {
             .await
             .unwrap();
 
-        use std::os::unix::fs::PermissionsExt;
         let (binary, guest_kernel, guest_rootdisk) = match vmm {
             Some(vmm) => {
                 let kernel = tmp.path().join("vmlinux");
@@ -2695,6 +2991,14 @@ mod tests {
     /// `egress`: the rig's backend and the supervisor share a real
     /// [`EgressProxy`] (see [`backend_rig_with`]).
     async fn destroy_fixture_with(egress: bool) -> DestroyFixture {
+        destroy_fixture_in(egress, None).await
+    }
+
+    /// `vmm_cgroup`: the cgroup that the supervisor reads when the child ends.
+    async fn destroy_fixture_in(
+        egress: bool,
+        vmm_cgroup: Option<super::super::fc_cgroup::VmmCgroup>,
+    ) -> DestroyFixture {
         let BackendRig {
             backend,
             tmp,
@@ -2719,6 +3023,124 @@ mod tests {
         );
         let weak_pidfd = Arc::downgrade(&pidfd);
         let sandbox_id = SandboxId(Uuid::new_v4());
+        insert_active_row(&backend, sandbox_id, handle, user, session, &pass).await;
+
+        let dir = tmp.path().join("vm");
+        std::fs::create_dir(&dir).unwrap();
+        let gate = Arc::new(ExitGate::default());
+        let supervisor = super::super::fc_supervisor_task::spawn_with_backoff(
+            super::super::fc_supervisor_task::Context {
+                sandbox_id,
+                child,
+                pgid: pid,
+                wall_time: Duration::from_secs(60),
+                gate: gate.clone(),
+                store: backend.store.clone(),
+                audit: backend.audit.clone(),
+                attribution: backend.attribution.clone(),
+                actor_user: user,
+                cid: 42,
+                live_control_channels: backend.control.live_control_channels.clone(),
+                pending_nonces: backend.control.pending_nonces.clone(),
+                pending_credentials: backend.control.pending_credentials.clone(),
+                pending_client_files: backend.control.pending_client_files.clone(),
+                pending_notices: backend.control.pending_notices.clone(),
+                pending_egress_notices: backend.control.pending_egress_notices.clone(),
+                egress: backend.egress.clone(),
+                active_vms: backend.active_vms.clone(),
+                sandbox_dir: dir.clone(),
+                vmm_cgroup,
+                harness_image_flush_ids: None,
+            },
+            crate::test_support::row_retry,
+        );
+        let mut accept = super::super::AcceptTasks::new();
+        accept.spawn(std::future::pending());
+        backend.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveVm {
+                pid,
+                pidfd,
+                cid: 42,
+                gate: gate.clone(),
+                supervisor,
+                accept,
+                _p9_fd_reservation: None,
+                sandbox_dir: dir.clone(),
+                harness_image: false,
+            },
+        );
+        DestroyFixture {
+            backend,
+            _tmp: tmp,
+            pass: Some(pass),
+            user,
+            session,
+            id: sandbox_id,
+            pid,
+            gate,
+            dir,
+            pidfd: weak_pidfd,
+        }
+    }
+
+    /// The supervisor reads the count of out-of-memory kills before it waits for
+    /// the exit gate, which a destroy can hold for as long as its own work
+    /// takes. The count is a pipe here: writing to it returns only once the
+    /// supervisor has opened it, so the test sees the read while it holds the
+    /// gate, with no guess at the time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_oom_count_is_read_before_the_exit_gate() {
+        let slice = tempfile::TempDir::new().unwrap();
+        let events = slice.path().join("memory.events");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &events,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        let cgroup = super::super::fc_cgroup::tests::placed_at(slice.path().to_path_buf());
+        let fixture = destroy_fixture_in(false, Some(cgroup)).await;
+
+        let held = fixture.gate.cleanup_in_progress.lock().await;
+        // A thread of its own: a write that nobody reads must not hold up the
+        // end of the test.
+        let (written, read) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || written.send(std::fs::write(events, "oom_kill 1\n")));
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(fixture.pid).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(5), read).await;
+        drop(held);
+
+        read.expect("the count is read while a destroy holds the gate")
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while fixture.terminal_events().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the supervisor records the exit once the gate is free");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::MemoryLimitExceeded)
+        );
+    }
+
+    async fn insert_active_row(
+        backend: &FirecrackerBackend,
+        sandbox_id: SandboxId,
+        handle: FcHandle,
+        user: UserId,
+        session: SessionId,
+        pass: &CapabilityCheckPass,
+    ) {
         use crate::spec::ResourceLimits;
 
         backend
@@ -2756,64 +3178,6 @@ mod tests {
             })
             .await
             .unwrap();
-
-        let dir = tmp.path().join("vm");
-        std::fs::create_dir(&dir).unwrap();
-        let gate = Arc::new(ExitGate::default());
-        let supervisor =
-            super::super::fc_supervisor_task::spawn(super::super::fc_supervisor_task::Context {
-                sandbox_id,
-                child,
-                pgid: pid,
-                wall_time: Duration::from_secs(60),
-                gate: gate.clone(),
-                store: backend.store.clone(),
-                audit: backend.audit.clone(),
-                attribution: backend.attribution.clone(),
-                actor_user: user,
-                cid: 42,
-                live_control_channels: backend.control.live_control_channels.clone(),
-                pending_nonces: backend.control.pending_nonces.clone(),
-                pending_credentials: backend.control.pending_credentials.clone(),
-                pending_client_files: backend.control.pending_client_files.clone(),
-                pending_notices: backend.control.pending_notices.clone(),
-                pending_egress_notices: backend.control.pending_egress_notices.clone(),
-                egress: backend.egress.clone(),
-                active_vms: backend.active_vms.clone(),
-                sandbox_dir: dir.clone(),
-                vmm_cgroup: None,
-                harness_image_flush_ids: None,
-            });
-        backend.active_vms.write().await.insert(
-            sandbox_id,
-            ActiveVm {
-                pid,
-                pidfd,
-                cid: 42,
-                gate: gate.clone(),
-                supervisor,
-                control_accept_task: tokio::spawn(std::future::pending()),
-                egress_task: None,
-                inference_task: None,
-                agent_task: None,
-                p9_share_tasks: Vec::new(),
-                _p9_fd_reservation: None,
-                sandbox_dir: dir.clone(),
-                harness_image: false,
-            },
-        );
-        DestroyFixture {
-            backend,
-            _tmp: tmp,
-            pass: Some(pass),
-            user,
-            session,
-            id: sandbox_id,
-            pid,
-            gate,
-            dir,
-            pidfd: weak_pidfd,
-        }
     }
 
     async fn check_placement_failure(partial: bool) {
@@ -2900,6 +3264,7 @@ mod tests {
                         ))
                     })
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let (id, pid, path) = observed.lock().unwrap().clone().unwrap();
@@ -2926,7 +3291,7 @@ mod tests {
             .is_ok();
             // Clean up even when a hand-spliced missing removal fails below.
             if !stopped {
-                fc_cgroup::stop_slice_best_effort(id);
+                fc_cgroup::remove_units_best_effort(id);
             }
             assert!(stopped, "partial placement must remove its scope and slice");
             assert!(
@@ -2959,6 +3324,422 @@ mod tests {
         assert_eq!(events.len(), 1);
         let payload = SandboxCreateFailedPayload::decode(events[0].payload.as_slice()).unwrap();
         assert_eq!(payload.reason, if partial { "fc_spawn" } else { "fc_api" });
+    }
+
+    /// A systemd that does not answer ends the stops of the slices, and nothing
+    /// else: every surviving VMM is killed, its folder goes, and its row and the
+    /// audit log say that it is orphaned. The stops begin only after the kills.
+    #[tokio::test]
+    async fn reconcile_ends_every_surviving_vm_whatever_systemd_answers() {
+        use super::super::fc_cgroup::tests::Answer;
+        use super::super::fc_cgroup::{slice_unit_name, stop_left_slices_with};
+        use std::os::unix::process::ExitStatusExt;
+
+        // Folders that were still there when the stops began, over all answers.
+        let too_early = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // What the bus answers (None: it does not), and the slices asked for.
+        for (answer, asked) in [
+            (Some(Answer::Stops), 3),
+            (Some(Answer::Silent), 1),
+            (None, 0),
+        ] {
+            let BackendRig {
+                backend,
+                tmp,
+                pass,
+                user,
+                session,
+            } = backend_rig().await;
+            let slices = tmp.path().join("slices");
+            let mut vms = Vec::new();
+            for _ in 0..3 {
+                let mut command = tokio::process::Command::new("sleep");
+                command.arg("30").kill_on_drop(true).process_group(0);
+                let child = command.spawn().unwrap();
+                let pid = child.id().unwrap() as i32;
+                let handle = FcHandle {
+                    pid,
+                    starttime: read_proc_starttime(pid).unwrap(),
+                };
+                let id = SandboxId(Uuid::new_v4());
+                insert_active_row(&backend, id, handle, user, session, &pass).await;
+                std::fs::create_dir_all(backend.sandbox_dir(id)).unwrap();
+                std::fs::create_dir_all(slices.join(slice_unit_name(id))).unwrap();
+                vms.push((id, child));
+            }
+
+            let stops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = stops.clone();
+            let folders: Vec<_> = vms.iter().map(|(id, _)| backend.sandbox_dir(*id)).collect();
+            let still_there = too_early.clone();
+            let report = backend
+                .reconcile_with(move |surviving| {
+                    let there = folders.iter().filter(|folder| folder.exists()).count();
+                    still_there.fetch_add(there, Ordering::SeqCst);
+                    stop_left_slices_with(
+                        &surviving,
+                        &slices,
+                        || {
+                            let answer = answer.ok_or("a silent bus")?;
+                            Ok(move |_: &str| {
+                                counted.fetch_add(1, Ordering::SeqCst);
+                                answer.result()
+                            })
+                        },
+                        tempfile::tempfile,
+                    )
+                })
+                .await
+                .unwrap();
+
+            assert_eq!(stops.load(Ordering::SeqCst), asked, "{answer:?}");
+            assert_eq!((report.probed, report.orphaned_terminated), (3, 3));
+            let audited = backend
+                .audit
+                .query(proxenos_audit::AuditQuery {
+                    since_sequence: None,
+                    limit: None,
+                    event_kind: Some("sandbox.orphan_reconciled".into()),
+                    actor_user: None,
+                    actor_session: None,
+                    actor_task: None,
+                    actor_sandbox: None,
+                })
+                .await
+                .unwrap();
+            assert_eq!(audited.len(), 3, "{answer:?}");
+            for (id, mut child) in vms {
+                let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+                    .await
+                    .unwrap_or_else(|_| panic!("{answer:?}: a surviving VMM was not killed"))
+                    .unwrap();
+                assert_eq!(status.signal(), Some(9), "{answer:?}");
+                assert!(!backend.sandbox_dir(id).exists(), "{answer:?}");
+                let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+                assert_eq!(
+                    row.sandbox.termination_reason,
+                    Some(TerminationReason::Orphaned),
+                    "{answer:?}"
+                );
+            }
+        }
+        assert_eq!(
+            too_early.load(Ordering::SeqCst),
+            0,
+            "the stops began before every VM was ended"
+        );
+    }
+
+    /// A micro-VM request with `mounts` and nothing else.
+    fn vm_spec(mounts: Vec<Mount>) -> SandboxSpec {
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts,
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "create-test".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "create-test".into(),
+        }
+    }
+
+    /// A process that stands in for a VMM: the leader of its own group, or not.
+    fn stand_in_vmm(leads_its_group: bool) -> (tokio::process::Child, FcHandle) {
+        let mut command = tokio::process::Command::new("sleep");
+        command.arg("60").kill_on_drop(true);
+        if leads_its_group {
+            command.process_group(0);
+        }
+        let child = command.spawn().unwrap();
+        let pid = child.id().unwrap() as i32;
+        let starttime = read_proc_starttime(pid).unwrap();
+        (child, FcHandle { pid, starttime })
+    }
+
+    /// While its VMM is configured, a create has no row; the record in its
+    /// folder names the VMM (owed/release-readiness/t11/17), for proxd's account
+    /// only. A rollback that saw the VMM end takes the folder with it.
+    #[tokio::test]
+    async fn a_create_without_a_row_yet_has_a_record_of_its_vmm() {
+        use super::super::fc_cgroup::PlacementError;
+
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        let state_dir = tmp.path().to_path_buf();
+        backend
+            .create_with_placement(
+                pass,
+                vm_spec(vec![]),
+                user,
+                None,
+                session,
+                crate::EgressCapabilities::default(),
+                move |id, pid, _| {
+                    let dir = host_posture::micro_vm_socket_dir(&state_dir, &id.to_string());
+                    let handle = FcHandle {
+                        pid,
+                        starttime: read_proc_starttime(pid).unwrap(),
+                    };
+                    let mode = std::fs::metadata(dir.join(VMM_RECORD))
+                        .map(|meta| meta.permissions().mode() & 0o777);
+                    *capture.lock().unwrap() =
+                        Some((id, handle, read_vmm_record(&dir).ok(), mode.ok()));
+                    Err(PlacementError::Unavailable(
+                        "not placed in this test".into(),
+                    ))
+                },
+                Duration::from_millis(100),
+            )
+            .await
+            .expect_err("the stub has no API");
+        let (id, handle, recorded, mode) = seen.lock().unwrap().take().unwrap();
+        assert_eq!(
+            recorded.map(|found| found.format()),
+            Some(handle.format()),
+            "the record names the VMM"
+        );
+        assert_eq!(mode, Some(0o600));
+        assert!(
+            !backend.sandbox_dir(id).exists(),
+            "the rollback saw the end"
+        );
+    }
+
+    /// A rollback that does not see the VMM end keeps the folder with the record,
+    /// the only trace of that VMM. The first kill goes to no group at all, which
+    /// leaves the process as alive as one that cannot be killed.
+    #[tokio::test]
+    async fn a_rollback_that_does_not_see_the_vmm_end_keeps_its_record() {
+        let rig = backend_rig().await;
+        let id = SandboxId(Uuid::new_v4());
+        let dir = rig.backend.sandbox_dir(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut child, handle) = stand_in_vmm(true);
+        write_vmm_record(&dir, handle).unwrap();
+
+        rig.backend
+            .roll_back_create(3, id, Some((0, &mut child)))
+            .await;
+        assert!(handle.still_runs().unwrap(), "premise: it was not killed");
+        assert_eq!(read_vmm_record(&dir).unwrap().format(), handle.format());
+
+        rig.backend
+            .roll_back_create(3, id, Some((handle.pid, &mut child)))
+            .await;
+        assert!(!handle.still_runs().unwrap());
+        assert!(!dir.exists(), "its end was seen, so the folder goes");
+    }
+
+    /// The startup pass finds a VMM that no row names by the record in its
+    /// folder, under the same identity check as a row's: it ends that VMM and
+    /// removes the folder. It never signals another process, and it leaves alone
+    /// what it cannot read.
+    #[tokio::test]
+    async fn reconcile_ends_a_vmm_that_only_its_record_names() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Record {
+            Names,
+            OtherStart,
+            Missing,
+            Linked,
+            TooLong,
+        }
+        // What the folder holds, whether the process is ended, whether the
+        // folder goes.
+        for (record, ends, goes) in [
+            (Record::Names, true, true),
+            (Record::OtherStart, false, true),
+            (Record::Missing, false, false),
+            (Record::Linked, false, false),
+            (Record::TooLong, false, false),
+        ] {
+            let rig = backend_rig().await;
+            let id = SandboxId(Uuid::new_v4());
+            let dir = rig.backend.sandbox_dir(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (_child, handle) = stand_in_vmm(true);
+            let FcHandle { pid, starttime } = handle;
+            match record {
+                Record::Names => write_vmm_record(&dir, handle).unwrap(),
+                Record::OtherStart => {
+                    let starttime = starttime + 1;
+                    write_vmm_record(&dir, FcHandle { pid, starttime }).unwrap();
+                }
+                Record::Missing => {}
+                Record::Linked => {
+                    let target = rig.tmp.path().join("elsewhere");
+                    std::fs::write(&target, handle.format()).unwrap();
+                    std::os::unix::fs::symlink(&target, dir.join(VMM_RECORD)).unwrap();
+                }
+                // Still a handle that parses, and one that names the process.
+                Record::TooLong => {
+                    let text = format!("fc_{pid}_{starttime:0>64}");
+                    assert_eq!(FcHandle::parse(&text).unwrap().format(), handle.format());
+                    std::fs::write(dir.join(VMM_RECORD), text).unwrap();
+                }
+            }
+            let stops = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let asked = stops.clone();
+            let report = rig
+                .backend
+                .reconcile_with(move |ids| {
+                    *asked.lock().unwrap() = ids;
+                    0
+                })
+                .await
+                .unwrap();
+            assert_eq!(report.probed, 0, "{record:?}: the report counts rows");
+            assert_eq!(!handle.still_runs().unwrap(), ends, "{record:?}");
+            assert_eq!(!dir.exists(), goes, "{record:?}");
+            let want = if ends { vec![id] } else { vec![] };
+            assert_eq!(*stops.lock().unwrap(), want, "{record:?}: its slice");
+        }
+    }
+
+    /// A VMM that the startup pass does not see end keeps its folder, also when
+    /// a row named it: the row is closed, so the next start has only the record
+    /// to find it by, and does. The pass writes that record if the proxd that
+    /// started the VMM was from before these records, also when the folder itself
+    /// is gone. The process here leads no group, so the kill of its group misses
+    /// it the first time.
+    #[tokio::test]
+    async fn a_vmm_that_outlives_the_startup_pass_is_found_by_the_next() {
+        for (folder, recorded_at_create) in [(true, true), (true, false), (false, false)] {
+            let BackendRig {
+                backend,
+                tmp: _tmp,
+                pass,
+                user,
+                session,
+            } = backend_rig().await;
+            let id = SandboxId(Uuid::new_v4());
+            let dir = backend.sandbox_dir(id);
+            if folder {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            let (mut child, handle) = stand_in_vmm(false);
+            if recorded_at_create {
+                write_vmm_record(&dir, handle).unwrap();
+            }
+            insert_active_row(&backend, id, handle, user, session, &pass).await;
+
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!((report.probed, report.orphaned_terminated), (1, 1));
+            assert!(handle.still_runs().unwrap(), "premise: the kill missed it");
+            assert_eq!(
+                read_vmm_record(&dir).ok().map(|found| found.format()),
+                Some(handle.format()),
+                "folder: {folder}, recorded at create: {recorded_at_create}"
+            );
+
+            child.kill().await.unwrap();
+            let report = backend.reconcile_with(|_| 0).await.unwrap();
+            assert_eq!(report.probed, 0, "its row is closed");
+            assert!(!dir.exists(), "the next start finds it by its record");
+        }
+    }
+
+    /// A VMM that takes a request and never answers fails the create at the
+    /// deadline (owed/release-readiness/t11/17), and the rollback leaves nothing:
+    /// the process is gone, the harness image can be locked again, there is no
+    /// row, no entry and no folder, and one `sandbox.create_failed`. The test
+    /// itself listens on the API socket: a connect and a write succeed there,
+    /// and no answer ever comes.
+    #[tokio::test]
+    async fn a_vmm_that_never_answers_fails_the_create_at_the_deadline() {
+        use super::super::fc_cgroup::PlacementError;
+        use prost::Message;
+
+        let BackendRig {
+            backend,
+            tmp,
+            pass,
+            user,
+            session,
+        } = backend_rig().await;
+        let image = tmp.path().join("harness_image");
+        let spec = vm_spec(vec![Mount::HarnessImage {
+            image: image.clone(),
+            guest: "/harness".into(),
+        }]);
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        let state_dir = tmp.path().to_path_buf();
+        let locked_image = image.clone();
+        let create = backend.create_with_placement(
+            pass,
+            spec,
+            user,
+            None,
+            session,
+            crate::EgressCapabilities::default(),
+            move |id, pid, _| {
+                let dir = host_posture::micro_vm_socket_dir(&state_dir, &id.to_string());
+                let silent = std::os::unix::net::UnixListener::bind(dir.join("api.sock")).unwrap();
+                assert!(
+                    super::super::harness_image::open_and_lock(&locked_image).is_err(),
+                    "premise: the VMM holds the image's lock"
+                );
+                *capture.lock().unwrap() = Some((id, pid, silent));
+                Err(PlacementError::Unavailable(
+                    "not placed in this test".into(),
+                ))
+            },
+            Duration::from_millis(300),
+        );
+        let result = tokio::time::timeout(Duration::from_secs(15), create)
+            .await
+            .expect("the create ends at its deadline");
+        assert!(
+            matches!(result, Err(SandboxError::Backend(ref e))
+                if e.starts_with("firecracker configure: the VMM did not answer within")),
+            "{result:?}"
+        );
+        let (id, pid, _silent) = seen.lock().unwrap().take().unwrap();
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the VMM is killed and reaped"
+        );
+        super::super::harness_image::open_and_lock(&image).expect("the image's lock is free");
+        assert!(backend.store.get_sandbox(id).await.unwrap().is_none());
+        assert!(backend.active_vms.read().await.is_empty());
+        assert!(!backend.sandbox_dir(id).exists());
+        let failed = backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                event_kind: Some("sandbox.create_failed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, "fc_api");
     }
 
     #[tokio::test]
@@ -3100,7 +3881,7 @@ mod tests {
             .backend
             .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
             .await;
-        let decoy_alive = super::super::supervisor_task::pid_alive(decoy_pid).unwrap();
+        let decoy_alive = super::super::proc_stat::pid_alive(decoy_pid).unwrap();
         let _ = decoy.kill();
         let _ = decoy.wait();
         result.expect("the pidfd's process is killed and observed dead");
@@ -3286,7 +4067,7 @@ mod tests {
             .await
             .expect("an already-reaped VMM is the supervisor's to record");
         fixture.assert_active().await;
-        assert!(super::super::supervisor_task::pid_alive(fixture.pid).unwrap());
+        assert!(super::super::proc_stat::pid_alive(fixture.pid).unwrap());
         fixture.finish_with_external_sigkill().await;
     }
 
@@ -3346,6 +4127,111 @@ mod tests {
         );
         assert_eq!(fixture.reason().await, None);
         assert!(fixture.terminal_events().await.is_empty());
+    }
+
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let fixture = destroy_fixture().await;
+        crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        fixture.sigkill_and_await_the_supervisor().await;
+        events.await_the_last_row_write(fixture.id).await;
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert_eq!(
+            fixture.terminal_events().await,
+            vec!["sandbox.unexpected_termination"]
+        );
+    }
+
+    /// Both closes, the supervisor's and destroy's, take the egress policy away,
+    /// then wait for the accept loops, and only then clear the sandbox's channel,
+    /// which the control loop stores.
+    #[tokio::test]
+    async fn a_close_waits_for_its_loops_before_it_clears_the_channel() {
+        for by_destroy in [false, true] {
+            let mut fixture = destroy_fixture_with(true).await;
+            let backend = Arc::clone(&fixture.backend);
+            let egress = backend.egress.clone().unwrap();
+            let capability = fixture.pass.as_ref().unwrap().capability_id();
+            egress
+                .register_sandbox_policy(
+                    fixture.id,
+                    ssh_to_github(),
+                    crate::EgressCapabilities {
+                        network_policy: Some(capability),
+                        ssh_dial: None,
+                    },
+                    fixture.user,
+                    fixture.session,
+                    None,
+                    crate::egress::EgressNotice::slot().0,
+                )
+                .await;
+            let (end, told) =
+                crate::test_support::LoopEnd::watch(&backend.control, Some(egress), fixture.id)
+                    .await;
+            let mut active = backend.active_vms.write().await;
+            active.get_mut(&fixture.id).unwrap().accept.spawn(end.run());
+            drop(active);
+            if by_destroy {
+                let pass = fixture.pass.take().unwrap();
+                backend
+                    .destroy(pass, fixture.id, "test".into())
+                    .await
+                    .unwrap();
+            } else {
+                fixture.sigkill_and_await_the_supervisor().await;
+            }
+            let (channel, policy) = (true, false);
+            let at_the_end = crate::test_support::AtLoopEnd { channel, policy };
+            assert_eq!(told.try_recv(), Ok(at_the_end), "by_destroy: {by_destroy}");
+            let channels = backend.control.live_control_channels.read().await;
+            assert!(channels.is_empty(), "by_destroy: {by_destroy}");
+        }
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let fixture = destroy_fixture().await;
+            crate::test_support::a_row_waits_for_its_event(
+                &fixture.backend.store,
+                &*fixture.backend.audit,
+                fixture.id,
+                event_too,
+                async { fixture.sigkill() },
+            )
+            .await;
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        let fixture = destroy_fixture().await;
+        let store = &fixture.backend.store;
+        crate::test_support::refuse_sandbox_row_updates(store.pool_for_test()).await;
+        fixture.sigkill_and_await_the_supervisor().await;
+        let audit = &*fixture.backend.audit;
+        let reason =
+            crate::test_support::a_row_is_written_late(store, audit, &fixture.gate, fixture.id)
+                .await;
+        assert!(
+            matches!(reason, TerminationReason::BackendError(_)),
+            "{reason:?}"
+        );
     }
 
     /// No observation is never death: a pidfd the reactor cannot watch
@@ -3614,6 +4500,276 @@ mod tests {
         }
     }
 
+    /// The crate's fake VMM, beside this test binary (Cargo sets
+    /// `CARGO_BIN_EXE_*` for integration tests only).
+    fn fake_vmm() -> PathBuf {
+        let vmm = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .and_then(|deps| deps.parent())
+            .unwrap()
+            .join("fc-fake-vmm");
+        assert!(
+            vmm.is_file(),
+            "the fake VMM is not built at {}: run the crate's tests through a workspace \
+             nextest build, which builds it for the integration tests",
+            vmm.display()
+        );
+        vmm
+    }
+
+    fn fake_vmm_spec(name: &str, networking: NetworkingMode) -> SandboxSpec {
+        use crate::spec::{ResourceLimits, WasiFeatures};
+        SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                cpu_millicores: 500,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: name.into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: name.into(),
+        }
+    }
+
+    fn ssh_to_github() -> proxenos_capabilities::NetworkPolicy {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        let host = DnsHostPattern::parse("github.com").unwrap();
+        let destination = AllowedDestination::new(host, vec![], vec![Protocol::Ssh]).unwrap();
+        NetworkPolicy::new(vec![destination], false, false, None).unwrap()
+    }
+
+    /// A `create` over the fake VMM that waits for a lock the test holds: its row
+    /// is written, its supervisor runs, and its entry is not in the map yet.
+    struct WaitingCreate {
+        create: tokio::task::JoinHandle<Result<Sandbox, SandboxError>>,
+        id: SandboxId,
+        vmm: KillGroupOnDrop,
+        /// The places for shares before this `create` took one.
+        shares_free: usize,
+    }
+
+    impl WaitingCreate {
+        /// Call it while the test holds the rig's egress registry, or the map.
+        async fn start(rig: &BackendRig) -> Self {
+            use super::super::fc_cgroup::PlacementError;
+            let policy = ssh_to_github();
+            let mut spec = fake_vmm_spec("waiting-create", NetworkingMode::DnsAllowList(policy));
+            let share = rig.tmp.path().join("share");
+            std::fs::create_dir_all(&share).unwrap();
+            spec.mounts.push(Mount::Bind {
+                host: share,
+                guest: PathBuf::from("/work"),
+                readonly: false,
+            });
+            // The descriptor limit of a test process may leave room for none.
+            let shares = &rig.backend.p9_share_admission;
+            shares.add_permits(1);
+            let shares_free = shares.available_permits();
+            let (backend, pass) = (rig.backend.clone(), rig.pass.clone());
+            let (user, session) = (rig.user, rig.session);
+            let egress = crate::EgressCapabilities {
+                network_policy: Some(pass.capability_id()),
+                ssh_dial: None,
+            };
+            let idle = Arc::strong_count(&backend.active_vms);
+            let create = tokio::spawn(async move {
+                backend
+                    .create_with_placement(
+                        pass,
+                        spec,
+                        user,
+                        None,
+                        session,
+                        egress,
+                        |_, _, _| {
+                            Err(PlacementError::Unavailable(
+                                "not placed in this test".into(),
+                            ))
+                        },
+                        CONFIGURE_DEADLINE,
+                    )
+                    .await
+            });
+            // The supervisor's context holds a clone of the map.
+            let backend = &rig.backend;
+            let supervised = tokio::time::timeout(Duration::from_secs(10), async {
+                while Arc::strong_count(&backend.active_vms) == idle {
+                    assert!(!create.is_finished(), "create waits for the registry");
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            supervised.await.expect("create starts the supervisor");
+            let rows = backend.store.list_active_native_linux_vm().await.unwrap();
+            let [row] = rows.as_slice() else {
+                panic!("one row, got {}", rows.len());
+            };
+            let handle = FcHandle::parse(row.backend_handle.as_deref().unwrap()).unwrap();
+            assert_eq!(shares.available_permits(), shares_free - 1);
+            Self {
+                shares_free,
+                create,
+                id: row.sandbox.id,
+                vmm: KillGroupOnDrop(Arc::new(std::sync::OnceLock::from(handle.pid))),
+            }
+        }
+    }
+
+    /// Wait for `id`'s row to close and return its reason.
+    async fn closed_row(backend: &FirecrackerBackend, id: SandboxId) -> TerminationReason {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+                if let Some(reason) = row.sandbox.termination_reason {
+                    return reason;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the supervisor closes the row")
+    }
+
+    /// A VMM that ends while `create` has written its row and not yet its
+    /// entry: the supervisor waits for the entry and removes it, with its
+    /// accept loops and its egress policy.
+    #[tokio::test]
+    async fn a_vmm_that_ends_before_its_entry_leaves_nothing_behind() {
+        let rig = backend_rig_with(true, Some(fake_vmm()), |audit| audit).await;
+        let egress = rig.backend.egress.clone().unwrap();
+        // The map and not the registry: a walk-back starts at the registry, and
+        // would queue there behind the `create`, whether or not it waited.
+        let map = rig.backend.active_vms.write().await;
+        let WaitingCreate {
+            create,
+            id,
+            vmm,
+            shares_free,
+        } = WaitingCreate::start(&rig).await;
+        assert!(map.is_empty(), "no entry");
+        let registered = tokio::time::timeout(Duration::from_secs(5), async {
+            while !egress.is_registered(id).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        registered.await.expect("create registers the policy");
+        // The control loop serves this silent dial until it ends itself.
+        let control = rig.backend.sandbox_dir(id).join("v.sock_52000");
+        let mut dial = UnixStream::connect(&control).await.unwrap();
+        drop(vmm);
+        // Time for a supervisor that does not wait to walk back: it takes the
+        // policy out first. One that waits leaves it, and this runs its bound.
+        let walked_back = tokio::time::timeout(Duration::from_secs(1), async {
+            while egress.is_registered(id).await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(
+            walked_back.await.is_err(),
+            "the supervisor waits for the entry"
+        );
+        drop(map);
+        create.await.unwrap().expect("the create itself succeeds");
+        let released = tokio::time::timeout(Duration::from_secs(5), async {
+            while rig.backend.active_vms.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        released.await.expect("the supervisor removes the entry");
+        assert!(matches!(
+            closed_row(&rig.backend, id).await,
+            TerminationReason::BackendError(_)
+        ));
+        assert!(!egress.is_registered(id).await, "egress released");
+        let shares = &rig.backend.p9_share_admission;
+        assert_eq!(shares.available_permits(), shares_free);
+        // The sockets' files are gone with the folder, so a new dial shows nothing.
+        let mut byte = [0u8; 1];
+        let end = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::io::AsyncReadExt::read(&mut dial, &mut byte),
+        );
+        let end = end.await.expect("the accept loops have ended");
+        assert_eq!(end.unwrap(), 0);
+    }
+
+    /// Wait until none of `id`'s muxes takes a dial: its accept loops, which own
+    /// the listeners, have ended.
+    async fn assert_muxes_close(backend: &FirecrackerBackend, id: SandboxId) {
+        let dir = backend.sandbox_dir(id);
+        for port in [52000, 52001, 52002] {
+            let mux = dir.join(format!("v.sock_{port}"));
+            let closed = tokio::time::timeout(Duration::from_secs(5), async {
+                while UnixStream::connect(&mux).await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            });
+            closed.await.unwrap_or_else(|_| panic!("{port} closes"));
+        }
+    }
+
+    /// A `create` cancelled between its supervisor's start and its entry, at the
+    /// egress registration and at the insert: its accept loops end, the VMM
+    /// keeps its supervisor, and that closes the row and takes the egress policy
+    /// out at the VMM's end.
+    #[tokio::test]
+    async fn a_create_cancelled_before_its_entry_keeps_its_supervisor() {
+        for at_the_insert in [false, true] {
+            let rig = backend_rig_with(true, Some(fake_vmm()), |audit| audit).await;
+            let egress = rig.backend.egress.clone().unwrap();
+            let (mut registry, mut map) = (None, None);
+            if at_the_insert {
+                map = Some(rig.backend.active_vms.write().await);
+            } else {
+                registry = Some(egress.registry_for_test().hold().await);
+            }
+            let waiting = WaitingCreate::start(&rig).await;
+            let id = waiting.id;
+            if at_the_insert {
+                let registered = tokio::time::timeout(Duration::from_secs(5), async {
+                    while !egress.is_registered(id).await {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                registered.await.expect("create registers the policy");
+            }
+            waiting.create.abort();
+            assert!(waiting.create.await.unwrap_err().is_cancelled());
+            drop((registry, map));
+            let backend = &rig.backend;
+            assert!(backend.active_vms.read().await.is_empty());
+            assert!(backend.sandbox_dir(id).join("v.sock_52000").exists());
+            assert_muxes_close(backend, id).await;
+            let shares = &backend.p9_share_admission;
+            assert_eq!(shares.available_permits(), waiting.shares_free);
+            let row = backend.store.get_sandbox(id).await.unwrap().unwrap();
+            assert!(row.sandbox.terminated_at.is_none(), "the VMM still runs");
+            assert_eq!(egress.is_registered(id).await, at_the_insert);
+            drop(waiting.vmm);
+            assert!(matches!(
+                closed_row(backend, id).await,
+                TerminationReason::BackendError(_)
+            ));
+            assert!(!egress.is_registered(id).await, "egress released");
+        }
+    }
+
     /// owed/release-readiness/t11/09 through `create` itself: the test above
     /// calls the rollback directly, so this one pins that `create`'s refused
     /// `sandbox.created` append reaches it. The crate's fake VMM answers the
@@ -3636,20 +4792,8 @@ mod tests {
     async fn an_unconfirmed_created_append_forfeits_the_handshake_through_create() {
         use super::super::NativeSandboxBackend as _;
         use super::super::fc_cgroup::PlacementError;
-        use crate::spec::{ResourceLimits, WasiFeatures};
 
-        let vmm = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .and_then(|deps| deps.parent())
-            .unwrap()
-            .join("fc-fake-vmm");
-        assert!(
-            vmm.is_file(),
-            "the fake VMM is not built at {}: run the crate's tests through a workspace \
-             nextest build, which builds it for the integration tests",
-            vmm.display()
-        );
+        let vmm = fake_vmm();
         let scratch = tempfile::TempDir::new().unwrap();
         let vms = Arc::new(std::sync::OnceLock::new());
         let wrapper_vms = vms.clone();
@@ -3680,32 +4824,7 @@ mod tests {
         if nonces.set(backend.control.pending_nonces.clone()).is_err() {
             unreachable!("set once");
         }
-        let spec = SandboxSpec {
-            kind_requested: SandboxKindRequest::NativeVm,
-            limits: ResourceLimits {
-                memory_bytes: 64 * 1024 * 1024,
-                cpu_millicores: 500,
-                pids_max: Some(64),
-                wall_time: Duration::from_secs(60),
-                wasm_fuel: None,
-                wasm_epoch_deadline_ms: None,
-            },
-            mounts: vec![],
-            env: vec![],
-            networking: NetworkingMode::None,
-            wasm_module: None,
-            wasi_features: WasiFeatures {
-                preopened_dirs: vec![],
-                env_vars: vec![],
-                allow_wasi_threads: false,
-                allow_network: false,
-                daemon_host_functions: false,
-            },
-            label: "t11-09-through-create".into(),
-            recipe_id: String::new(),
-            recipe_content_hash: String::new(),
-            name_hint: "t11-09-through-create".into(),
-        };
+        let spec = fake_vmm_spec("t11-09-through-create", NetworkingMode::None);
 
         // Armed before the spawn: the pid is recorded at the refused append.
         let vmm_group = KillGroupOnDrop(vmm_pid.clone());
@@ -3722,6 +4841,7 @@ mod tests {
                         "not placed in this test".into(),
                     ))
                 },
+                CONFIGURE_DEADLINE,
             )
             .await;
         let err = match err {
@@ -3965,6 +5085,45 @@ mod tests {
         assert!(task.await.unwrap_err().is_cancelled());
     }
 
+    /// The control mux serves one connection at a time, and with the nonce
+    /// spent it drops a dial unread. The shared loop's own tests are in
+    /// `control_host`; this one drives the mux.
+    #[tokio::test]
+    async fn the_control_mux_serves_one_dial_and_drops_the_later_ones() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let rig = backend_rig().await;
+        let nonces = &rig.backend.control.pending_nonces;
+        let id = SandboxId(uuid::Uuid::new_v4());
+        nonces.write().await.insert(id, [7; 32]);
+        let path = rig.tmp.path().join("v.sock_52000");
+        let listener = UnixListener::bind(&path).unwrap();
+        let task = tokio::spawn(run_control_accept_loop(
+            listener,
+            rig.backend.clone(),
+            id,
+            42,
+        ));
+
+        let silent = UnixStream::connect(&path).await.unwrap();
+        let mut second = UnixStream::connect(&path).await.unwrap();
+        // An empty frame: no hello, which is answered with an error.
+        second.write_all(&0u32.to_be_bytes()).await.unwrap();
+        let mut byte = [0u8; 1];
+        let early = tokio::time::timeout(Duration::from_millis(300), second.read(&mut byte)).await;
+        assert!(early.is_err(), "answered beside the first dial: {early:?}");
+        drop(silent);
+        let answered = tokio::time::timeout(Duration::from_secs(5), second.read(&mut byte));
+        assert_eq!(answered.await.unwrap().unwrap(), 1, "its turn after it");
+
+        nonces.write().await.remove(&id);
+        let mut late = UnixStream::connect(&path).await.unwrap();
+        let end = tokio::time::timeout(Duration::from_secs(5), late.read(&mut byte));
+        let end = end.await.expect("dropped at once, with nothing sent");
+        assert_eq!(end.unwrap(), 0);
+        assert!(!task.is_finished(), "the mux stays open");
+        task.abort();
+    }
+
     /// future/0089 (T4): a FATAL accept fault ends the mux loop — and the
     /// exit is logged at WARN, above the daemon's `info` default. Pre-fix
     /// the exit was `debug!`, invisible in a default daemon run (the STOP
@@ -4063,7 +5222,7 @@ mod tests {
             starttime: real.wrapping_add(1),
         };
         assert!(
-            !killpg_if_identity_matches(stale, "test"),
+            !killpg_if_identity_matches(stale, SandboxId(Uuid::new_v4())).unwrap(),
             "a stale handle must not be signalled"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -4082,7 +5241,7 @@ mod tests {
             starttime: read_proc_starttime(live_pid).expect("child /proc stat readable"),
         };
         assert!(
-            killpg_if_identity_matches(fresh, "test"),
+            killpg_if_identity_matches(fresh, SandboxId(Uuid::new_v4())).unwrap(),
             "a matching handle must still be signalled"
         );
         let status = live_child.wait().expect("reap");
@@ -4273,10 +5432,10 @@ mod tests {
         assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
         assert_eq!(version_line_matches_pin(""), Err(String::new()));
         // Only the first line counts (upstream prints more after it).
-        assert!(version_line_matches_pin("Firecracker v1.16.2\n\nmore").is_ok());
+        assert!(version_line_matches_pin("Firecracker v1.19.0\n\nmore").is_ok());
         assert_eq!(
-            version_line_matches_pin("Firecracker v1.16.1\nFirecracker v1.16.2"),
-            Err("Firecracker v1.16.1".to_string())
+            version_line_matches_pin("Firecracker v1.18.0\nFirecracker v1.19.0"),
+            Err("Firecracker v1.18.0".to_string())
         );
     }
 }

@@ -10,16 +10,19 @@ use core::ffi::c_void;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
+use std::time::Duration;
 
 use proxenos_types::Guid;
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::System::HostComputeSystem::{
     HCS_OPERATION, HCS_SYSTEM, HcsCloseComputeSystem, HcsCloseOperation, HcsCreateComputeSystem,
-    HcsCreateOperation, HcsShutDownComputeSystem, HcsStartComputeSystem, HcsTerminateComputeSystem,
-    HcsWaitForOperationResult,
+    HcsCreateOperation, HcsModifyComputeSystem, HcsShutDownComputeSystem, HcsStartComputeSystem,
+    HcsTerminateComputeSystem, HcsWaitForOperationResult,
 };
 
+use crate::document::add_plan9_share_request;
 use crate::error::HcsError;
+use crate::user_token::UserToken;
 
 // Match the spike's operation waits.
 const CREATE_TIMEOUT_MS: u32 = 60_000;
@@ -137,9 +140,10 @@ pub struct ComputeSystem {
 // sound. The macOS counterpart is `proxenos-avf`'s `OnQueue`, on a different ground:
 // every access is on the VM's serial queue.
 unsafe impl Send for ComputeSystem {}
-// SAFETY: see the `Send` impl above — `&ComputeSystem` exposes only `start`/`shutdown`
-// (HCS calls valid from any thread); no `&`-method mutates the handle, and teardown
-// (`close`/`Drop`) takes ownership, so concurrent shared access cannot race a close.
+// SAFETY: see the `Send` impl above — `&ComputeSystem` exposes only `start`,
+// `add_plan9_share`, `shutdown` and `terminate` (HCS calls valid from any thread); no
+// `&`-method mutates the handle, and teardown (`close`/`Drop`) takes ownership, so
+// concurrent shared access cannot race a close.
 unsafe impl Sync for ComputeSystem {}
 
 impl ComputeSystem {
@@ -218,6 +222,38 @@ impl ComputeSystem {
             });
         }
         op.wait("HcsStartComputeSystem", START_TIMEOUT_MS)?;
+        Ok(())
+    }
+
+    /// Add a folder as the Plan9 share `aname`, served with the rights of `user`
+    /// (owed release-readiness/t6/03). The compute system runs already: Windows
+    /// refuses to add one before the start (measured). Blocks for `timeout` at most;
+    /// after an error the share may still come, so the caller ends the compute system.
+    pub fn add_plan9_share(
+        &self,
+        aname: &str,
+        host_path: &str,
+        readonly: bool,
+        user: &UserToken,
+        timeout: Duration,
+    ) -> Result<(), HcsError> {
+        let system = self.handle()?;
+        let op = Operation::new()?;
+        let request = wide(&add_plan9_share_request(aname, host_path, readonly));
+        // SAFETY: system is a live compute-system handle; op is valid; request is a
+        // NUL-terminated UTF-16 buffer and user a live token, both outliving the call.
+        let hr =
+            unsafe { HcsModifyComputeSystem(system, op.handle(), request.as_ptr(), user.raw()) };
+        if hr < 0 {
+            return Err(HcsError::Hcs {
+                context: "HcsModifyComputeSystem",
+                hr,
+                result_doc: String::new(),
+            });
+        }
+        // u32::MAX itself would be a wait without end.
+        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+        op.wait("HcsModifyComputeSystem", timeout_ms)?;
         Ok(())
     }
 

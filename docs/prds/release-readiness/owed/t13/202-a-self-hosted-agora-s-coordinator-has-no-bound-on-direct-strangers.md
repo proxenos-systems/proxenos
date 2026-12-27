@@ -27,6 +27,8 @@ no firewall, or its router opens a port when iroh asks, that is any machine on t
   made on loopback, on the coordinator endpoint as a hosted relay binds it.
 - A dial that arrives by relay from a non-member is dropped before its handshake, so it takes no
   slot and leaves no entry (`early_admission`, `crates/proxenos-ipc/src/transport.rs`).
+- Since 2026-12-26 one endpoint id holds at most 4 slots there by relay. Direct dials are as
+  described above.
 - A seat that is already connected needs no new handshake. One that cannot connect keeps the member
   list it has and misses new ones, a revocation included, until it gets in.
 - A daemon with `serve_coordinator` set is a seat, and is covered as one by

@@ -26,6 +26,10 @@ proxenos-audit.workspace = true
 # v1.0/phase-7: the HTTP server (default features off — a loopback JSON server
 # needs only json + tokio(serve) + http1; see the root-manifest dep comment).
 axum.workspace = true
+# The sandbox channel's own accept loop, HTTP/1 only (`http1.rs`).
+hyper-util.workspace = true
+# The bodies that carry a limit's place on a sandbox channel (`admission.rs`).
+http-body.workspace = true
 tokio.workspace = true
 # CancellationToken — the daemon's graceful-shutdown signal, threaded into
 # `axum::serve(...).with_graceful_shutdown(...)`.
@@ -34,10 +38,15 @@ tokio-util.workspace = true
 reqwest.workspace = true
 # v1.0/7.3: the `Stream` trait for the in-flight-guard-carrying SSE byte stream.
 futures-util.workspace = true
-serde_json.workspace = true
+# The visitor that checks a body without keeping it (`src/body.rs`).
+serde.workspace = true
+# `raw_value`: a request body is read at its top level only (`src/body.rs`).
+serde_json = { workspace = true, features = ["raw_value"] }
 # The nil-SessionId sentinel for the session-less endpoint RouteRequest.
 uuid.workspace = true
 tracing.workspace = true
+# The constant-time comparison of the host listener's key (`src/host_key.rs`).
+subtle.workspace = true
 # byzantion/4.3: the object-safe `MeshInferenceDialer` trait (the outbound
 # mesh-inference seam; implemented daemon-side). gortyn/1.1 adds the
 # `EgressAuthorizer` twin on the same seam discipline.
@@ -54,6 +63,8 @@ async-trait.workspace = true
 time.workspace = true
 
 [dev-dependencies]
+# `test-util`: the paused clock of the tests on how long a request waits.
+tokio = { workspace = true, features = ["test-util"] }
 # Tests stand up real registries over a tempdir-backed `Store` (the project's
 # testing convention) + a real credential resolver (over an in-memory broker),
 # and drive the dispatch path against `wiremock` backends.
@@ -63,6 +74,8 @@ proxenos-capabilities.workspace = true
 # keyless dispatch tests, but required to construct the resolver).
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
+# Reads the log line of a test's own channel.
+tracing-subscriber.workspace = true
 sqlx.workspace = true
 time.workspace = true
 wiremock.workspace = true

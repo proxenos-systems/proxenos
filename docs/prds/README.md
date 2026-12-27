@@ -22,7 +22,7 @@ prds/
 ├── gortyn/              generation Γ — the factor-grant plane + fleet SSH (open-ended)
 │   ├── README.md        Gortyn phase plan (phases 1–6 closed; later phases append)
 │   └── phase-N-*.md     per-phase PRDs
-├── coordinator-roles/   the empty capability slot's one meaning: part 1, built in part
+├── coordinator-roles/   the empty capability slot's one meaning: part 1, built
 │   └── README.md        the design, and part 1 as built
 └── android/             the Android root app (PLANNED; track name open)
     ├── README.md        the PRD skeleton

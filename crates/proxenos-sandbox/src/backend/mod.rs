@@ -51,6 +51,9 @@ pub mod control_host;
 // future/0144: the guest kernel command line every VM backend boots with,
 // assembled in ONE cfg-free place so any host can measure any backend's line.
 pub mod cmdline;
+// The one splitter behind every reader of a VM guest's console; compiled on
+// every host, so that each runs its tests.
+mod console;
 // byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
 // over the VMM's UDS) — used only by the sibling `firecracker` module.
 #[cfg(target_os = "linux")]
@@ -96,12 +99,21 @@ pub mod kernel_features;
 pub mod landlock;
 #[cfg(target_os = "linux")]
 pub mod native_linux;
+// What the Virtualization framework gets for a shared folder.
+#[cfg(target_os = "macos")]
+mod avf_shares;
 #[cfg(target_os = "macos")]
 pub mod native_macos_vm;
 #[cfg(target_os = "windows")]
 pub mod native_windows_vm;
 #[cfg(target_os = "linux")]
 pub mod oci_spec;
+// What both Linux tiers read when a sandbox ends: its cgroup's count of
+// out-of-memory kills, and its process's `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+mod oom_evidence;
+#[cfg(target_os = "linux")]
+mod proc_stat;
 #[cfg(target_os = "linux")]
 pub mod seccomp;
 #[cfg(target_os = "linux")]
@@ -128,7 +140,7 @@ pub use native_windows_vm::NativeWindowsVmBackend;
 
 use crate::error::SandboxError;
 use crate::exec::Signal;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::sandbox::TerminationReason;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
@@ -402,6 +414,102 @@ mod swap_cmdline_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod swap_accounting_tests {
+    /// The probe over fake cgroup trees: a memory-enabled cgroup is evidence
+    /// (present or absent); without one the kernel's signals presume the
+    /// answer, uncached; and the no-evidence to evidence transition (the
+    /// first sandbox's cgroup appearing) changes a presumed answer.
+    #[test]
+    fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        use super::{SwapAccounting::*, swap_accounting};
+        let tree = |files: &[&str]| {
+            let root = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(root.path().join("init.scope")).unwrap();
+            let slice = root.path().join("user.slice");
+            std::fs::create_dir(&slice).unwrap();
+            for f in files {
+                std::fs::write(slice.join(f), "max\n").unwrap();
+            }
+            root
+        };
+        let boot = "BOOT_IMAGE=/vmlinuz root=/dev/vda ro";
+        let present = tree(&["memory.max", "memory.swap.max"]);
+        assert_eq!(swap_accounting(present.path(), boot, true), Evidence(true));
+        let absent = tree(&["memory.max"]);
+        assert_eq!(swap_accounting(absent.path(), boot, true), Evidence(false));
+        // No evidence: the kernel's signals decide, presumed.
+        let none = tree(&["pids.max"]);
+        assert_eq!(swap_accounting(none.path(), boot, true), Presumed(true));
+        assert_eq!(
+            swap_accounting(none.path(), "root=/dev/vda swapaccount=0", true),
+            Presumed(false)
+        );
+        assert_eq!(
+            swap_accounting(none.path(), "cgroup.memory=nosocket,noswap ro", true),
+            Presumed(false)
+        );
+        assert_eq!(swap_accounting(none.path(), boot, false), Presumed(false));
+        assert_eq!(
+            swap_accounting(std::path::Path::new("/nonexistent/cgroup"), boot, true),
+            Presumed(true)
+        );
+        // The first sandbox's cgroup appears (root mode: /proxenos with the
+        // memory controller): evidence replaces the presumption.
+        let proxenos = none.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
+    }
+
+    /// A host presumed to account swap that later shows it does not (the
+    /// wrong-presumption host: the startup WARN saw a presumed `true`) WARNs
+    /// when that evidence is cached; a presumed answer neither caches nor
+    /// WARNs, and evidence of accounting does not WARN.
+    #[test]
+    fn evidence_of_no_swap_accounting_warns_when_it_lands() {
+        use super::{cached_swap_accounting, swap_accounting};
+        use std::sync::{Once, OnceLock};
+        let boot = "root=/dev/vda ro";
+        let root = tempfile::TempDir::new().unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        let probe = || swap_accounting(root.path(), boot, true);
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(!warned.is_completed(), "a presumption does not warn");
+        assert_eq!(cache.get(), None, "a presumption is not cached");
+        // The failed first create leaves its memory-enabled parent behind.
+        let proxenos = root.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert!(!cached_swap_accounting(&cache, &warned, probe));
+        assert!(warned.is_completed(), "evidence of no accounting warns");
+        assert_eq!(cache.get(), Some(&false));
+        assert!(!cached_swap_accounting(&cache, &warned, || {
+            unreachable!("a cached answer does not probe")
+        }));
+
+        std::fs::write(proxenos.join("memory.swap.max"), "max\n").unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(
+            !warned.is_completed(),
+            "evidence of accounting does not warn"
+        );
+    }
+
+    /// The create-failure note appears only when a swap ceiling was written
+    /// and the host now shows no swap accounting.
+    #[test]
+    fn the_presumed_swap_note_names_only_a_written_swap_ceiling_proved_unaccounted() {
+        use super::presumed_swap_note as note;
+        assert!(note(true, false).contains("presumed"));
+        assert!(note(true, false).contains("retry"));
+        assert_eq!(note(true, true), "");
+        assert_eq!(note(false, false), "");
+        assert_eq!(note(false, true), "");
+    }
+}
+
 /// The startup WARN when this host has no per-cgroup swap accounting (both
 /// Linux backends call it at construction); it shares its once-per-process
 /// guard with the WARN later evidence fires.
@@ -448,7 +556,7 @@ pub(crate) const MAX_KERNEL_CMDLINE_BYTES: usize = 4096;
 ///
 /// A backend whose VMM appends tokens of its own refuses earlier, by that
 /// many bytes (`cmdline::GuestCmdlineShape::cmdline_ceiling`; Firecracker
-/// appends 95).
+/// appends 95, and 35 more for a harness image's drive).
 pub(crate) const KERNEL_COMMAND_LINE_BYTES: usize = 2048 - 1;
 
 const _: () = assert!(KERNEL_COMMAND_LINE_BYTES <= MAX_KERNEL_CMDLINE_BYTES);
@@ -946,9 +1054,9 @@ fn exec_failed_payload(
 /// claimed the row and released the host-side state (future/0238): one ERROR,
 /// and a text that says what the row was claimed on (`state`: "stopped", or
 /// the native Unaddressable "orphaned …") and that a retry will not close it —
-/// never "unconfirmed". ONE copy for native Linux and Firecracker, so the
-/// normative wording cannot drift between them.
-#[cfg(target_os = "linux")]
+/// never "unconfirmed". ONE copy for the four backends, so the normative
+/// wording cannot drift between them.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> SandboxError {
     tracing::error!(
         sandbox_id = %sandbox_id,
@@ -962,6 +1070,209 @@ fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> Sa
         "sandbox {sandbox_id} is {state} but its terminal row could not be written ({err}); the \
          next daemon start's reconcile closes it"
     ))
+}
+
+/// The accept loops of one VM on any of the three VM tiers, owned as ONE construction:
+/// the loops end only when aborted (a 9p share's also with its one connection), and
+/// dropping this aborts them all. Built
+/// BEFORE the first loop is spawned and moved into the `ActiveVm`, so a
+/// `create` that fails or is cancelled between its spawns and the insert ends
+/// them too. A loop owns its listener. On macOS that listener holds a strong
+/// reference to its VM and never errors (ruling rr-avf-port-s1-6), so a loop
+/// left running would keep the VM, its console and the drainer thread for the
+/// daemon's life (`future/0323` by another route); on Firecracker and Windows it
+/// would keep the listeners, which outlive the VM. A `JoinSet` aborts its tasks on
+/// drop; this type names that decision, and the pin
+/// `dropping_the_accept_tasks_aborts_every_loop` drives it.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+struct AcceptTasks(tokio::task::JoinSet<()>);
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl AcceptTasks {
+    fn new() -> Self {
+        Self(tokio::task::JoinSet::new())
+    }
+
+    /// Spawn one accept loop under this owner.
+    fn spawn(&mut self, accept_loop: impl Future<Output = ()> + Send + 'static) {
+        self.0.spawn(accept_loop);
+    }
+
+    /// Abort the loops and wait until they are gone. A loop that is at work on
+    /// another thread goes on until its next pause: the control loop can still
+    /// store the sandbox's channel then, so a close clears that map after this.
+    /// A listener's drop is part of a loop's end, and on macOS it waits for the
+    /// VM's queue, so this waits at most [`LOOPS_END_BOUND`]; the loops stay
+    /// aborted. The bound covers this wait only: on macOS the release of the
+    /// VM itself, later in the close, waits for the same queue without one.
+    async fn end(&mut self, sandbox_id: SandboxId) {
+        self.end_within(LOOPS_END_BOUND, sandbox_id).await;
+    }
+
+    /// [`Self::end`] over its bound, so a test need not wait for it.
+    async fn end_within(&mut self, bound: std::time::Duration, sandbox_id: SandboxId) {
+        if tokio::time::timeout(bound, self.0.shutdown())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                bound_secs = bound.as_secs(),
+                "the sandbox's accept loops were aborted but have not ended in time; closing \
+                 the sandbox goes on without them"
+            );
+        }
+    }
+
+    /// Whether there are loops and none has ended.
+    #[cfg(all(test, target_os = "linux"))]
+    fn are_running(&mut self) -> bool {
+        !self.0.is_empty() && self.0.try_join_next().is_none()
+    }
+}
+
+/// How long a close waits for its aborted accept loops ([`AcceptTasks::end`]).
+/// Chosen, not measured: an aborted loop ends at its next pause.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const LOOPS_END_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How many new tries a supervisor makes for a terminal row whose first write
+/// failed. With `gate::wall_clock_retry_backoff` they come after 10, 20, 40, 80
+/// and 160 s, about five minutes in all. Chosen, not measured: longer than a
+/// passing lock or a disk that is cleared again, and it ends.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const ROW_WRITE_RETRIES: u32 = 5;
+
+/// The terminal row of an exit that a supervisor owns and could not write yet
+/// (future/0238). ONE copy for the four backends.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[must_use = "the row stays ACTIVE unless `retry` runs"]
+struct UnwrittenRow {
+    sandbox_id: SandboxId,
+    /// The time of the first write, after the walk-back; a later try writes it
+    /// too.
+    when: time::OffsetDateTime,
+    reason: TerminationReason,
+    /// The terminal event, if the audit log did not take it either.
+    event: Option<proxenos_audit::AuditEvent>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl UnwrittenRow {
+    /// The first write, under the exit gate. `None`: the row is closed. The
+    /// caller hands the terminal event to [`Self::append`] either way, so a
+    /// proxd that stops before a later try has recorded the exit if it could.
+    async fn write(
+        store: &crate::store::SandboxStore,
+        sandbox_id: SandboxId,
+        reason: &TerminationReason,
+    ) -> Option<Self> {
+        let when = time::OffsetDateTime::now_utc();
+        let error = store
+            .mark_sandbox_terminated(sandbox_id, when, reason.clone())
+            .await
+            .err()?;
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            reason = crate::codec::termination_reason_str(reason),
+            %error,
+            tries = ROW_WRITE_RETRIES,
+            "supervisor released the sandbox, but could not write its terminal row; trying again"
+        );
+        Some(Self {
+            sandbox_id,
+            when,
+            reason: reason.clone(),
+            event: None,
+        })
+    }
+
+    /// Append the exit's terminal event, under the exit gate, after
+    /// [`Self::write`] gave `unwritten`. An event that the log does not take
+    /// stays with an unwritten row, for its new tries; without one the loss is
+    /// logged.
+    async fn append(
+        unwritten: Option<Self>,
+        audit: &dyn proxenos_audit::AuditLog,
+        event: proxenos_audit::AuditEvent,
+    ) -> Option<Self> {
+        use proxenos_audit::AuditLogExt as _;
+        let Some(mut row) = unwritten else {
+            audit.append_or_log(event).await;
+            return None;
+        };
+        if let Err(error) = audit.append(event.clone()).await {
+            tracing::warn!(
+                sandbox_id = %row.sandbox_id,
+                kind = %event.kind,
+                %error,
+                "supervisor could not append the sandbox's terminal event; trying again before \
+                 its terminal row"
+            );
+            row.event = Some(event);
+        }
+        Some(row)
+    }
+
+    /// One new try. The event goes first: a closed row is not looked at by the
+    /// next start's reconcile, which records the end of an ACTIVE one. A late
+    /// entry carries the time of its append; the row holds the time of the end.
+    /// If an append's commit reports an error although it landed, the next try
+    /// appends the event a second time.
+    async fn try_again(
+        &mut self,
+        store: &crate::store::SandboxStore,
+        audit: &dyn proxenos_audit::AuditLog,
+    ) -> Result<(), SandboxError> {
+        if let Some(event) = &self.event {
+            let appended = audit.append(event.clone()).await;
+            appended.map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+            self.event = None;
+        }
+        store
+            .mark_sandbox_terminated(self.sandbox_id, self.when, self.reason.clone())
+            .await
+    }
+
+    /// The new tries. Call it with the exit gate given back: the active entry
+    /// is gone, so no other path can claim this row, and a `destroy()` that
+    /// waits on the gate must not wait for these. One ERROR when all fail; the
+    /// row then stays ACTIVE until the next start's reconcile.
+    async fn retry(
+        mut self,
+        store: &crate::store::SandboxStore,
+        audit: &dyn proxenos_audit::AuditLog,
+        backoff: fn(u32) -> std::time::Duration,
+    ) {
+        let mut attempt = 1;
+        loop {
+            tokio::time::sleep(backoff(attempt)).await;
+            match self.try_again(store, audit).await {
+                Ok(()) => {
+                    tracing::info!(
+                        sandbox_id = %self.sandbox_id,
+                        attempt,
+                        "supervisor: the sandbox's terminal row is written"
+                    );
+                    return;
+                }
+                Err(_) if attempt < ROW_WRITE_RETRIES => attempt += 1,
+                Err(error) => {
+                    tracing::error!(
+                        sandbox_id = %self.sandbox_id,
+                        reason = crate::codec::termination_reason_str(&self.reason),
+                        %error,
+                        attempt,
+                        event_recorded = self.event.is_none(),
+                        "supervisor released the sandbox, but its terminal row write failed; the \
+                         row stays ACTIVE until the next daemon start's reconcile orphans it — a \
+                         destroy will not close it (future/0238)"
+                    );
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Build the `sandbox.destroyed` audit payload. Shared by all native backends.
@@ -1034,6 +1345,39 @@ async fn destroyed_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`AcceptTasks::end`] returns only when a loop that is still at work has
+    /// ended, and for one that does not end it stops waiting at its bound.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ending_the_accept_tasks_waits_for_them_up_to_a_bound() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        for (bound, ends_in_time) in [
+            (Duration::from_secs(20), true),
+            (Duration::from_millis(50), false),
+        ] {
+            let (working_tx, working) = mpsc::channel();
+            let (go_on, wait) = mpsc::channel::<()>();
+            let (ended_tx, ended) = mpsc::channel();
+            let mut accept = AcceptTasks::new();
+            accept.spawn(async move {
+                working_tx.send(()).unwrap();
+                let _ = wait.recv();
+                std::thread::sleep(Duration::from_millis(100));
+                // In the second case nobody listens any more by then.
+                let _ = ended_tx.send(());
+            });
+            working.recv().unwrap();
+            let go_on = (!ends_in_time).then_some(go_on);
+            accept
+                .end_within(bound, SandboxId(uuid::Uuid::new_v4()))
+                .await;
+            assert_eq!(ended.try_recv().is_ok(), ends_in_time);
+            drop(go_on);
+        }
+    }
 
     /// owed/release-readiness/t11/06: the supervisor's event is the destroy's
     /// own only when the reason is the hint's AND a destroy left its record.

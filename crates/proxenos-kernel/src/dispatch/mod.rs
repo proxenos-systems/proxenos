@@ -46,7 +46,7 @@ use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
 use crate::recipe_launch::{RecipeLaunchError, recipe_launch_until};
 use crate::sandbox_create::{
     CreateOrigin, CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value,
-    create_sandbox_in_process,
+    create_sandbox_in_process, look_at_shares, refused_before_the_look,
 };
 use crate::{Kernel, KernelError};
 
@@ -93,6 +93,7 @@ use zeroize::Zeroizing;
 mod capabilities;
 mod credentials;
 mod grants;
+mod held;
 mod jobs;
 mod mesh;
 mod owner;
@@ -109,6 +110,7 @@ pub(crate) mod ssh;
 use capabilities::*;
 use credentials::*;
 use grants::*;
+use held::*;
 use jobs::*;
 use mesh::*;
 use pools::*;

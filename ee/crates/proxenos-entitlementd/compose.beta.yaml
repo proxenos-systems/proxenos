@@ -1,8 +1,8 @@
-# The BETA ring's entitlement service (release-readiness R3): a second compose
-# project beside production on the same host. Copy it, do not run it from the
-# checkout. `compose.yaml` beside this file explains every choice below that
-# the two share; this header covers only what differs. The ordered stand-up is
-# `docs/beta/operator-runbook.md`.
+# The BETA ring's entitlement service (release-readiness R3): its own
+# compose project, on a host of its own since W2 (2026-11-10). Copy it, do not
+# run it from the checkout. `compose.yaml` beside this file explains every
+# choice below that the two share; this header covers only what differs. The
+# ordered stand-up is `docs/beta/operator-runbook.md`.
 #
 # EVERY command names the project AND this file:
 #
@@ -42,8 +42,8 @@ services:
       - /srv/proxenos-beta/asc.p8:/etc/proxenos/asc.p8:ro
       - entitlement-beta-data:/var/lib/proxenos
 
-    # Production holds 8650; the Caddy vhost for entitlement.beta.proxenos.systems
-    # proxies here.
+    # 8651, since 8650 was production's when one host for both rings was planned. The Caddy
+    # vhost for entitlement.beta.proxenos.systems proxies here.
     ports:
       - "127.0.0.1:8651:8650"
 

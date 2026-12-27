@@ -109,6 +109,8 @@ SIGNING_FILES=(
   # row strings the approver reads, so a quiet edit here changes what a
   # human believes they are signing.
   "$APP_DIR/GrantDiff.swift"
+  # CeremonyEngine.sign rests on its signers() to refuse an epoch signed before.
+  "$APP_DIR/SignedFiles.swift"
 )
 
 # The approved exceptions to check 3, one per signing-file change a human
@@ -167,6 +169,18 @@ APPROVED_CHANGES=(
   "$APP_DIR/MeshCertFFI.swift 11808097e262a26bbffcda5256a47673056ae878 6620a74cba75cb9af302c53a1aa13e40640818ea d8a93fc23483dc945a2a05171c6c93b477ccef91"
   "$APP_DIR/CeremonyRequest.swift 2252f1adc7f08fb46873d1b3223896cfdc111187 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
   "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
+  # The keychain name becomes systems.proxenos.Root, approved by name
+  # (rr-operator-root-keychain-3).
+  "$APP_DIR/SecureEnclaveSigner.swift a95070e4984648daf4ad4656fa616ae0fc949fc9 b65e8dcceacb8c641ad663fb6a9fa772b7901726 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
+  "$APP_DIR/Baseline.swift 058c508557639ace5070b7cf0c839e54b27da850 472cdff447b1de75e231fb77f062058af2e5dcd0 ccca3a9f85049c590dbbb16c533644c5c65d8e9a"
+  # The moving code is out again, approved by name (rr-operator-root-keychain-3).
+  "$APP_DIR/SecureEnclaveSigner.swift b65e8dcceacb8c641ad663fb6a9fa772b7901726 2176960b17cf459c107fc65e9c6fc9b8618ba720 e2c8122a2a130078ac91729db78c5555c8849721"
+  # A signing works from what its review showed (approved by name).
+  "$APP_DIR/CeremonyEngine.swift 694ccf8b0f7b5f4c7efbd4c977b9960b923e1622 78f97506339b224697e7716698cebad39eed76d7 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  "$APP_DIR/SecureEnclaveSigner.swift 2176960b17cf459c107fc65e9c6fc9b8618ba720 959a72d47a4fe709baf572dd367bfe94888a0f65 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  "$APP_DIR/Baseline.swift 472cdff447b1de75e231fb77f062058af2e5dcd0 06e92c305fe7a108607c9719bd9a6759670930a2 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  # Two of its messages say "now" (approved by name, rr-operator-settle-error-words-1).
+  "$APP_DIR/SignedFiles.swift fb7058dc4eeeb06cef4e2511c25e00ff0bf5f7c4 464f3d4c5751394683061929508d7ce405295825 c600b849b59382a1e1221350a11e603a08706586"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -786,9 +800,11 @@ arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -o
 
 # A product id compiled anywhere else (a SwiftUI ProductView(id:), a second
 # Product.products(for:)) escapes the ring block. The one other
-# `systems.proxenos.` literal the app holds is the keychain service name.
+# `systems.proxenos.` literal the app holds is the keychain service name. It is
+# spelt like the production bundle id, so that id passes here too; the beta
+# id does not (the closing quote).
 stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
-  | grep -v ':"systems.proxenos.ProxenosRoot"$' || true)"
+  | grep -v ':"systems.proxenos.Root"$' || true)"
 [ -z "$stray_ids" ] \
   || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
 

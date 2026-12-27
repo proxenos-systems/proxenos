@@ -35,9 +35,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use proxenos_ipc::{
-    BindAddr, IrohTransport, MeshConn, MeshTransport, RegistrationExemption, SourceCap,
-};
+use proxenos_ipc::{BindAddr, IrohTransport, MeshConn, RegistrationExemption, SourceCap};
 use tokio::time::Instant;
 
 use crate::door::*;
@@ -225,15 +223,13 @@ pub(crate) async fn fetch_once(
         Shape::Relay => &[],
         _ => &[direct],
     };
-    let (coordinator, alpn) = (id(COORD_SEED), proxenos_mesh::COORD_ALPN);
-    let conn = match shape {
-        Shape::Direct => member.dial(coordinator, hints, alpn).await,
-        _ => {
-            member
-                .dial_with_relay(coordinator, relay_url, hints, alpn)
-                .await
-        }
+    let relay_url = match shape {
+        Shape::Direct => None,
+        _ => Some(relay_url),
     };
+    let conn = member
+        .dial_coordination(id(COORD_SEED), relay_url, hints)
+        .await;
     let conn: Arc<dyn MeshConn> = Arc::from(conn.map_err(|e| e.to_string())?);
     let answer = try_request(&conn, crate::fetch(authority, 0)).await;
     conn.close(0, b"");
@@ -441,7 +437,7 @@ async fn vanishing_peer_child() {
     let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let peer = dialer(FIRST_SEED, bind, iroh::RelayMode::Disabled).await;
     let _held = peer
-        .dial(
+        .dial_for_test(
             id(COORD_SEED),
             &[target.parse().unwrap()],
             proxenos_mesh::COORD_ALPN,
@@ -501,7 +497,7 @@ async fn share_comes_back(killed: bool, redials: bool) -> String {
     } else {
         let peer = dialer(FIRST_SEED, bind, iroh::RelayMode::Disabled).await;
         let held = peer
-            .dial(id(COORD_SEED), &hints, proxenos_mesh::COORD_ALPN)
+            .dial_for_test(id(COORD_SEED), &hints, proxenos_mesh::COORD_ALPN)
             .await
             .expect("rig: the peer connects");
         assert_eq!(cap.live_sources(), 1, "rig: the peer holds the share");
@@ -516,7 +512,7 @@ async fn share_comes_back(killed: bool, redials: bool) -> String {
     let mut refused = 0;
     if redials {
         while Instant::now() < limit {
-            let dial = next.dial(id(COORD_SEED), &hints, proxenos_mesh::COORD_ALPN);
+            let dial = next.dial_for_test(id(COORD_SEED), &hints, proxenos_mesh::COORD_ALPN);
             if let Ok(Ok(_conn)) = tokio::time::timeout(FETCH_BOUND, dial).await {
                 break;
             }

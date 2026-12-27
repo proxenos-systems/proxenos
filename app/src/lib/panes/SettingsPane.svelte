@@ -11,6 +11,7 @@
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
   const uid = $props.id();
+  import EndpointKey from "../EndpointKey.svelte";
   import Info from "../Info.svelte";
   import Switch from "../Switch.svelte";
   import PaneLede from "../PaneLede.svelte";
@@ -24,14 +25,15 @@
     describeError,
     endpointListenSet,
     endpointListenStatus,
-    launchAgentSet,
-    launchAgentStatus,
-    proxdRefresh,
-    proxdRefreshStatus,
+    endpointRequireKeySet,
     type EndpointListenStatus,
-    type LaunchAgentStatus,
-    type ProxdRefreshState,
   } from "../ipc";
+  import {
+    proxdRefresh,
+    readLoginItem,
+    refreshDaemon,
+    setLoginItem,
+  } from "../proxdRefresh.svelte";
   import {
     REFRESH_OPTIONS,
     settings,
@@ -48,18 +50,8 @@
   let error: string | null = $state(null);
 
   // Launch-at-login (LaunchAgent) state — local to this machine, no
-  // daemon connection needed.
-  let launchAgent: LaunchAgentStatus | null = $state(null);
-  let launchBusy = $state(false);
-  let launchError: string | null = $state(null);
-
-  // Daemon refresh (decision 4): on Linux the running user-service proxd can lag
-  // the app's bundled copy after an app update; offer to redeploy + restart.
-  // Always no-refresh-needed on macOS (the bundle update is atomic), so the
-  // offer never shows there.
-  let proxdRefreshState: ProxdRefreshState | null = $state(null);
-  let refreshBusy = $state(false);
-  let refreshError: string | null = $state(null);
+  // daemon connection needed. Shared, since a refresh changes it too.
+  const launchAgent = $derived(proxdRefresh.loginItem);
 
   // Loopback inference-endpoint launch default — read from the CONNECTED
   // daemon's config.toml (v1.0/8r, Finding A; connection-scoped since the
@@ -74,9 +66,7 @@
   $effect(() => {
     void appVersion().then((v) => (appVer = v));
     void defaultStateDir().then((v) => (defaultDir = v));
-    void launchAgentStatus()
-      .then((s) => (launchAgent = s))
-      .catch(() => {});
+    void readLoginItem();
   });
 
   // The endpoint launch default lives in the CONNECTED daemon's config.toml,
@@ -101,27 +91,23 @@
       .then((s) => {
         if (!cancelled && daemon.status.session_id === sessionId) endpoint = s;
       })
-      .catch(() => {
-        if (!cancelled && daemon.status.session_id === sessionId) endpoint = null;
+      .catch((e) => {
+        if (!cancelled && daemon.status.session_id === sessionId) {
+          endpoint = null;
+          endpointError = describeError(e);
+        }
       });
     return () => {
       cancelled = true;
     };
   });
 
-  async function setLaunchAtLogin(enabled: boolean) {
-    launchBusy = true;
-    launchError = null;
-    try {
-      launchAgent = await launchAgentSet(enabled);
-    } catch (e) {
-      launchError = describeError(e);
-    } finally {
-      launchBusy = false;
-    }
-  }
+  const setEndpoint = (enabled: boolean) =>
+    changeEndpoint(() => endpointListenSet(enabled));
+  const setRequireKey = (require: boolean) =>
+    changeEndpoint(() => endpointRequireKeySet(require));
 
-  async function setEndpoint(enabled: boolean) {
+  async function changeEndpoint(write: () => Promise<EndpointListenStatus>) {
     const sessionId = daemon.status.connected
       ? daemon.status.session_id
       : null;
@@ -129,7 +115,7 @@
     endpointBusy = true;
     endpointError = null;
     try {
-      const updated = await endpointListenSet(enabled);
+      const updated = await write();
       if (daemon.status.session_id === sessionId) endpoint = updated;
     } catch (e) {
       if (daemon.status.session_id === sessionId) {
@@ -179,7 +165,8 @@
     updateError = null;
     try {
       // Download + install in the core, then relaunch into the new
-      // version (the bundled daemon updates alongside the app).
+      // version. The running daemon stays as it is; the app then offers
+      // to refresh it (../proxdRefresh.svelte.ts).
       await pendingUpdate.downloadAndInstall();
       await relaunch();
     } catch (e) {
@@ -193,28 +180,8 @@
     appVer !== null && daemonVer != null && appVer !== daemonVer,
   );
 
-  // Re-evaluate the daemon-refresh offer (decision 4) whenever the connected
-  // daemon version changes. Passes the running version; the command compares it
-  // to the proxd the app would (re)deploy and reports whether to offer a
-  // refresh (never for an externally-managed proxd).
-  $effect(() => {
-    void proxdRefreshStatus(daemonVer)
-      .then((s) => (proxdRefreshState = s))
-      .catch(() => {});
-  });
-
-  async function doProxdRefresh() {
-    refreshBusy = true;
-    refreshError = null;
-    try {
-      launchAgent = await proxdRefresh();
-      proxdRefreshState = await proxdRefreshStatus(daemonVer);
-    } catch (e) {
-      refreshError = describeError(e);
-    } finally {
-      refreshBusy = false;
-    }
-  }
+  // The daemon-refresh offer (decision 4): the shell asks at every session.
+  const offer = $derived(proxdRefresh.state?.refresh_available ? proxdRefresh.state : null);
 
   async function pickStateDir() {
     const picked = await pickFolder({ directory: true, multiple: false });
@@ -324,7 +291,7 @@
          right now (the state word's second half) are distinct facts. -->
     <Switch
       checked={launchAgent?.registered ?? false}
-      disabled={launchBusy || launchAgent === null}
+      disabled={proxdRefresh.switchBusy || launchAgent === null}
       label="Start the daemon at login"
       stateWord={launchAgent === null
         ? "…"
@@ -333,7 +300,7 @@
             ? "On · running now"
             : "On · not running now"
           : "Off"}
-      onchange={(next) => setLaunchAtLogin(next)}
+      onchange={(next) => setLoginItem(next)}
     />
     <!-- Reserved slot (no-CLS): the toggle's kept-daemon notice (Linux)
          arrives with the toggle's response; the old `{#if}` block INSERTED a
@@ -341,25 +308,25 @@
          present, two lines tall: the sentence names a state-dir path and
          wraps. -->
     <p class="sub warn notice-slot">{launchAgent?.notice ?? ""}</p>
-    {#if launchError}
-      <p class="error">{launchError}</p>
+    {#if proxdRefresh.switchError}
+      <p class="error">{proxdRefresh.switchError}</p>
     {/if}
   {/if}
-  {#if proxdRefreshState?.refresh_available}
-    <div class="sub warn">
-      <span>
-        The running daemon (v{proxdRefreshState.running_version}) is older than
-        this app's bundled daemon (v{proxdRefreshState.resolved_version}).
-        Refreshing restarts the service into the new version — this ends any
-        in-progress sandbox sessions.
-      </span>
-      <button class="btn" disabled={refreshBusy} onclick={doProxdRefresh}>
-        {refreshBusy ? "Refreshing…" : "Refresh daemon"}
-      </button>
-    </div>
-  {/if}
-  {#if refreshError}
-    <p class="error">{refreshError}</p>
+  <!-- Always laid out (no-CLS): the offer comes and goes with the connection,
+       and a mounted block would push the sections below it. -->
+  <div class="sub warn" class:invisible={!offer}>
+    <span>
+      The running daemon (v{offer?.running_version ?? "0.0.0"}) is older than
+      this app's bundled daemon (v{offer?.resolved_version ?? "0.0.0"}).
+      Refreshing restarts the service into the new version — this ends any
+      in-progress sandbox sessions.
+    </span>
+    <button class="btn" disabled={!offer || proxdRefresh.busy} onclick={refreshDaemon}>
+      {proxdRefresh.busy ? "Refreshing…" : "Refresh daemon"}
+    </button>
+  </div>
+  {#if proxdRefresh.error}
+    <p class="error">{proxdRefresh.error}</p>
   {/if}
 </section>
 
@@ -367,7 +334,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h2">
     <span id="{uid}-h2">Local inference endpoint</span><Info
-      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
+      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so other seats and web pages can't use it. An up-to-date daemon also asks for a key that only your account can read, so other accounts on this computer can't use it either, unless you turn that off below. A daemon from before this setting asks for no key until you update and restart it. It's on by default and safe to leave on.`}
     />
   </h2>
   <Switch
@@ -377,27 +344,49 @@
     stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
     onchange={(next) => setEndpoint(next)}
   />
-  <!-- One always-present explainer slot, three branches. The slot is
+  <!-- One always-present explainer slot, five branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
        and pushed everything below it down (no-CLS). Same class in every
        branch — `.sub.warn` would be a 5px shift of its own (margin-top 0 vs
        5px). -->
   <span class="sub">
-    {#if endpoint === null}
+    {#if endpoint === null && endpointError}
+      {endpointError}
+    {:else if endpoint === null}
       Connect to a daemon to read or change this — the switch edits the
       connected daemon's <span class="mono">config.toml</span>, never some
       other daemon's.
+    {:else if endpoint.enabled && endpoint.address === null}
+      The address in <span class="mono">config.toml</span> looks like a key, so
+      it isn't shown, and the daemon won't start with it. Turn this off and on
+      again to go back to the usual address.
     {:else if endpoint.enabled}
       The daemon listens on <span class="mono">{endpoint.address}</span>
-      (loopback only; browser-origin requests refused). Changes apply the next
-      time the daemon starts.
+      (loopback only; browser requests refused). Changes apply the next time the
+      daemon starts.
     {:else}
       No local inference endpoint. Turn it on to point a host-side harness
       at Proxenos.
     {/if}
   </span>
-  {#if endpointError}
+  <Switch
+    checked={endpoint?.require_key ?? false}
+    disabled={endpointBusy || !endpoint?.enabled}
+    label="Ask for a key"
+    stateWord={endpoint === null ? "—" : endpoint.require_key ? "On" : "Off"}
+    onchange={(next) => setRequireKey(next)}
+  />
+  <span class="sub">
+    {#if endpoint?.require_key === false}
+      Any account on this computer can use your models, and spend money on the
+      hosted ones you allowed.
+    {:else}
+      Apps need this key. Copy it into each app that uses the endpoint.
+    {/if}
+  </span>
+  <EndpointKey disabled={!endpoint?.enabled || !endpoint.require_key} />
+  {#if endpoint !== null && endpointError}
     <p class="error">{endpointError}</p>
   {/if}
 </section>
@@ -406,7 +395,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h3">
     <span id="{uid}-h3">Software updates</span><Info
-      text="Check for a newer Proxenos release and install it in place — the bundled daemon updates alongside the app, then Proxenos relaunches into the new version. The download is fetched and signature-verified by the app's core, never in the web view."
+      text="Check for a newer Proxenos release and install it in place. Proxenos then relaunches into the new version. The update leaves the running daemon as it is; if the app can refresh it, it offers that above. A refresh ends running sandboxes. The download is fetched and signature-verified by the app's core, never in the web view."
     />
   </h2>
   <p class="version-line">
@@ -556,6 +545,10 @@
      a reserved slot that grows on first content is not a reserved slot. */
   .notice-slot {
     min-height: 3em;
+  }
+
+  .invisible {
+    visibility: hidden;
   }
 
   .callout {

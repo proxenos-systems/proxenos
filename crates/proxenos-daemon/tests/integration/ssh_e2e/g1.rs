@@ -55,6 +55,7 @@
 
 #[cfg(target_os = "linux")]
 use super::baselines::{knob, stats};
+use super::notice::print_last_rows;
 #[cfg(target_os = "linux")]
 use super::rig::G3_SIGNING_GRANT_ID;
 use super::rig::{
@@ -777,7 +778,7 @@ impl G1Rig {
             return Ok(None);
         };
         // A failure from here leaves the launched VM running, and its VMM
-        // outlives the daemon: destroy what is left before propagating.
+        // can outlive the daemon: destroy what is left before propagating.
         let checked: Result<(String, proto::SandboxSummary)> = async {
             ensure!(
                 launch.kind == tier.expected_kind(),
@@ -1156,11 +1157,23 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
         return Ok(());
     };
     // A failure before the steps' own destroy leaves a Firecracker VM
-    // running, and its VMM outlives the daemon: destroy what is left
+    // running, and its VMM can outlive the daemon: destroy what is left
     // before propagating.
     let outcome = g1_steps(&mut rig, tier).await;
-    if outcome.is_err() {
+    if let Err(error) = &outcome {
+        use std::io::Write as _;
+        // First, as the rest can take a while: what failed. By `writeln!`, as
+        // `eprintln!` panics when stderr cannot be written, and a panic here
+        // would skip the destroy.
+        let _ = writeln!(
+            std::io::stderr(),
+            "{test_name} failed, cleaning up: {error:#}"
+        );
         destroy_live_vms(&mut rig.daemon).await;
+        let sandbox_id = rig.launch.sandbox_id.clone();
+        if let Err(e) = print_last_rows(&mut rig.daemon, &sandbox_id).await {
+            eprintln!("no audit rows to show: {e:#}");
+        }
     }
     outcome
 }

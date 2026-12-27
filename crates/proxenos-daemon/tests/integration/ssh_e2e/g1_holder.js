@@ -49,6 +49,23 @@ const result = {
   error: null,
 };
 
+// One dated line into holder.log after each step, which a failure prints: the
+// last one names the last step that ended. The sync is for the Firecracker
+// share (9p, `cache=mmap`): without it a line stays in the guest's page cache
+// for a second or more, and a guest that stands still never sends it. The host
+// then syncs its own disk, which the holder waits for: each line says what the
+// sync before it took, so that a slow disk is not read as a slow guest. A sync
+// that fails must not end the holder.
+let lastSync = "";
+function step(name) {
+  console.error(`${new Date().toISOString()} ${name}${lastSync}`);
+  const started = process.hrtime.bigint();
+  let failed = "";
+  try { fs.fsyncSync(2); } catch (e) { failed = `, failed: ${e.code}`; }
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  lastSync = ` (sync before: ${ms.toFixed(1)} ms${failed})`;
+}
+
 function publish(name, bytes) {
   const tmp = path.join(dir, `.${name}.tmp`);
   fs.writeFileSync(tmp, bytes);
@@ -135,13 +152,18 @@ async function waitFor(name, timeoutMs) {
 }
 
 (async () => {
+  step("node runs");
   const sign = fs.readFileSync(path.join(dir, "sign.bin"));
+  step("the shared folder answered");
   const identities = Buffer.from([0, 0, 0, 1, SSH_AGENTC_REQUEST_IDENTITIES]);
   const client = await connect();
+  step("connected to the relay");
 
   // The positive controls on the held connection.
   result.identities_kind = await client.exchange(identities);
+  step("identities answered");
   result.sign_kind_before = await client.exchange(sign);
+  step("signed");
 
   // The optional observation: the same sign N more times, timed in-guest
   // (request write → reply read across the relay + vsock + the broker).
@@ -167,16 +189,20 @@ async function waitFor(name, timeoutMs) {
       max_us: sorted[sorted.length - 1],
       note: "in-guest timing through the guest relay + the vsock hop + the broker; an observation, not a criterion",
     };
+    step("timed signatures done");
   }
 
   publish("ready", "");
+  step("ready");
   if (!(await waitFor("go", GO_TIMEOUT_MS))) {
     result.error = "timed out waiting for go";
     return finish(3);
   }
+  step("go arrived");
 
   // The same bytes after the revoke: FAILURE, then the broker drops us.
   result.sign_kind_after = await client.exchange(sign);
+  step("the second sign answered");
   result.eof = await client.eof(EOF_TIMEOUT_MS);
   finish(0);
 })().catch((e) => {

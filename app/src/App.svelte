@@ -24,6 +24,7 @@
   import { NAV_GROUPS, ui, type PaneName } from "./lib/ui.svelte";
   import RelayCloseDialog from "./lib/RelayCloseDialog.svelte";
   import { initRelays } from "./lib/relays.svelte";
+  import { initProxdRefresh } from "./lib/proxdRefresh.svelte";
 
   // Each nav entry's icon (D2). The Critic is dev-only and has none.
   const NAV_ICONS: Partial<Record<PaneName, IconName>> = {
@@ -47,6 +48,8 @@
     // The relay workflow's shell-wide half: the Fleet nav dot and the
     // close prompt for an unsaved draft (release-readiness T4 E).
     initRelays();
+    // The offer to refresh an older daemon, and its dot on Settings.
+    initProxdRefresh();
   });
 
   // Jobs are session-scoped daemon-side: when the session ends, every

@@ -18,19 +18,24 @@
 
 #![deny(missing_docs)]
 
+mod admission;
 mod attribution;
+mod body;
 mod channel;
 mod dispatch;
 mod down_warned;
 mod egress_grant;
 mod error;
 mod handlers;
+mod host_key;
+mod http1;
 mod mesh_dialer;
 mod models;
 mod serve;
 mod state;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
@@ -41,7 +46,9 @@ use axum::routing::{get, post};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use admission::Admission;
 pub use attribution::Attribution;
+pub use body::{MemberGates, ParseGate};
 pub use channel::{ChannelAddr, ChannelListener};
 pub use down_warned::DownWarned;
 // The hosted-egress authorization seam (gortyn/1.1): implemented daemon-side
@@ -49,6 +56,7 @@ pub use down_warned::DownWarned;
 // does not evaluate.
 pub use egress_grant::{EgressAuthorizer, EgressOp, EgressVerdict};
 pub use error::EndpointError;
+pub use host_key::HostAccess;
 pub use mesh_dialer::{
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse,
 };
@@ -58,7 +66,7 @@ pub use models::models_list_body;
 // the same engine internally.
 pub use serve::{
     ByteStreamError, GuardedByteStream, ServeBody, ServeError, ServeReply, ServeTarget,
-    resolve_serve_target, serve_target,
+    refuse_if_saturated, resolve_serve_target, serve_target,
 };
 pub use state::{EndpointState, dispatch_client};
 // The wire flavor lives in the routing crate (the filter owner); re-exported here
@@ -68,8 +76,9 @@ pub use proxenos_routing::ApiFlavor;
 /// Build the endpoint router over the shared [`EndpointState`].
 ///
 /// Connection-source agnostic: the host listener and (in 7.4) the per-sandbox
-/// channel both serve this same router, differing only in the [`Attribution`]
-/// the serve path injects.
+/// channel both serve this same router, differing in the [`Attribution`] the
+/// serve path injects and in the limits that only the channel has
+/// (`admission.rs`).
 pub fn router(state: EndpointState) -> Router {
     Router::new()
         .route("/v1/messages", post(dispatch::messages))
@@ -100,12 +109,13 @@ pub fn router(state: EndpointState) -> Router {
 /// endpoint never listens off-box in v1 — no TLS, no remote exposure; the daemon
 /// also validates this at startup so a bad `PROXENOS_HTTP_LISTEN` fails fast).
 ///
-/// **Caller auth (v1.0/8r, Finding A):** the host listener performs *no* caller
-/// authentication — by design, not omission. It is the one ingress a browser
-/// origin or a DNS-rebinding request can physically reach, so it is gated by an
-/// Origin/Host allow-list (`host_loopback_guard`, added in [`serve_connections`])
-/// and an accept-time loopback filter (`LoopbackOnly`). A possession token would
-/// be the *wrong* primitive: a secret readable on a loopback socket proves only
+/// **Caller auth (v1.0/8r, Finding A; `future/0179`):** it is the one ingress a
+/// browser origin or a DNS-rebinding request can physically reach, so it is
+/// gated by an Origin/Host allow-list (`host_loopback_guard`, added in
+/// [`serve_connections`]) and an accept-time loopback filter (`LoopbackOnly`).
+/// Behind the allow-list it asks for one key (`host_key.rs`), as
+/// [`EndpointState::with_host_access`] says. The key keeps other OS accounts
+/// out and names no caller: a secret readable on a loopback socket proves only
 /// "the local operator", never a specific seat — per-principal authentication
 /// lives at the (v2) mesh ingress, never here (see `docs/future/0021`).
 pub async fn serve_host_listener(
@@ -140,7 +150,8 @@ pub async fn serve_host_listener(
 /// the listener type to any [`axum::serve::Listener`] and serves each
 /// per-sandbox channel through a [`ChannelListener`] with
 /// [`Attribution::Sandbox`] — same router, same dispatch, structurally
-/// different identity.
+/// different identity. A sandbox's channel also speaks HTTP/1 only (`http1.rs`)
+/// and has limits (`admission.rs`); the host listener has neither.
 pub async fn serve_connections<L>(
     listener: L,
     attribution: Attribution,
@@ -151,21 +162,66 @@ where
     L: axum::serve::Listener,
     L::Addr: std::fmt::Debug,
 {
+    // One gate for all that this listener serves: one sandbox, or the host.
+    serve_through(listener, attribution, state, shutdown, ParseGate::default()).await
+}
+
+/// [`serve_connections`], with every request's body read through `gate`.
+async fn serve_through<L>(
+    listener: L,
+    attribution: Attribution,
+    state: EndpointState,
+    shutdown: CancellationToken,
+    gate: ParseGate,
+) -> std::io::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
     let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
-    let mut app = router(state).layer(axum::Extension(attribution));
+    let host_access = state.host_access.clone();
+    let app = router(state);
+    if !is_host_loopback {
+        let room = Admission::new(attribution.context_str(), shutdown.clone());
+        let app = with_room(app, attribution, gate, room.clone());
+        http1::serve(listener, app, room, shutdown).await;
+        return Ok(());
+    }
+    let app = app
+        .layer(axum::Extension(attribution))
+        .layer(axum::Extension(gate));
     // The host TCP listener is the one ingress a browser origin or a
     // DNS-rebinding request can physically reach (v1.0/8r, Finding A). Gate it
     // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox
     // channel (`Attribution::Sandbox`) is never browser-reachable and is left
     // untouched — its requests carry no browser `Origin`.
-    if is_host_loopback {
-        app = app.layer(axum::middleware::from_fn(host_loopback_guard));
-    }
+    // Then the key: inside the allow-list, so a browser gets the 403 first.
+    let app = app
+        .layer(axum::middleware::from_fn(move |request, next| {
+            host_key::guard(host_access.clone(), request, next)
+        }))
+        .layer(axum::middleware::from_fn(host_loopback_guard));
     axum::serve(listener, app)
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await
+}
+
+/// `app` as one sandbox's channel serves it: each request needs a place in `room`.
+fn with_room(
+    app: Router,
+    attribution: Attribution,
+    gate: ParseGate,
+    room: Arc<Admission>,
+) -> Router {
+    // Inside the two extensions, because it puts the request's share into the gate.
+    app.layer(axum::middleware::from_fn(move |request, next: Next| {
+        let room = room.clone();
+        async move { room.run(request, |request| next.run(request)).await }
+    }))
+    .layer(axum::Extension(attribution))
+    .layer(axum::Extension(gate))
 }
 
 /// Reject a non-loopback bind address. Pure — unit-tested.
@@ -277,8 +333,150 @@ impl axum::serve::Listener for LoopbackOnly {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use axum::http::HeaderValue;
+
+    /// An endpoint over an empty store.
+    async fn empty_state(dir: &std::path::Path) -> EndpointState {
+        let store = proxenos_store::Store::open(dir).await.unwrap();
+        let db = || store.pool().clone();
+        let audit = proxenos_audit::SqliteAuditLog::open(db()).await.unwrap();
+        let audit: Arc<dyn proxenos_audit::AuditLog> = Arc::new(audit);
+        let broker = proxenos_credentials::BrokerImpl::new(
+            db(),
+            Box::new(proxenos_credentials::backend::MemoryBackend::new()),
+            Arc::new(proxenos_capabilities::CapabilityEngineImpl::new(
+                db(),
+                audit.clone(),
+            )),
+            audit.clone(),
+        );
+        EndpointState::new(
+            Arc::new(proxenos_pools::SqlitePoolRegistry::new(db(), audit.clone())),
+            Arc::new(proxenos_routing::SqliteRouteAliasRegistry::new(
+                db(),
+                audit.clone(),
+            )),
+            Arc::new(proxenos_routing::RouterState::new()),
+            Arc::new(proxenos_credentials::CredentialResolver::new(Arc::new(
+                broker,
+            ))),
+            audit,
+            proxenos_routing::PolicyPreset::PreferLocal,
+            dispatch_client().unwrap(),
+            Arc::from(Vec::new()),
+            None,
+        )
+        .with_host_access(HostAccess::without_key())
+    }
+
+    /// While one body is read, a listener reads no other. What has no body is
+    /// answered meanwhile, so the wait below is not the server's own.
+    #[tokio::test]
+    async fn a_listener_reads_all_its_bodies_through_one_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = empty_state(dir.path()).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (gate, shutdown) = (ParseGate::default(), CancellationToken::new());
+        let server = tokio::spawn(serve_through(
+            listener,
+            Attribution::HostLoopback,
+            state,
+            shutdown.clone(),
+            gate.clone(),
+        ));
+        let client = dispatch_client().unwrap();
+
+        let held = gate.hold().await;
+        let chat = client.post(format!("{url}/v1/chat/completions")).body("{}");
+        let mut asked = tokio::spawn(chat.send());
+        let health = client.get(format!("{url}/healthz")).send().await.unwrap();
+        assert_eq!(health.status(), 200);
+        let early = tokio::time::timeout(Duration::from_millis(500), &mut asked).await;
+        assert!(
+            early.is_err(),
+            "answered while the gate was held: {early:?}"
+        );
+
+        drop(held);
+        // Read, and refused: it names no model.
+        assert_eq!(asked.await.unwrap().unwrap().status(), 400);
+        shutdown.cancel();
+        server.await.unwrap().unwrap();
+    }
+
+    /// A listener with open requests: each has its place, and waits for its body.
+    struct Busy {
+        open: Vec<tokio::io::DuplexStream>,
+        connect: tokio::sync::mpsc::Sender<tokio::io::DuplexStream>,
+        server: tokio::task::JoinHandle<std::io::Result<()>>,
+    }
+
+    impl Busy {
+        async fn with(count: usize, attribution: Attribution, state: EndpointState) -> Self {
+            let (connect, accepted) = tokio::sync::mpsc::channel(8);
+            let shutdown = CancellationToken::new();
+            let listener = ChannelListener::new(accepted, shutdown.clone());
+            let server = tokio::spawn(serve_connections(listener, attribution, state, shutdown));
+            let mut busy = Self {
+                open: Vec::new(),
+                connect,
+                server,
+            };
+            let head = "POST /v1/messages HTTP/1.1\r\nHost: localhost\r\n\
+                        Content-Length: 2\r\nExpect: 100-continue\r\n\r\n";
+            for _ in 0..count {
+                // The server asks for the body once the request has its place.
+                assert!(busy.answers(head, "HTTP/1.1 100", LONG).await);
+            }
+            busy
+        }
+
+        /// Whether one more request is answered with `status` within `limit`.
+        async fn answers(&mut self, request: &str, status: &str, limit: Duration) -> bool {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let (mut ours, theirs) = tokio::io::duplex(1024);
+            ours.write_all(request.as_bytes()).await.unwrap();
+            self.connect.send(theirs).await.unwrap();
+            let mut answer = [0; 12];
+            let read = tokio::time::timeout(limit, ours.read_exact(&mut answer)).await;
+            self.open.push(ours);
+            read.is_ok_and(|read| read.is_ok()) && answer == status.as_bytes()
+        }
+
+        async fn end(self) {
+            drop((self.open, self.connect));
+            self.server.await.unwrap().unwrap();
+        }
+    }
+
+    /// For what must be answered: no slow machine fails this.
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// 256 open requests fill one sandbox's channel, and no other's. The host
+    /// listener has no such limit.
+    #[tokio::test]
+    async fn only_the_sandbox_that_is_full_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = empty_state(dir.path()).await;
+        let sandbox =
+            |id| Attribution::Sandbox(proxenos_types::SandboxId(uuid::Uuid::from_u128(id)));
+        let mut full = Busy::with(256, sandbox(1), state.clone()).await;
+        let mut other = Busy::with(255, sandbox(2), state.clone()).await;
+        let mut host = Busy::with(300, Attribution::HostLoopback, state).await;
+
+        let health = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        let ok = "HTTP/1.1 200";
+        assert!(!full.answers(health, ok, Duration::from_secs(1)).await);
+        assert!(other.answers(health, ok, LONG).await);
+        assert!(host.answers(health, ok, LONG).await);
+        for listener in [full, other, host] {
+            listener.end().await;
+        }
+    }
 
     fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();

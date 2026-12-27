@@ -15,7 +15,7 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
-  import { unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
+  import { noWorkspaceLine, unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -62,6 +62,7 @@
   } from "../ipc";
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
+  import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -84,10 +85,9 @@
   let editorEl: HTMLDialogElement | undefined;
   let editing: RecipeView | null = $state(null);
   let editingIsNew = $state(false);
-  /** argv fields edited as space-joined strings (split on spaces —
-   * fine for every shipped recipe; quoted arguments need the CLI). */
-  let entrypointText = $state("");
-  let setupText = $state("");
+  /** The two commands, each in a one-line field (recipeDraft.ts). */
+  let entrypoint = $state(argvField([]));
+  let setup = $state(argvField([]));
   let dialogError: string | null = $state(null);
   /** The session the editor's snapshot was taken under (PRD ux.md 0142
    * option C): a reconnect or daemon switch makes the draft stale — it
@@ -391,8 +391,8 @@
     notesKey = "";
     openNote = null;
     presenceFailed = false;
-    entrypointText = editing.entrypoint.join(" ");
-    setupText = editing.setup_command?.join(" ") ?? "";
+    entrypoint = argvField(editing.entrypoint);
+    setup = argvField(editing.setup_command ?? []);
     dialogError = null;
     adoptSession();
     // Reload re-opens over the open dialog; showModal on an open modal throws
@@ -448,17 +448,11 @@
     if (!editing) return;
     busy = true;
     dialogError = null;
-    const r = $state.snapshot(editing) as RecipeView;
-    r.entrypoint = entrypointText.trim().split(/\s+/).filter(Boolean);
-    const setup = setupText.trim().split(/\s+/).filter(Boolean);
-    r.setup_command = setup.length > 0 ? setup : null;
-    // Keep operation in lockstep with env_name for the common
-    // env-inject rows; a hand-set non-inject operation rides verbatim.
-    for (const c of r.credential_handles) {
-      if (c.operation === "" || c.operation.startsWith("env_inject:")) {
-        c.operation = `env_inject:${c.env_name}`;
-      }
-    }
+    const r = recipeToSave(
+      $state.snapshot(editing) as RecipeView,
+      $state.snapshot(entrypoint),
+      $state.snapshot(setup),
+    );
     try {
       await recipeSave(r, editorSession ?? "");
       editorEl?.close();
@@ -557,20 +551,29 @@
     return p?.roles.find((r) => r.role === "harness") ?? null;
   });
   /** The reserved path line (D6): a refused harness home, else the empty
-   * binding-tier picker's prompt. Launch is disabled while it is set. */
+   * picker's line. */
   const pathLine = $derived.by(() => {
     const p: LaunchPlanView | null = plan;
     if (!p) return "";
     const unknown = unknownRoleRefusal(p.roles);
     if (unknown) return unknown;
-    if (workspaceRole?.required && !workspacePath) {
-      return p.remembered_missing
-        ? "The remembered workspace folder is gone. Choose a workspace folder."
-        : "Choose a workspace folder.";
-    }
-    return "";
+    if (!workspaceRole || workspacePath) return "";
+    return noWorkspaceLine(p, workspaceRole.required, workspaceCleared);
   });
-  const launchReady = $derived(plan !== null && pathLine === "");
+  /** A remembered folder that is not filled in can be cleared too, or its line
+   * would come back at every launch. */
+  const clearable = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (workspacePath) return true;
+    return !workspaceCleared && !!p && (p.remembered_missing || p.remembered_link);
+  });
+  /** Whether the launch has the folders it needs. An optional workspace that is
+   * not chosen has a line at most, and does not hold the launch. */
+  const launchReady = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p || unknownRoleRefusal(p.roles)) return false;
+    return !workspaceRole?.required || workspacePath !== null;
+  });
   /** A live sandbox of the same recipe (by its id, which keys the harness
    * folder), from the launch history and the sandbox list already loaded;
    * only where the home is shared. A missing observation is not a claim
@@ -1241,7 +1244,7 @@
           <button class="btn small" onclick={() => pickWorkspace()}>Choose…</button>
           <button
             class="btn small"
-            disabled={!workspacePath}
+            disabled={!clearable}
             onclick={() => {
               workspacePath = null;
               workspaceCleared = true;
@@ -1400,6 +1403,19 @@
   </span>
 {/snippet}
 
+<!-- Decided when the editor opens: only the person's own Clear takes it away,
+     and then its place stays until the editor opens again (no-CLS).
+     Clear is how such a command is removed, or another typed in its place. -->
+{#snippet notEditable(field: ArgvField, clear: () => void)}
+  {#if !field.editable || field.cleared}
+    <span class="hint tight" class:invisible={field.cleared}>
+      This command has an argument with spaces in it, so it can't be edited here.
+      Saving keeps it as it is.
+      <button class="btn small" disabled={field.cleared} onclick={clear}>Clear</button>
+    </span>
+  {/if}
+{/snippet}
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -1417,18 +1433,27 @@
     </div>
 
     <h4>Harness</h4>
+    <p class="hint tight">Do not enter passwords or keys in the entrypoint or setup command. Both are saved as plain text.</p>
     <div class="grid2">
       <label>
         Entrypoint <span class="optional">(arguments split on spaces)</span>
-        <input class="mono" bind:value={entrypointText} placeholder="claude" />
-      </label>
-      <label>
-        Setup command <span class="optional">(optional, runs once)</span>
         <input
           class="mono"
-          bind:value={setupText}
+          bind:value={entrypoint.text}
+          disabled={!entrypoint.editable}
+          placeholder="claude"
+        />
+        {@render notEditable(entrypoint, () => (entrypoint = clearedField()))}
+      </label>
+      <label>
+        Setup command <span class="optional">(optional, runs at every launch; arguments split on spaces)</span>
+        <input
+          class="mono"
+          bind:value={setup.text}
+          disabled={!setup.editable}
           placeholder="npm install -g @anthropic-ai/claude-code"
         />
+        {@render notEditable(setup, () => (setup = clearedField()))}
       </label>
     </div>
 
@@ -1546,7 +1571,7 @@
 
     <h4 aria-labelledby="{uid}-h-mounts">
       <span id="{uid}-h-mounts">Mounts</span><Info
-        text="The only host folders the sandbox sees; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+        text="The host folders shared with the sandbox; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
       />
     </h4>
     {#each editing.mount_spec as m, i (i)}
@@ -1799,6 +1824,7 @@
     </div>
 
     <h4>Extra environment</h4>
+    <p class="hint tight">Do not enter passwords or keys here. This is saved as plain text.</p>
     {#each editing.extra_env as e, i (i)}
       <div class="row-line">
         <input class="mono" bind:value={e.name} placeholder="NAME" />
@@ -1844,7 +1870,7 @@
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !canWrite || !editing.name.trim() || !entrypointText.trim()}
+        disabled={busy || !canWrite || !editing.name.trim() || !entrypoint.text.trim()}
         onclick={() => saveEditing()}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}

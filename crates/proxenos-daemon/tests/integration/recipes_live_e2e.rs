@@ -51,14 +51,47 @@ async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
 /// `all_steps_ok` (step two exits 3 on purpose).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
+    let test_name = "live_recipe_launch_exec_driver_keeps_one_session";
     let _serial = serial_guard().await;
     if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_recipe_launch_exec_driver_keeps_one_session: {reason}");
+        eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
+    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let recipe = no_internet_launch_recipe_proto("claude-code-exec-driver");
+    drive_launch_exec_steps(&mut d, recipe, "native_linux", test_name).await
+}
+
+/// The same on the Firecracker micro-VM tier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn_for_kind("native_linux_vm", 86_400).await?;
+    let recipe = no_internet_vm_launch_recipe_proto("claude-code-fc-exec-driver");
+    let outcome = drive_launch_exec_steps(
+        &mut d,
+        recipe,
+        "native_linux_vm",
+        "live_fc_recipe_launch_exec_driver_keeps_one_session",
+    )
+    .await;
+    // The driver destroys its sandbox itself. A failed one may leave the VM, which
+    // can outlive a killed daemon.
+    if outcome.is_err() {
+        destroy_live_vms(&mut d).await;
+    }
+    outcome
+}
+
+async fn drive_launch_exec_steps(
+    d: &mut LiveDaemon,
+    recipe: proxenos_proto::recipes::HarnessRecipeProto,
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
     if locate_test_client_bin().is_none() {
         defer_live_sandbox(
-            "live_recipe_launch_exec_driver_keeps_one_session",
+            test_name,
             "proxenos-test-client binary not found beside proxd (build it first)",
         );
         return Ok(());
@@ -67,43 +100,46 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let work = TempDir::new().context("work tempdir")?;
     std::fs::write(project.path().join("marker.txt"), b"m34 driver marker\n")?;
 
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    open_session(&mut d).await?;
-    let caps = list_capabilities(&mut d, "session").await?;
+    open_session(d).await?;
+    let caps = list_capabilities(d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
-    let recipe_id = recipe_register(
-        &mut d,
-        &cap,
-        no_internet_launch_recipe_proto("claude-code-exec-driver"),
-    )
-    .await?;
+    let recipe_id = recipe_register(d, &cap, recipe).await?;
 
-    let out = run_cli(
-        d.state_dir.path(),
-        &[
-            "recipe",
-            "launch",
-            &recipe_id,
-            "--workspace",
-            project.path().to_str().unwrap(),
-            "--harness",
-            work.path().to_str().unwrap(),
-            "--exec",
-            "cat /workspace/marker.txt",
-            "--exec",
-            "printf two; exit 3",
-        ],
-    );
+    let mut args = vec![
+        "recipe",
+        "launch",
+        &recipe_id,
+        "--workspace",
+        project.path().to_str().unwrap(),
+    ];
+    // A micro-VM keeps the harness role to itself and refuses a path for it.
+    let micro_vm = expected_kind == "native_linux_vm";
+    if !micro_vm {
+        args.extend(["--harness", work.path().to_str().unwrap()]);
+    }
+    args.extend([
+        "--exec",
+        "cat /workspace/marker.txt",
+        "--exec",
+        "printf two; exit 3",
+    ]);
+    let out = run_cli(d.state_dir.path(), &args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     // The launch's own skip contract: only backend-prerequisite trouble
     // self-skips; a logic error stays loud (`launch_body_or_skip`).
     if !out.status.success()
         && (stderr.contains("code=internal") || stderr.contains("code=unavailable"))
     {
-        defer_live_sandbox(
-            "live_recipe_launch_exec_driver_keeps_one_session",
-            &format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}"),
-        );
+        let why = format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}");
+        // Before the give-up, which can panic.
+        if micro_vm {
+            destroy_live_vms(d).await;
+        }
+        if micro_vm && stderr.contains("code=unavailable") {
+            defer_firecracker_tier(test_name, &why);
+        } else {
+            defer_live_sandbox(test_name, &why);
+        }
         return Ok(());
     }
     let record: serde_json::Value =
@@ -144,7 +180,11 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let sandbox_id = record["launch"]["sandbox_id"]
         .as_str()
         .context("launch.sandbox_id")?;
-    let summary = sandbox_get(&mut d, sandbox_id).await?;
+    let summary = sandbox_get(d, sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}: {summary:?}"
+    );
     anyhow::ensure!(
         !summary.terminated_at.is_empty(),
         "the driver destroyed the sandbox: {summary:?}"
@@ -413,7 +453,7 @@ async fn live_fc_recipe_launch_claude_code_workspace_rw() -> Result<()> {
 /// prerequisites give up through its tier's gate.
 ///
 /// The container goes first because a give-up can panic under the REQUIRE
-/// gates, and a Firecracker VMM outlives a killed daemon while a youki
+/// gates, and a Firecracker VMM can outlive a killed daemon while a youki
 /// container's entrypoint exits with it. So nothing that can panic runs while
 /// the VM is up, and every exit after the VM launch destroys it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -541,12 +581,13 @@ async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
 
 /// byzantion/8.5 arm (d): ORPHAN-KILL under a real daemon crash. Unlike the
 /// youki container (whose entrypoint self-exits on control-channel loss →
-/// reconcile reason `pid_dead`), the firecracker VMM SURVIVES daemon death
-/// (spike S5) — so the restarted daemon's `reconcile_at_startup` must find
-/// a live survivor, identity-check the persisted `fc_<pid>_<starttime>`
-/// handle, and `killpg` the VMM process group. The reason assertion is
-/// EXACT: `daemon_restart` is the alive-survivor branch, so it doubles as
-/// the structural proof the VMM outlived the crash.
+/// reconcile reason `pid_dead`), the firecracker VMM is still there when its
+/// proxd is gone: the test looks at the VMM's identity between the kill and
+/// the next start. After that start the VMM is gone and its row is orphaned.
+/// The guest here is idle, and such a VM ends itself about a second after its
+/// proxd (owed/release-readiness/t11/16), so this does not show which of the
+/// two ended it; the reconcile's kill is pinned by the tests with a process of
+/// their own. The reason `daemon_restart` is the same for every row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     let _serial = serial_guard().await;
@@ -570,7 +611,7 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     };
     let sandbox_id = vm.sandbox_id.clone();
 
-    // Until the crash, every exit destroys the VM: the VMM outlives a killed
+    // Until the crash, every exit destroys the VM: the VMM can outlive a killed
     // daemon, and the next test's daemon has its own state dir, so no
     // reconcile would ever reap it.
     let pre_crash: Result<(String, FcHandle)> = async {
@@ -628,9 +669,15 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
 
     // Hard crash: SIGKILL proxd, fresh proxd on the same state dir;
     // reconcile_at_startup runs before the IPC listener binds. From here the
-    // reap is the reconcile under test. If it fails, the VMM can survive:
+    // VMM ends itself or the reconcile ends it. If neither does, it survives:
     // test code has no cgroup-scoped, identity-checked kill to fall back on.
-    d.restart().await?;
+    d.kill().await?;
+    let outlived = handle.identity_matches();
+    d.start_again().await?;
+    anyhow::ensure!(
+        outlived,
+        "the VMM {handle_str} should still be there right after proxd was killed"
+    );
 
     open_session(&mut d).await?;
     let summary = sandbox_get(&mut d, &sandbox_id).await?;
@@ -645,12 +692,12 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     );
     anyhow::ensure!(
         wait_pid_gone(handle.pid as i64, Duration::from_secs(10)).await,
-        "the VMM pid {} should be reaped by the identity-checked killpg",
+        "the VMM pid {} should be gone after the restart",
         handle.pid
     );
     anyhow::ensure!(
         !handle.identity_matches(),
-        "the handle identity should no longer match after the reap"
+        "the handle identity should no longer match after the restart"
     );
 
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -663,8 +710,7 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
         .context("expected a sandbox.orphan_reconciled audit for the survivor")?;
     anyhow::ensure!(
         reconciled.reason == "daemon_restart",
-        "the surviving VMM must reconcile as daemon_restart (the alive-survivor \
-         branch — spike S5); got {:?}",
+        "the row must reconcile as daemon_restart; got {:?}",
         reconciled.reason
     );
     anyhow::ensure!(
@@ -673,9 +719,8 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     );
     store.close().await;
     eprintln!(
-        "{test_name}: ORPHAN-KILL — VMM {handle_str} survived the proxd SIGKILL, reaped \
-         by the identity-checked killpg; row orphaned, sandbox.orphan_reconciled \
-         reason=daemon_restart"
+        "{test_name}: VMM {handle_str} was there after the proxd SIGKILL and gone after \
+         the restart; row orphaned, sandbox.orphan_reconciled reason=daemon_restart"
     );
     Ok(())
 }
@@ -912,7 +957,7 @@ async fn live_fc_workspace_bench_9p_tmpfs_native() -> Result<()> {
         return Ok(());
     };
     // A failure before either destroy below leaves a Firecracker VM running,
-    // and its VMM outlives the daemon: destroy what is left before
+    // and its VMM can outlive the daemon: destroy what is left before
     // propagating.
     let outcome: Result<()> = async {
         anyhow::ensure!(

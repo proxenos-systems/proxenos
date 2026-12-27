@@ -108,6 +108,11 @@ iroh-relay = { workspace = true, features = ["server", "test-utils"] }
 # prober test (nonmember_candidates.rs; ruling rr-seat-refusal-plan-4): one
 # lock edge to a package the workspace already resolves.
 futures-util = { workspace = true }
+# A test plays the peer and sends by hand, with no registration
+# (coordinator-roles part 1, J1): `dial_for_test`. A dev-dependency feature
+# never reaches a normal build, and ci.yml's shipped-graph check refuses it
+# there.
+proxenos-ipc = { workspace = true, features = ["test-seams"] }
 
 [[bin]]
 name = "proxenos-agora"

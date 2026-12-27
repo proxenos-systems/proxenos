@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Where Windows keeps its system folder, for a program that must not depend on
-//! `proxenos-hcs` (owed release-readiness/t9/168). `proxenos-doctor` has to start
-//! on a machine without HCS, and that crate can bring a link to an HCS DLL.
-//! `proxenos_hcs::system_dir` gives `proxd` and the helper the same answer.
+//! Where Windows keeps its system folder, which holds the programs of Windows that
+//! ours start (owed release-readiness/t9/156 and t9/168). It is not in
+//! `proxenos-hcs`: `proxenos-doctor` has to start on a machine without HCS, and
+//! that crate can bring a link to an HCS DLL.
 
 use std::ffi::OsString;
 use std::io;
@@ -34,15 +34,10 @@ pub fn system_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
-    /// Two calls of Windows, one folder. Their spelling may differ, so both are
-    /// canonicalized.
     #[test]
-    fn it_is_the_folder_that_proxenos_hcs_names() {
+    fn it_is_absolute_and_holds_the_windows_programs() {
         let folder = system_dir().unwrap();
         assert!(folder.is_absolute(), "{folder:?}");
-        assert_eq!(
-            folder.canonicalize().unwrap(),
-            proxenos_hcs::system_dir().unwrap().canonicalize().unwrap()
-        );
+        assert!(folder.join("sc.exe").is_file(), "{folder:?}");
     }
 }

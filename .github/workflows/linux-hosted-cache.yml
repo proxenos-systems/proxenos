@@ -130,12 +130,16 @@ jobs:
           --lib --bin mesh-root --test compose_mint --test coord_publish_hosted --no-run
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt --no-run
+        # Twice, as the lane runs it twice (the live micro-VM tests come last);
+        # the second finds everything built.
+        run: |
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt --no-run
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt --no-run
       - name: no-mesh opt-out build
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
-          cargo nextest run -p proxenos-daemon --no-default-features --no-run
+          cargo nextest run -p proxenos-daemon --no-default-features --bin proxd --no-run
       - name: Report the cache outcome
         # Facts only: whether the restore was exact, the job's status so far
         # and the ref. rust-cache's post step decides the save itself.

@@ -40,6 +40,10 @@ mod connection;
 // platform-neutral decision (its tables run on every lane); the reads and
 // writes are `file_acl`'s.
 mod dir_custody;
+// Windows-only (owed release-readiness/t9/156 and t9/168): this process loads
+// DLLs from the Windows system folder only.
+#[cfg(windows)]
+mod dll_search;
 #[cfg(any(unix, windows))]
 mod listener;
 #[cfg(any(unix, windows))]
@@ -54,6 +58,14 @@ mod file_acl;
 // the mesh key files and the state directory (both crates are `unsafe`-free).
 #[cfg(target_os = "macos")]
 mod macos_acl;
+// The host inference listener's key file (`future/0179`): one rule for the
+// daemon, which makes it, and the app's core and `proxd http-key`, which read it.
+#[cfg(any(unix, windows))]
+mod http_listen_key;
+// Owner-only custody of a small secret file (the mesh keys): the check before a
+// read, and the create that never replaces a file.
+#[cfg(any(unix, windows))]
+mod owner_only;
 // gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
 // platform-neutral comparison; the owner read is `pipe_security`'s.
 mod pipe_server;
@@ -64,8 +76,12 @@ mod pipe_security;
 // name, for the join's first install record.
 #[cfg(windows)]
 mod rename_new;
-// Windows-only (owed release-readiness/t9/168): the system folder, for the
-// doctor, which has no `unsafe` and must not depend on `proxenos-hcs`.
+// The host path of a folder that a sandbox is given: no link in it but the
+// system's own.
+#[cfg(any(unix, windows))]
+mod shared_path;
+// Windows-only (owed release-readiness/t9/156 and t9/168): the system folder,
+// here and not in `proxenos-hcs`, which the doctor must not depend on.
 #[cfg(windows)]
 mod system_dir;
 // Which process owns each TCP socket (`docs/future/0284`): the rows on every
@@ -85,6 +101,8 @@ mod transport;
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
 mod user_lookup;
+// The spelling of a path that Windows gave back (owed release-readiness/t6/03).
+mod verbatim_path;
 // Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
@@ -102,6 +120,8 @@ pub use dir_custody::{
     others_who_can_change, owner_only_dir_sddl, read_trusted_file_and_dir_at_boot, retry_boot_read,
     state_custody, state_dir_adoptable, trusted_file_custody,
 };
+#[cfg(windows)]
+pub use dll_search::{load_dlls_from_system_dir_only, load_system_dll};
 // gortyn/phase-8 Astra review A8-01/A8-02: one name on every platform, so a
 // call site carries no `cfg`; the Windows reads check custody on the handle
 // they read through.
@@ -116,6 +136,11 @@ pub use file_acl::{
 pub use file_acl::{
     acl_grants_beyond_owner, create_custody_file, create_owner_only_file, file_owner_refused,
     set_owner_only_acl,
+};
+#[cfg(any(unix, windows))]
+pub use http_listen_key::{
+    HTTP_LISTEN_KEY_FILE, HttpListenKey, HttpListenKeyError, config_error, http_listen_key_path,
+    read_http_listen_key, read_or_make_http_listen_key, renew_http_listen_key, shows_a_key,
 };
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
@@ -138,6 +163,14 @@ pub use listener::{
 };
 #[cfg(target_os = "macos")]
 pub use macos_acl::has_extended_allow_entry;
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+pub use owner_only::check_unix;
+#[cfg(all(any(unix, windows), any(test, feature = "test-seams")))]
+pub use owner_only::{Link, WriteAll, create_owner_only_seams, write_and_sync};
+#[cfg(any(unix, windows))]
+pub use owner_only::{OwnerOnlyError, check_owner_only, create_owner_only};
+#[cfg(windows)]
+pub use peer::PipeClientProcess;
 #[cfg(unix)]
 pub use peer::read_peer_info;
 #[cfg(any(unix, windows))]
@@ -147,6 +180,10 @@ pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_
 pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(windows)]
 pub use rename_new::rename_new;
+#[cfg(any(unix, windows))]
+pub use shared_path::{
+    SHARED_PATH_LIMIT, SHARED_PATH_PLACES, SharedPathError, resolve_shared_path,
+};
 #[cfg(windows)]
 pub use system_dir::system_dir;
 pub use tcp_table::TcpRow;
@@ -158,10 +195,13 @@ pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 pub use transport::{
     AdmissionHook, BindAddr, BoundAdmissionHook, COORD_ALPN, Candidate, CloseCause, ConnSide,
     ExemptTransport, INBOUND_HANDSHAKE_DEADLINE, IrohBiStream, IrohConn, IrohTransport,
-    KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MembershipView, MeshConn, MeshError,
-    MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream, Registrar,
+    KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MESH_CONNECTION_STREAMS,
+    MESH_CONNECTION_WINDOW, MESH_STREAM_WINDOW, MembershipView, MeshConn, MeshError, MeshId,
+    MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream, Registrar,
     RegistrationExemption, STREAM_RESET_PROTOCOL_ERROR, SUBMIT_ALPN, SourceCap, keyless_rule,
+    mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
+pub use verbatim_path::without_verbatim_drive_prefix;
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

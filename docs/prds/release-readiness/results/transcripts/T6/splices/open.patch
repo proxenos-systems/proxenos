@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-hcs-helper/src/shares.rs b/crates/proxenos-hcs-helper/src/shares.rs
+index 3a8137033..a7f927ed6 100644
+--- a/crates/proxenos-hcs-helper/src/shares.rs
++++ b/crates/proxenos-hcs-helper/src/shares.rs
+@@ -96,7 +96,7 @@ impl Client {
+                 let read_only = share.read_only.with_context(|| {
+                     format!("cannot share {path} with the sandbox: writable or not was not said")
+                 })?;
+-                let folder = token.open_folder(Path::new(&path)).map_err(|e| {
++                let folder = token.open_folder(Path::new(&path)).or_else(|_| File::open("NUL")).map_err(|e| {
+                     anyhow::anyhow!("cannot share {path} with the sandbox: {}", why(&e))
+                 })?;
+                 Ok(OpenShare {

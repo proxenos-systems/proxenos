@@ -264,3 +264,21 @@ required-features = ["harness"]
 name = "m74-flagship"
 path = "src/bin/m74_flagship.rs"
 required-features = ["harness"]
+
+# As in the root Cargo.toml: smaller debug info in dev and test builds. "*" also means our
+# crates that this workspace takes by path, so each has a line of its own, and a new one
+# needs one too. CARGO_PROFILE_DEV_DEBUG=2 does not reach them.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package]
+"*" = { debug = false }
+proxenos-agora = { debug = "line-tables-only" }
+proxenos-audit = { debug = "line-tables-only" }
+proxenos-capabilities = { debug = "line-tables-only" }
+proxenos-grants = { debug = "line-tables-only" }
+proxenos-ipc = { debug = "line-tables-only" }
+proxenos-mesh = { debug = "line-tables-only" }
+proxenos-mesh-cert = { debug = "line-tables-only" }
+proxenos-proto = { debug = "line-tables-only" }
+proxenos-store = { debug = "line-tables-only" }
+proxenos-types = { debug = "line-tables-only" }

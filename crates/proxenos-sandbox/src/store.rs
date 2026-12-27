@@ -24,6 +24,9 @@ use crate::codec::{kind_from_str, kind_str, termination_reason_from_str, termina
 use crate::error::SandboxError;
 use crate::record::{SandboxRecord, WasmModuleRecord};
 use crate::sandbox::{Sandbox, TerminationReason};
+use prost::Message;
+use proxenos_proto::sandbox::{SandboxSpecProto, env_value_proto::Value};
+use proxenos_store::time_sort_key;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId, WasmModuleId};
 use sqlx::Row;
 use sqlx::SqlitePool;
@@ -76,6 +79,22 @@ pub struct NetworkConnectionRow {
     pub ended_at: Option<String>,
 }
 
+/// An encoded spec without its literal environment variables, neither name nor
+/// value: a value is the user's own text and may be a secret, and nothing reads
+/// either back from a row. A credential entry stays: it names a handle.
+fn without_literals(spec_payload: &[u8]) -> Result<Vec<u8>, SandboxError> {
+    let mut spec = SandboxSpecProto::decode(spec_payload)
+        .map_err(|e| SandboxError::Backend(format!("decode SandboxSpec: {e}")))?;
+    spec.env.retain(|entry| {
+        let value = entry.value.as_ref().and_then(|v| v.value.as_ref());
+        matches!(value, Some(Value::Credential(_)))
+    });
+    if let Some(features) = &mut spec.wasi_features {
+        features.env_vars.clear();
+    }
+    Ok(spec.encode_to_vec())
+}
+
 impl SandboxStore {
     /// Wrap an already-opened pool. The pool comes from
     /// `proxenos_store::Store::open(state_dir).await?.pool().clone()`.
@@ -85,7 +104,7 @@ impl SandboxStore {
 
     /// The pool, for the hermetic tests that inject a store fault (a SQLite
     /// trigger) under a close (future/0238).
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(crate) fn pool_for_test(&self) -> &SqlitePool {
         &self.pool
     }
@@ -97,9 +116,11 @@ impl SandboxStore {
     /// Insert a new sandbox row. The `record.sandbox.kind` and
     /// `record.sandbox.terminated_at` are encoded via
     /// [`crate::codec::kind_str`] and the schema's TEXT columns
-    /// respectively. Returns
+    /// respectively. The row gets the spec without its literal environment
+    /// variables. Returns
     /// [`SandboxError::Storage`] on a UNIQUE / FK violation.
     pub async fn insert_sandbox(&self, record: &SandboxRecord) -> Result<(), SandboxError> {
+        let spec_payload = without_literals(&record.spec_payload)?;
         sqlx::query(
             "INSERT INTO sandboxes (\
                 id, kind, name, owner_user, owning_task, created_by_session, \
@@ -116,7 +137,7 @@ impl SandboxStore {
         .bind(record.sandbox.owning_task.map(|t| t.0.to_string()))
         .bind(record.sandbox.created_by_session.0.to_string())
         .bind(record.sandbox.authorizing_capability.0.to_string())
-        .bind(&record.spec_payload)
+        .bind(spec_payload)
         .bind(&record.limits_payload)
         .bind(record.wasm_module_id.map(|m| m.0.to_string()))
         .bind(record.backend_handle.clone())
@@ -162,24 +183,29 @@ impl SandboxStore {
         owner: UserId,
         include_terminated: bool,
     ) -> Result<Vec<SandboxRecord>, SandboxError> {
+        let by_time = time_sort_key("created_at");
         let sql = if include_terminated {
-            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
+            format!(
+                "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
                     created_at, terminated_at, termination_reason, label, \
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes WHERE owner_user = ? \
-             ORDER BY created_at"
+             ORDER BY {by_time}"
+            )
         } else {
-            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
+            format!(
+                "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
                     created_at, terminated_at, termination_reason, label, \
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes WHERE owner_user = ? AND terminated_at IS NULL \
-             ORDER BY created_at"
+             ORDER BY {by_time}"
+            )
         };
-        let rows = sqlx::query(sql)
+        let rows = sqlx::query(&sql)
             .bind(owner.0.to_string())
             .fetch_all(&self.pool)
             .await?;
@@ -196,7 +222,7 @@ impl SandboxStore {
     /// still alive (the caller distinguishes via `/proc/<pid>`
     /// liveness check).
     pub async fn list_active_native(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -204,8 +230,9 @@ impl SandboxStore {
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_linux' AND terminated_at IS NULL \
-             ORDER BY created_at",
-        )
+             ORDER BY {}",
+            time_sort_key("created_at")
+        ))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -217,11 +244,11 @@ impl SandboxStore {
     /// backend is `cfg`-gated off elsewhere) to enumerate
     /// `terminated_at IS NULL` rows surviving a previous daemon
     /// process. Unlike the AVF/HCS rows these may name a VMM process
-    /// that is STILL ALIVE (spike S5) — the caller identity-checks the
+    /// that is STILL ALIVE — the caller identity-checks the
     /// `fc_<pid>_<starttime>` handle and kills the group before
     /// orphaning (ledger 8).
     pub async fn list_active_native_linux_vm(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -229,8 +256,9 @@ impl SandboxStore {
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_linux_vm' AND terminated_at IS NULL \
-             ORDER BY created_at",
-        )
+             ORDER BY {}",
+            time_sort_key("created_at")
+        ))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -244,7 +272,7 @@ impl SandboxStore {
     /// restart, so every row this query returns is, by definition,
     /// an orphan that reconcile will mark `Orphaned`.
     pub async fn list_active_native_macos(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -252,8 +280,9 @@ impl SandboxStore {
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_macos_vm' AND terminated_at IS NULL \
-             ORDER BY created_at",
-        )
+             ORDER BY {}",
+            time_sort_key("created_at")
+        ))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -269,7 +298,7 @@ impl SandboxStore {
     /// `cfg`): only the Windows backend calls it, exactly as the macOS query is
     /// macOS-only by its sole caller.
     pub async fn list_active_native_windows(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -277,8 +306,9 @@ impl SandboxStore {
                     network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_windows_vm' AND terminated_at IS NULL \
-             ORDER BY created_at",
-        )
+             ORDER BY {}",
+            time_sort_key("created_at")
+        ))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -364,20 +394,25 @@ impl SandboxStore {
         owner: UserId,
         include_unloaded: bool,
     ) -> Result<Vec<WasmModuleRecord>, SandboxError> {
+        let by_time = time_sort_key("loaded_at");
         let sql = if include_unloaded {
-            "SELECT id, owner_user, name, bytes_hash, bytes_size, features_payload, \
+            format!(
+                "SELECT id, owner_user, name, bytes_hash, bytes_size, features_payload, \
                     imports_summary, exports_summary, loaded_by_session, loaded_at, \
                     unloaded_at \
              FROM wasm_modules WHERE owner_user = ? \
-             ORDER BY loaded_at"
+             ORDER BY {by_time}"
+            )
         } else {
-            "SELECT id, owner_user, name, bytes_hash, bytes_size, features_payload, \
+            format!(
+                "SELECT id, owner_user, name, bytes_hash, bytes_size, features_payload, \
                     imports_summary, exports_summary, loaded_by_session, loaded_at, \
                     unloaded_at \
              FROM wasm_modules WHERE owner_user = ? AND unloaded_at IS NULL \
-             ORDER BY loaded_at"
+             ORDER BY {by_time}"
+            )
         };
-        let rows = sqlx::query(sql)
+        let rows = sqlx::query(&sql)
             .bind(owner.0.to_string())
             .fetch_all(&self.pool)
             .await?;
@@ -512,11 +547,14 @@ impl SandboxStore {
     ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
         let owner = owner.0.to_string();
         let sandbox = sandbox_filter.map(|s| s.0.to_string());
+        // The order and the cursor's comparison use one key, or a page
+        // boundary could skip or repeat a row.
+        let by_time = time_sort_key("nc.started_at");
         let rows = match after_event_id {
             // Newest page (no cursor). Bind order: owner, sandbox,
             // sandbox, limit.
             None => {
-                sqlx::query(
+                sqlx::query(&format!(
                     "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
                             nc.destination_port, nc.protocol, nc.decision, nc.reason, \
                             nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
@@ -524,9 +562,9 @@ impl SandboxStore {
                      JOIN sandboxes s ON s.id = nc.sandbox_id \
                      WHERE s.owner_user = ? \
                        AND (? IS NULL OR nc.sandbox_id = ?) \
-                     ORDER BY nc.started_at DESC, nc.id DESC \
+                     ORDER BY {by_time} DESC, nc.id DESC \
                      LIMIT ?",
-                )
+                ))
                 .bind(owner.as_str())
                 .bind(sandbox.as_deref())
                 .bind(sandbox.as_deref())
@@ -554,7 +592,8 @@ impl SandboxStore {
                 let cursor_started_at: String = cursor.try_get("started_at")?;
                 // Bind order: owner, sandbox, sandbox, started_at,
                 // started_at, after, limit.
-                sqlx::query(
+                let cursor_time = time_sort_key("?");
+                sqlx::query(&format!(
                     "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
                             nc.destination_port, nc.protocol, nc.decision, nc.reason, \
                             nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
@@ -562,11 +601,11 @@ impl SandboxStore {
                      JOIN sandboxes s ON s.id = nc.sandbox_id \
                      WHERE s.owner_user = ? \
                        AND (? IS NULL OR nc.sandbox_id = ?) \
-                       AND ( nc.started_at < ? \
-                          OR ( nc.started_at = ? AND nc.id < ? ) ) \
-                     ORDER BY nc.started_at DESC, nc.id DESC \
+                       AND ( {by_time} < {cursor_time} \
+                          OR ( {by_time} = {cursor_time} AND nc.id < ? ) ) \
+                     ORDER BY {by_time} DESC, nc.id DESC \
                      LIMIT ?",
-                )
+                ))
                 .bind(owner.as_str())
                 .bind(sandbox.as_deref())
                 .bind(sandbox.as_deref())

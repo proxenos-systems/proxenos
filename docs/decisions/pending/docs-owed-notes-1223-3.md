@@ -9,7 +9,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-posture0147-1
 - **Question:** The security posture page says that it names every known open item of its kind. Six had no row: owed `release-readiness/t7/28`,
   `t7/30`, `t7/31` and `t7/32` (the opt-in Linux container tier), `t9/173` and `t13/216`. And seven rows no longer agreed with their item: owed
   `t6/06`, `t13/40`, `t9/05`, `t13/61`, `t9/142`, and `future/0172` and `future/0147`. May the six be named and the seven corrected, in the words

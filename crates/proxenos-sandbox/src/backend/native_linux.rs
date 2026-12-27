@@ -25,7 +25,7 @@ use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello,
 };
-use crate::backend::gate::{DestroyRecord, ExitGate};
+use crate::backend::gate::{DESTROY_KILL_BOUND, DestroyRecord, ExitGate};
 use crate::backend::host_posture::{self, HostFacts};
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext, wait_for_death};
@@ -349,7 +349,8 @@ impl std::fmt::Debug for NativeLinuxBackend {
 /// such a create always failed; 0.7.0 can, and this keeps it refused.
 ///
 /// It fails closed: a path proxd cannot check, a missing one included, is
-/// refused with the reason. Symbolic links are followed, as libcontainer does.
+/// refused with the reason. The create core has resolved the path before, so no
+/// link was in it then; one put there since is followed, here and by libcontainer.
 /// The check is made at create, so it does not bind a caller who swaps the path
 /// before the mount.
 fn refuse_special_bind_sources(mounts: &[Mount]) -> Result<(), SandboxError> {
@@ -2224,10 +2225,6 @@ fn reconcile_kill_target(pid: i32, sandbox_id: SandboxId) -> Option<PathBuf> {
     let cgroup = cgroup_fs_path_for_pid(pid, sandbox_id);
     cgroup_belongs_to_sandbox(&cgroup, sandbox_id).then(|| cgroup.join("cgroup.kill"))
 }
-
-/// How long `destroy()` waits, after issuing a kill, for the init to be
-/// observed dead before it refuses to close the row (future/0088).
-pub(super) const DESTROY_KILL_BOUND: Duration = Duration::from_secs(5);
 
 /// Which kill `destroy()` could address (future/0088). `destroy()` and
 /// `reconcile_at_startup` share ONE addressing rule
@@ -4473,7 +4470,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
 
@@ -4529,7 +4526,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
         assert_eq!(
@@ -4601,7 +4598,7 @@ mod tests {
                 backend.attribution.clone(),
                 user,
                 backend.host_state(),
-                supervisor_task::OomEvidence::NoCgroup,
+                crate::backend::oom_evidence::OomEvidence::NoCgroup,
                 pid,
                 container_root.clone(),
             )
@@ -4726,7 +4723,7 @@ mod tests {
                 sup_backend.attribution.clone(),
                 user,
                 sup_backend.host_state(),
-                supervisor_task::OomEvidence::NoCgroup,
+                crate::backend::oom_evidence::OomEvidence::NoCgroup,
             )
             .await;
         });
@@ -5380,7 +5377,7 @@ mod tests {
             evidence.init_dead.is_err(),
             "unavailable evidence is not death: {evidence:?}"
         );
-        assert!(supervisor_task::pid_alive(pid).unwrap());
+        assert!(crate::backend::proc_stat::pid_alive(pid).unwrap());
         child.kill().unwrap();
         child.wait().unwrap();
     }
@@ -5408,7 +5405,7 @@ mod tests {
             backend.attribution.clone(),
             user,
             backend.host_state(),
-            supervisor_task::OomEvidence::NoCgroup,
+            crate::backend::oom_evidence::OomEvidence::NoCgroup,
         )
         .await;
 
@@ -5679,6 +5676,106 @@ mod tests {
             .expect("future/0238 residual: the no-entry arm returns Ok(())");
         assert_eq!(row_reason(&backend, sandbox_id).await, None);
         assert!(terminal_event_kinds(&backend).await.is_empty());
+    }
+
+    /// future/0238, the supervisor's side: a sandbox that ends by itself while
+    /// the store refuses the terminal row leaves the row ACTIVE, and one ERROR
+    /// says so. The terminal event is appended all the same.
+    ///
+    /// Discrimination: with the write's error dropped, no ERROR is logged.
+    #[tokio::test]
+    async fn a_supervisors_failed_row_write_says_so() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let supervisor = supervisor_at_its_end(&backend, sandbox_id, user, gate, false);
+        events.await_the_last_row_write(sandbox_id).await;
+        supervisor.await.unwrap();
+        assert_eq!(row_reason(&backend, sandbox_id).await, None, "row ACTIVE");
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+    }
+
+    /// The production supervisor of a sandbox that ends now: its init has
+    /// exited, or its wall clock runs out and the stop sees the init dead.
+    fn supervisor_at_its_end(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        user: UserId,
+        gate: Arc<ExitGate>,
+        by_wall_clock: bool,
+    ) -> tokio::task::JoinHandle<()> {
+        let (mut child, pid, pidfd) = live_init();
+        let mut ctx = wall_clock_ctx(backend, sandbox_id, user, gate, pid, pidfd);
+        if !by_wall_clock {
+            ctx.wall_time = std::time::Duration::from_secs(60);
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        // In the wall clock's case the stop ends the init, so that no exit is
+        // seen before it.
+        let stop = move |_, _, _| {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            std::future::ready(container_kill_observed(true))
+        };
+        supervisor_task::spawn_with_stop(ctx, stop, crate::test_support::row_retry)
+    }
+
+    /// A row that a new try writes has its terminal event in the audit log: the
+    /// event that the log did not take goes first.
+    #[tokio::test]
+    async fn a_supervisors_late_row_waits_for_its_event() {
+        for event_too in [true, false] {
+            let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+            let id = SandboxId(Uuid::new_v4());
+            let _ = register_live_sandbox(&backend, id, user, session, cap).await;
+            let gate = active_gate(&backend, id).await;
+            crate::test_support::a_row_waits_for_its_event(
+                &backend.store,
+                &*backend.audit,
+                id,
+                event_too,
+                async { drop(supervisor_at_its_end(&backend, id, user, gate, false)) },
+            )
+            .await;
+        }
+    }
+
+    /// future/0238, the supervisor's side: a terminal row that the store
+    /// refuses once is written by a new try, after an exit and after the wall
+    /// clock's stop.
+    #[tokio::test]
+    async fn a_supervisor_writes_a_refused_row_later() {
+        for (by_wall_clock, want) in [
+            (false, TerminationReason::Graceful),
+            (true, TerminationReason::WallClockExceeded),
+        ] {
+            let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+            let gate = active_gate(&backend, sandbox_id).await;
+            crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+            let supervisor =
+                supervisor_at_its_end(&backend, sandbox_id, user, gate.clone(), by_wall_clock);
+            let reason = crate::test_support::a_row_is_written_late(
+                &backend.store,
+                &*backend.audit,
+                &gate,
+                sandbox_id,
+            )
+            .await;
+            assert_eq!(reason, want);
+            supervisor.await.unwrap();
+        }
     }
 
     /// #607 P4 item 9 / future/0238: the native-Linux Unaddressable arm's

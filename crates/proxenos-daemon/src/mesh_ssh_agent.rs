@@ -122,18 +122,20 @@ const SIGNING_POINT: &str = "ssh_signing";
 /// These are local handler/store measurements, not fleet throughput guarantees.
 ///
 /// The original seven-reason sample was incomplete. The corrected witnesses
-/// reach 15 reasons, but still do not prove an exhaustive census. Use ALL 46
-/// registered reasons as the conservative multiplier: 46 × 4 events × 2 rows
-/// × 1440 windows = 529,920 rows/day per peer, or 4,769,280 for nine members.
-/// That is 55.2 rows/s, about 100 times below the measured writer capacity.
+/// reach 15 reasons, but still do not prove an exhaustive census. Use ALL 47
+/// registered reasons as the conservative multiplier: 47 × 4 events × 2 rows
+/// × 1440 windows = 541,440 rows/day per peer, or 4,872,960 for nine members.
+/// That is 56.4 rows/s, about 100 times below the measured writer capacity.
 /// (41 until gortyn/phase-6 registered its four approval outcomes and
 /// future/0284 its `target_service_unverified`. This door never writes one of
 /// them — its tenant never prompts, and an admission alone looks at the SSH
-/// port — so they only make the bound more conservative; the method, ALL
+/// port — so they only make the bound more conservative. 46 until
+/// coordinator-roles part 1 registered `no_capability_key`, which this door
+/// does write, when the key-holding seat itself has no key. The method, ALL
 /// registered reasons, is unchanged.)
 ///
 /// At the explicitly assumed 300 B/row, the budgeted-refusal component is
-/// 1.43 GB/day across nine members. This is not a total disk-growth bound:
+/// 1.46 GB/day across nine members. This is not a total disk-growth bound:
 /// decision 8 leaves allowed/spent/served/close rows and refusal WARNs
 /// unbudgeted. Restart/clock residuals are unchanged. The measurement
 /// corrects the rationale; it changes neither the 4-event budget nor the

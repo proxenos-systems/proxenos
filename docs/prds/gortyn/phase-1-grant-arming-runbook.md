@@ -376,6 +376,10 @@ floor of every host-resident control. Do it deliberately and narrowly; a
 
 Remove `[approval]` before rolling back below 0.29.0.
 
+Before rolling proxd back below 0.32.0, put the newest signed grant set at
+`[grants].set_path`: an older build does not read the seat's own copy and
+starts on that file alone.
+
 ## 6. What is NOT a rollback
 
 **Deleting `grant-set.bin` does not disarm anything.** The installed set lives
@@ -383,12 +387,19 @@ in the daemon's memory for the life of the process, and an absent or
 unreadable file is the not-yet-delivered steady state — the poller keeps the
 set it has and keeps polling. So removing the file:
 
-- changes nothing at all while the daemon is running, and then
-- on the next restart leaves an armed seat with **no set**, which denies
-  every gated operation in every class (`no_grant_set`).
+- changes nothing at all while the daemon is running, and
+- from 0.32.0, changes nothing at the next restart either: the seat installs
+  the same set again from its own copy, `<state_dir>/mesh/grant-set.kept.bin`
+  (audit `source` `kept`). Before 0.32.0 that restart left an armed seat with
+  no set.
 
-That is the opposite of the intended effect, arrived at at the worst possible
-moment. To stop enforcing, change the posture (tier 1 or 2).
+To stop enforcing, change the posture (tier 1 or 2). To end every grant with
+the root, sign a new set at a higher sequence with no records. To end every
+grant on one seat without the root: stop proxd, remove the file at
+`[grants].set_path` and `<state_dir>/mesh/grant-set.kept.bin`, and start proxd
+again. An armed seat then has **no set** and denies every gated operation in
+every class (`no_grant_set`). It also has no number to hold on to: the next
+set it finds at `set_path` installs at any sequence, an older one too.
 
 **Rolling the set back to an earlier `seq` is refused**, by design: install
 is strictly-greater-only, which is what makes revocation irreversible. A

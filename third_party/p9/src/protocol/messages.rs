@@ -267,6 +267,17 @@ impl WireFormat for Tframe {
         let tag: u16 = WireFormat::decode(reader)?;
         let msg = Self::decode_message(reader, ty[0]);
 
+        // PROXENOS PATCH (third_party/p9-server-hardening.patch): read the message to its stated
+        // end, whatever the body held, so that the next one starts where it should. If the stream
+        // stops before that end, there is no next one.
+        io::copy(reader, &mut io::sink())?;
+        if reader.limit() != 0 {
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "stream ended before the stated end of the message",
+            ));
+        }
+
         Ok(Tframe { tag, msg })
     }
 }

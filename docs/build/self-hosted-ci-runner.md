@@ -241,11 +241,15 @@ manager `running` with `/run/user/1000/bus` present, cgroup v2 delegating
 
 ### The Firecracker tier — a coverage GAIN, not just speed
 
-Hosted GitHub runners expose no `/dev/kvm`, so the FC tier is **structurally
-unrunnable** there and self-skips. frigg is bare metal: `/dev/kvm` is mode 0666
-by systemd-udev default on Fedora-family (no `kvm` group needed), `kvm_amd` is
-loaded, and all 8 cores carry SVM. Measured on frigg with firecracker v1.16.1
-(checksum-verified release binary; not packaged on Fedora):
+On a GitHub-hosted runner `/dev/kvm` opens for the job only after a `chmod`
+(measured 2026-12-26 on six machines), and proxd is built there without a guest,
+so the daemon's Firecracker tests self-skip. Where main's guest kernel is in the
+cache, the sandbox crate's live tests run there as the `linux` job's last steps,
+which block nothing (`hosted only, informational` in `ci.yml`). frigg is bare
+metal: `/dev/kvm` is mode 0666 by systemd-udev default on Fedora-family (no
+`kvm` group needed), `kvm_amd` is loaded, and all 8 cores carry SVM. Measured on
+frigg with firecracker v1.16.1 (checksum-verified release binary; not packaged
+on Fedora):
 
 | test | time |
 |---|---|
@@ -287,7 +291,11 @@ below). The FC step:
   The job-level `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` reaches this step
   unused, with the same value as every other cargo step, so it costs no
   rebuild;
-- runs `-E 'test(/^firecracker::live_/)'` so it is one bounded invocation.
+- names the workspace and features of the workspace test step, to reuse its build: with
+  `-p proxenos-sandbox` it compiled eight of our crates again (34.54 s and 36.08 s in runs
+  51476363352 and 51475785394). It runs
+  `-E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'` so it is one bounded
+  invocation.
 
 Verified during the run: `/tmp` never exceeded 1%.
 
@@ -358,8 +366,8 @@ Now, on the guests only:
   VMM, and exports `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`,
   `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
   `PROXENOS_TEST_FC_GUEST_DIR` (below) through `$GITHUB_ENV`. The daemon's
-  Firecracker tests then run in the main nextest step. Hosted runners have
-  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and
+  Firecracker tests then run in the main nextest step. A hosted
+  runner's proxd embeds no guest, so those tests skip there. The G1 and
   notice twins run on the guests too. Until 2026-10-10 they skipped there:
   `host_tools_skip_reason` found that `ssh-keygen` could not write a key
   (CI run 34210798953; every `ssh_e2e` test took ~0.02 s on `syn` in run
@@ -471,8 +479,8 @@ Now, on the guests only:
   since a failed setup command leaves its sandbox running, and every
   Firecracker test destroys its VM on every exit after the launch (the
   orphan test's post-crash half relies on the reconcile it tests): a VMM
-  outlives a killed daemon. A test that nextest kills at its slow-timeout
-  runs no destroy, and its VMM survives; test code has no cgroup-scoped,
+  can outlive a killed daemon. A test that nextest kills at its slow-timeout
+  runs no destroy, and its VMM can survive; test code has no cgroup-scoped,
   identity-checked kill to fall back on, so there is no backstop in
   `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
   is also `unavailable`, now fails rather than skipping. The G1/notice
@@ -937,7 +945,7 @@ identical 1133-test set (1133 run / 7 skipped on *both* runners):
 | ipc / mesh / daemon / agora (mesh) | 220.4s | 196.4s |
 | **comparable total** | **521.8s** | **427.0s** — **18% faster** |
 
-Plus the Firecracker live tier at 13.7s, which hosted cannot run at all.
+Plus the Firecracker live tier at 13.7s, which hosted did not run then.
 
 **Cold, frigg is SLOWER than hosted.** The cold run was 1514s vs the 1585s
 control — only 4.5%, because its lint+doc segment was **489s against hosted's

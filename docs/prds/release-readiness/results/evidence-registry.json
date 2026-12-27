@@ -177,6 +177,10 @@
     "T9f": {
       "id_pattern": "owed/release-readiness/t9/(?:41|50)",
       "anchor": "*Close texts (2026-12-16, release-readiness/T9f — "
+    },
+    "T6": {
+      "id_pattern": "owed/release-readiness/t6/03",
+      "anchor": "*Close texts (2026-12-26, release-readiness/T6 — "
     }
   }
 }

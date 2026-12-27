@@ -46,8 +46,8 @@ tauri = { workspace = true, optional = true }
 # capabilities/default.json. Declared PER-TARGET below (the `[target.…]`
 # tables): Linux selects rfd's `xdg-portal` backend so the picker is the
 # host-native KDE/GNOME portal dialog, not the GTK chooser (v1.0/0.10.5 Item 5,
-# future/0029); macOS keeps the default (its native dialog — the GTK/portal
-# backends are Linux-only in rfd).
+# future/0029); macOS gets its native dialog with no feature set (the
+# GTK/portal backends are Linux-only in rfd).
 # v1.0/8.6: in-app software updates. tauri-plugin-updater downloads +
 # verifies a signed update (in the Rust core, not the WebView — the CSP
 # stays no-remote-content) against a pinned public key; tauri-plugin-process
@@ -112,10 +112,11 @@ proxenos-types = { workspace = true, optional = true }
 # off-switch WRITES via toml_edit since 0.18.1 (the line-scoped edit idiom
 # corrupted `[mesh]`-bearing configs), so this dep is read-side only.
 toml = { workspace = true, optional = true }
-# byzantion/6.3 (ADR 0021 d3): the format-preserving `[mesh].relay_selection`
+# byzantion/6.3 (ADR 0021 d3): the key-scoped `[mesh].relay_selection`
 # write (mesh_config.rs); since 0.18.1 the `http_listen` toggle (endpoint.rs)
-# writes through it too — every app config write is key-scoped, keeping
-# comments/layout/every-other-key byte-identical; the daemon never gains this
+# writes through it too — every app config write is key-scoped: every other
+# key keeps what it says, though the layout can change (for example, line ends
+# become LF, except inside a multi-line string); the daemon never gains this
 # dep (its strict serde parse stands).
 toml_edit = { workspace = true, optional = true }
 # byzantion/6.4 (ceremony.rs): `sha2` renders the seat's root fingerprint
@@ -139,10 +140,12 @@ tauri-plugin-dialog = { version = "2", optional = true, default-features = false
     "xdg-portal",
 ] }
 
-# macOS (+ any non-Linux): the crate default — rfd uses the OS-native dialog;
-# its `gtk3`/`xdg-portal` backends are Linux-only and inert here.
+# macOS (+ any non-Linux): rfd uses the OS-native dialog. The crate default is
+# `gtk3` alone, which does nothing here, but the lock would still take a GTK
+# version for it: with rfd 0.17 that is gtk-sys 0.18, which can't stand beside
+# tauri 2.13's 0.19, so cargo would move this plugin to one that needs Rust 1.94.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-dialog = { version = "2", optional = true, default-features = false }
 
 # A floor only; no code here names it. tauri-plugin-updater 2.14.1 requires `zip`
 # ^9, which admits 9.0.0–9.0.4 (GHSA-m665-v7pm-7grj; 9.0.5 is the first patched
@@ -204,7 +207,7 @@ proptest.workspace = true
 proxenos-root-ceremony.workspace = true
 tempfile.workspace = true
 # test-util on top of the workspace features: paused-clock tests only
-# (`start_paused` runs the Linux refresh's 1 s slot wait and 2 s total, and the
+# (`start_paused` runs the daemon refresh's 1 s slot wait and 2 s total, and the
 # refresh rows' stub daemon, in zero wall-clock time).
 tokio = { workspace = true, features = ["test-util"] }
 

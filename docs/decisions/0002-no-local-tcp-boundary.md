@@ -7,7 +7,8 @@
 > **Owner:** founder
 > **Amended:** 2026-10-01 — decision 4 and the "no exception" row now govern the
 > control surface; the v1.0/phase-7 host inference listener is recorded as a
-> bounded exception, after the fact (see the Amendment section).
+> bounded exception, after the fact (see the Amendment section). 2026-12-24 —
+> the exception's bound 3: the listener asks for one key.
 
 ## Context
 
@@ -94,16 +95,17 @@ sockets. Its bounds:
 2. A request carrying an `Origin` header, or a non-loopback `Host`, is refused
    before dispatch. That is the answer to this ADR's browser threat, and the
    `Host` check is the DNS-rebinding defence the rejected alternative lacked.
-3. No caller authentication and no token (`future/0021`). Per-principal
-   authentication lives at the mesh ingress.
+3. One key, on by default, that only the operator's account can read
+   (`future/0179`). It names no caller; per-principal authentication lives at
+   the mesh ingress (`future/0021`).
 4. The routes are the inference routes only. Adding a control or management
    route to this listener needs its own ADR.
 5. The operator can see it and turn it off, in Settings.
 
-**What it does not answer.** This ADR's second motivation, other user accounts
-on the same machine, stays open: any local account can use the listener.
-`future/0179` tracks it, and the user guide tells the operator of a shared
-machine to turn the listener off.
+**Other user accounts.** This ADR's second motivation, other user accounts on
+the same machine, is answered for this listener by the key (`future/0179`),
+unless the operator turns the key off. One gap stays: an account that takes the
+port before proxd starts gets what clients send to it, the key included.
 
 **This ADR's text now reads:** decision 4 and the "no exception is granted"
 row apply to the control surface. The Context and Rationale stand, as the
@@ -113,7 +115,7 @@ reason the exception is this narrow.
 
 | Alternative | Why rejected |
 |---|---|
-| **HTTP on `127.0.0.1` with bearer token auth** | The canonical wrong choice. Browsers can reach it; auth tokens leak; CSRF/origin enforcement is an arms race; multi-user machines are exposed. |
+| **HTTP on `127.0.0.1` with bearer token auth** | The canonical wrong choice. Browsers can reach it; auth tokens leak; CSRF/origin enforcement is an arms race; multi-user machines are exposed. This stands for the control surface. The inference listener's key is a second check behind the Origin/Host guard, not a replacement for it (Amendment). |
 | **HTTP on `127.0.0.1` with strict origin enforcement** | Better but still wrong. DNS rebinding bypasses origin checks if Host header isn't also validated; service workers can persist credentials; the defensive surface grows over time. |
 | **gRPC on `127.0.0.1`** | Same problems as HTTP — browsers can reach it via gRPC-web, and the auth story has the same failure modes. |
 | **UDS + HTTP semantics via a `127.0.0.1` proxy for "convenience"** | Convenience is the path through which this decision gets violated. No exception is granted. |

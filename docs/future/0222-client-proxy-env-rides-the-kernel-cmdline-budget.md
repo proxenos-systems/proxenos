@@ -35,6 +35,9 @@ with the injection on and spliced off):
 The seeded recipes keep at least 511 bytes of headroom. A registered recipe
 with many env literals (or long values) has less.
 
+2026-12-24: 239 bytes now, for the `claude-code` seed with its harness image on
+Firecracker, whose ceiling is 1,917 with an image (`future/0144`).
+
 ## Why not gate it
 
 Whether a sandbox will run Node is not known at create, so "inject only for

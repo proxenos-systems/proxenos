@@ -28,10 +28,12 @@ const refuse = (status, type, message) => () => ({ status, json: { type: 'error'
 const noPool = refuse(404, 'not_found_error', 'no eligible pool for this model (1 matching pool(s) filtered out)');
 
 // A stub endpoint: `routes` maps a wire model id to a handler returning the response;
-// every POSTed body is recorded in `seen`, and GET /v1/models lists `listed`.
+// every POSTed body is recorded in `seen`, each request's Authorization in `auth`, and GET /v1/models lists `listed`.
 async function stub(routes, listed = []) {
   const seen = [];
+  const auth = [];
   const server = http.createServer((req, res) => {
+    auth.push(req.headers.authorization);
     let data = '';
     req.on('data', (c) => (data += c));
     req.on('end', () => {
@@ -55,7 +57,7 @@ async function stub(routes, listed = []) {
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => server.close(r)) };
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, auth, close: () => new Promise((r) => server.close(r)) };
 }
 
 async function scratch() {
@@ -71,9 +73,9 @@ async function configFile(dir, text) {
 
 // HOME and XDG_CONFIG_HOME point into the scratch dir so a developer's own per-machine
 // layer never leaks into a result.
-function runCli(args, { dir, endpoint, env = {}, input = 'a change to describe', bin = BIN }) {
+function runCli(args, { dir, endpoint, env = {}, input = 'a change to describe', bin = BIN, preload }) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...args], {
+    const child = spawn(process.execPath, [...(preload ? [process.versions.bun ? '--preload' : '--import', preload] : []), bin, ...args], {
       env: { PATH: process.env.PATH, HOME: dir, XDG_CONFIG_HOME: path.join(dir, 'xdg'), PROXENOS_ENDPOINT: endpoint, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -316,5 +318,132 @@ test('which lists the candidates with their knobs and sends nothing', async () =
     );
     assert.match(r.stdout, /gpu-a-vllm\s+\{"max_tokens":2048,"reasoning_effort":"high"\}/);
     assert.equal(s.seen.length, 0);
+  });
+});
+
+test('the key goes to the port: the named file, else the seat of this repo, else the default place', async () => {
+  const home = { darwin: 'Library/Application Support/proxenos', win32: 'proxenos' }[process.platform] ?? '.local/share/proxenos';
+  await withRig({ m: ok('done') }, ['m'], 'task t m\n', async ({ s, dir, run }) => {
+    const put = async (folder, key) => {
+      await mkdir(path.join(dir, folder), { recursive: true });
+      await writeFile(path.join(dir, folder, 'http-listen.key'), `${key}\n`);
+      return path.join(dir, folder, 'http-listen.key');
+    };
+    const env = process.platform === 'win32' ? { USERPROFILE: dir, LOCALAPPDATA: dir } : {};
+    const sent = async (extra = {}) => {
+      s.auth.length = 0;
+      for (const args of [['models'], ['run', '--task', 'summarize', '--model', 'm']]) {
+        const r = await run(args, { env: { ...env, ...extra } });
+        assert.equal(r.code, 0, r.stderr);
+        assert.doesNotMatch(r.stdout + r.stderr, /pxk_/);
+      }
+      assert.ok(s.auth.length >= 2);
+      return [...new Set(s.auth)];
+    };
+    assert.deepEqual(await sent(), [undefined]);
+    await put(home, 'pxk_default');
+    assert.deepEqual(await sent(), ['Bearer pxk_default']);
+    await put('.proxenos/selfhost/state', 'pxk_seat');
+    assert.deepEqual(await sent(), ['Bearer pxk_seat']);
+    const named = await put('elsewhere', 'pxk_named');
+    assert.deepEqual(await sent({ PROXENOS_HTTP_KEY_FILE: named }), ['Bearer pxk_named']);
+    const gone = await run(['models'], { env: { ...env, PROXENOS_HTTP_KEY_FILE: path.join(dir, 'gone') } });
+    assert.notEqual(gone.code, 0);
+    assert.match(gone.stderr, /key of the local model port/);
+  });
+});
+
+test('the key goes to a loopback address only', async () => {
+  const t = await scratch();
+  try {
+    const file = path.join(t.dir, 'key');
+    await writeFile(file, 'pxk_named');
+    // A fetch that records and sends nothing: these addresses are not ours.
+    const preload = path.join(t.dir, 'fetch.mjs');
+    await writeFile(
+      preload,
+      "globalThis.fetch = async (url, init) => { process.stderr.write(`ASKED ${JSON.stringify(init?.headers ?? {})}\\n`); return new Response('{\"data\":[]}'); };",
+    );
+    for (const [endpoint, keyed] of [
+      ['http://127.0.0.1:1', true],
+      ['http://127.9.9.9:1', true],
+      ['http://localhost:1', true],
+      ['http://[::1]:1', true],
+      ['http://example.com:1', false],
+      ['http://127.0.0.1.example.com', false],
+      ['http://127.0.0.1@example.com', false],
+      ['http://localhost.example.com', false],
+      ['127.0.0.1:1', false],
+      ['localhost:1', false],
+    ]) {
+      const r = await runCli(['models'], { dir: t.dir, endpoint, env: { PROXENOS_HTTP_KEY_FILE: file }, preload });
+      assert.match(r.stderr, /ASKED/, `${endpoint}: ${r.stderr}`);
+      assert.equal(r.stderr.includes('pxk_named'), keyed, `${endpoint}: ${r.stderr}`);
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('an endpoint without http:// is an error in words, not a stack trace', async () => {
+  const t = await scratch();
+  try {
+    const file = path.join(t.dir, 'key');
+    await writeFile(file, 'pxk_named');
+    for (const args of [['models'], ['run', '--task', 'summarize', '--model', 'm']]) {
+      const r = await runCli(args, { dir: t.dir, endpoint: '127.0.0.1:1', env: { PROXENOS_HTTP_KEY_FILE: file } });
+      assert.notEqual(r.code, 0);
+      assert.match(r.stderr, /^offload: cannot reach /m);
+      assert.doesNotMatch(r.stderr, /pxk_|^\s+at /m);
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a file that holds no key is named, not shown, and nothing is sent', async () => {
+  await withRig({ m: ok('done') }, ['m'], 'task t m\n', async ({ s, dir, run }) => {
+    const file = path.join(dir, 'key');
+    for (const held of ['pxk_one\npxk_two\n', 'SECRET', '']) {
+      await writeFile(file, held);
+      for (const args of [['models'], ['run', '--task', 'summarize', '--model', 'm']]) {
+        const r = await run(args, { env: { PROXENOS_HTTP_KEY_FILE: file } });
+        assert.notEqual(r.code, 0);
+        assert.match(r.stderr, /key does not hold a key/);
+        assert.doesNotMatch(r.stdout + r.stderr, /pxk_|SECRET/);
+      }
+    }
+    assert.equal(s.auth.length, 0);
+  });
+});
+
+test('an ANTHROPIC_API_KEY that no header can carry is named, not shown, and nothing is sent', async () => {
+  await withRig({ m: ok('done') }, [], 'task t m\n', async ({ s, run }) => {
+    const args = ['run', '--task', 'summarize', '--model', 'm'];
+    for (const held of ['SECRET\nSECRET', 'SECRET\rSECRET', 'SECRET\u201c']) {
+      const r = await run(args, { env: { ANTHROPIC_API_KEY: held } });
+      assert.notEqual(r.code, 0);
+      assert.match(r.stderr, /ANTHROPIC_API_KEY holds a character that a header cannot carry/);
+      assert.doesNotMatch(r.stdout + r.stderr, /SECRET|ByteString/);
+    }
+    assert.deepEqual(models(s), []);
+    const whole = await run(args, { env: { ANTHROPIC_API_KEY: 'SECRET\n' } });
+    assert.equal(whole.code, 0, whole.stderr);
+    assert.deepEqual(models(s), ['m']);
+  });
+});
+
+test('a 401 says where the key came from and how to name another', async () => {
+  const no = refuse(401, 'authentication_error', 'This endpoint needs its key.');
+  await withRig({ m: no }, [], 'task t m\n', async ({ dir, run }) => {
+    const args = ['run', '--task', 'summarize', '--model', 'm'];
+    const none = await run(args);
+    assert.notEqual(none.code, 0);
+    assert.match(none.stderr, /No key file was found.*PROXENOS_HTTP_KEY_FILE/s);
+    const file = path.join(dir, 'key');
+    await writeFile(file, 'pxk_wrong');
+    const wrong = await run(args, { env: { PROXENOS_HTTP_KEY_FILE: file } });
+    assert.match(wrong.stderr, /The key came from .*key; .*PROXENOS_HTTP_KEY_FILE/s);
+    assert.doesNotMatch(wrong.stderr, /pxk_/);
   });
 });

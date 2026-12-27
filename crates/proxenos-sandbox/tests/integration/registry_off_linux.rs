@@ -25,11 +25,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// The refusal precedes the backend. The spec carries an environment value
-/// only the VM backends refuse (it would split their kernel command line), so
-/// the `NativeVm` leg shows that the same create does reach the backend.
-#[tokio::test]
-async fn a_container_create_is_refused_before_the_backend_runs() {
+/// The refusal of one create, which must allocate nothing. The spec carries an
+/// environment value only the VM backends refuse (it would split their kernel
+/// command line), so that answer shows that a create did reach the backend.
+async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode) -> SandboxError {
     let tmp = TempDir::new().unwrap();
     // Not yet there, so `Store::open` creates it in custody on Windows.
     let state_dir = tmp.path().join("state");
@@ -121,73 +120,93 @@ async fn a_container_create_is_refused_before_the_backend_runs() {
         .await
         .unwrap();
 
-    let create = async |kind_requested| {
-        let pass = capabilities
-            .check(
-                cap.id,
-                &CapabilityGrant::sandbox_lifecycle_all(),
-                CheckContext {
-                    calling_task: None,
-                    calling_session: Some(session.id),
-                    calling_sandbox: None,
-                    operation_summary: "test.registry".into(),
-                },
-            )
-            .await
-            .unwrap();
-        let spec = SandboxSpec {
-            kind_requested,
-            limits: ResourceLimits {
-                memory_bytes: 1 << 30,
-                cpu_millicores: 500,
-                pids_max: Some(64),
-                wall_time: Duration::from_secs(60),
-                wasm_fuel: None,
-                wasm_epoch_deadline_ms: None,
+    let pass = capabilities
+        .check(
+            cap.id,
+            &CapabilityGrant::sandbox_lifecycle_all(),
+            CheckContext {
+                calling_task: None,
+                calling_session: Some(session.id),
+                calling_sandbox: None,
+                operation_summary: "test.registry".into(),
             },
-            mounts: vec![],
-            env: vec![EnvEntry {
-                name: "SPLITS_THE_LINE".into(),
-                value: EnvValue::Literal("a b".into()),
-            }],
-            networking: NetworkingMode::None,
-            wasm_module: None,
-            wasi_features: WasiFeatures {
-                preopened_dirs: vec![],
-                env_vars: vec![],
-                allow_wasi_threads: false,
-                allow_network: false,
-                daemon_host_functions: false,
-            },
-            label: "t".into(),
-            recipe_id: String::new(),
-            recipe_content_hash: String::new(),
-            name_hint: "t".into(),
-        };
-        registry
-            .create(
-                pass,
-                spec,
-                user.id,
-                None,
-                session.id,
-                EgressCapabilities::default(),
-            )
-            .await
-            .unwrap_err()
+        )
+        .await
+        .unwrap();
+    let spec = SandboxSpec {
+        kind_requested,
+        limits: ResourceLimits {
+            memory_bytes: 1 << 30,
+            cpu_millicores: 500,
+            pids_max: Some(64),
+            wall_time: Duration::from_secs(60),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mounts: vec![],
+        env: vec![EnvEntry {
+            name: "SPLITS_THE_LINE".into(),
+            value: EnvValue::Literal("a b".into()),
+        }],
+        networking,
+        wasm_module: None,
+        wasi_features: WasiFeatures {
+            preopened_dirs: vec![],
+            env_vars: vec![],
+            allow_wasi_threads: false,
+            allow_network: false,
+            daemon_host_functions: false,
+        },
+        label: "t".into(),
+        recipe_id: String::new(),
+        recipe_content_hash: String::new(),
+        name_hint: "t".into(),
     };
+    let err = registry
+        .create(
+            pass,
+            spec,
+            user.id,
+            None,
+            session.id,
+            EgressCapabilities::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(registry.list(user.id, true).await.unwrap().is_empty());
+    assert!(!state_dir.join("sandboxes").exists(), "nothing allocated");
+    err
+}
 
-    let err = create(SandboxKindRequest::Native).await;
+#[tokio::test]
+async fn a_container_create_is_refused_before_the_backend_runs() {
+    let err = refusal(SandboxKindRequest::Native, NetworkingMode::None).await;
     assert!(
         matches!(&err, SandboxError::TierUnavailable(m)
             if m.starts_with("this computer has no container tier")),
         "{err:?}"
     );
-    let err = create(SandboxKindRequest::NativeVm).await;
+    let err = refusal(SandboxKindRequest::NativeVm, NetworkingMode::None).await;
     assert!(
         matches!(&err, SandboxError::InvalidSpec(m) if m.contains("SPLITS_THE_LINE")),
         "the VM request must reach the backend's own refusal, got {err:?}"
     );
-    assert!(registry.list(user.id, true).await.unwrap().is_empty());
-    assert!(!state_dir.join("sandboxes").exists(), "nothing allocated");
+}
+
+/// The Linux twin of this name shows the same for the tiers there.
+#[tokio::test]
+async fn host_networking_is_refused_at_the_door() {
+    for kind_requested in [
+        SandboxKindRequest::Native,
+        SandboxKindRequest::NativeVm,
+        SandboxKindRequest::Wasm,
+    ] {
+        let err = refusal(kind_requested, NetworkingMode::Host).await;
+        assert!(
+            matches!(&err, SandboxError::FeatureUnsupported(m)
+                if m == "a sandbox cannot use this computer's own network. Name the hosts \
+                         that it may reach in its network policy instead."),
+            "{kind_requested:?}: {err:?}"
+        );
+    }
 }

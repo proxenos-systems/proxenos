@@ -81,6 +81,8 @@ mod isolated;
 mod startup_lock_e2e;
 // The daemon's log file and its last error, on every platform.
 mod log_file_e2e;
+// The key of the local model port, on every platform.
+mod http_key_e2e;
 // `proxd identity` through the real binary: it runs instead of the daemon.
 mod identity_e2e;
 // `proxd join` and `proxd leave` through the real binary, and a real daemon
@@ -93,6 +95,10 @@ mod join_e2e;
 // `#![cfg(windows)]` + the `PROXENOS_RUN_WINDOWS_DAEMON_E2E` opt-in, so it
 // compiles to empty off-Windows and self-skips on hosted CI.
 mod windows_daemon_e2e;
+// Where the built `proxd` takes its DLLs from. Hermetic; empty off Windows.
+mod windows_dlls;
+// The two calls that see to it, read in `main.rs`. Every platform.
+mod main_dll_order;
 // future/0284: the SSH bridge against a Windows machine's real sshd service. Its
 // own inner `#![cfg(windows)]` + the `PROXENOS_LIVE_SSHD_TEST` opt-in.
 mod sshd_service_live_e2e;
@@ -106,4 +112,5 @@ mod attach_live_e2e_macos;
 mod recipes_live_e2e;
 mod recipes_live_e2e_macos;
 mod sandbox_live_e2e;
+mod sandbox_live_e2e_firecracker;
 mod sandbox_live_e2e_macos;

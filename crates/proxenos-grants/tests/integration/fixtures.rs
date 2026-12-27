@@ -160,12 +160,28 @@ pub fn signed_set_at(
     verify_grant_set(&set, &root.root_public_sec1(), SEAT).expect("verify set")
 }
 
-/// A snapshot in which `members` are current — the seat resolution source.
+/// A snapshot in which `members` are current, each with a capability key — the
+/// seat resolution source.
 pub fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
+    snapshot_keyless(root, members, &[])
+}
+
+/// The same, with the capability slot of each member in `keyless` empty.
+pub fn snapshot_keyless(root: &MeshRoot, members: &[&str], keyless: &[&str]) -> AuthorizedSet {
+    let members: Vec<_> = members
+        .iter()
+        .map(|dev| (*dev, !keyless.contains(dev), NOW + 86_400))
+        .collect();
+    snapshot_of(root, &members)
+}
+
+/// Each member as its device, whether it has a capability key, and the last
+/// second of its certificate.
+pub fn snapshot_of(root: &MeshRoot, members: &[(&str, bool, u64)]) -> AuthorizedSet {
     let certs: Vec<_> = members
         .iter()
         .enumerate()
-        .map(|(i, dev)| {
+        .map(|(i, (dev, keyed, not_after_unix))| {
             let mut id = [0u8; 32];
             id[0] = (i + 1) as u8;
             root.mint(CertPayload {
@@ -175,8 +191,14 @@ pub fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
                 role: String::new(),
                 allowed_routes: vec![],
                 chain_depth: 1,
-                not_after_unix: NOW + 86_400,
-                capability_pubkey: vec![],
+                not_after_unix: *not_after_unix,
+                capability_pubkey: if *keyed {
+                    proxenos_mesh_cert::CapabilityKey::from_seed(&[i as u8 + 1; 32])
+                        .public_bytes()
+                        .to_vec()
+                } else {
+                    vec![]
+                },
                 transport_key_kind: 0,
                 not_before_unix: NOW - 86_400,
                 key_provenance: 0,

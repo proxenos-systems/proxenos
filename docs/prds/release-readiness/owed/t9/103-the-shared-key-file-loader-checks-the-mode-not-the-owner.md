@@ -10,6 +10,10 @@
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 
+Since `future/0179` the check stands in `crates/proxenos-ipc/src/owner_only.rs` (`check_owner_only`, and
+`check_open_file` for an open file), which the mesh key loaders and the local model port's key share. What is not
+pinned holds for both: each passes the process's real effective user to `check_unix`.
+
 ## The gap
 
 `check_permissions` in `crates/proxenos-mesh/src/keyfile.rs` refuses a key file that is readable beyond

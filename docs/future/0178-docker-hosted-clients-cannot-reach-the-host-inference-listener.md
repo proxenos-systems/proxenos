@@ -6,7 +6,7 @@
 > works; `docs/user/local-endpoint.md` says so and names this item.
 > **Trigger:** the first operator who needs a containerised client. Open
 > WebUI's Docker image is the likely one.
-> **Related:** `docs/future/0021` (the listener's no-caller-auth posture),
+> **Related:** `docs/future/0021` (why the listener's key names no caller),
 > Amendment 04 (Open WebUI as the answer for chat), `docs/user/local-endpoint.md`,
 > `host_loopback_guard` in `crates/proxenos-endpoint/src/lib.rs`.
 

@@ -26,7 +26,7 @@
 //!
 //! On non-Windows targets, [`WINDOWS_GUEST_IMAGE_TARBALL`] is empty and
 //! [`unpack_if_needed`] returns
-//! [`crate::base_image::UnpackOutcome::NotApplicable`].
+//! [`crate::UnpackOutcome::NotApplicable`].
 //!
 //! **Permissions discipline (Windows ACLs, not Unix modes).** Unlike the
 //! macOS module's `chmod` block, the unpacked kernel + `rootdisk.vhdx` are read
@@ -41,8 +41,8 @@
 //! (Bypass-traverse-checking, held by Everyone by default, covers directory
 //! traversal, so only the file-level grant is needed.)
 
-use crate::base_image::UnpackOutcome;
 use crate::error::SandboxError;
+use crate::unpack::UnpackOutcome;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -216,7 +216,7 @@ fn grant_vm_worker_read(path: &Path) -> Result<(), SandboxError> {
 /// (owed release-readiness/t9/168).
 #[cfg(target_os = "windows")]
 fn grant_vm_worker_read_command(path: &Path) -> Result<std::process::Command, SandboxError> {
-    let system = proxenos_hcs::system_dir()
+    let system = proxenos_ipc::system_dir()
         .map_err(|e| SandboxError::Backend(format!("find the Windows system folder: {e}")))?;
     let mut icacls = std::process::Command::new(system.join("icacls.exe"));
     icacls.arg(path).arg("/grant").arg("*S-1-5-83-0:(RX)");
@@ -248,7 +248,7 @@ mod tests {
         let program = Path::new(icacls.get_program());
         assert_eq!(
             program,
-            proxenos_hcs::system_dir().unwrap().join("icacls.exe")
+            proxenos_ipc::system_dir().unwrap().join("icacls.exe")
         );
         assert!(program.is_file(), "{program:?}");
     }

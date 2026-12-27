@@ -6,7 +6,9 @@ import "capabilities.proto";
 
 // SandboxSpecProto is the on-disk encoding of a Rust
 // `proxenos_sandbox::SandboxSpec`. It is stored in
-// `sandboxes.spec_payload` (BLOB), one per row.
+// `sandboxes.spec_payload` (BLOB), one per row, without its literal
+// environment variables (`EnvEntryProto` literals, `WasiFeaturesProto.env_vars`).
+// A row that a proxd from before this rule (2026-12-25) wrote can still hold them.
 //
 // Tag numbers are append-only: never renumber, never reuse. New
 // variants of `Mount`, `EnvValue`, `NetworkingMode`, or
@@ -88,7 +90,8 @@ message MountProto {
     // as the guest's second writable block device. Launch-established like
     // `SandboxSpecProto.recipe_id`: only recipe_launch produces it, and the
     // decoder refuses it, so the raw create door cannot name one. Encoded so
-    // the persisted spec (`sandboxes.spec_payload`) matches backend truth.
+    // the mounts in the persisted spec (`sandboxes.spec_payload`) match
+    // backend truth.
     HarnessImageMountProto harness_image = 6;
   }
 }

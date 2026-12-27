@@ -688,6 +688,9 @@ pub struct LaunchPlanView {
     pub remembered_workspace: Option<String>,
     /// A workspace was remembered but is no longer a folder: re-select.
     pub remembered_missing: bool,
+    /// A workspace was remembered, but its path is a link or goes through one,
+    /// which proxd does not share: re-select.
+    pub remembered_link: bool,
 }
 
 /// One declared role in a [`LaunchPlanView`].
@@ -877,21 +880,19 @@ pub struct LaunchAgentStatus {
     pub running: bool,
     /// The resolved bundled `proxd` path; `None` when not bundled.
     pub proxd_path: Option<String>,
-    /// What turning the toggle on did that `registered`/`running` cannot
-    /// show: on Linux, that it kept a daemon already installed (or running)
-    /// and did NOT install this app's bundled one (#665 round 1). `None`
-    /// from a plain status read, from turning it off, and always on macOS.
+    /// What the switch and the state word cannot say. On Linux: that turning
+    /// the toggle on kept an installed (or running) daemon instead of the
+    /// app's bundled one (#665 round 1). On both platforms: that the login
+    /// item starts a daemon that is gone, and the way out; on macOS also that
+    /// it starts another copy's.
     pub notice: Option<String>,
 }
 
-/// The Linux daemon-refresh state for the Settings pane (v1.0/10.3, decision 4).
-/// The macOS daemon updates atomically inside the app bundle; on Linux the GUI
-/// updates via the AppImage (carrying a fresh bundled `proxd`) while the running
-/// user-service `proxd` is a separate copy, so the app OFFERS to refresh the
-/// service when the running version diverges from the resolved (bundled) one. An
-/// externally-managed `proxd` is never force-refreshed (`external` true ⇒
-/// `refresh_available` false; decision 3). On macOS this is always
-/// no-refresh-needed (the bundle swap is atomic).
+/// The daemon-refresh state for the Settings pane (v1.0/10.3, decision 4). An
+/// app update brings a new bundled `proxd`, but the daemon that runs stays the
+/// old one, so the app OFFERS to refresh it when the bundled one is newer. A
+/// daemon that is not this app's to refresh is never offered one (`external`
+/// true ⇒ `refresh_available` false; decision 3).
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct ProxdRefreshState {
@@ -899,20 +900,23 @@ pub struct ProxdRefreshState {
     /// `daemon_version`), or `None` when not connected.
     pub running_version: Option<String>,
     /// The version of the `proxd` the app would (re)deploy — the resolved
-    /// binary's `--version` — or `None` when none resolved.
+    /// binary's `--version` — or `None` when none resolved, or when `external`.
     pub resolved_version: Option<String>,
-    /// Whether the resolved `proxd` is externally provided (on `PATH` / a known
-    /// install location / `PROXENOS_PROXD`) rather than the AppImage-bundled
-    /// copy. When true the app defers to it and never offers a refresh.
+    /// Whether the daemon is not this app's to refresh: the connected daemon is
+    /// not the login service's, or that service starts another program than this
+    /// app's `proxd`. On Linux also: the resolved `proxd` is externally
+    /// provided (on `PATH` / a known install location / `PROXENOS_PROXD`)
+    /// rather than the AppImage-bundled copy. When true the app never offers a
+    /// refresh.
     pub external: bool,
-    /// Whether a refresh is offered: the service runs the app's bundled `proxd`
-    /// and the running version differs from the resolved one.
+    /// Whether a refresh is offered: the app's bundled `proxd` is strictly
+    /// newer than the running daemon, and not `external`.
     pub refresh_available: bool,
 }
 
 /// Launch-default state of the loopback inference listener, for the Settings
-/// pane's disclosure + OFF switch (v1.0/8r, Finding A). Read from / written to
-/// `http_listen` in the CONNECTED daemon's `<state_dir>/config.toml` (the
+/// pane's disclosure + OFF switches (v1.0/8r, Finding A; `future/0179`). Read
+/// from / written to `http_listen` and `http_listen_require_key` in the CONNECTED daemon's `<state_dir>/config.toml` (the
 /// session's resolved state dir, never the default dir blindly — the same rule
 /// the `[mesh].relay_selection` surface follows); a change applies on that
 /// daemon's next (re)start (there is no runtime reload). Disconnected is a
@@ -924,7 +928,11 @@ pub struct EndpointListenStatus {
     /// value is present and non-empty).
     pub enabled: bool,
     /// The configured loopback address when enabled (e.g. `127.0.0.1:8645`).
+    /// Enabled without one: the value looks like a key and is not shown.
     pub address: Option<String>,
+    /// Whether it asks every caller for its key (`http_listen_require_key`;
+    /// absent means yes). The key itself is never in here.
+    pub require_key: bool,
 }
 
 /// The `[mesh].relay_selection` file posture for the Fleet pane's

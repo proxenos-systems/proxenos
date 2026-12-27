@@ -45,6 +45,8 @@ parent" is written for the `Attenuable` order of the grant.
   clean close (a crash leaves it unrevoked: future/0175), still reaches every
   child.
 - Nothing here was measured; the reading above is from the code.
+- *Added 2026-12-24:* a live PTY attach re-judges its `SandboxExec` too
+  (owed/release-readiness/t13/219), and waits on that capability's own expiry, as the other two doors do.
 
 ## Open decisions
 

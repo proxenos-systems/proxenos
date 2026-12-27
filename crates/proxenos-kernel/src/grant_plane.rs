@@ -38,7 +38,7 @@
 //! inbound access.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use proxenos_grants::approval::EnrolledFactor;
@@ -131,7 +131,7 @@ pub enum GrantSetDisposition {
     /// owns the counter and advances it by exactly one; a collision is its bug,
     /// and refusing to the set already held is the safe direction.
     RollbackRefused {
-        /// The sequence still installed.
+        /// The sequence still installed, or the floor when no set is.
         current: u64,
         /// The refused candidate's sequence.
         candidate: u64,
@@ -200,6 +200,12 @@ pub struct GrantPlane {
     /// so that clone can outlive the guard — a `RwLockReadGuard` is `!Send` and
     /// must never be held across the ledger await.
     installed: RwLock<Option<Arc<VerifiedGrantSet>>>,
+    /// The lowest sequence this run installs: the number of the newest set
+    /// the seat knew of at its start, which the daemon reads from what it
+    /// kept on disk. 0 until [`Self::set_floor`], never lowered. It holds
+    /// while no set is installed, when the installed set cannot refuse an
+    /// older one.
+    floor: AtomicU64,
     /// This process's transport `EndpointId`. Fixed for the daemon run; all
     /// zeroes on a mesh-less seat, which no snapshot binds, so the plane names
     /// no seat and authorizes nothing.
@@ -256,6 +262,7 @@ impl GrantPlane {
             ledger,
             authorized,
             installed: RwLock::new(None),
+            floor: AtomicU64::new(0),
             local_endpoint_id,
             subject_user: RwLock::new(subject_user.map(canonical_subject)),
             max_set_staleness_secs,
@@ -384,8 +391,22 @@ impl GrantPlane {
             .clone()
     }
 
+    /// Raise the floor to `seq`: from here on this run installs no set below
+    /// it, also while none is installed. A lower `seq` changes nothing.
+    pub fn set_floor(&self, seq: u64) {
+        self.floor.fetch_max(seq, Ordering::AcqRel);
+    }
+
+    /// The floor [`Self::set_floor`] set, 0 if it never ran.
+    pub fn floor(&self) -> u64 {
+        self.floor.load(Ordering::Acquire)
+    }
+
     /// Install `candidate` iff its sequence is strictly greater than the
-    /// installed one (ADR 0029 decision 4). Signature and shape verification
+    /// installed one (ADR 0029 decision 4), and not below the floor. With no
+    /// set installed, a candidate AT the floor installs: the floor is the
+    /// number of the newest set the start found, and that set is offered
+    /// first. Signature and shape verification
     /// already happened in `proxenos_mesh_cert::verify_grant_set`; this is the
     /// cross-set monotonicity check the ADR assigns to the consumer, and it is
     /// what makes revocation-by-omission irreversible.
@@ -412,12 +433,11 @@ impl GrantPlane {
                 .installed
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let current = slot.as_ref().map_or(0, |s| s.seq());
-            if let Some(held) = slot.as_ref()
-                && seq <= held.seq()
-            {
+            let floor = self.floor.load(Ordering::Acquire);
+            let held = slot.as_ref().map(|s| s.seq());
+            if seq < floor || held.is_some_and(|held| seq <= held) {
                 return GrantSetDisposition::RollbackRefused {
-                    current,
+                    current: held.map_or(floor, |held| held.max(floor)),
                     candidate: seq,
                 };
             }
@@ -813,7 +833,8 @@ impl GrantPlane {
     /// count is not a withdrawal of authorization, and asking `verify` here
     /// would tear down the very stream a count-of-1 grant just admitted (and
     /// spend a use per sweep tick doing it). The teardown triggers are
-    /// revocation-by-omission, TTL expiry, and membership loss.
+    /// revocation-by-omission, TTL expiry, membership loss, and a lost
+    /// capability key.
     ///
     /// The two pre-context denials collapse to `false`, which is the same
     /// fail-closed answer they produce on the verdict path: a seat with no
@@ -895,7 +916,8 @@ impl GrantPlane {
     /// context — one membership snapshot and one installed set — so the two
     /// halves never describe different installs. The live handle, like
     /// [`Self::covered_signing_keys`]; no spend, no budget, no staleness.
-    /// The seat's own faults (no subject, no sole seat) cover nothing.
+    /// The seat's own faults (no subject, no sole seat, no longer a member, no
+    /// capability key) cover nothing.
     pub fn signing_key_coverage(
         &self,
         requester: proxenos_grants::Requester<'_>,
@@ -1089,6 +1111,11 @@ mod tests {
     /// lines duplicated from `proxenos-grants`' fixtures rather than shared, per
     /// the repo's duplicate-over-cross-crate-test-deps convention.
     fn snapshot_with(root: &MeshRoot, members: &[&str]) -> AuthorizedSet {
+        snapshot_keyless(root, members, &[])
+    }
+
+    /// The same, with the capability slot of each member in `keyless` empty.
+    fn snapshot_keyless(root: &MeshRoot, members: &[&str], keyless: &[&str]) -> AuthorizedSet {
         let certs: Vec<_> = members
             .iter()
             .enumerate()
@@ -1101,7 +1128,13 @@ mod tests {
                     allowed_routes: vec![],
                     chain_depth: 1,
                     not_after_unix: NOW + 86_400,
-                    capability_pubkey: vec![],
+                    capability_pubkey: if keyless.contains(dev) {
+                        vec![]
+                    } else {
+                        proxenos_mesh_cert::CapabilityKey::generate()
+                            .public_bytes()
+                            .to_vec()
+                    },
                     transport_key_kind: 0,
                     not_before_unix: NOW - 86_400,
                     key_provenance: 0,
@@ -1272,6 +1305,72 @@ mod tests {
             None,
             "an endpoint the snapshot does not bind names no seat"
         );
+    }
+
+    /// The floor is what a run knows of the sets before it. Below it nothing
+    /// installs, also while no set is installed; at it, the set installs once;
+    /// above it, the gate's own rule decides.
+    #[test]
+    fn nothing_below_the_floor_installs_table() {
+        let root = MeshRoot::generate();
+        let installed = |seq| GrantSetDisposition::Installed {
+            seq,
+            revoked_grant_ids: vec![],
+        };
+        let refused =
+            |current, candidate| GrantSetDisposition::RollbackRefused { current, candidate };
+        // (floor, the offers in order, each with the answer it gets)
+        let table: &[(u64, &[(u64, GrantSetDisposition)])] = &[
+            (
+                0,
+                &[(1, installed(1)), (1, refused(1, 1)), (2, installed(2))],
+            ),
+            (
+                2,
+                &[(1, refused(2, 1)), (2, installed(2)), (2, refused(2, 2))],
+            ),
+            (
+                2,
+                &[(1, refused(2, 1)), (1, refused(2, 1)), (3, installed(3))],
+            ),
+            (
+                2,
+                &[(3, installed(3)), (2, refused(3, 2)), (1, refused(3, 1))],
+            ),
+            (
+                5,
+                &[(4, refused(5, 4)), (6, installed(6)), (5, refused(6, 5))],
+            ),
+        ];
+        for (floor, offers) in table {
+            let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+            p.set_floor(*floor);
+            let mut highest = None;
+            for (seq, answer) in *offers {
+                let at = format!("floor {floor}, offer {seq}, after {highest:?}");
+                assert_eq!(
+                    &p.install_if_greater(set_with(&root, *seq, &[])),
+                    answer,
+                    "{at}"
+                );
+                if matches!(answer, GrantSetDisposition::Installed { .. }) {
+                    highest = Some(*seq);
+                }
+                assert_eq!(p.installed().map(|s| s.seq()), highest, "{at}");
+                assert!(highest.is_none_or(|held| held >= *floor), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_floor_is_never_lowered() {
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        assert_eq!(p.floor(), 0);
+        p.set_floor(5);
+        p.set_floor(3);
+        assert_eq!(p.floor(), 5);
+        p.set_floor(6);
+        assert_eq!(p.floor(), 6);
     }
 
     #[test]
@@ -1612,6 +1711,67 @@ mod tests {
             plane.verify(&egress_op(), NOW).await,
             Verdict::Deny(DenyReason::SubjectSeatNotMember)
         );
+    }
+
+    /// Coordinator-roles part 1, pin 7: the member list and the grant set
+    /// install apart, so a key can go before or after the grants arrive. Each
+    /// verdict, retention read and signing read asks the list installed then,
+    /// for this seat and for the peer an operation names.
+    #[tokio::test]
+    async fn a_lost_key_denies_whichever_of_the_two_lists_came_first() {
+        let root = MeshRoot::generate();
+        let members = [SEAT, PEER];
+        let admission = ClassOperation::SshAdmission {
+            dialer: PEER,
+            target_service: "ssh",
+        };
+        let no_key = Verdict::Deny(DenyReason::NoCapabilityKey);
+        for keyless in [SEAT, PEER] {
+            for grants_first in [true, false] {
+                let at = format!("{keyless}, the grants first: {grants_first}");
+                let plane = armed_plane(&root, Arc::new(NeverSpends), 90 * 24 * 3600);
+                let install = || {
+                    let set = set_with(&root, 1, &["g-1"]);
+                    assert!(matches!(
+                        plane.install_if_greater(set),
+                        GrantSetDisposition::Installed { .. }
+                    ));
+                };
+                let drop_key = || {
+                    *plane.authorized.write().unwrap() =
+                        snapshot_keyless(&root, &members, &[keyless]);
+                };
+                if grants_first {
+                    install();
+                    assert!(
+                        matches!(plane.verify(&admission, NOW).await, Verdict::Allow { .. }),
+                        "{at}: the control"
+                    );
+                    drop_key();
+                } else {
+                    drop_key();
+                    install();
+                }
+                assert_eq!(plane.verify(&admission, NOW).await, no_key, "{at}");
+                let list = plane.authorized.read().unwrap().clone();
+                assert!(!plane.covered_against(&admission, &list, NOW), "{at}");
+                assert_eq!(
+                    plane.signing_records_naming_against(
+                        proxenos_grants::Requester::Peer(PEER),
+                        &list,
+                        NOW
+                    ),
+                    Err(DenyReason::NoCapabilityKey),
+                    "{at}"
+                );
+
+                *plane.authorized.write().unwrap() = snapshot_with(&root, &members);
+                assert!(
+                    matches!(plane.verify(&admission, NOW).await, Verdict::Allow { .. }),
+                    "{at}: with the key back, on the same grants"
+                );
+            }
+        }
     }
 
     #[tokio::test]

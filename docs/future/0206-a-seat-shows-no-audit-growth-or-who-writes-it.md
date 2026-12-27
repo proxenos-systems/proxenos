@@ -31,7 +31,7 @@ never stopped. Measured on mac-dev's chain:
    client name, on an owner-session read; `selfhost status` (today it reads only `/healthz` and
    `/v1/models` over HTTP) calls it and WARNs above a threshold set from the numbers above (for
    example 200k in 24 h). The counts are this seat's own data and never leave it, so no relay and
-   no ZDR question. Not on `/healthz`: the host listener has no caller auth by design. A new field
+   no ZDR question. Not on `/healthz`: it answers without the key. A new field
    is an append-only proto tag.
 2. **On the startup line.** proxd's `audit chain verified` line gains the walk's elapsed time and
    the rows added since the previous start, so every restart says how much the chain grew. It

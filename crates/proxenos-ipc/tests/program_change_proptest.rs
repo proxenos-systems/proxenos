@@ -49,7 +49,7 @@ fn step() -> impl Strategy<Value = (ProgramStep, u32)> {
         Just((ProgramStep::Root, 0x500c_0040)),
         Just((ProgramStep::DirectoryAbove, 0x500d_0040)),
         Just((ProgramStep::Directory, 0x500d_0046)),
-        Just((ProgramStep::Program, 0x500d_0006)),
+        Just((ProgramStep::Program, 0x500d_0106)),
     ]
 }
 

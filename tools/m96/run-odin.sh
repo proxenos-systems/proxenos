@@ -17,8 +17,8 @@
 #
 # Env (defaults match the Odin dev loop; see the phase-9 PRD Odin runbook):
 #   PROXENOS_FIRECRACKER_BINARY                (~/fc-spike/bin/firecracker; that
-#                                              spike VMM is v1.16.1, below the
-#                                              daemon's v1.16.2 floor, so set this
+#                                              spike VMM is of an older line than
+#                                              the daemon accepts, so set this
 #                                              to a fetch.sh output or the seat's
 #                                              bundled VMM)
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  (~/fc-guest-out/proxenos-firecracker-guest.tar.zst)
@@ -31,8 +31,8 @@
 # an engine for you. The benchmark arm needs no engine (only the registry, for
 # the npm warm) but shares the same guest-image + firecracker prerequisites, so
 # it rides the same PROXENOS_LIVE_INTERNET_TESTS gate. Keep ~12 G free in /tmp
-# and `pkill -f fc-spike/bin/firecracker` after an aborted run (a VMM survives
-# its daemon by design).
+# and `pkill -f fc-spike/bin/firecracker` after an aborted run (a VMM can
+# outlive its daemon).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -49,8 +49,8 @@ GUEST_IMG="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-$HOME/fc-guest-out/proxe
 [[ -x "$FC_BIN" ]] || { echo "error: firecracker binary not executable: $FC_BIN" >&2; exit 1; }
 fc_version="$("$FC_BIN" --version | head -1)"
 case "$fc_version" in
-  *v1.16.*) ;;
-  *) echo "error: firecracker version pin mismatch (want v1.16.x): $fc_version" >&2; exit 1 ;;
+  *v1.19.*) ;;
+  *) echo "error: firecracker version pin mismatch (want v1.19.x): $fc_version" >&2; exit 1 ;;
 esac
 [[ -f "$GUEST_IMG" ]] || { echo "error: FC guest image missing: $GUEST_IMG" >&2; exit 1; }
 export PROXENOS_FIRECRACKER_BINARY="$FC_BIN"

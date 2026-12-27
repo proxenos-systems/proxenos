@@ -6,7 +6,7 @@
 > sizing odin for Hermes: past `concurrency_budget` a mesh request fails at once with a 502 rather
 > than waiting; the registered `SerializesWithQueue { depth }` suggests a queue that nothing
 > implements; and changing a budget means removing and re-registering the backend, with about 25 s of
-> failed routing between. The admission check can also overshoot the budget under a burst.
+> failed routing between.
 > **Trigger:** a harness that bursts past the budget in normal use, or the next change to serve-side
 > admission.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S1a (D4, the budget change, the ladder);
@@ -29,12 +29,14 @@ hermes-daily S1a, 2026-10-01, odin-dev serving mac-dev over the mesh (0.27.2):
   (`crates/proxenos-endpoint/src/serve.rs:349-352`; the local path never runs it). The requester
   records the refusal as a failed dial and, with no other candidate, answers 502
   (`crates/proxenos-endpoint/src/dispatch.rs:275-277`, `:327-330`).
-- The check runs before the increment with awaits between, so a burst can race past it.
+- The check ran before the increment with awaits between, so a burst could race past it, as in the last
+  measurement above. Since option 4 a mesh request takes its place in one step and keeps it while a
+  cold model loads, so none goes past the budget. The seat's own requests count and are never refused.
 - `ConcurrencyProfile::SerializesWithQueue { depth }` is validated, encoded, stored and displayed, and
   read by no routing, admission or serve code (`crates/proxenos-pools/src/types.rs:183-186`).
 - Backends have Register, Remove, List and Get, no update (`crates/proxenos-test-client/src/cli.rs:565-619`).
 
-## Options, none chosen
+## Options
 
 1. **Make the depth real:** admit up to `budget + depth` with the excess waiting serve-side for a
    bounded time, then refuse. Changes what a saturated seat costs a client from an error to latency.
@@ -43,5 +45,6 @@ hermes-daily S1a, 2026-10-01, odin-dev serving mac-dev over the mesh (0.27.2):
 3. **An update path** for a backend's budget (and other mutable fields) that keeps its id, so a
    resize doesn't drop routing.
 4. **Close the race** with a reserve-then-check (an atomic increment that backs out on refusal).
+   **Done:** `RouterState::try_enter` looks and counts under one lock.
 
-(4) is a correctness fix on its own; the rest is a design choice.
+(4) was a correctness fix on its own; the rest is a design choice.

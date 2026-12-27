@@ -60,12 +60,15 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 is a pure function from a recipe + launch params + a caller-computed
 [realization](#mount-realization) to a foundation `SandboxSpec` + `owning_task`:
 
-- **Mounts** consult the realization PER ROLE, so one launch may mix both arms.
+- **Mounts** consult the realization PER ROLE, so one launch may mix the arms.
   A `HostBind` role needs exactly one absolute host path in the params and
   becomes a `Mount::Bind`; a duplicate, missing, or unreferenced role is
   `InvalidLaunchParams`. A `GuestTmpfs` role becomes a 1 GiB `Mount::Tmpfs` and
   accepts NO host path — one supplied for it is refused, never dropped (a
-  read-only role refuses too; tmpfs has no ro arm).
+  read-only role refuses too; tmpfs has no ro arm). A `GuestImage` role becomes
+  a `Mount::HarnessImage`: only the harness role can be one, it accepts no host
+  path and is never read-only, and the kernel derives the image's path from the
+  recipe id.
   After the role mounts, resolution appends `Mount::DaemonSocket` — the control
   channel is platform plumbing a recipe never declares: native-Linux realizes
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
@@ -98,7 +101,7 @@ Being pure, the resolution is unit-tested exhaustively in
 
 `MountRealization` is computed from the platform the CALLER passes — which is
 why `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane.
-This crate's `launch_realization(linux, windows, kind, role, path_supplied)`
+This crate's `launch_realization(linux, windows, kind, role, path_supplied, writable_axis)`
 decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
 amended); the kernel's launch and the desktop app's launch plan both call it,
 so the dialog cannot promise a different realization (#642). Only
@@ -110,13 +113,13 @@ launches there (below).
 |---|---|---|---|---|
 | Linux or Windows × `NativeVm` | workspace | yes | `HostBind` | 9p share (Firecracker, byzantion/9.3) / vp9fs share (HCS, 9.7) |
 | Linux or Windows × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
-| Linux or Windows × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux or Windows × `NativeVm` | harness | none (a supplied path is refused) | `GuestImage` | the recipe's harness image; guest tmpfs without `allow_writable_binds` |
 | Linux × `Native` | workspace | required | `HostBind` | OCI bind mount |
 | Linux × `Native` | harness | optional | `HostBind` | OCI bind mount; omitted ⇒ the managed harness folder |
 | macOS × any | workspace | required | `HostBind` | virtio-fs share |
 | macOS × any | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
 | Windows × `Native` | workspace | required | `HostBind` | vp9fs share |
-| Windows × `Native` | harness | optional | `HostBind` | vp9fs share; omitted ⇒ the managed harness folder |
+| Windows × `Native` | harness | none (a supplied path is refused) | `GuestImage` | as for `NativeVm` |
 
 So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
@@ -145,27 +148,26 @@ could install into. As of ADR 0027 that forcing constraint is gone: the
 vendored `p9` server creates symlinks under a target-containment policy, so a
 package install onto a share now succeeds (proven live in
 `live_fc_share_link_semantics_and_installers` — the same test that once
-recorded the failure). The harness role stays guest tmpfs anyway, now as
-POLICY rather than necessity: VM-tier harness state is per-launch by design and
-`future/0015` §1 (a pre-baked harness layer) removes the ~3 s reinstall cost
-entirely when it matters; making `/harness` a share is a separate product
-decision, deliberately not taken with ADR 0027 (whose scope is the workspace
-role). A supplied `--harness` path is refused rather than dropped, because a
-dropped path means the operator's directory silently fails to appear.
+recorded the failure). The harness role still is no share: since 2026-10-20
+it is the recipe's harness image, a disk that the guest mounts and that stays
+for later launches (ADR 0026, decision 6 as amended). A supplied
+`--harness` path is refused rather than dropped, because a dropped path means
+the operator's directory silently fails to appear.
 
 **The shared workspace, post-ADR-0027.** A project's own `npm install` in a
 shared `/workspace` now works (proven live on Odin): the vendored server admits
-a contained-relative `.bin` symlink and refuses only absolute or root-escaping
-targets (and `mknod`). npm is the supported installer. bun's
-`file:`-dependency install failed on the share for a bun-specific reason (its
+a contained-relative `.bin` symlink and refuses absolute and root-escaping
+targets and a `..` after a name (and `mknod`). npm is the supported installer.
+bun's `file:`-dependency install failed on the share for a bun-specific reason (its
 `.bin` link is relative-contained too, so it was NOT the policy refusing it;
 measured 2026-07-21 on bun 1.3.14, and the pin was also seen on 1.4.2 in
 PR #865's CI); on
 bun 1.4.4 `-x` finds the `.bin` (not run through the share; `future/0049` §1).
-The containment check is creation-time and
-lexical — a later `rename` can re-point a contained `..`-target, the recorded
-ADR 0027 residual — with the per-thread landlock remaining the sole boundary
-for every operation the server performs. `future/0049` §1 records the decision;
+A link stays at the depth where its target was judged, or deeper: `mv` of a
+folder or a link to a place nearer to the share's root copies it where it can,
+and `git mv` and `git worktree move` to one end with "Invalid cross-device link"
+(ADR 0027, with what that leaves). The per-thread landlock refuses the server's own open through
+a link that leads out. `future/0049` §1 records the decision;
 §2 (the 9p performance ceiling) is the remaining open item on this tier.
 
 Off the VM floor the **workspace** stays required: a forgotten folder must not
@@ -208,7 +210,7 @@ path realizes as the recipe's managed harness folder:
   the same account, sandboxes surviving a daemon restart, and a backend that
   fails after starting its sandbox.
 - **Overrides:** an explicit `--harness` outside the collection is today's
-  override, with no coordination. A host path supplied on a recipe launch for any role that is inside the collection, or that contains it, is refused (`bad_request`) unless it is the HARNESS role's path to this recipe's own folder. So a recipe launch cannot name another recipe's harness data, sign-in or installed tools through the collection, nor bind the whole collection through an ancestor such as a home-directory workspace (`~`, `~/.proxenos`, `/`; on Windows `C:\Users\<you>`, `%LOCALAPPDATA%`); the refusal names the fix: choose a folder that does not contain the collection. This is stricter than N12, which only warns on a bind that contains the state directory. The test is lexical and runs against both the configured and the canonical spelling of the collection, so a collection-side alias (`/home` ↔ `/var/home`) is caught; a caller-side spelling of the collection or of an ancestor (a symlink, a Windows short name, trailing dot, admin share or junction, a non-ASCII case or normalization variant, a `/proc/self/root` path, the macOS `/System/Volumes/Data` firmlink spelling) is not. Raw create is not checked: the lifecycle capability already admits any host path, and the owner session holds both, so this guards a mistaken launch path and a future launch-only principal, not the session holder.
+  override, with no coordination. A host path supplied on a recipe launch for any role that is inside the collection, or that contains it, is refused (`bad_request`) unless it is the HARNESS role's path to this recipe's own folder. So a recipe launch cannot name another recipe's harness data, sign-in or installed tools through the collection, nor bind the whole collection through an ancestor such as a home-directory workspace (`~`, `~/.proxenos`, `/`; on Windows `%USERPROFILE%`, `%LOCALAPPDATA%`); the refusal names the fix: choose a folder that does not contain the collection. This is stricter than N12, which only warns on a bind that contains the state directory. The test is lexical. It runs against the configured, the bound and the canonical spelling of the collection, on the supplied path as given and as resolved, so a collection-side alias (`/home` ↔ `/var/home`) and a link on the supplied path are caught; an alias that is no link (a Windows short name, trailing dot or admin share, a non-ASCII case or normalization variant, the macOS `/System/Volumes/Data` firmlink spelling) is not. Raw create is not checked: the lifecycle capability already admits any host path, and the owner session holds both, so this guards a mistaken launch path and a future launch-only principal, not the session holder.
 - **Filesystems that do not keep modes** (CIFS without unix extensions, WSL
   drvfs, FAT/exFAT), network or not: a level proxd just created `0700` reads
   back as the mount's mode (`dir_mode`, 0755 by default for CIFS), and the
@@ -373,7 +375,8 @@ its egress refused `capability_revoked` and one WARN per capability.
 
 **At most four `.mesh` streams at a time per sandbox.** A fifth is
 `403 mesh_stream_limit` until one closes (`MESH_STREAM_LIMIT`; `remote-gate`
-peaks at 1).
+peaks at 1). All sandboxes of a seat together hold at most 16 to one target; the
+next is `403 mesh_target_stream_limit` (`MESH_TARGET_STREAM_LIMIT`).
 
 **`remote-gate` from a sandbox** needs three things:
 - `FLEET_LINUX_HOST=dustin@<uuid>.mesh`;
@@ -904,9 +907,13 @@ recorded run below):
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (turns off telemetry and other
   optional traffic). Keep `extra_env` short: every entry rides the kernel
   command line on the VM tiers, and a launch whose line passes the guest
-  kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95) is
+  kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95; 1,917
+  with a harness image, whose drive adds 35) is
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
-  measured 1,364 bytes with agent brokering on.
+  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
+  without a harness image). The lines have grown since, and Firecracker's are
+  longer: there the longest one of a built-in recipe has 239 bytes to spare
+  with an image (2026-12-24).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;

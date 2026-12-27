@@ -50,8 +50,8 @@ pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
 
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
-    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
-    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MESH_TARGET_STREAM_LIMIT, MeshDialActor,
+    MeshDialFailure, MeshDialSeam, MeshDialSlot, MeshPrecheckRefusal, MeshStreamSlot, MeshTunnel,
 };
 pub use notice::{EgressNotice, EgressNoticeSlot};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
@@ -443,6 +443,12 @@ impl EgressProxy {
                 },
             )
             .await;
+    }
+
+    /// The policy map itself, for a test that parks a `create` on it.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn registry_for_test(&self) -> &PolicyRegistry {
+        &self.registry
     }
 
     /// The registered entry for `sandbox_id`, if any — a read for tests and

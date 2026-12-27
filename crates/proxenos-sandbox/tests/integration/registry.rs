@@ -378,6 +378,49 @@ async fn the_registry_gates_native_create_on_the_opt_in() {
     );
 }
 
+/// No tier gives a sandbox the host's network, and the answer is the same for
+/// all of them: the opted-in container backend, the VM tier that is absent here
+/// and the WASM tier would each answer something else.
+#[tokio::test]
+async fn host_networking_is_refused_at_the_door() {
+    let fx = build_fixture_with(Some(proxenos_sandbox::ContainerOptIn {
+        allowed: true,
+        config_path: "/state/config.toml".into(),
+    }))
+    .await;
+    for kind_requested in [
+        SandboxKindRequest::Native,
+        SandboxKindRequest::NativeVm,
+        SandboxKindRequest::Wasm,
+    ] {
+        let spec = SandboxSpec {
+            kind_requested,
+            networking: NetworkingMode::Host,
+            ..wasm_spec()
+        };
+        let err = fx
+            .registry
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::FeatureUnsupported(m)
+                if m == "a sandbox cannot use this computer's own network. Name the hosts \
+                         that it may reach in its network policy instead."),
+            "{kind_requested:?}: {err:?}"
+        );
+    }
+    assert!(!fx.state_dir.join("sandboxes").exists());
+    assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
+}
+
 /// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review (2026-10-01) at the
 /// registry door, which every backend's create crosses, and at the container
 /// backend's own door.
@@ -591,8 +634,8 @@ async fn exec_in_on_unknown_sandbox_is_not_found() {
 #[tokio::test]
 async fn get_and_list_project_records_and_honor_terminated_filter() {
     let fx = build_fixture().await;
-    let live = fx.record(SandboxKind::NativeLinux, false);
-    let dead = fx.record(SandboxKind::NativeLinux, true);
+    let live = fx.record(SandboxKind::NativeLinuxVm, false);
+    let dead = fx.record(SandboxKind::NativeLinuxVm, true);
     let live_id = live.sandbox.id;
     fx.sandbox_store.insert_sandbox(&live).await.unwrap();
     fx.sandbox_store.insert_sandbox(&dead).await.unwrap();
@@ -600,7 +643,7 @@ async fn get_and_list_project_records_and_honor_terminated_filter() {
     // get projects the stored Sandbox; unknown ids are None.
     let got = fx.registry.get(live_id).await.unwrap().unwrap();
     assert_eq!(got.id, live_id);
-    assert_eq!(got.kind, SandboxKind::NativeLinux);
+    assert_eq!(got.kind, SandboxKind::NativeLinuxVm);
     assert!(
         fx.registry
             .get(SandboxId(Uuid::new_v4()))
@@ -617,6 +660,30 @@ async fn get_and_list_project_records_and_honor_terminated_filter() {
     // list(include_terminated = true) returns both.
     let all = fx.registry.list(fx.user, true).await.unwrap();
     assert_eq!(all.len(), 2);
+}
+
+/// Without the micro-VM tier a destroy cannot reach a VMM, so a row that is
+/// still ACTIVE is an error that says what to do; a closed row keeps the
+/// idempotent success (owed/release-readiness/t11/16).
+#[tokio::test]
+async fn a_destroy_without_the_vm_tier_errs_on_an_active_row_only() {
+    for closed in [false, true] {
+        let fx = build_fixture().await;
+        let rec = fx.record(SandboxKind::NativeLinuxVm, closed);
+        fx.sandbox_store.insert_sandbox(&rec).await.unwrap();
+        let pass = fx.mint_pass().await;
+        let registry = fx.registry.with_vm_tier_absent_reason("no /dev/kvm".into());
+        let outcome = registry.destroy(pass, rec.sandbox.id, "test".into()).await;
+        if closed {
+            assert!(outcome.is_ok(), "a closed row: {outcome:?}");
+        } else {
+            assert!(
+                matches!(&outcome, Err(SandboxError::TierUnavailable(m))
+                    if m.contains("no /dev/kvm") && m.contains("restart proxd")),
+                "an active row: {outcome:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

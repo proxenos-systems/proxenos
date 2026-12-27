@@ -39,4 +39,3 @@ Unverified: do what `owed/release-readiness/t13/16` does. Read the wall clock at
 - **Not measured:** a real host sleep with the fix in. The pins move the start back an hour in its place.
 - **A step of the wall clock** moves the value on Windows too, where it did not before. Without an opening row, the audit log alone does not show that it happened.
 - Rows written by 0.31.1 or earlier keep their old meaning.
-- Its row in `docs/security-posture.md` leaves with the next docs PR.

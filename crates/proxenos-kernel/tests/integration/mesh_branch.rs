@@ -676,14 +676,19 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
 /// pin store, to read it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_branchs_host_key_refusals_name_the_host_redial_and_the_relaunch() {
-    use proxenos_sandbox::egress::{MeshDialActor, MeshDialFailure, MeshDialSeam as _};
+    use proxenos_sandbox::egress::{
+        MeshDialActor, MeshDialFailure, MeshDialSeam as _, MeshStreamSlot,
+    };
 
     async fn host_key_refusal(rig: &BranchRig) -> String {
         let dialer: Arc<dyn SshDialer> = rig.dialer.clone();
         let adapter = EgressMeshAdapter::new(&dialer, rig.pins.clone(), None);
-        let slot = Arc::new(tokio::sync::Semaphore::new(1))
-            .try_acquire_owned()
-            .unwrap();
+        let place = || {
+            Arc::new(tokio::sync::Semaphore::new(1))
+                .try_acquire_owned()
+                .unwrap()
+        };
+        let slot = MeshStreamSlot::new(place(), place());
         let actor = MeshDialActor {
             user: rig.user,
             session: rig.session,

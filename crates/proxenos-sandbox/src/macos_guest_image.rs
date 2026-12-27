@@ -26,7 +26,7 @@
 //!
 //! On non-macOS targets, [`MACOS_GUEST_IMAGE_TARBALL`] is empty and
 //! [`unpack_if_needed`] returns
-//! [`crate::base_image::UnpackOutcome::NotApplicable`]. The Linux
+//! [`crate::UnpackOutcome::NotApplicable`]. The Linux
 //! daemon uses the libcontainer base image (see [`crate::base_image`])
 //! and never consumes this archive.
 //!
@@ -37,8 +37,8 @@
 //!   read-only inputs to AVF; AVF reads them as the daemon user).
 //! - `.hash`: `0o600`.
 
-use crate::base_image::UnpackOutcome;
 use crate::error::SandboxError;
+use crate::unpack::UnpackOutcome;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 

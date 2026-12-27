@@ -118,7 +118,7 @@ async fn seed_capability(pool: &SqlitePool, owner: UserId, session: SessionId) -
 
 fn make_spec() -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 256 * 1024 * 1024,
             cpu_millicores: 500,
@@ -177,7 +177,7 @@ fn make_record(
     let sandbox = Sandbox {
         recipe_content_hash: spec.recipe_content_hash.clone(),
         id: SandboxId(Uuid::new_v4()),
-        kind: SandboxKind::NativeLinux,
+        kind: SandboxKind::NativeLinuxVm,
         name: "task-abc-agent-0".into(),
         owner_user: owner,
         owning_task: None,
@@ -320,6 +320,133 @@ async fn network_events_paging_is_owner_scoped() {
 }
 
 // =============================================================================
+// Listings in the order of time (owed release-readiness/t13/174)
+// =============================================================================
+
+/// Ascending instants of one second whose stored texts differ in length.
+const ONE_SECOND: [&str; 4] = [
+    "2026-12-24T10:00:05Z",
+    "2026-12-24T10:00:05.12Z",
+    "2026-12-24T10:00:05.123456Z",
+    "2026-12-24T10:00:05.9Z",
+];
+
+fn at(text: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(text, &Rfc3339).unwrap()
+}
+
+/// Sandboxes and modules list in the order in which they were created, also
+/// inside one second.
+#[tokio::test]
+async fn sandboxes_and_modules_list_in_the_order_of_their_time_not_of_its_text() {
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let (owner, session) = seed_identity(&pool).await;
+    let cap = seed_capability(&pool, owner, session).await;
+    let sstore = SandboxStore::new(pool.clone());
+    let spec = make_spec();
+
+    let mut wrong = Vec::new();
+    let mut check = |listing: String, listed: Vec<OffsetDateTime>| {
+        if listed != ONE_SECOND.map(at) {
+            wrong.push((listing, listed));
+        }
+    };
+    for kind in [
+        SandboxKind::NativeLinux,
+        SandboxKind::NativeLinuxVm,
+        SandboxKind::NativeMacOsVm,
+        SandboxKind::NativeWindowsVm,
+    ] {
+        // Newest first, so the order of the rows is not it.
+        for text in ONE_SECOND.iter().rev() {
+            let mut record = make_record(owner, session, cap, &spec);
+            record.sandbox.kind = kind;
+            record.sandbox.created_at = at(text);
+            sstore.insert_sandbox(&record).await.unwrap();
+        }
+        let active = match kind {
+            SandboxKind::NativeLinux => sstore.list_active_native().await,
+            SandboxKind::NativeLinuxVm => sstore.list_active_native_linux_vm().await,
+            SandboxKind::NativeMacOsVm => sstore.list_active_native_macos().await,
+            _ => sstore.list_active_native_windows().await,
+        }
+        .unwrap();
+        let times = active.iter().map(|r| r.sandbox.created_at);
+        check(format!("active {kind:?}"), times.collect());
+        if kind == SandboxKind::NativeLinux {
+            for all in [true, false] {
+                let listed = sstore.list_sandboxes(owner, all).await.unwrap();
+                let times = listed.iter().map(|r| r.sandbox.created_at);
+                check(format!("sandboxes, terminated too: {all}"), times.collect());
+            }
+        }
+    }
+    for text in ONE_SECOND.iter().rev() {
+        let mut module = make_module_record(owner, session, text);
+        module.loaded_at = at(text);
+        sstore.insert_module(&module).await.unwrap();
+    }
+    for all in [true, false] {
+        let listed = sstore.list_modules(owner, all).await.unwrap();
+        let times = listed.iter().map(|m| m.loaded_at);
+        check(format!("modules, unloaded too: {all}"), times.collect());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Network events page newest first through one second: each page size shows
+/// every event once, in order. Two events of the same instant go by their id.
+#[tokio::test]
+async fn network_events_page_in_the_order_of_their_time_not_of_its_text() {
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let (owner, session) = seed_identity(&pool).await;
+    let cap = seed_capability(&pool, owner, session).await;
+    let sstore = SandboxStore::new(pool.clone());
+    let record = make_record(owner, session, cap, &make_spec());
+    sstore.insert_sandbox(&record).await.unwrap();
+
+    // The ids ascend against the time, but for the two of one instant.
+    let events = [
+        ("e5", ONE_SECOND[0]),
+        ("e4", ONE_SECOND[1]),
+        ("e2", ONE_SECOND[2]),
+        ("e3", ONE_SECOND[2]),
+        ("e1", ONE_SECOND[3]),
+    ];
+    for (id, text) in events {
+        sstore
+            .insert_network_connection(
+                id,
+                record.sandbox.id,
+                None,
+                "example.com",
+                443,
+                "https",
+                "allowed",
+                None,
+                at(text),
+            )
+            .await
+            .unwrap();
+    }
+    let newest_first: Vec<&str> = events.iter().rev().map(|(id, _)| *id).collect();
+    for size in [100, 1, 2, 3] {
+        let mut seen: Vec<String> = Vec::new();
+        // One page more than there are events: a repeated row cannot loop on.
+        for _ in 0..=events.len() {
+            let page = sstore
+                .list_recent_network_events(owner, None, seen.last().map(String::as_str), size)
+                .await
+                .unwrap();
+            seen.extend(page.into_iter().map(|row| row.event_id));
+        }
+        assert_eq!(seen, newest_first, "pages of {size}");
+    }
+}
+
+// =============================================================================
 // Sandbox round-trip
 // =============================================================================
 
@@ -331,7 +458,8 @@ async fn sandbox_round_trip() {
     let cap = seed_capability(&pool, owner, session).await;
     let sstore = SandboxStore::new(pool.clone());
 
-    let spec = make_spec();
+    let mut spec = make_spec();
+    spec.wasi_features.env_vars = vec![("WASI_NAME".into(), "a wasi value".into())];
     let record = make_record(owner, session, cap, &spec);
 
     sstore.insert_sandbox(&record).await.unwrap();
@@ -342,13 +470,21 @@ async fn sandbox_round_trip() {
         .unwrap()
         .expect("inserted sandbox should be retrievable");
     assert_eq!(got.sandbox.id, record.sandbox.id);
-    assert_eq!(got.sandbox.kind, SandboxKind::NativeLinux);
+    assert_eq!(got.sandbox.kind, SandboxKind::NativeLinuxVm);
     assert_eq!(got.sandbox.owner_user, owner);
     assert_eq!(got.sandbox.created_by_session, session);
     assert_eq!(got.sandbox.authorizing_capability, cap);
     assert_eq!(got.sandbox.terminated_at, None);
     assert_eq!(got.sandbox.termination_reason, None);
-    assert_eq!(got.spec_payload, record.spec_payload);
+    // All of the spec but its literals, neither name nor value.
+    let mut expected = spec;
+    expected
+        .env
+        .retain(|e| matches!(e.value, EnvValue::Credential { .. }));
+    assert_eq!(expected.env.len(), 1, "the credential entry stays");
+    expected.wasi_features.env_vars.clear();
+    assert_ne!(record.spec_payload, encode_spec(&expected));
+    assert_eq!(got.spec_payload, encode_spec(&expected));
     assert_eq!(got.limits_payload, record.limits_payload);
     assert_eq!(got.backend_handle.as_deref(), Some("12345"));
     assert_eq!(got.effective_cpu_millicores, 500);

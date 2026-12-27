@@ -76,8 +76,10 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
    <petname> --mint <petname>… --artifacts <dir>` writes each seat's `endpoint-id`,
    `secret`, `capability.key` and `capability.pub` into `<dir>`. Only the key
    files are used; the request is thrown away.
-3. **Genesis is hand-built.** The composer can't start from epoch 0: it needs
-   `--installed`. The genesis request is therefore a hand-written v5 JSON:
+3. **Genesis is hand-built.** The composer needs `--installed`, and a new mesh
+   has no installed snapshot. (`--new-root`, in the re-pair steps below,
+   composes a first request from the snapshot of a mesh that exists.) The
+   genesis request is therefore a hand-written v5 JSON:
    - `version: 5`, a fresh `ceremony_id`, `installed_epoch: 0`, and
      `existing: []`;
    - `new: [{endpoint_id, capability_pubkey, proposed_petname}]`, one per seat;
@@ -221,11 +223,11 @@ keys:
    5. start proxd.
 
    The seat keys and configs are reused, so the `[[mesh.peers]]` entries
-   stay valid unchanged. proxd persists no root and no grant floor. It keeps
-   the newest member list it installed (`mesh/snapshot.kept.bin`): one of
-   another root is ignored with a WARN, so a root switch works in place across
-   a restart, but under the same root an older `snapshot.bin` put back is not
-   used.
+   stay valid unchanged. proxd persists no root. It keeps the newest member
+   list and the newest grant set it installed (`mesh/snapshot.kept.bin`,
+   `mesh/grant-set.kept.bin`): one of another root is ignored with a WARN, so
+   a root switch works in place across a restart, but under the same root an
+   older `snapshot.bin` or an older grant set put back is not used.
    - On saga, after copying files in, run `icacls
      C:\Users\proxenos\proxenos-seat /setowner SAGA\proxenos /T /C /Q`.
      Files copied over ssh land owned by Administrators, and proxd refuses keys

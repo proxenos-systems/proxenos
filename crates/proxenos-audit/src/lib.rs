@@ -338,24 +338,9 @@ impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
 // v1.0/phase-3 network policy egress (v1.0/3.1).
 //
 // Reason-string discriminants for NetworkConnectionDeniedPayload are
-// append-only:
-//   destination_not_in_policy
-//   protocol_not_allowed
-//   capability_revoked
-//   capability_expired
-//   policy_disagrees_with_capability
-//   mitm_with_brokered_credentials
-//   bandwidth_exceeded             (reserved; v1.0 doesn't enforce)
-//   dns_resolution_failed
-//   destination_unreachable
-//   internal
-//   destination_address_forbidden  (future/0158: a resolved address in the
-//                                   always-deny set; before allowed)
-//   destination_address_private    (future/0158: a private resolved address
-//                                   and no admitting destination opts in;
-//                                   before allowed)
-// The set is documented in `proto/audit_events.proto` and exercised
-// by the smoke test `network_denial_reason_strings_round_trip`.
+// append-only. The set is `NETWORK_DENIAL_REASONS`, below; it is documented in
+// `proto/audit_events.proto` and exercised by the smoke test
+// `network_denial_reason_strings_round_trip`.
 impl AuditPayload for proxenos_proto::audit::NetworkConnectionAttemptedPayload {
     const KIND: &'static str = "network.connection_attempted";
 }
@@ -530,7 +515,7 @@ impl AuditPayload for proxenos_proto::audit::GrantSetRejectedPayload {
 // `MeshInferenceDeniedPayload` discipline. Two of the three enforcement points
 // act for a FOREIGN principal whose identity the actor columns cannot express
 // (they are reserved for local principals), and the third acts on a host
-// listener that performs no caller authentication by design — so attribution
+// listener whose one key names no caller, by design — so attribution
 // rides append-only payload fields on all three, uniformly, rather than
 // half-filling columns on one point and not the others.
 //
@@ -662,6 +647,9 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     // to (`allow_private_addresses`).
     "destination_address_forbidden",
     "destination_address_private",
+    // future/0165: all sandboxes of this seat together already hold the cap of
+    // concurrent `.mesh` streams to that target (`MESH_TARGET_STREAM_LIMIT`).
+    "mesh_target_stream_limit",
 ];
 
 /// Append-only reason-string set for
@@ -694,6 +682,9 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
     "grant_set_scope_mismatch",
     // future/0284: the admission refuses before anything is spent.
     "target_service_unverified",
+    // coordinator-roles part 1 (E1): the enforcing seat, or the peer the
+    // operation names, is a member with an empty capability slot.
+    "no_capability_key",
     // gortyn/phase-6: the four approval outcomes — LOCAL-ONLY, see
     // [`LOCAL_ONLY_REASONS`].
     "approval_timeout",
@@ -716,10 +707,11 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 /// refuse them, reading this ONE list so they cannot drift: the dialing seat's
 /// agent relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`)
 /// turns each into `unregistered_refusal_reason`, so its accepted set does not
-/// grow with them (37 today); and the fleet-SSH dial door (tag 102,
+/// grow with them (38 today); and the fleet-SSH dial door (tag 102,
 /// `relayable_deny_reason`) does the same for a target's admission refusal,
-/// so it relays gortyn/1.1's twelve and `target_service_unverified`. Two peer-refusal paths
-/// consult no registry and so not this list either: the stoa peer-audit
+/// so it relays gortyn/1.1's twelve, `target_service_unverified` and
+/// `no_capability_key`. Two peer-refusal paths consult no registry and so not
+/// this list either: the stoa peer-audit
 /// refusal (an IPC error message) and the fleet inference dial (a WARN line
 /// and the error body) print the peer's own words, attributed to the peer,
 /// and neither writes the reason to this seat's chain (the gortyn/phase-6
@@ -748,8 +740,8 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// string an `agent.request` row's `reason` can carry, on either seat.
 ///
 /// Three producers, one registry. The ssh-agent broker crate's own refusal
-/// vocabulary (39 strings, the union of four `as_str` tables and its literal
-/// refusal sites — among them all seventeen `DenyReason` strings, which a sign
+/// vocabulary (40 strings, the union of four `as_str` tables and its literal
+/// refusal sites — among them all eighteen `DenyReason` strings, which a sign
 /// refusal relays); the daemon door's `capability_denied`, which the broker
 /// never emits; and gortyn/4.2's six, produced by the mesh tenant and by the
 /// dialing door's own mapping. Registering them HERE is what the dialing
@@ -761,7 +753,7 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// seat's own verdict, its own account of the path, or a human's approval
 /// decision (gortyn/4.4's amendment to P4-41; the door's five are declared
 /// beside the gate as `DOOR_AUTHORED_REASONS`, and gortyn/phase-6 excludes the
-/// four [`LOCAL_ONLY_REASONS`], leaving 37 accepted of the 46).
+/// four [`LOCAL_ONLY_REASONS`], leaving 38 accepted of the 47).
 /// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
 /// not consult it separately.
 ///
@@ -793,7 +785,7 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "destination_disagreement",
     "bound_connection_non_userauth",
     "key_not_covered",
-    // The thirteen grant-plane deny reasons, which a sign refusal relays.
+    // The fourteen grant-plane deny reasons, which a sign refusal relays.
     "subject_user_unknown",
     "no_grant_set",
     "grant_set_stale",
@@ -807,6 +799,7 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "prompt_unavailable",
     "grant_set_scope_mismatch",
     "target_service_unverified",
+    "no_capability_key",
     "upstream_unavailable",
     "upstream_failed",
     // The daemon door's own, which the broker crate never emits.
@@ -820,7 +813,7 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "peer_unreachable",
     "stream_lost",
     // gortyn/phase-6 — the four approval outcomes: grant-plane deny reasons
-    // like the thirteen above, which the broker relays verbatim from a local
+    // like the fourteen above, which the broker relays verbatim from a local
     // verdict, and LOCAL-ONLY ([`LOCAL_ONLY_REASONS`]).
     "approval_timeout",
     "approval_declined",
@@ -990,6 +983,12 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     (
         "target_service_unverified",
         "this seat could not confirm that the SSH server (sshd) holds the port, so it did not connect you.",
+    ),
+    // The operator's words (2026-12-25). It may be read on either seat, and
+    // either one may lack the key, so it names neither.
+    (
+        "no_capability_key",
+        "a seat in this request has no capability key in the fleet membership, so no grant can apply; ask your user",
     ),
     (
         "upstream_unavailable",
@@ -1212,6 +1211,10 @@ pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
     (
         "destination_address_private",
         "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_target_stream_limit",
+        "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
     ),
 ];
 
@@ -1900,6 +1903,10 @@ mod tests {
                 "destination_address_private",
                 "this name resolves to a private address; your user can allow it for this name in the recipe editor, then relaunch; retrying here will not help",
             ),
+            (
+                "mesh_target_stream_limit",
+                "the sandboxes on this host together already have the maximum number of open .mesh connections to that machine; retry when one has closed",
+            ),
         ] {
             assert_eq!(
                 network_denial_gloss(reason),
@@ -1909,7 +1916,7 @@ mod tests {
         }
         assert_eq!(
             NETWORK_DENIAL_GLOSSES.len(),
-            16,
+            17,
             "every reason's ruled words are pinned"
         );
     }
@@ -1964,6 +1971,11 @@ mod tests {
                 "target_service_unverified",
                 "this seat could not confirm that the SSH server (sshd) holds the port, so it did not connect you.",
             ),
+            // And on 2026-12-25.
+            (
+                "no_capability_key",
+                "a seat in this request has no capability key in the fleet membership, so no grant can apply; ask your user",
+            ),
         ] {
             assert_eq!(
                 agent_refusal_gloss(reason),
@@ -2009,7 +2021,7 @@ mod tests {
         // string rides the hash chain.
         //
         // The anchor is the broker's TEST file rather than its source, and that
-        // is a deliberate second-best. The 39 strings are the union of four
+        // is a deliberate second-best. The 40 strings are the union of four
         // `as_str` tables and a handful of literal `Record::refused` sites, so
         // the source has no single anchor; landing one there would be a change
         // to the protocol-core crate, whose diff over gortyn/phase-4 must stay

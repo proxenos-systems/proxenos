@@ -163,13 +163,26 @@ fn full_transition_matrix() {
             expect_misses: 0,
         },
         Case {
-            name: "degraded + a keyless local end closes (2, its own reason)",
-            prelude: vec![Input::MissedPing; 2],
+            name: "up + a keyless local end the peer dialed closes (2, revoked)",
+            prelude: vec![],
             input: Input::Keyless {
-                end: KeylessEnd::Local,
+                end: KeylessEnd::Local { dialed: false },
             },
             expect_health: ConnHealth::Gone(GoneReason::Keyless {
-                end: KeylessEnd::Local,
+                end: KeylessEnd::Local { dialed: false },
+            }),
+            expect_transition: true,
+            expect_close: Some((2, b"revoked")),
+            expect_misses: 0,
+        },
+        Case {
+            name: "degraded + a keyless local end that dialed closes (2, its own reason)",
+            prelude: vec![Input::MissedPing; 2],
+            input: Input::Keyless {
+                end: KeylessEnd::Local { dialed: true },
+            },
+            expect_health: ConnHealth::Gone(GoneReason::Keyless {
+                end: KeylessEnd::Local { dialed: true },
             }),
             expect_transition: true,
             expect_close: Some((2, b"dialer-has-no-capability-key")),
@@ -262,7 +275,7 @@ fn gone_is_absorbing_for_every_input() {
         peer_closed(9, "late"),
         Input::Revoked,
         Input::Keyless {
-            end: KeylessEnd::Local,
+            end: KeylessEnd::Local { dialed: true },
         },
         Input::RelayDeauthorized,
         Input::LocalShutdown,
@@ -321,7 +334,8 @@ fn display_strings_are_the_parsing_contract() {
     assert_eq!(GoneReason::Revoked.to_string(), "revoked");
     for (end, rendered) in [
         (KeylessEnd::Peer, "keyless(peer)"),
-        (KeylessEnd::Local, "keyless(local)"),
+        (KeylessEnd::Local { dialed: true }, "keyless(local)"),
+        (KeylessEnd::Local { dialed: false }, "keyless(local)"),
     ] {
         assert_eq!(GoneReason::Keyless { end }.to_string(), rendered);
     }

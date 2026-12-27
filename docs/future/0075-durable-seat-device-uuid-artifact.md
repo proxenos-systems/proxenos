@@ -107,10 +107,11 @@ such caller: every connection is mutually authenticated TLS 1.3 behind the
 membership gate, so IMDSv2's mechanism would be defending against a threat
 that is already structurally absent. The surface in Proxenos that genuinely
 has IMDS's shape is **sandbox → daemon**, where the IMDSv1 trap is already a
-named invariant (the host listener never gains token/seat/RBAC logic; the
-shared socket is never bind-mounted into a sandbox). A mesh-facing echo is
-therefore not dangerous so much as useless — but the local one someone would
-add next "for symmetry" is exactly the thing that invariant forbids.
+named invariant (the host listener's one key names no caller, and it never gains
+seat/RBAC logic; the shared socket is never bind-mounted into a sandbox). A
+mesh-facing echo is therefore not dangerous so much as useless — but the local
+one someone would add next "for symmetry" is exactly the thing that invariant
+forbids.
 
 Adjacent prior art already in the tree, for the "what does this seat offer"
 question that an echo would otherwise be reinvented to answer: mDNS/DNS-SD TXT

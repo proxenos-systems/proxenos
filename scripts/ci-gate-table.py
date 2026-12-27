@@ -25,10 +25,12 @@ import tempfile
 import textwrap
 
 WORKFLOW = Path(".github/workflows/ci.yml")
-# Dispatch-on-main only and slow (60-90 min); verify-close.sh judges them on the
-# close commit's workflow_dispatch run.
+# Dispatch-on-main only and slow (60-90 min). verify-close.sh judges the three
+# proxd-artifact jobs on the close commit's workflow_dispatch run; the others feed
+# them, so a failure there shows as a missing bundle. Not guest-image-macos-again:
+# it only compares, and no bundle or close waits for it.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
-             "guest-image-macos", "guest-image-windows"}
+             "guest-image-macos", "guest-image-macos-again", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
 # push run is also the optimized AppImage build, PRs building it unoptimized),
 # so they must succeed even when preflight skips a post-merge push.
@@ -901,7 +903,7 @@ FC_LIVE_STEP = """      - name: test (firecracker live tier, self-hosted only)
           export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
           export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
           sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
-          cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'"""
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'"""
 PREBUILT_SET = re.compile(r"PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE(=|: )")
 REQUIRE_SET = re.compile(r"PROXENOS_REQUIRE_FIRECRACKER_TIER(=|: )")
 UNPACK_DIR_SET = re.compile(r"PROXENOS_TEST_FC_GUEST_DIR(=|: )")

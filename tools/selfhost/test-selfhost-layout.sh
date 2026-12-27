@@ -382,6 +382,41 @@ SMOKE_REC="$tmp/smoke-rec" drive smoke-default-backend '
   echo RESULT=default-backend'
 expect smoke-default-backend 'RESULT=default-backend'
 
+# A candidate that asks for the key it made in its state dir passes, and so does
+# one from before the key; one whose key does not open it fails. The key is in
+# no argument of curl. The real wait_http_200 and http_code run here.
+cat >"$tmp/stub-keyed-proxd" <<'EOF'
+#!/usr/bin/env python3
+import http.server, os, sys
+state = sys.argv[sys.argv.index("--state-dir") + 1]
+port = int(sys.argv[sys.argv.index("--http-listen") + 1].rsplit(":", 1)[1])
+mode = os.environ["SMOKE_MODE"]
+if mode != "before-the-key":
+    with open(os.path.join(state, "http-listen.key"), "w") as f:
+        f.write("pxk_stub\n")
+want = {"asks": "Bearer pxk_stub", "other-key": "Bearer pxk_other"}.get(mode)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.path == "/v1/models" and self.headers.get("Authorization") == want
+        self.send_response(200 if ok else 401)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+EOF
+chmod +x "$tmp/stub-keyed-proxd"
+drive smoke-with-the-key '
+  SMOKE_PORT=18648
+  curl() { printf "%s\n" "$@" >>"$FIX/smoke-curl-args"; command curl "$@"; }
+  for mode in asks before-the-key; do
+    SMOKE_MODE=$mode smoke "$FIX/stub-keyed-proxd" || { echo "the smoke failed: $mode"; exit 1; }
+  done
+  SMOKE_MODE=other-key smoke "$FIX/stub-keyed-proxd" && { echo "the smoke passed with another key"; exit 1; }
+  grep -q -- "/v1/models" "$FIX/smoke-curl-args" || { echo "curl was not recorded"; exit 1; }
+  grep -q pxk_ "$FIX/smoke-curl-args" && { echo "the key is in the arguments of curl"; exit 1; }
+  echo RESULT=keyed'
+expect smoke-with-the-key 'RESULT=keyed'
+
 # A smoke port something already answers on is refused before the candidate
 # boots: its failed HTTP bind only warns, so the occupant would answer for it.
 # The occupant here serves a 200 at /v1/models, so a smoke that boots anyway

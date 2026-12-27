@@ -82,6 +82,26 @@ impl RouterState {
         }
     }
 
+    /// [`enter`](Self::enter), or `None` if `budget` requests are in flight
+    /// already. The look and the count are one step, so of several requests for the
+    /// last place one gets it. A budget of 0 is no limit.
+    pub fn try_enter(
+        self: &Arc<Self>,
+        backend: BackendInstanceId,
+        budget: u32,
+    ) -> Option<InFlightGuard> {
+        let mut in_flight = self.lock();
+        let n = in_flight.entry(backend).or_insert(0);
+        if budget > 0 && *n >= budget {
+            return None;
+        }
+        *n += 1;
+        Some(InFlightGuard {
+            state: Arc::clone(self),
+            backend,
+        })
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<BackendInstanceId, u32>> {
         // The critical sections are a single HashMap op with no panic path, so
         // poisoning cannot originate here; recover the inner map if a *caller's*
@@ -131,6 +151,21 @@ mod tests {
         }
         // Both guards dropped → fully drained.
         assert_eq!(state.in_flight(&b), 0);
+    }
+
+    #[test]
+    fn try_enter_stops_at_the_budget() {
+        let state = Arc::new(RouterState::new());
+        let b = bid(1);
+        let first = state.try_enter(b, 2).unwrap();
+        let _second = state.try_enter(b, 2).unwrap();
+        assert!(state.try_enter(b, 2).is_none());
+        assert_eq!(state.in_flight(&b), 2, "a refusal counts nothing");
+        drop(first);
+        assert!(state.try_enter(b, 2).is_some());
+        // The guard of the line above is gone again.
+        assert_eq!(state.in_flight(&b), 1);
+        assert!(state.try_enter(b, 0).is_some(), "0 is no limit");
     }
 
     #[test]

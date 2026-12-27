@@ -6,7 +6,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-t13-199-close-1
 - **Question:** On the CI machines a Firecracker guest sometimes misses the 10 s that the live tests of `proxenos-sandbox` wait for its
   handshake, and the cause is not known (owed `release-readiness/t13/199`). Do these tests wait longer too, as the daemon's do since
   rr-t13-199-wait-2?
