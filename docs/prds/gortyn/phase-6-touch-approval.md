@@ -148,7 +148,10 @@ agent door of a sandbox on the Mac the operator sits at.
 - **The spend.** Each ask spends one use of the allowance, answered or not.
 - **The refusals.** Unanswered, declined, failed or withdrawn asks deny with a
   typed reason, and the agent is TOLD why, in its own ssh error line and in a
-  notice file inside the sandbox.
+  notice file inside the sandbox. *(2026-12-27: told is not learned. In a
+  repository without notes one of three agents never opened the file, and one
+  opened it after a later refusal had replaced the decline:
+  [T13zf](../release-readiness/results/T13zf-attended-runs.md), `future/0214`.)*
 
 **What it cannot do is the point** (ADR 0034 decision 3): a touch can only
 spend an allowance the phone signed, on its own screen, in advance. It never

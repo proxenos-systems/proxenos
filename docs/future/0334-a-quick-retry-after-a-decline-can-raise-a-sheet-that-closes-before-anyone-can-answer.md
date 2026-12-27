@@ -6,7 +6,8 @@
 > **Blocking:** Not blocking.
 > **Related:** [future/0214](0214-an-agent-learns-why-it-was-refused-only-when-its-repository-says-where-to-look.md)
 > (the runs that showed it), `docs/prds/gortyn/phase-6-touch-approval.md` (the
-> timeout and the wait after a decline), `docs/user/touch-id-approval.md`.
+> timeout and the wait after a decline), `docs/prds/gortyn/phase-7-yubikey-approval.md`,
+> `docs/user/touch-id-approval.md`, `docs/user/yubikey-approval.md`.
 
 ## What happens
 
@@ -14,8 +15,8 @@ An agent asks for a signature that needs approval, and the operator declines. Th
 agent asks again at once. The second sheet opens later, stays for a moment and closes
 by itself. Nobody can read and answer it in that time.
 
-Seen on 2026-12-27 with a timeout of 90 s (record T13zf, the unscored run of Claude Code
-with a second model):
+Seen on 2026-12-27 with a timeout of 90 s ([T13zf](../prds/release-readiness/results/T13zf-attended-runs.md),
+the unscored run of Claude Code with a second model):
 
 | UTC | What |
 |---|---|
@@ -33,6 +34,9 @@ After `k` asks in a row without an approval, the sandbox's line stays closed for
 `timeout × 2^(k−1)`. After the first decline that is exactly one timeout. A request that
 is queued `n` seconds after the decline therefore has about `n` seconds left when the
 line opens (`crates/proxenos-daemon/src/grants/signing/ask.rs`: `queue`, `backoff_secs`).
+
+This path is the same for every enrolled factor. So by the code a YubiKey's PIN and touch
+prompt, on macOS or Linux, is cut short in the same way. Only Touch ID was seen doing it.
 
 ## What it costs
 

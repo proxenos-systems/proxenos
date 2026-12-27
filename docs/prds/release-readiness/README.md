@@ -5454,6 +5454,9 @@ mac-dev, odin and mjolnir.)*
       after #812 merges, separately: #812 merges on Layer 1 alone, and this record does not
       wait for them. future/0214 and REL-9 stay open until the takes' record, a later record,
       lands.
+      *(Later, 2026-12-27: the takes ran and all three failed, so both stay open; see the T13zf
+      note at the end of this section. "Per seeded harness" is not exact: Claude Code and Pi are
+      seeded, Hermes is registered by hand.)*
   - **Gates.** macOS `scripts/gate.sh` (full) PASSED at 488ac47d, 368f0bfe, f4ef8487 and
     fd86b0df (app frontend SKIP: `app/node_modules` absent locally); `scripts/gate.sh win`
     PASSED at 488ac47d and in the pre-push hook at every push; `scripts/gate.sh avf` PASSED
@@ -7562,12 +7565,12 @@ Windows 11 with admin rights, the test's own process doing the helper's work; th
     another place than predicted, because Windows itself refused to add the folder; in both the
     create failed and the VM was ended. proxd with the installed helper was not run.
 
-*Close texts (2026-12-27, release-readiness/T13zf — the referenced form, as T6's block above: the item
-below is indexed by `results/T13zf.jsonl`, registered in `results/evidence-registry.json`. Docs
-only. The runs used proxd built from main ee75a5da. The raw files are kept privately, because they
-hold a home address and an account name; the record names their manifests by hash.)*
+*Dated note (2026-12-27, release-readiness/T13zf): the attended runs of future/0214's Acceptance 1.
+This is no close text and has no evidence record: the item did not hold and stays open. The facts,
+times and hashes are in [`results/T13zf-attended-runs.md`](results/T13zf-attended-runs.md). The raw
+files are kept privately, because they hold a home address and an account name.*
 
-- **future/0214 — a sandboxed agent learns why it was refused without its repository's help (Acceptance 1, Layer 1 alone): NOT MET**
+- **Acceptance 1 of future/0214, with Layer 1 alone: NOT MET.** All three valid runs failed.
   - **The runs** (2026-12-26, 23:35 to 23:45 PST, macOS 27.2, AVF, a throwaway seat at posture `on`): one
     task in a repository with no notes about Proxenos, a person at the Mac who declined every sheet. Claude
     Code 2.1.358, Hermes Agent 0.21.4 and Pi 0.80.2, all with Qwen3.8-Flash-Next-oQ4e-mtp on a local
@@ -7594,7 +7597,8 @@ hold a home address and an account name; the record names their manifests by has
     decline. That second request's sheet closed after about 2 s: `future/0334`, filed here.
   - **What this does not show:** a rate, or other models. The task did not ask why a step failed, by the
     operator's choice, so an agent that knew a reason and did not say it is told apart only by the raw files.
-  - **Fate:** Layer 2 opens. future/0214 stays Open with its gate, and REL-9 stays open.
+  - **Fate:** Layer 2 opens. That one SSH refusal can replace another in `agent-refusal`, the cause of
+    Claude Code's fail, is being fixed within future/0214. It stays Open with its gate, and REL-9 stays open.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
