@@ -7,7 +7,7 @@
 # with the rig's OWN processes only (it never touches a selfhost seat: each
 # daemon gets a private TMPDIR / XDG_RUNTIME_DIR, so no socket is stolen).
 #
-#   tools/reroot/rehearse-loopback.sh        # needs a built workspace:
+#   tools/reroot/rehearse-loopback.sh [--slow]   # needs a built workspace:
 #     cargo build -p proxenos-daemon -p proxenos-agora -p proxenos-test-client
 #     cargo build --manifest-path ee/Cargo.toml -p proxenos-entitlementd
 #     cargo build --manifest-path spikes/iroh-mesh/Cargo.toml --bin mesh-root --examples
@@ -38,7 +38,15 @@
 #    replaced); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
-#    stops A's minting (W3's cutoff check).
+#    stops A's minting (W3's cutoff check);
+#  - an issuer key change (steps 12 to 14): a second entitlementd with a key of
+#    its own takes the first one's place, agora restarts with only the new key
+#    pinned, and both seats come back without a restart of their own: one that
+#    still holds the old issuer's voucher, and one that has already fetched a
+#    new one. The old issuer's voucher admits nobody any more. With --slow, also
+#    a seat whose first forced refresh still reaches the old service: it comes
+#    back at its next one, 10 minutes later. The second service starts on the
+#    first one's port, which stands in for a DNS change; there is no DNS here.
 # The known limit, from the tree: a plain-HTTP relay can never enter a
 # signed relay ceiling (mint requires https), and at installed epoch > 0 an
 # empty ceiling is LAN-only, which also keeps the voucher fetch dormant. So
@@ -48,6 +56,13 @@
 # transcript. Nothing here is the phone: the simulator suite's ReRootGenesis
 # proves the phone half.
 set -euo pipefail
+
+SLOW=0
+case "${1:-}" in
+  "") ;;
+  --slow) SLOW=1 ;;
+  *) echo "usage: ${0##*/} [--slow]" >&2; exit 2 ;;
+esac
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The kits' helpers (sha256_of, state_lock_free); the rig's own die/ok/step
@@ -75,9 +90,10 @@ step() { printf '\n== %s\n' "$*"; }
 ok() { printf 'OK    %s\n' "$*"; }
 die() { printf 'FAIL  %s\n' "$*"; echo "logs: $RUN" >&2; exit 1; }
 
-pids=()
 cleanup() {
-  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  # Only what this shell still knows as its own running jobs: the id of a daemon
+  # that ended earlier can belong to somebody else by now.
+  for p in $(jobs -rp); do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
   # The socket base: each seat removes its sockets on SIGTERM, leaving empty
   # per-seat dirs. rmdir removes only an empty dir, so a socket a seat left
@@ -135,7 +151,6 @@ start_seat() { # n
   TMPDIR="$SOCK/$1" XDG_RUNTIME_DIR="$SOCK/$1" RUST_LOG=info,mesh=debug \
     "$BIN/proxd" --state-dir "$s" >> "$RUN/seat$1.log" 2>&1 &
   eval "SEAT$1_PID=$!"
-  pids+=("$!")
 }
 stop_seat() { # n — the rig's own process, then the state lock must be free
   local pid
@@ -165,9 +180,10 @@ step "2. entitlementd (A comp'd) and agora booted on A"
 "$EE_BIN/proxenos-entitlementd" comp --db "$RUN/ent.db" add "$HASH_A" --until never > /dev/null
 "$EE_BIN/proxenos-entitlementd" serve --db "$RUN/ent.db" --issuer-key-file "$RUN/issuer.key" \
   --listen "127.0.0.1:$ENT_PORT" > "$RUN/entitlementd.log" 2>&1 &
-pids+=("$!")
+ENT_PID=$!
 cp "$W/A/$AGORA.secret" "$RUN/agora.transport.key"
 chmod 600 "$RUN/agora.transport.key"
+PINNED="$RUN/issuer.pub.sec1" # the one issuer agora pins
 agora_config() { # root dir
   cat > "$RUN/agora.toml" <<EOF
 root_pub        = "$1/root-pub.sec1"
@@ -179,7 +195,7 @@ events_jsonl    = "$EVENTS"
 http_bind = "127.0.0.1:$RELAY_PORT"
 
 [relay.entitlement]
-issuer_pubs = ["$RUN/issuer.pub.sec1"]
+issuer_pubs = ["$PINNED"]
 
 [coordinator]
 transport_key = "$RUN/agora.transport.key"
@@ -190,7 +206,6 @@ EOF
 start_agora() {
   RUST_LOG=info "$BIN/proxenos-agora" --config "$RUN/agora.toml" >> "$RUN/agora.log" 2>&1 &
   AGORA_PID=$!
-  pids+=("$AGORA_PID")
 }
 agora_config "$W/A"
 start_agora
@@ -399,5 +414,118 @@ code_b=$(voucher_code "$W/B/root-pub.sec1")
 [ "$code_a" != 200 ] || die "A still mints after its comp row was removed"
 [ "$code_b" = 200 ] || die "B does not mint ($code_b)"
 ok "A → $code_a, B → $code_b"
+
+step "12. an issuer key change, set up: a second entitlementd with a key of its own; seat1 on the daily refresh"
+ISSUER2="$RUN/issuer-2.pub.sec1"
+"$EE_BIN/proxenos-entitlementd" keygen --out "$RUN/issuer-2.key" --pub-out "$ISSUER2" > /dev/null
+KEY1=$(sha256_of "$RUN/issuer.pub.sec1" | cut -c1-16) KEY2=$(sha256_of "$ISSUER2" | cut -c1-16)
+[ "$KEY1" != "$KEY2" ] || die "both issuers have one key id"
+"$EE_BIN/proxenos-entitlementd" comp --db "$RUN/ent-2.db" add "$HASH_B" --until never > /dev/null
+# What the relay says of a voucher whose issuer it does not pin.
+FOREIGN="invalid voucher (unknown_issuer)"
+OLD_VOUCHER="$RUN/old-issuer.voucher"
+# Whether a voucher file holds an issuer's key id: its bytes, looked for as hex in
+# the decoded file. That the file has changed says nothing: a seat can fetch twice
+# from one service.
+issued_by() { # voucher file, key id
+  local bytes
+  bytes=$(python3 -I -c 'import base64, sys
+text = open(sys.argv[1]).read().strip()
+print(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).hex())' "$1") || return 1
+  [[ "$bytes" == *"$2"* ]]
+}
+start_ent() { # 1 (the first service) or 2, always on $ENT_PORT
+  local db="$RUN/ent.db" key="$RUN/issuer.key"
+  if [ "$1" = 2 ]; then db="$RUN/ent-2.db" key="$RUN/issuer-2.key"; fi
+  "$EE_BIN/proxenos-entitlementd" serve --db "$db" --issuer-key-file "$key" \
+    --listen "127.0.0.1:$ENT_PORT" >> "$RUN/entitlementd-$1.log" 2>&1 &
+  ENT_PID=$!
+  wait_for 30 "entitlementd $1 answers /healthz" curl -fsS "http://127.0.0.1:$ENT_PORT/healthz"
+}
+stop_ent() {
+  kill "$ENT_PID"
+  wait "$ENT_PID" 2>/dev/null || true
+}
+restart_agora() {
+  kill "$AGORA_PID"
+  wait "$AGORA_PID" 2>/dev/null || true
+  start_agora
+}
+# The rig's 60 s refresh would hide the forced one, so seat1 gets the default, a day.
+stop_seat 1
+sed '/^refresh_secs/d' "$W/seat1/config.toml" > "$RUN/seat1-config.daily"
+cp "$RUN/seat1-config.daily" "$W/seat1/config.toml"
+from=$(mark)
+start_seat 1
+wait_for 60 "seat1 admitted on the first issuer's voucher" allowed_in "$EP1" "$HASH_B" "$from"
+cp "$W/seat1/mesh/voucher.b64" "$OLD_VOUCHER"
+issued_by "$OLD_VOUCHER" "$KEY1" || die "seat1's voucher does not hold the first issuer's key id"
+if issued_by "$OLD_VOUCHER" "$KEY2"; then die "seat1's voucher holds the second issuer's key id already"; fi
+ok "issuer $KEY1 is pinned; the second issuer is $KEY2"
+
+step "13. the change: the second service in the first one's place, then agora with ONLY the new key"
+stop_ent
+start_ent 2
+# seat2 still refreshes every 60 s: it fetches a new voucher in the gap.
+wait_for 120 "seat2 holds a new voucher before agora restarts" issued_by "$W/seat2/mesh/voucher.b64" "$KEY2"
+issued_by "$W/seat1/mesh/voucher.b64" "$KEY1" || die "seat1 has fetched from the second service: it no longer stands for a seat with the old voucher"
+from=$(mark)
+from1=$(seat_mark 1) from2=$(seat_mark 2)
+PINNED="$ISSUER2"
+agora_config "$W/B"
+t0=$SECONDS
+restart_agora
+wait_for 30 "agora boot-seeded B again" filled_slot "$HASH_B" "$from"
+wait_for 90 "seat1's old voucher is refused: $FOREIGN" entitlement_denied "$EP1" "$FOREIGN" "$from"
+wait_for 60 "seat1 forces one refresh" seat_logged 1 "$from1" "forcing one voucher refresh" "$RELAY"
+wait_for 90 "seat2, bound with its old voucher, binds again with the new one" \
+  seat_logged 2 "$from2" "managed relay gated and the fresh credential is unpresentable" "rebinding"
+wait_for 120 "seat1 admitted on the second issuer's voucher" allowed_in "$EP1" "$HASH_B" "$from"
+printf '      seat1 back %s s after agora was stopped\n' "$((SECONDS - t0))"
+wait_for 120 "seat2 admitted on the second issuer's voucher" allowed_in "$EP2" "$HASH_B" "$from"
+printf '      seat2 back at the latest %s s after agora was stopped\n' "$((SECONDS - t0))"
+for p in "$SEAT1_PID" "$SEAT2_PID"; do kill -0 "$p" || die "a seat's process ended"; done
+for n in 1 2; do
+  issued_by "$W/seat$n/mesh/voucher.b64" "$KEY2" || die "seat$n was admitted, but its cache does not hold the second issuer's key id"
+done
+ok "both came back by themselves (processes $SEAT1_PID and $SEAT2_PID, never restarted)"
+
+step "14. the first issuer's voucher admits nobody any more"
+stop_seat 1
+cp "$W/seat1/mesh/voucher.b64" "$RUN/seat1-new.voucher"
+cp "$OLD_VOUCHER" "$W/seat1/mesh/voucher.b64"
+sed "s|http://127.0.0.1:$ENT_PORT|http://127.0.0.1:9|" "$RUN/seat1-config.daily" > "$W/seat1/config.toml"
+from=$(mark)
+start_seat 1
+wait_for 60 "seat1 with the old voucher and no service: $FOREIGN" entitlement_denied "$EP1" "$FOREIGN" "$from"
+sleep 10
+if allowed_in "$EP1" "$HASH_B" "$from"; then die "14: the first issuer's voucher was admitted"; fi
+ok "no admission within 10 s of the refusal"
+stop_seat 1
+cp "$RUN/seat1-new.voucher" "$W/seat1/mesh/voucher.b64"
+cp "$RUN/seat1-config.daily" "$W/seat1/config.toml"
+from=$(mark)
+start_seat 1
+wait_for 60 "the same seat with the new voucher is admitted" allowed_in "$EP1" "$HASH_B" "$from"
+
+if [ "$SLOW" = 1 ]; then
+  step "15. --slow: seat1's first forced refresh still reaches the first service"
+  stop_seat 1
+  stop_ent
+  start_ent 1
+  cp "$OLD_VOUCHER" "$W/seat1/mesh/voucher.b64"
+  from=$(mark)
+  from1=$(seat_mark 1)
+  start_seat 1
+  wait_for 90 "seat1 forces a refresh, which the first service answers" seat_logged 1 "$from1" "forcing one voucher refresh" "$RELAY"
+  t0=$SECONDS
+  sleep 30
+  if allowed_in "$EP1" "$HASH_B" "$from"; then die "15: a voucher of the first issuer was admitted"; fi
+  stop_ent
+  start_ent 2
+  wait_for 780 "seat1 comes back at its next forced refresh" allowed_in "$EP1" "$HASH_B" "$from"
+  printf '      %s s after the first forced refresh (its limit is 600 s)\n' "$((SECONDS - t0))"
+  [ "$((SECONDS - t0))" -ge 540 ] || die "15: seat1 came back too early for a second forced refresh"
+fi
 
 step "PASS — the rehearsal's claims held; logs and artifacts: $W"

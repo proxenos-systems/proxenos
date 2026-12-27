@@ -898,6 +898,12 @@ again; 10. agora's swap to B's root and boot snapshot seats both as members
 of the boot slot B; 11. `comp remove` A: A's voucher request answers 404,
 B's 200.
 
+Steps 12 to 14 rehearse something else, an issuer key change, which is no
+part of a re-root: a second entitlementd with its own key takes the first
+one's place, agora restarts with only the new key pinned, both seats come
+back by themselves, and the old issuer's voucher admits nobody. `--slow` adds
+a seat whose first forced refresh still reaches the old service.
+
 **Its limits, from the tree:** a plain-HTTP relay can never enter a signed
 relay ceiling (mint requires https), and at installed epoch > 0 an empty
 ceiling is LAN-only and keeps the voucher fetch dormant. So the relay half
