@@ -662,10 +662,11 @@ pub(crate) enum Event {
         reply: oneshot::Sender<proxenos_proto::ipc::QueryMeshStatusResponse>,
     },
     /// A coordinator client's session edge (byzantion/6.1): tracks whether a
-    /// live session exists per target — RAM-only advisory retention for the
-    /// status report. Coordinator connections are deliberately NOT registry
-    /// entries (their liveness is fetch success), so connectedness reaches
-    /// the loop as its own signal.
+    /// live session exists per target, in RAM only: for the status report, for
+    /// which listings are live, and for who is still followed as a coordinator.
+    /// Coordinator connections are deliberately NOT registry entries (their
+    /// liveness is fetch success), so connectedness reaches the loop as its own
+    /// signal.
     CoordinatorSession { id: MeshId, connected: bool },
     /// A freshly fetched entitlement voucher (byzantion/10.5a — the daemon's
     /// [`crate::RelayAuthClient`] sends these): the loop stores it and cycles
@@ -1533,10 +1534,12 @@ pub(crate) struct SupervisorCore {
     /// (never injected).
     coord: Option<Arc<CoordServerState>>,
     /// One derived coordinator client per directory-learned serving member
-    /// (byzantion/5.4): reconciled every tick against membership ∩
-    /// directory-`coord`; the token cancels a client whose target stops
-    /// qualifying. Static `[[mesh.coordinators]]` clients are NOT here —
-    /// they spawn once in `run()` and always win a conflict.
+    /// (byzantion/5.4): reconciled every tick against membership ∩ (the
+    /// coordinators by the client directory, as
+    /// [`is_coordinator`](Self::is_coordinator) decides, ∪ the serving directory's);
+    /// the token cancels a client whose target stops qualifying. Static
+    /// `[[mesh.coordinators]]` clients are NOT here — they spawn once in `run()` and
+    /// always win a conflict.
     coord_clients: HashMap<MeshId, CancellationToken>,
     /// The static coordinator ids (the derived reconcile's exclusion set —
     /// a static entry always wins its derived twin).
@@ -1577,9 +1580,17 @@ pub(crate) struct SupervisorCore {
     last_presence: HashMap<MeshId, PeerRecord>,
     /// Coordinator targets with a live client session (byzantion/6.1 —
     /// advisory; fed by [`Event::CoordinatorSession`] edges from the client
-    /// tasks). Presence in the set IS connectedness; entries prune with
-    /// their derived clients.
-    coordinator_sessions: HashSet<MeshId>,
+    /// tasks, and by each listing, which comes over a session). Presence in the
+    /// map IS connectedness; the value says whether a listing has come over the
+    /// present session; until then the one held is only kept. Entries prune with their
+    /// derived clients.
+    coordinator_sessions: HashMap<MeshId, bool>,
+    /// When each coordinator last had a session: its start, each listing that came
+    /// over it, then its end. An entry says to
+    /// [`is_coordinator`](Self::is_coordinator) that the seat did reach it, and its
+    /// time whether [`COORDINATOR_KEPT_FOR`] is over; entries prune with their
+    /// derived clients.
+    coordinator_heard: HashMap<MeshId, tokio::time::Instant>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
     /// [`InstallGate::reevaluate_refused`]. The core's own: only a
@@ -1602,6 +1613,14 @@ pub(crate) struct SupervisorCore {
     #[cfg(test)]
     serving_started: Arc<std::sync::atomic::AtomicUsize>,
 }
+
+/// How long after its last session a coordinator is followed whatever the live
+/// listings say. A choice, not a measurement: three days cover a weekend. The time
+/// that a machine sleeps does not count on macOS and Linux (`proxenos-daemon`'s
+/// `host_clock`), so there it can be longer by the clock on the wall. One that stopped
+/// serving costs a refused dial about once a minute for this long, and longer while no
+/// live listing names it.
+const COORDINATOR_KEPT_FOR: Duration = Duration::from_secs(72 * 3600);
 
 /// Entries one coordinator's directory listing may contribute (M8/R29). A
 /// listing is remote-supplied and had no bound of any kind; the directory is
@@ -3005,27 +3024,78 @@ impl SupervisorCore {
         self.prune_agent_slots();
     }
 
-    /// Every coordinator's directory slice, unioned by peer. Sources are
-    /// visited in `MeshId` order and the FIRST slice carrying a peer wins, so
-    /// the result is deterministic and one coordinator cannot silently
-    /// restate another's row for the same peer.
+    /// Every coordinator's directory slice, unioned by peer, each peer's row as
+    /// [`directory_entry`](Self::directory_entry) picks it.
     fn directory_union(&self) -> BTreeMap<MeshId, &DirEntry> {
-        let mut out: BTreeMap<MeshId, &DirEntry> = BTreeMap::new();
-        for slice in self.directory.values() {
-            for (peer, entry) in slice {
-                out.entry(*peer).or_insert(entry);
-            }
-        }
-        out
+        let peers = self.directory.values().flat_map(HashMap::keys);
+        peers
+            .filter_map(|peer| Some((*peer, self.directory_entry(peer)?)))
+            .collect()
     }
 
-    /// One peer's advisory directory row, under the same first-source-wins
-    /// rule as [`SupervisorCore::directory_union`].
+    /// Whether what this seat holds of a coordinator's listing came over the session
+    /// that it has with it now. After a session ends the listing is only kept, until
+    /// the next session brings a new one.
+    fn listing_is_live(&self, source: &MeshId) -> bool {
+        self.coordinator_sessions.get(source) == Some(&true)
+    }
+
+    /// One peer's advisory directory row. A coordinator's listing is live or only
+    /// kept ([`listing_is_live`](Self::listing_is_live)), and a kept one's rows
+    /// still derive dials while that coordinator is away. A live listing counts
+    /// before a kept one; among the live ones, and among the kept ones, the peer's
+    /// own word about itself is first and the others follow in `MeshId` order. So the
+    /// answer is deterministic, and nobody restates a coordinator's row while
+    /// this seat hears it itself. A row about a peer that is no coordinator
+    /// reaches this seat only through one, and nothing proves it.
     fn directory_entry(&self, peer: &MeshId) -> Option<&DirEntry> {
+        self.first_row(peer, |_| true)
+    }
+
+    /// The first of a peer's rows, in the order of
+    /// [`directory_entry`](Self::directory_entry), that `counts` lets count.
+    fn first_row(&self, peer: &MeshId, counts: impl Fn(&DirEntry) -> bool) -> Option<&DirEntry> {
         self.directory
-            .values()
-            .find_map(|slice| slice.get(peer).map(|e| (peer, e)))
-            .map(|(_, e)| e)
+            .iter()
+            .filter_map(|(source, slice)| {
+                let kept = !self.listing_is_live(source);
+                Some(((kept, source != peer, source), slice.get(peer)?))
+            })
+            .filter(|(_, entry)| counts(entry))
+            .min_by_key(|(order, _)| *order)
+            .map(|(_, entry)| entry)
+    }
+
+    /// Whether `peer` is followed as a coordinator, as far as the directories say.
+    /// Live listings are asked first, and one that says that it serves is enough,
+    /// whatever the others say.
+    ///
+    /// One that this seat had a session with stays until a live listing names it and
+    /// none says that it serves, and for [`COORDINATOR_KEPT_FOR`] after its last
+    /// session even then. A listing that does not name it says nothing, and no listing
+    /// at all says nothing: after a long outage the first coordinator to come back
+    /// must not end the clients of the others by its silence. For one that this seat
+    /// has never reached, the listings are all it has: the live ones that name it, or
+    /// the kept ones where none does.
+    ///
+    /// Two more ways out are not decided here but in
+    /// [`reconcile_coordinator_clients`](Self::reconcile_coordinator_clients): it is no
+    /// member any more, or this seat has lost its own key. Then its client ends and
+    /// what this seat knew of it is forgotten; a configured coordinator's listing, or
+    /// this seat's own directory where it serves, can name it again.
+    fn is_coordinator(&self, peer: &MeshId) -> bool {
+        let (live, kept): (Vec<_>, Vec<_>) = self
+            .directory
+            .iter()
+            .filter_map(|(source, slice)| Some((source, slice.get(peer)?.coord)))
+            .partition(|(source, _)| self.listing_is_live(source));
+        let heard = self.coordinator_heard.get(peer);
+        if live.is_empty() {
+            return heard.is_some() || kept.iter().any(|(_, coord)| *coord);
+        }
+        self.coordinator_sessions.contains_key(peer)
+            || heard.is_some_and(|at| at.elapsed() < COORDINATOR_KEPT_FOR)
+            || live.iter().any(|(_, coord)| *coord)
     }
 
     /// The current dial-target list: the static list (the manual override —
@@ -3163,18 +3233,20 @@ impl SupervisorCore {
     }
 
     /// Reconcile the derived coordinator clients (byzantion/5.4): fetch
-    /// targets = membership ∩ directory entries advertising `coord` (the
-    /// client directory ∪ the serving directory), never self, never a
+    /// targets = membership ∩ (the coordinators by the client directory, as
+    /// [`is_coordinator`](Self::is_coordinator) decides, ∪ the serving
+    /// directory's entries advertising `coord`), never self, never a
     /// static `[[mesh.coordinators]]` id (a static entry always wins its
     /// derived twin — the manual override). One `coordinator::client` per
     /// target, spawned under a child of run()'s token and cancelled when
-    /// the target stops qualifying (left the set or stopped advertising), and
+    /// the target stops qualifying (left the set, or neither directory makes
+    /// it a coordinator any more), and
     /// when this seat loses its own capability key
     /// ([`follow_own_key`](Self::follow_own_key)).
     /// The semantic bar: a seat that reaches ANY one coordinator learns the
     /// others with zero config.
     fn reconcile_coordinator_clients(&mut self) {
-        self.prune_static_coordinators();
+        self.prune_removed_coordinators();
         let Some(shutdown) = self.coord_shutdown.clone() else {
             return; // the loop is not running (deterministic-test posture)
         };
@@ -3191,9 +3263,16 @@ impl SupervisorCore {
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            for (id, entry) in self.directory_union() {
-                if entry.coord && id != self.local_id && set.contains_at(&id, now) {
-                    desired.insert(id, entry.relay_url.clone());
+            // A client whose coordinator no listing names any more is asked too.
+            let named = self.directory.values().flat_map(HashMap::keys);
+            for id in named.chain(self.coord_clients.keys()) {
+                if *id != self.local_id && self.is_coordinator(id) && set.contains_at(id, now) {
+                    // From a row that names it as a coordinator: the first of all can
+                    // be older, from before it served, and name another relay. Only a
+                    // client that runs already can be without one, and needs none.
+                    let row = self.first_row(id, |e| e.coord);
+                    let relay_url = row.and_then(|e| e.relay_url.clone());
+                    desired.insert(*id, relay_url);
                 }
             }
             for e in served {
@@ -3212,6 +3291,7 @@ impl SupervisorCore {
 
         // Cancel clients whose target no longer qualifies…
         let sessions = &mut self.coordinator_sessions;
+        let heard = &mut self.coordinator_heard;
         let directory = &mut self.directory;
         self.coord_clients.retain(|id, token| {
             if desired.contains_key(id) {
@@ -3225,6 +3305,7 @@ impl SupervisorCore {
                 // and a dropped coordinator's stale rows must not keep
                 // deriving dials.
                 sessions.remove(id);
+                heard.remove(id);
                 directory.remove(id);
                 false
             }
@@ -3263,26 +3344,45 @@ impl SupervisorCore {
         }
     }
 
+    /// This seat has a session with a coordinator, which has just begun or has just
+    /// brought a listing (`listed`). Only of one still followed: what a dropped client
+    /// sent can come late, and must not bring the client back. Returns whether it is
+    /// still followed.
+    fn coordinator_heard_from(&mut self, id: MeshId, listed: bool) -> bool {
+        let followed =
+            self.coord_clients.contains_key(&id) || self.static_coordinator_ids.contains(&id);
+        if followed {
+            self.coordinator_sessions.insert(id, listed);
+            self.coordinator_heard
+                .insert(id, tokio::time::Instant::now());
+        }
+        followed
+    }
+
     /// Whether a coordinator's word is still taken: a current member at
     /// this instant, or anyone before the first install (epoch 0).
     fn coordinator_admitted(&self, id: &MeshId) -> bool {
         crate::coordinator::admitted(&self.installed, &self.authorized, id)
     }
 
-    /// A static `[[mesh.coordinators]]` client is config and is never
-    /// cancelled: when its coordinator stops being a member it parks itself
-    /// (t13/92). Its advisory session entry and its directory slice go here,
-    /// as a dropped derived client's do (M8/R29): nothing a non-member says
-    /// keeps deriving dials. Epoch 0 prunes nothing (no set to judge by).
-    fn prune_static_coordinators(&mut self) {
+    /// What this seat holds of a coordinator that is no member any more goes: its
+    /// advisory session entry and its directory slice (M8/R29). Nothing a
+    /// non-member says keeps deriving dials, or decides who else is followed, so
+    /// this comes before the reconcile asks the listings. A derived client is then
+    /// cancelled there; a static `[[mesh.coordinators]]` one is config, is never
+    /// cancelled, and parks itself (t13/92). Epoch 0 prunes nothing (no set to
+    /// judge by).
+    fn prune_removed_coordinators(&mut self) {
         let gone: Vec<MeshId> = self
             .static_coordinator_ids
             .iter()
+            .chain(self.coord_clients.keys())
             .filter(|id| !self.coordinator_admitted(id))
             .copied()
             .collect();
         for id in gone {
             self.coordinator_sessions.remove(&id);
+            self.coordinator_heard.remove(&id);
             self.directory.remove(&id);
         }
     }
@@ -3904,6 +4004,14 @@ impl SupervisorCore {
                     tracing::debug!(target: "mesh", coordinator = %hex(&source), "directory listing from a non-member dropped");
                     return;
                 }
+                // It came over a session. One whose entry was pruned while its
+                // coordinator was no member, and which outlived that, counts again.
+                // A late one from a dropped client adds nothing: its slice went
+                // with the client, and nothing would remove a new one.
+                if !self.coordinator_heard_from(source, true) {
+                    tracing::debug!(target: "mesh", coordinator = %hex(&source), "directory listing from a dropped coordinator client ignored");
+                    return;
+                }
                 // Advisory; malformed ids are dropped (the directory can
                 // never widen anything — membership gates at dial AND
                 // admission). Replaced per SOURCE, not wholesale (M8/R29),
@@ -3972,9 +4080,13 @@ impl SupervisorCore {
             }
             Event::CoordinatorSession { id, connected } => {
                 if connected {
-                    self.coordinator_sessions.insert(id);
+                    self.coordinator_heard_from(id, false);
                 } else {
                     self.coordinator_sessions.remove(&id);
+                    // Only of one still followed, as at the start.
+                    if let Some(at) = self.coordinator_heard.get_mut(&id) {
+                        *at = tokio::time::Instant::now();
+                    }
                 }
             }
             Event::SetRelayAuth { token } => self.set_relay_auth(token),
@@ -4804,7 +4916,7 @@ impl SupervisorCore {
             .map(|(id, origin)| proto::MeshCoordinatorConnProto {
                 endpoint_id: id.to_vec(),
                 origin: origin.to_string(),
-                connected: self.coordinator_sessions.contains(&id),
+                connected: self.coordinator_sessions.contains_key(&id),
             })
             .collect();
         connections.sort_by(|a, b| a.endpoint_id.cmp(&b.endpoint_id));
@@ -5999,7 +6111,8 @@ impl MeshSupervisor {
             capability_key_path: cfg.capability_key_path,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             // The boot install already consumed these bytes (remembered
             // verdict-independently, exactly as on_tick records them) — the
@@ -8209,7 +8322,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1.clone()),
             reevaluate_refused: Mutex::new(None),
@@ -8353,7 +8467,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
@@ -9646,7 +9761,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
@@ -9659,6 +9775,7 @@ mod tests {
             serving_started: Arc::default(),
         };
         core.on_tick(Some(snap), now_unix());
+        core.static_coordinator_ids.insert(TEST_COORD);
         let dir_entry = |relay: &str| Event::DirectoryListing {
             source: TEST_COORD,
             entries: vec![crate::coord::NodeAddr {
@@ -9798,7 +9915,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap),
             reevaluate_refused: Mutex::new(None),
@@ -9850,6 +9968,7 @@ mod tests {
         };
         core.registry.entry(id_x).or_default().push(x_entry);
         // The directory advertises inference for dev-d only.
+        core.static_coordinator_ids.insert(TEST_COORD);
         core.on_event(Event::DirectoryListing {
             source: TEST_COORD,
             entries: vec![
@@ -10058,7 +10177,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1),
             reevaluate_refused: Mutex::new(None),
@@ -10523,6 +10643,7 @@ mod tests {
             relay_url: relay.map(String::from),
             published_at_unix: 1,
         };
+        sup.core.static_coordinator_ids.insert(TEST_COORD);
         sup.core.on_event(Event::DirectoryListing {
             source: TEST_COORD,
             entries: vec![
@@ -10614,6 +10735,7 @@ mod tests {
         };
 
         // A knows about M.
+        sup.core.static_coordinator_ids.extend([coord_a, coord_b]);
         sup.core.on_event(Event::DirectoryListing {
             source: coord_a,
             entries: vec![entry(id_m)],
@@ -10713,6 +10835,7 @@ mod tests {
         // Ten "poll ticks", each carrying a fresh batch of fabricated
         // non-member peers with an out-of-ceiling relay hint — the exact
         // shape a hostile or compromised coordinator can drive forever.
+        sup.core.static_coordinator_ids.insert(TEST_COORD);
         for round in 0..10u8 {
             let mut entries = vec![entry(id_m, Some("https://dir.example"))];
             for i in 0..50u8 {
@@ -10777,6 +10900,7 @@ mod tests {
         let cfg = config(&paths, inert_keepalive(), vec![]);
         let (_tap, mut sup) = start_tapped(cfg).await;
 
+        sup.core.static_coordinator_ids.insert(TEST_COORD);
         sup.core.on_event(Event::DirectoryListing {
             source: TEST_COORD,
             entries: vec![coord::NodeAddr {
@@ -11618,7 +11742,8 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
-            coordinator_sessions: HashSet::new(),
+            coordinator_sessions: HashMap::new(),
+            coordinator_heard: HashMap::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             reevaluate_refused: Mutex::new(None),
@@ -18734,7 +18859,7 @@ mod tests {
             "the removed coordinator's slice is pruned"
         );
         assert!(
-            !core.coordinator_sessions.contains(&id_static),
+            !core.coordinator_sessions.contains_key(&id_static),
             "and its session entry"
         );
         assert!(
@@ -18799,7 +18924,7 @@ mod tests {
             authorized.clone(),
             core.installed.clone(),
         )));
-        core.static_coordinator_ids = [id_static].into_iter().collect();
+        core.static_coordinator_ids = [id_static, TEST_COORD].into_iter().collect();
         core.coord_shutdown = Some(CancellationToken::new());
         assert!(
             core.try_install(&snap1, SnapshotSource::File, now_unix())
@@ -18851,6 +18976,449 @@ mod tests {
             vec![id_srv]
         );
         assert!(token.is_some_and(|t| !t.is_cancelled()));
+    }
+
+    /// A core with two members that may coordinate, `told` and `other`, and one
+    /// more, `peer`. No client runs yet. With it, the signed list of a later epoch,
+    /// with `told` or without.
+    async fn core_with_two_coordinators(
+        told: MeshId,
+        other: MeshId,
+        peer: MeshId,
+    ) -> (SupervisorCore, impl Fn(u64, bool) -> Vec<u8>) {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [
+            (id_self, "00000000-0000-4000-8000-00000000d5e1"),
+            (told, "00000000-0000-4000-8000-00000000c0a1"),
+            (other, "00000000-0000-4000-8000-00000000c0b2"),
+            (peer, "00000000-0000-4000-8000-0000000000d2"),
+        ];
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap()
+            .0,
+        );
+        let mut core = det_core(
+            transport,
+            authorized,
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        core.coord_shutdown = Some(CancellationToken::new());
+        let list = move |epoch, with_told| {
+            let named = |(id, _): &([u8; 32], &str)| with_told || *id != told;
+            let members: Vec<_> = members.iter().copied().filter(named).collect();
+            snapshot_bytes(&root, epoch, &members, &[])
+        };
+        assert!(
+            core.try_install(&list(1, true), SnapshotSource::File, now_unix())
+                .installed()
+        );
+        (core, list)
+    }
+
+    /// `source` lists `rows`: each an id, its services and its relay.
+    fn listed(core: &mut SupervisorCore, source: MeshId, rows: &[(MeshId, &[&str], &str)]) {
+        let entries = rows
+            .iter()
+            .map(|(id, services, relay)| crate::coord::NodeAddr {
+                endpoint_id: id.to_vec(),
+                services: services.iter().map(|s| s.to_string()).collect(),
+                relay_url: Some(relay.to_string()),
+                published_at_unix: 1,
+            })
+            .collect();
+        core.on_event(Event::DirectoryListing { source, entries });
+    }
+
+    /// The client of a learned coordinator starts with the relay of the row that names
+    /// it as one, also where another coordinator's older row sorts first.
+    #[tokio::test]
+    async fn a_learned_coordinators_client_starts_with_the_relay_of_a_row_that_says_so() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::PRESENCE_SERVICE, crate::COORD_SERVICE];
+        let learned = [3; 32];
+        for (old, new) in [([1; 32], [2; 32]), ([2; 32], [1; 32])] {
+            let (mut core, _) = core_with_two_coordinators(old, new, learned).await;
+            core.static_coordinator_ids.extend([old, new]);
+            for id in [old, new] {
+                core.on_event(Event::CoordinatorSession {
+                    id,
+                    connected: true,
+                });
+            }
+            listed(&mut core, old, &[(learned, PRESENCE, "https://a.example")]);
+            listed(&mut core, new, &[(learned, COORD, "https://b.example")]);
+            // Only the old row's relay is signed, so a client that starts with the
+            // other one says that it leaves it out, and one that starts with the old
+            // one or with none does not. Every dial fails at once.
+            let signed = proxenos_mesh_cert::RelayEntry {
+                name: "one".into(),
+                url: "https://a.example".into(),
+                roles: 0,
+                region: String::new(),
+            };
+            core.ceiling.write().unwrap().effective = effective_relays(&[signed], None);
+            core.transport.close().await;
+
+            let log = crate::carrier::testing::Warns::default();
+            let _logged = tracing::subscriber::set_default(log.clone());
+            core.reconcile_coordinator_clients();
+            let said = |what: &str| log.said().iter().any(|line| line == what);
+            let dialed = async {
+                while !said("coordinator dial failed") {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(PATIENCE, dialed)
+                .await
+                .expect("the client dials");
+            assert!(said("relay_hint_stripped"), "old row from {old:?}");
+        }
+    }
+
+    /// One coordinator's word that another is none does not end the client of that
+    /// other one, whichever of the two sorts first: while it lists itself over a live
+    /// session, and for three days after its last session. Then the client and its
+    /// listing go, and a late start, listing and end of that client's session bring
+    /// neither back.
+    #[tokio::test]
+    async fn one_coordinators_word_does_not_end_the_client_of_another() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::PRESENCE_SERVICE, crate::COORD_SERVICE];
+        for (told, other) in [([1u8; 32], [2u8; 32]), ([2u8; 32], [1u8; 32])] {
+            let (mut core, _) = core_with_two_coordinators(told, other, [3; 32]).await;
+            let session = |core: &mut SupervisorCore, id, connected| {
+                core.on_event(Event::CoordinatorSession { id, connected });
+            };
+            let follows = |core: &mut SupervisorCore| {
+                core.reconcile_coordinator_clients();
+                (
+                    core.coord_clients.contains_key(&other),
+                    core.directory.contains_key(&other),
+                )
+            };
+            core.static_coordinator_ids.insert(told);
+            session(&mut core, told, true);
+            listed(
+                &mut core,
+                told,
+                &[
+                    (told, COORD, "https://a.example"),
+                    (other, COORD, "https://a.example"),
+                ],
+            );
+            assert_eq!(follows(&mut core), (true, false), "learned");
+            session(&mut core, other, true);
+            listed(&mut core, other, &[(other, COORD, "https://a.example")]);
+
+            listed(
+                &mut core,
+                told,
+                &[
+                    (told, COORD, "https://a.example"),
+                    (other, PRESENCE, "https://a.example"),
+                ],
+            );
+            assert_eq!(follows(&mut core), (true, true), "its own word counts");
+            // One that this seat never had a session with is followed too, on the
+            // word of either.
+            let peer = [3; 32];
+            listed(
+                &mut core,
+                other,
+                &[
+                    (other, COORD, "https://a.example"),
+                    (peer, COORD, "https://a.example"),
+                ],
+            );
+            listed(
+                &mut core,
+                told,
+                &[
+                    (other, PRESENCE, "https://a.example"),
+                    (peer, PRESENCE, "https://a.example"),
+                ],
+            );
+            assert_eq!(follows(&mut core), (true, true));
+            assert!(core.coord_clients.contains_key(&peer), "one word is enough");
+
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(3600)).await;
+            session(&mut core, other, false);
+            assert_eq!(
+                follows(&mut core),
+                (true, true),
+                "its session has just ended"
+            );
+            tokio::time::advance(Duration::from_secs(72 * 3600 - 1)).await;
+            assert_eq!(follows(&mut core), (true, true), "within the three days");
+            tokio::time::advance(Duration::from_secs(2)).await;
+            assert_eq!(follows(&mut core), (false, false), "three days later");
+            session(&mut core, other, true);
+            assert_eq!(follows(&mut core), (false, false), "a late start");
+            listed(&mut core, other, &[(other, COORD, "https://a.example")]);
+            assert_eq!(follows(&mut core), (false, false), "a late listing");
+            session(&mut core, other, false);
+            assert_eq!(follows(&mut core), (false, false), "a late end");
+            tokio::time::resume();
+        }
+    }
+
+    /// After an outage of more than three days, with no configured coordinator left,
+    /// the learned ones are still followed. The first to come back ends the client of
+    /// another only by a new listing that names it as none: not by what it said before
+    /// the outage, and not by a listing that does not name it.
+    #[tokio::test]
+    async fn after_a_long_outage_only_a_live_word_ends_a_coordinators_client() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::COORD_SERVICE];
+        let (told, one, two) = ([1; 32], [2; 32], [3; 32]);
+        let (mut core, list) = core_with_two_coordinators(told, one, two).await;
+        core.static_coordinator_ids.insert(told);
+        let session = |core: &mut SupervisorCore, id, connected| {
+            core.on_event(Event::CoordinatorSession { id, connected });
+        };
+        let follows = |core: &mut SupervisorCore| {
+            core.reconcile_coordinator_clients();
+            [one, two].map(|id| core.coord_clients.contains_key(&id))
+        };
+        let serves = |id| (id, COORD, "https://a.example");
+        let serves_not = |id| (id, PRESENCE, "https://a.example");
+        listed(&mut core, told, &[serves(one), serves(two)]);
+        assert_eq!(follows(&mut core), [true, true], "learned");
+        listed(&mut core, one, &[serves(one), serves_not(two)]);
+        // A session that brings no listing counts by itself, however long it lasts.
+        session(&mut core, two, true);
+        listed(&mut core, told, &[serves(one), serves_not(two)]);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(73 * 3600)).await;
+        assert_eq!(follows(&mut core), [true, true], "in session");
+        assert!(
+            core.try_install(&list(2, false), SnapshotSource::File, now_unix())
+                .installed()
+        );
+        assert_eq!(follows(&mut core), [true, true], "the configured one left");
+        assert!(!core.directory.contains_key(&told));
+
+        session(&mut core, one, false);
+        session(&mut core, two, false);
+        tokio::time::advance(Duration::from_secs(73 * 3600)).await;
+        assert_eq!(follows(&mut core), [true, true], "a long outage");
+        session(&mut core, one, true);
+        assert_eq!(follows(&mut core), [true, true], "its word from before");
+        listed(&mut core, one, &[serves(one)]);
+        assert_eq!(follows(&mut core), [true, true], "not named");
+        listed(&mut core, one, &[serves(one), serves_not(two)]);
+        assert_eq!(follows(&mut core), [true, false], "named as none");
+        tokio::time::resume();
+    }
+
+    /// The last word of a coordinator that a new list removes does not count any more
+    /// when that list is followed: it ends its own client and no other.
+    #[tokio::test]
+    async fn a_removed_coordinators_last_word_ends_no_other_client() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::COORD_SERVICE];
+        let (removed, configured, other) = ([1; 32], [2; 32], [3; 32]);
+        let (mut core, list) = core_with_two_coordinators(removed, configured, other).await;
+        core.static_coordinator_ids.insert(configured);
+        let session = |core: &mut SupervisorCore, id, connected| {
+            core.on_event(Event::CoordinatorSession { id, connected });
+        };
+        let follows = |core: &mut SupervisorCore| {
+            core.reconcile_coordinator_clients();
+            [removed, other].map(|id| core.coord_clients.contains_key(&id))
+        };
+        let both = [removed, other].map(|id| (id, COORD, "https://a.example"));
+        listed(&mut core, configured, &both);
+        assert_eq!(follows(&mut core), [true, true], "learned");
+        listed(
+            &mut core,
+            removed,
+            &[(other, PRESENCE, "https://a.example")],
+        );
+        session(&mut core, other, true);
+        session(&mut core, other, false);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(73 * 3600)).await;
+        assert_eq!(follows(&mut core), [true, true], "one live word is enough");
+
+        session(&mut core, configured, false);
+        assert!(
+            core.try_install(&list(2, false), SnapshotSource::File, now_unix())
+                .installed()
+        );
+        assert_eq!(follows(&mut core), [false, true], "removed");
+        assert!(!core.directory.contains_key(&removed));
+        tokio::time::resume();
+    }
+
+    /// Two learned coordinators whose old listings name each other are followed while
+    /// no live listing names them. One that says that they do not serve ends both
+    /// clients three days after their last sessions, whatever the old listings say.
+    #[tokio::test]
+    async fn two_coordinators_old_listings_do_not_stand_against_a_live_one() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::COORD_SERVICE];
+        let (told, one, two) = ([1; 32], [2; 32], [3; 32]);
+        let after_the_three_days = Duration::from_secs(2);
+        for named_after in [Duration::ZERO, Duration::from_secs(3600)] {
+            let (mut core, _) = core_with_two_coordinators(told, one, two).await;
+            core.static_coordinator_ids.insert(told);
+            let follows = |core: &mut SupervisorCore| {
+                core.reconcile_coordinator_clients();
+                [one, two].map(|id| core.coord_clients.contains_key(&id))
+            };
+            let both = |services| [one, two].map(|id| (id, services, "https://a.example"));
+            listed(&mut core, told, &both(COORD));
+            assert_eq!(follows(&mut core), [true, true], "learned");
+            listed(&mut core, one, &both(COORD));
+            listed(&mut core, two, &both(COORD));
+            listed(&mut core, told, &[(told, COORD, "https://a.example")]);
+
+            tokio::time::pause();
+            for id in [one, two] {
+                core.on_event(Event::CoordinatorSession {
+                    id,
+                    connected: false,
+                });
+            }
+            if named_after.is_zero() {
+                listed(&mut core, told, &both(PRESENCE));
+            }
+            tokio::time::advance(Duration::from_secs(72 * 3600 - 1)).await;
+            assert_eq!(follows(&mut core), [true, true], "within the three days");
+            tokio::time::advance(after_the_three_days + named_after).await;
+            if !named_after.is_zero() {
+                assert_eq!(follows(&mut core), [true, true], "not named");
+                listed(&mut core, told, &both(PRESENCE));
+            }
+            assert_eq!(follows(&mut core), [false, false], "named as none");
+            assert_eq!(core.directory.len(), 1, "their listings go too");
+            tokio::time::resume();
+        }
+    }
+
+    /// One that this seat never reached is followed for as long as an old listing
+    /// names it and no live one does. The first live one that names it decides.
+    #[tokio::test]
+    async fn an_old_listing_counts_for_a_coordinator_never_reached() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::COORD_SERVICE];
+        let (told, other) = ([1; 32], [2; 32]);
+        let (mut core, _) = core_with_two_coordinators(told, other, [3; 32]).await;
+        core.static_coordinator_ids.insert(told);
+        let follows = |core: &mut SupervisorCore| {
+            core.reconcile_coordinator_clients();
+            core.coord_clients.contains_key(&other)
+        };
+        listed(&mut core, told, &[(other, COORD, "https://a.example")]);
+        tokio::time::pause();
+        core.on_event(Event::CoordinatorSession {
+            id: told,
+            connected: false,
+        });
+        tokio::time::advance(Duration::from_secs(73 * 3600)).await;
+        assert!(follows(&mut core), "an old word");
+        listed(&mut core, told, &[(other, PRESENCE, "https://a.example")]);
+        assert!(!follows(&mut core), "a live one");
+        tokio::time::resume();
+    }
+
+    /// A coordinator that left the list and is named again before its session noticed
+    /// goes on over that session, and its next listing counts as live again.
+    #[tokio::test]
+    async fn a_listing_after_a_short_removal_counts_as_live() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::PRESENCE_SERVICE, crate::COORD_SERVICE];
+        let (told, other, peer) = ([1; 32], [2; 32], [3; 32]);
+        let (mut core, list) = core_with_two_coordinators(told, other, peer).await;
+        core.static_coordinator_ids.extend([told, other]);
+        let session = |core: &mut SupervisorCore, id, connected| {
+            core.on_event(Event::CoordinatorSession { id, connected });
+        };
+        let follows = |core: &mut SupervisorCore| {
+            core.reconcile_coordinator_clients();
+            core.coord_clients.contains_key(&peer)
+        };
+        session(&mut core, told, true);
+        session(&mut core, other, true);
+        for (epoch, with_told) in [(2, false), (3, true)] {
+            assert!(
+                core.try_install(&list(epoch, with_told), SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            core.reconcile_coordinator_clients();
+            assert!(!core.coordinator_sessions.contains_key(&told));
+        }
+
+        listed(&mut core, told, &[(peer, COORD, "https://a.example")]);
+        listed(&mut core, other, &[(peer, PRESENCE, "https://a.example")]);
+        assert!(follows(&mut core), "one live word is enough");
+        session(&mut core, told, false);
+        assert!(!follows(&mut core), "until the session ends");
+    }
+
+    /// Which row about a peer counts: of a coordinator with a live session before one
+    /// that was only kept, and within each kind a coordinator's about itself first, then
+    /// the others in the order of their ids.
+    /// With no session left, a kept row still gives a dial.
+    #[tokio::test]
+    async fn a_live_listing_counts_before_a_kept_one_and_a_coordinators_own_first() {
+        const PRESENCE: &[&str] = &[crate::PRESENCE_SERVICE];
+        const COORD: &[&str] = &[crate::PRESENCE_SERVICE, crate::COORD_SERVICE];
+        let peer = [3; 32];
+        for (stopped, live) in [([1u8; 32], [2u8; 32]), ([2u8; 32], [1u8; 32])] {
+            let (mut core, _) = core_with_two_coordinators(stopped, live, peer).await;
+            let session = |core: &mut SupervisorCore, id, connected| {
+                core.on_event(Event::CoordinatorSession { id, connected });
+            };
+            let relay = |core: &SupervisorCore, id: &MeshId| {
+                let row = core.directory_entry(id).expect("a row");
+                assert_eq!(core.directory_union()[id].relay_url, row.relay_url);
+                row.relay_url.clone().expect("a relay")
+            };
+            core.static_coordinator_ids.extend([stopped, live]);
+            session(&mut core, stopped, true);
+            session(&mut core, live, true);
+            listed(
+                &mut core,
+                stopped,
+                &[
+                    (peer, PRESENCE, "https://old.example"),
+                    (live, COORD, "https://told.example"),
+                ],
+            );
+            listed(
+                &mut core,
+                live,
+                &[
+                    (peer, PRESENCE, "https://new.example"),
+                    (live, COORD, "https://own.example"),
+                ],
+            );
+            assert_eq!(relay(&core, &live), "https://own.example");
+            let first = if stopped < live { "old" } else { "new" };
+            assert_eq!(relay(&core, &peer), format!("https://{first}.example"));
+            session(&mut core, stopped, false);
+            assert_eq!(relay(&core, &peer), "https://new.example");
+            assert_eq!(relay(&core, &live), "https://own.example");
+
+            session(&mut core, live, false);
+            assert_eq!(relay(&core, &live), "https://own.example", "kept ones too");
+            let dialed: Vec<_> = core.dial_targets().iter().map(|t| t.id).collect();
+            assert!(dialed.contains(&peer), "{dialed:?}");
+        }
     }
 
     // ---- byzantion/6.1: the mesh-status read (tag 98) ----
@@ -20144,7 +20712,8 @@ mod tests {
                 stripped_hint_warned: HashSet::new(),
                 registry: HashMap::new(),
                 last_presence: HashMap::new(),
-                coordinator_sessions: HashSet::new(),
+                coordinator_sessions: HashMap::new(),
+                coordinator_heard: HashMap::new(),
                 redial: HashMap::new(),
                 events: None,
                 stoa_handler: None,
