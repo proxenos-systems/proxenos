@@ -36,6 +36,7 @@ compile_error!(
 );
 
 pub mod appstore;
+pub mod basic;
 pub mod comp;
 pub mod notifications;
 pub mod pop;

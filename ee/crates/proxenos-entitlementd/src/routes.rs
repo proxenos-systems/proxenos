@@ -170,8 +170,19 @@ pub(crate) struct RateLimiter {
     seen: Mutex<(u64, HashMap<IpAddr, u32>)>,
 }
 
+/// What [`RateLimiter::try_admit`] decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    /// Counted; proceed.
+    Admitted,
+    /// This source has spent its allowance for the window.
+    OverBudget,
+    /// A new source, and the map holds [`RATE_MAP_MAX_SOURCES`] already.
+    SourcesFull,
+}
+
 impl RateLimiter {
-    fn new(config: RateLimitConfig) -> Self {
+    pub(crate) fn new(config: RateLimitConfig) -> Self {
         Self {
             max: config.max_per_window,
             window_secs: config.window_secs.max(1),
@@ -186,8 +197,23 @@ impl RateLimiter {
     /// sources cannot evict an established one — it can only be refused
     /// admission itself once [`RATE_MAP_MAX_SOURCES`] is reached.
     pub(crate) fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
+        let admission = self.try_admit(ip, now_unix);
+        if admission == Admission::SourcesFull {
+            // Visible by design — reaching this means either a flood or a
+            // limiter sized for the wrong deployment.
+            tracing::warn!(
+                sources = RATE_MAP_MAX_SOURCES,
+                "rate limiter at source capacity; refusing new sources this window"
+            );
+        }
+        admission == Admission::Admitted
+    }
+
+    /// [`RateLimiter::admit`] without its log line, for the BASIC routes: they
+    /// write none at any level (ADR 0028 rule 10, [`crate::basic`]).
+    pub(crate) fn try_admit(&self, ip: IpAddr, now_unix: u64) -> Admission {
         if self.max == 0 {
-            return true;
+            return Admission::Admitted;
         }
         let window = now_unix / self.window_secs;
         let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
@@ -199,26 +225,46 @@ impl RateLimiter {
         match counts.get_mut(&ip) {
             Some(count) => {
                 if *count >= self.max {
-                    return false;
+                    return Admission::OverBudget;
                 }
                 *count += 1;
-                true
+                Admission::Admitted
             }
             None => {
                 if counts.len() >= RATE_MAP_MAX_SOURCES {
-                    // Saturated: refuse rather than grow. Visible by design —
-                    // reaching this means either a flood or a limiter sized
-                    // for the wrong deployment.
-                    tracing::warn!(
-                        sources = counts.len(),
-                        "rate limiter at source capacity; refusing new sources this window"
-                    );
-                    return false;
+                    // Saturated: refuse rather than grow.
+                    return Admission::SourcesFull;
                 }
                 counts.insert(ip, 1);
-                true
+                Admission::Admitted
             }
         }
+    }
+
+    /// Whether [`RateLimiter::try_admit`] would admit `ip` now, counting
+    /// nothing.
+    pub(crate) fn has_room(&self, ip: IpAddr, now_unix: u64) -> bool {
+        if self.max == 0 {
+            return true;
+        }
+        let guard = self.seen.lock().expect("rate limiter mutex poisoned");
+        let (tracked_window, counts) = &*guard;
+        if *tracked_window != now_unix / self.window_secs {
+            return true;
+        }
+        match counts.get(&ip) {
+            Some(count) => *count < self.max,
+            None => counts.len() < RATE_MAP_MAX_SOURCES,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_sources(&self) -> usize {
+        self.seen
+            .lock()
+            .expect("rate limiter mutex poisoned")
+            .1
+            .len()
     }
 
     /// Seconds a refused caller should wait, bounded by

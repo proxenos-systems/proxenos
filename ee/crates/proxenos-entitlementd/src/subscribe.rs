@@ -151,6 +151,23 @@ impl NonceStore {
     /// entropy is cheap and unshared, the mutex is neither, and `/v1/subscribe`
     /// waits behind it.
     pub fn issue(&self, now_unix: u64) -> Option<[u8; 32]> {
+        let nonce = self.issue_silently(now_unix);
+        if nonce.is_none() {
+            // Visible by design — a purchase rail's honest rate is orders of
+            // magnitude below this, so reaching it means a flood. Warned per
+            // refusal, exactly as `RateLimiter::admit` does, so the two read as
+            // one decision.
+            tracing::warn!(
+                live = NONCE_MAP_MAX_PER_GENERATION,
+                "nonce store generation at capacity; refusing to issue"
+            );
+        }
+        nonce
+    }
+
+    /// [`NonceStore::issue`] without its log line, for the BASIC routes: they
+    /// write none at any level (ADR 0028 rule 10, [`crate::basic`]).
+    pub fn issue_silently(&self, now_unix: u64) -> Option<[u8; 32]> {
         use rand_core::RngCore as _;
         let mut nonce = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut nonce);
@@ -171,14 +188,7 @@ impl NonceStore {
             live.epoch = epoch;
         }
         if live.current.len() >= NONCE_MAP_MAX_PER_GENERATION {
-            // Saturated: refuse rather than grow or evict. Visible by design —
-            // a purchase rail's honest rate is orders of magnitude below this,
-            // so reaching it means a flood. Warned per refusal, exactly as
-            // `RateLimiter::admit` does, so the two read as one decision.
-            tracing::warn!(
-                live = live.current.len(),
-                "nonce store generation at capacity; refusing to issue"
-            );
+            // Saturated: refuse rather than grow or evict.
             return None;
         }
         live.current.insert(nonce, now_unix + self.ttl_secs);
