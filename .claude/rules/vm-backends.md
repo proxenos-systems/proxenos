@@ -101,6 +101,9 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
   The helper refuses a VM document that lists a share or names a RAM disk.
+- The helper ends a VM by its id only if Windows lists it with the owner `proxenos`,
+  or without an owner while this helper process made it and holds it; any other is
+  left alone with an error, and "gone" is said only of a VM that Windows does not list.
 - The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
   `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
   system folder only, never from beside themselves. The helper installs no helper
