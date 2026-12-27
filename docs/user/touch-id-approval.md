@@ -289,7 +289,7 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   |---|---|
   | `prompt_unavailable` | this sandbox may not ask for approval; the request is outside what was pre-approved |
   | `approval_timeout` | the operator did not approve within the timeout; ask your user before retrying |
-  | `approval_declined` | the operator declined this request; do not retry without asking your user |
+  | `approval_declined` | the operator declined this request; do not use this key for the same destination again, in any command, without asking your user |
   | `approval_failed` | the approval factor did not approve this request; tell your user |
   | `approval_withdrawn` | withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance) |
   | `budget_exhausted` | the grant covering this request has no uses left; do not retry until it is reissued; ask your user |
