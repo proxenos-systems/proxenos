@@ -74,24 +74,24 @@ stays, so the note stays open.
 follows a FAILED cold dial. An ssh request is answered by the first dial that began
 after it came: the requests that came while the failed dial ran, and whose device is
 still at that endpoint, share one more dial, and if that fails too, its failure is
-their answer. Pinned by `ssh_requests_that_wait_share_one_dial_after_a_failed_one`
-and `ssh_requests_whose_shared_connection_dies_share_the_next_dials_failure`. A peer
-that comes back gets one connection for all of them
-(`a_target_that_comes_back_gets_one_connection_for_the_ssh_requests_that_wait`).
+their answer. Each waits for two dials at most, 30 s each, and for one more if the
+connection it got dies or stays silent before it is answered. A request whose device has
+moved to another endpoint starts again there, as a new one does. Pinned by
+`ssh_requests_that_wait_share_one_dial_after_a_failed_one` and
+`ssh_requests_whose_shared_connection_dies_share_the_next_dials_failure`. A peer that
+comes back gets one connection for all of them
+(`a_target_that_comes_back_gets_one_connection_for_the_ssh_requests_that_wait`). The
+agent leg still dials in parallel there, so the accepted residual above is now the
+agent leg's alone.
 
-A request that finds the peer at another address than the running dial's starts one
-dial there, and those that wait go over to it
-(`an_ssh_request_that_finds_another_address_dials_there`). That dial keeps its place: at
-a second change of address while it runs, a request waits for its end, as at the same
-address (`an_ssh_dial_that_took_over_is_not_replaced`). So a request whose device stays
-at that endpoint waits for three dials at most, 30 s each: the one that runs when it
-comes, the shared one after it, and the one that takes the shared one's place. If the
-connection it got dies or stays silent before it is answered, it waits for one more
-dial, and that one can be replaced too. A request whose device has moved to another
-endpoint starts again there, as a new one does.
-
-The agent leg waits for the running dial whatever the address, and after a failed one it
-still dials in parallel, so the accepted residual above is now the agent leg's alone.
+**A known limit.** While that shared second attempt runs, a new SSH session waits for
+it, up to 30 seconds, also when the machine is already back through another relay.
+Before, it dialed there at once: the first new session did, and a second one waited
+behind the first one's dial. A rule that dials the new address at once was tried in
+#1125 and taken out again. It ran two dials to one peer at a time, and a late one could
+make a session fail that would have worked. And it seldom helped: a seat notices a move
+only when the relay that the mesh's directory gives for that machine changes, or when a
+new member list allows or removes that relay.
 
 ## Why it matters
 
@@ -115,11 +115,10 @@ type. The supervisor's two event pairs collapse into one pair that carries
 the kind. The house rule against premature abstraction is met: this is the
 second implementer. The existing pins for both legs, and their twins, must
 stay green unchanged. Both legs have the single flight now. A parametrization
-must still decide two things explicitly: what follows a FAILED cold dial (one
+must still decide one thing explicitly: what follows a FAILED cold dial (one
 more shared dial for ssh, dials in parallel for the agent, with the residual
-above), and what a request does that finds another address while a dial runs.
-Folding either in silently changes a behaviour: the agent's rule given to ssh
-brings back the burst past the peer's limit of four.
+above). Folding it in silently changes a behaviour: the agent's rule given to
+ssh brings back the burst past the peer's limit of four.
 
 ## Triggers
 
