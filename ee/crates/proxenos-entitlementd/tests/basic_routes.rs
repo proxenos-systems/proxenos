@@ -445,8 +445,9 @@ async fn new_registrations_are_counted_and_nothing_else_is() {
     stored(&service, &expired, now() - 10).await;
     let comp = service.repo.insert_comp(&paid.hash(), None, now()).await;
     comp.expect("comp");
-    service.act(&root, REGISTER).await;
-    service.act(&expired, REGISTER).await;
+    for root in [&root, &expired, &paid] {
+        assert_eq!(service.act(root, REGISTER).await.status, StatusCode::OK);
+    }
     assert_eq!(totals(&service), (2, 0));
 }
 

@@ -9,10 +9,10 @@
 //! date. No sample has a label: none could name a mesh, a caller or an address.
 //!
 //! The failures are internal errors, and registrations refused because the
-//! table is full. They are one sum; the row count on the box tells the two
-//! apart. A request refused for load (`busy`, `nonce_capacity`) is in neither
-//! total, and a registration whose caller left while it was being stored may
-//! be missing.
+//! table is full. They are one sum, which does not tell the two apart: a new
+//! registration answered `registrations_full` shows a full table. A request
+//! refused for load (`busy`, `nonce_capacity`) is in neither total, and a
+//! registration whose caller left while it was being stored may be missing.
 //!
 //! In memory only. A restart loses the running day's count, and the day it
 //! falls on is then counted from the restart.

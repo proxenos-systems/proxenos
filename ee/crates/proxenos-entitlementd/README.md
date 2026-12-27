@@ -34,6 +34,9 @@ allowed edge direction (ADR 0010).
   binds an Apple transaction to a mesh root behind a root-signed
   proof-of-possession (H5(b)), and `POST /v1/appstore/notifications`, which
   keeps that row true.
+- **`basic*`** — the free relay registration (release-readiness T8.5):
+  `basic_routes` (`/v1/basic/*`), `basic` (its limits), `basic_store` (its
+  table) and `basic_totals` (two daily totals); see "Free relay registration".
 
 ## Run (dev loop)
 
@@ -56,6 +59,9 @@ bind asks Apple whether the subscription is live before creating a row — see
 `--asc-issuer-id` and `--asc-key-file` (the `PROXENOS_ENTITLEMENT_ASC_*` vars)
 alongside the bundle id, and refuses to start without them. A comp-only
 deployment needs none of it.
+
+The free relay registration is absent in the same way until
+`--basic-issuer-key-file` is given; see "Free relay registration".
 
 ---
 
@@ -216,6 +222,102 @@ open-ended `comp` row is not clamped.
 
 ---
 
+## Free relay registration
+
+A mesh registers itself for the free relays, with its root's signature and no
+account (ADR 0028 rules 1, 4 and 6). `--basic-issuer-key-file`
+(`PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE`) mounts five routes; without it
+they do not exist. All are `POST` under `/v1/basic/`, with a body of at most
+1024 bytes:
+
+| route | does | answers `200` with |
+|---|---|---|
+| `nonce` | issues a one-time number, good for 120 seconds | `nonce`, `expires_at` |
+| `register` | registers the root, or extends its registration | `outcome: registered`, `expires_at`; or `outcome: already_paid`, and nothing is stored |
+| `renew` | extends a live registration, and never creates one | `outcome: renewed`, `expires_at` |
+| `delete` | deletes the registration | `outcome: deleted`, whether or not there was one |
+| `voucher` | mints a BASIC voucher | `token` |
+
+`register`, `renew` and `delete` carry the root's signature over the number and
+over that one action, so a proof for one is refused by the others. A voucher
+fetch carries none: the full root key is what it takes, as on `/v1/voucher`.
+A BASIC voucher runs 7 days, never past the registration's end, so after a
+delete one already fetched still works for up to 7 days. `/v1/voucher` answers a
+root that is only registered here as it answers an unknown one.
+
+A refusal's `error` is one of:
+
+| `error` | HTTP | means |
+|---|---|---|
+| `rate_limited` | 429 + `Retry-After` | over a limit below |
+| `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
+| `malformed_request` | 400 | not the route's JSON, or a field that is not hex |
+| `malformed_root_key` | 400 | not a 65-byte uncompressed SEC1 key |
+| `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
+| `bad_signature_encoding` | 401 | not a 64-byte `r‖s` signature |
+| `malformed_bind` | 401 | the 65 bytes are no P-256 key |
+| `bad_pop_signature` | 401 | not this root's signature over this number and action |
+| `not_registered` | 404 | `renew`: no live registration |
+| `unknown_root` | 404 | `voucher`: no live registration |
+| `nonce_capacity`, `busy` | 503 + `Retry-After` | too many callers at once |
+| `registrations_full` | 503 | 100,000 are stored |
+| `internal` | 500 | a fault here |
+
+**The limits** are constants, not settings; `--rate-limit` is `/v1/voucher`'s
+alone. Per hour:
+
+| | an IPv4 address or IPv6 /64 | an IPv6 /48 |
+|---|---|---|
+| registrations, renewals and deletes together | 10 | 30 |
+| voucher fetches | 60 | 300 |
+
+An action is two requests, its number and itself. As on the paid routes, the
+limits need `--trust-forwarded-for` behind the front proxy.
+
+**A second issuer key, for free relays only.**
+
+```
+proxenos-entitlementd keygen --tier basic \
+  --out     /srv/proxenos/basic-issuer.key \
+  --pub-out /srv/proxenos/basic-issuer.pub
+sudo chown 10001:10001 /srv/proxenos/basic-issuer.key
+sudo chmod 0600        /srv/proxenos/basic-issuer.key
+```
+
+**Never pin `basic-issuer.pub` on a paid relay:** whoever got hold of the BASIC
+key could then sign paid vouchers that the relay accepts. `serve` refuses to
+start when both files hold the same key.
+
+**The front proxy** must forward the five routes and keep no access log for
+them. This service writes no line there (see "Retention and deletion"), and a
+proxy's log would put an address and a time beside each registration.
+
+**An older build does not start on this database.** A build with these routes
+adds the registrations' table when it first opens the database, with a BASIC
+key or without. A build from before them then refuses to open it, and there is
+no backup to go back to ("No backups" below).
+
+**When the failures total rises** (`--metrics-listen`; "Retention and deletion"
+has both totals). It does not tell a full table from a fault. A new registration
+answered `registrations_full` shows a full table; one answered `internal`, a
+fault. While the table is full, renewals, deletes, the vouchers of registered
+meshes and everything paid go on; only new registrations are refused.
+
+1. Real growth or a flood? The registrations total shows a slow rise or a jump.
+   The rows do not say where they came from.
+2. Raise the limit: `MAX_REGISTRATIONS` in a new build, with no new migration.
+   Look at the free disk space first; a million rows are about 120 MB
+   (estimated).
+3. Or wait: a row that nobody renews ends after 90 to 120 days.
+4. The last resort is to take the BASIC key out of the configuration. That
+   closes all five routes, and the registered meshes lose the free relays within
+   7 days, as their vouchers run out. The paid routes go on.
+
+Do not delete a flood's rows by their end date: real registrations of the same
+month carry the same one.
+
+---
+
 ## Retention and deletion
 
 **The rule.** A row is deleted 180 days after its paid period ends
@@ -265,7 +367,8 @@ text form and without a label; it is off unless given. It asks nobody who they
 are, so give it a private address, never the one that the front proxy serves.
 - `proxenos_basic_registrations_last_day`: new registrations.
 - `proxenos_basic_failures_last_day`: internal errors, and registrations refused
-  because 100,000 are stored. Count the rows on the host to tell the two apart.
+  because 100,000 are stored. It does not tell the two apart; "Free relay
+  registration" says what does.
 
 In neither: a request refused for load (`busy`, `nonce_capacity`), and possibly a
 registration whose caller left while it was being stored.
