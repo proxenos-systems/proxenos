@@ -18,8 +18,8 @@ token (the AVF leg's live egress-file test, `gate.sh avf`, 2026-11-04, the batch
 `20261104-235117Z-7283-000000`), but no full line has been re-captured from a live boot. With the reason
 `mesh_target_stream_limit` (`future/0165`, 2026-12-24) the size is 16,875,520 B, and with the SSH refusal notice's
 line per key and reason (future/0214, 2026-12-27) it is 17,408,000 B; the test's literal follows. Live AVF guests
-booted with that size on 2026-12-27 (`gate.sh avf`, log `avf-20261227T203453Z-bdfd4a519-76846.log`), again with
-no full line re-captured.
+booted with that size on 2026-12-27 (`gate.sh avf`, log `avf-20261227T203453Z-bdfd4a519-76846.log`, kept
+outside the repository), again with no full line re-captured.
 
 ## Bounds
 

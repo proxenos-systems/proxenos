@@ -1947,6 +1947,7 @@ mod tests {
                 "approval_timeout",
                 "the operator did not approve within the timeout; ask your user before retrying",
             ),
+            // Ruled again on 2026-12-27 (`future/0214`).
             (
                 "approval_declined",
                 "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user",

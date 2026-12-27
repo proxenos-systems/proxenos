@@ -10,6 +10,6 @@
 - **Question:** `/run/proxenos/agent-refusal` held one line, the latest refusal. In the attended runs of future/0214 a second refusal replaced the operator's decline, and one agent reported the wrong reason; another read the decline and then asked for the same key through another command. What changes first?
 - **Decision:**
   1. The file holds one line for each key and reason, the newest first. At most 16 keys that a grant covers have lines of their own; all other refusals share one line for each reason.
-  2. The words for a declined request become: "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user".
+  2. The words for a declined request become: "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user". The operator ruled on these words twice that day: the first form did not say "do not retry it", and the review of #1126 showed that a commit or tag signature has no destination.
 - **Why:** The reasons shown: a decline must stay readable after a later refusal, and a sandbox must not be able to push it out. The operator gave none of their own.
 - **Supersedes:** none

@@ -2386,7 +2386,9 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     nine re-voiced (§The normative surface), the other 36 kept byte for byte
     (a parse of the table before and after differs in exactly the nine).
     Pinned by `the_glosses_are_the_operators_ruled_words`: the nine
-    verbatim, and no gloss says "renew" or "re-issue" (X3). No earlier test
+    verbatim, and no gloss says "renew" or "re-issue" (X3).
+    *(2026-12-27, `future/0214`: `approval_declined` was ruled on again; the
+    pin holds its new words.)* No earlier test
     pinned any of the nine (the golden notice lines carry `key_not_covered`
     and `forbidden_type`, and `notice_tests` pins `prompt_unavailable`), so
     the pin is new. DISCRIMINATED, each run with every earlier gloss and

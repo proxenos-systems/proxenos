@@ -286,10 +286,11 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
 - **Keys that no grant covers for this sandbox share one line per reason,**
   which names the latest of them. So do all keys at `off`, and any past the
   first 16.
-- **Match it to your request by time and key.** The refusal and the notice travel
-  separately, so poll briefly for a line with your key in `key=` and an `at=` no
-  earlier than the moment you sent the request, floored to the second. If none
-  comes, read every line with such a time: `key=-` names no key, and a shared line
+- **Find your request's lines by what is new.** Read the file before the request.
+  After a refusal, poll briefly until a line is new or has a later `at=`, then read
+  every such line; they can also belong to other keys or requests. If nothing
+  changes, read the lines with your key. Don't compare `at=` with your own clock:
+  it is the host's, and a VM's can differ. `key=-` names no key, and a shared line
   names only the latest one.
 - **Every value comes from a fixed list.** Nothing in the line is a byte from
   the guest, except the fingerprint of the key the request named. `key=` and
