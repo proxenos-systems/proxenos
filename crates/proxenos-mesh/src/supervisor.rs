@@ -27,7 +27,7 @@
 //! revocation sweep.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
@@ -780,15 +780,22 @@ pub(crate) enum Event {
 /// request by itself, the ssh ones by one more flight for all of them.
 struct DialFlights<P> {
     next: u64,
-    /// Per peer: the in-flight cold dial's id, and the dials parked behind it.
+    /// Per peer: the newest in-flight cold dial's id, and the dials parked behind it.
     by_peer: HashMap<MeshId, (u64, Vec<P>)>,
+    /// Per peer: where that dial goes, unless it took another's place: then it keeps
+    /// it to its end. The ssh dials alone fill it.
+    going_to: HashMap<MeshId, DialAddress>,
 }
+
+/// The relay and the direct addresses of a dial, these without an order.
+type DialAddress = (Option<String>, BTreeSet<SocketAddr>);
 
 impl<P> Default for DialFlights<P> {
     fn default() -> Self {
         Self {
             next: 0,
             by_peer: HashMap::new(),
+            going_to: HashMap::new(),
         }
     }
 }
@@ -4207,19 +4214,42 @@ impl SupervisorCore {
                             ));
                             return;
                         }
-                        // A COLD dial: single-flight per peer, as the agent's.
-                        if let Some((_, parked)) = self.ssh_dial_flights.by_peer.get_mut(&audience)
-                        {
-                            parked.push(ParkedSshDial {
-                                peer_device_uuid,
-                                target_service,
-                                stale,
-                                answered_from,
-                                reply,
-                            });
-                            return;
+                        // A COLD dial: single-flight per peer, as the agent's. But a
+                        // request that finds the peer at another address than the
+                        // running dial's dials there, and takes along those that wait.
+                        // The older dial's failure is then no answer for them; if it
+                        // connects after all, its connection serves them. To find no
+                        // address is not to find another. For a peer that is back at the
+                        // SAME address a request still waits until the dial ends, and
+                        // so it does behind a dial that took another's place: else an
+                        // address that goes on changing would leave those that wait
+                        // without an answer.
+                        let (relay_url, hints) = self.address_for_peer(audience);
+                        let found: DialAddress = (relay_url, hints.into_iter().collect());
+                        let moved = found != DialAddress::default()
+                            && self
+                                .ssh_dial_flights
+                                .going_to
+                                .get(&audience)
+                                .is_some_and(|running| *running != found);
+                        let parked = match self.ssh_dial_flights.by_peer.get_mut(&audience) {
+                            Some((_, parked)) if !moved => {
+                                parked.push(ParkedSshDial {
+                                    peer_device_uuid,
+                                    target_service,
+                                    stale,
+                                    answered_from,
+                                    reply,
+                                });
+                                return;
+                            }
+                            Some((_, parked)) => std::mem::take(parked),
+                            None => Vec::new(),
+                        };
+                        self.start_ssh_flight(audience, stale, target_service, reply, parked);
+                        if moved {
+                            self.ssh_dial_flights.going_to.remove(&audience);
                         }
-                        self.start_ssh_flight(audience, stale, target_service, reply, Vec::new());
                     }
                 }
             }
@@ -4246,6 +4276,7 @@ impl SupervisorCore {
                     .is_some_and(|(current, _)| *current == flight)
                     && let Some((_, parked)) = self.ssh_dial_flights.by_peer.remove(&peer)
                 {
+                    self.ssh_dial_flights.going_to.remove(&peer);
                     let mut waiting = Vec::new();
                     for dial in parked {
                         let audience = self
@@ -4301,6 +4332,7 @@ impl SupervisorCore {
                 // re-run, and find this connection cached.
                 if canonical && let Some((_, parked)) = self.ssh_dial_flights.by_peer.remove(&peer)
                 {
+                    self.ssh_dial_flights.going_to.remove(&peer);
                     for dial in parked {
                         self.on_event(dial.into_event(peer));
                     }
@@ -5148,8 +5180,9 @@ impl SupervisorCore {
         (!stale.is_some_and(|missed| Arc::ptr_eq(missed, &conn))).then_some(conn)
     }
 
-    /// The peer's ONE cold ssh dial, at its address as it is now, for this request and
-    /// for the `parked` ones. It runs to its end although its own caller has gone.
+    /// The ONE cold ssh dial that requests to the peer wait for, at its address as it is
+    /// now, for this request and for the `parked` ones. It runs to its end although its
+    /// own caller has gone, or a newer one, at another address, has taken its place.
     fn start_ssh_flight(
         &mut self,
         peer: MeshId,
@@ -5162,6 +5195,8 @@ impl SupervisorCore {
         self.ssh_dial_flights.next += 1;
         self.ssh_dial_flights.by_peer.insert(peer, (flight, parked));
         let (relay_url, hints) = self.address_for_peer(peer);
+        let going_to = (relay_url.clone(), hints.iter().copied().collect());
+        self.ssh_dial_flights.going_to.insert(peer, going_to);
         let leg = crate::ssh::dial(
             self.transport.clone(),
             peer,
@@ -13204,6 +13239,7 @@ mod tests {
         };
         core.on_event(over(older));
         assert!(core.ssh_dial_flights.by_peer.is_empty());
+        assert!(core.ssh_dial_flights.going_to.is_empty());
 
         let before = core.tasks.len();
         let replies: Vec<_> = (0..3).map(|_| dial(&mut core)).collect();
@@ -13223,12 +13259,198 @@ mod tests {
             core.ssh_dial_flights.by_peer.is_empty(),
             "the flight is over"
         );
+        assert!(core.ssh_dial_flights.going_to.is_empty());
         for mut rx in replies {
             assert!(
                 matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
                 "a parked dial's reply is carried by a leg, never dropped"
             );
         }
+    }
+
+    /// The peer of `serving_core` from now on at `relay` and at these local ports.
+    fn move_ssh_peer(core: &mut SupervisorCore, id: MeshId, relay: Option<&str>, ports: &[u16]) {
+        let local = |port: &u16| SocketAddr::from(([127, 0, 0, 1], *port));
+        core.static_peers = vec![StaticPeer {
+            id,
+            relay_url: relay.map(String::from),
+            hints: ports.iter().map(local).collect(),
+        }];
+    }
+
+    /// A new ssh request to the peer of `serving_core`.
+    fn new_ssh_request(core: &mut SupervisorCore) -> oneshot::Receiver<crate::ssh::SshDialReply> {
+        let (reply, answer) = oneshot::channel();
+        core.on_event(Event::SshDial {
+            peer_device_uuid: registration_order::TARGET_UUID.into(),
+            target_service: "ssh".into(),
+            stale: None,
+            waited_for: None,
+            answered_from: None,
+            reply,
+        });
+        answer
+    }
+
+    /// A request that finds the peer at another address than the running dial's starts
+    /// one dial there, and what waited goes over to it. The same addresses in another
+    /// order are no other address, nor is a relay that the installed set does not hold,
+    /// nor no address at all.
+    #[tokio::test]
+    async fn an_ssh_request_that_finds_another_address_dials_there() {
+        const OLD: &str = "https://127.0.0.1:9092";
+        const NEW: &str = "https://127.0.0.1:9093";
+        const OUTSIDE: &str = "https://127.0.0.1:9777";
+        type At = (Option<&'static str>, &'static [u16]);
+        let cases: [(At, At, usize); 7] = [
+            ((None, &[1]), (None, &[2]), 1),
+            ((None, &[1]), (None, &[1, 2]), 1),
+            ((Some(OLD), &[1]), (Some(NEW), &[1]), 1),
+            ((None, &[]), (Some(NEW), &[]), 1),
+            ((None, &[1, 2]), (None, &[2, 1]), 0),
+            ((None, &[1]), (Some(OUTSIDE), &[1]), 0),
+            ((Some(OLD), &[]), (None, &[]), 0),
+        ];
+        for (from, to, dials) in cases {
+            let (mut core, root, id_self, id_d) = registration_order::serving_core().await;
+            let members = [
+                (id_self, registration_order::SELF_UUID),
+                (id_d, registration_order::TARGET_UUID),
+            ];
+            let relays = [("old", OLD), ("new", NEW)];
+            let snapshot = snapshot_bytes_with_relays(&root, 2, &members, &relays);
+            assert!(
+                core.try_install(&snapshot, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            move_ssh_peer(&mut core, id_d, from.0, from.1);
+            let _before: Vec<_> = (0..3).map(|_| new_ssh_request(&mut core)).collect();
+            move_ssh_peer(&mut core, id_d, to.0, to.1);
+            let legs = core.tasks.len();
+            let _after: Vec<_> = (0..3).map(|_| new_ssh_request(&mut core)).collect();
+            assert_eq!(core.tasks.len() - legs, dials, "{from:?} to {to:?}");
+            // All six but the one or two that lead a dial.
+            let waiting = core.ssh_dial_flights.by_peer[&id_d].1.len();
+            assert_eq!(waiting, 5 - dials, "{from:?} to {to:?}");
+        }
+    }
+
+    /// The dial at the old address ends without a connection: that is no answer for those
+    /// that went over to the new one, and starts no dial. The new one's failure is.
+    #[tokio::test]
+    async fn the_end_of_an_ssh_dial_at_the_old_address_answers_none_that_went_over() {
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        move_ssh_peer(&mut core, id_d, None, &[1]);
+        let _leads_the_old = new_ssh_request(&mut core);
+        let mut went_over = new_ssh_request(&mut core);
+        let old = core.ssh_dial_flights.by_peer[&id_d].0;
+        move_ssh_peer(&mut core, id_d, None, &[2]);
+        let _leads_the_new = new_ssh_request(&mut core);
+
+        let legs = core.tasks.len();
+        let over = |flight, why: &str| Event::SshDialSettled {
+            peer: id_d,
+            flight,
+            failure: Some(why.into()),
+        };
+        core.on_event(over(old, "the old"));
+        let open = matches!(
+            went_over.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+        assert!(open, "it waits for the dial at the new address");
+        let new = core.ssh_dial_flights.by_peer[&id_d].0;
+        core.on_event(over(new, "the new"));
+        let answer = went_over.try_recv();
+        assert!(
+            matches!(&answer, Ok(Err(MeshCallError::Unreachable(m))) if m == "the new"),
+            "got {:?}",
+            answer.map(|answer| answer.map(|_| ()))
+        );
+        assert_eq!(core.tasks.len(), legs, "no further dial");
+        assert!(core.ssh_dial_flights.by_peer.is_empty());
+    }
+
+    /// The dial at the old address connects after all: its connection serves what went
+    /// over to the new one, whose own end then changes nothing.
+    #[tokio::test]
+    async fn an_ssh_dial_at_the_old_address_that_connects_serves_those_that_went_over() {
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        move_ssh_peer(&mut core, id_d, None, &[1]);
+        let _leads_the_old = new_ssh_request(&mut core);
+        let went_over: Vec<_> = (0..2).map(|_| new_ssh_request(&mut core)).collect();
+        move_ssh_peer(&mut core, id_d, None, &[2]);
+        let _leads_the_new = new_ssh_request(&mut core);
+        let new = core.ssh_dial_flights.by_peer[&id_d].0;
+
+        let legs = core.tasks.len();
+        let (registered, selected) = oneshot::channel();
+        core.on_event(Event::SshOutbound {
+            conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, SSH_ALPN))),
+            stale: None,
+            registered,
+        });
+        assert!(selected.await.unwrap().is_some());
+        assert_eq!(
+            core.tasks.len() - legs,
+            3,
+            "its watcher, and a leg for each that waited, none for the one that dials"
+        );
+        core.on_event(Event::SshDialSettled {
+            peer: id_d,
+            flight: new,
+            failure: Some("the new".into()),
+        });
+        assert_eq!(core.tasks.len() - legs, 3, "no further dial");
+        assert!(core.ssh_dial_flights.by_peer.is_empty());
+        for mut answer in went_over {
+            let open = matches!(answer.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+            assert!(open, "its leg answers it");
+        }
+    }
+
+    /// A dial that took another's place keeps it: at a second change of address a request
+    /// waits for its end. So its failure answers what waited from the start, although the
+    /// address goes on changing. The shared dial after it can be replaced again, once:
+    /// what came meanwhile waits for three dials at most.
+    #[tokio::test]
+    async fn an_ssh_dial_that_took_over_is_not_replaced() {
+        let (mut core, _root, _, id_d) = registration_order::serving_core().await;
+        let fail = |core: &mut SupervisorCore, why: &str| {
+            let flight = core.ssh_dial_flights.by_peer[&id_d].0;
+            core.on_event(Event::SshDialSettled {
+                peer: id_d,
+                flight,
+                failure: Some(why.into()),
+            });
+        };
+        let answered = |answer: &mut oneshot::Receiver<crate::ssh::SshDialReply>, why: &str| {
+            let answer = answer.try_recv();
+            matches!(&answer, Ok(Err(MeshCallError::Unreachable(m))) if m == why)
+        };
+        move_ssh_peer(&mut core, id_d, None, &[1]);
+        let _leads_the_first = new_ssh_request(&mut core);
+        let mut from_the_start = new_ssh_request(&mut core);
+        move_ssh_peer(&mut core, id_d, None, &[2]);
+        let _leads_the_second = new_ssh_request(&mut core);
+
+        let legs = core.tasks.len();
+        move_ssh_peer(&mut core, id_d, None, &[3]);
+        let _leads_the_shared = new_ssh_request(&mut core);
+        let mut came_later = new_ssh_request(&mut core);
+        assert_eq!(core.tasks.len() - legs, 0, "the second keeps its place");
+        fail(&mut core, "the second");
+        assert!(answered(&mut from_the_start, "the second"));
+        assert_eq!(core.tasks.len() - legs, 1, "one shared dial for the two");
+
+        move_ssh_peer(&mut core, id_d, None, &[4]);
+        let _leads_the_last = new_ssh_request(&mut core);
+        assert_eq!(core.tasks.len() - legs, 2, "the shared one is replaced");
+        move_ssh_peer(&mut core, id_d, None, &[5]);
+        let _waits = new_ssh_request(&mut core);
+        assert_eq!(core.tasks.len() - legs, 2, "but only once");
+        fail(&mut core, "the last");
+        assert!(answered(&mut came_later, "the last"));
     }
 
     /// A request that waits for a peer's dial while the peer leaves the member list is

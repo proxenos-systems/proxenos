@@ -86,7 +86,7 @@ before it (`../../results/transcripts/T9d/starvation-2026-12-22.md`). It support
 - a share of 16 starves members that dial by relay and directly at once, with no flood at all: 36 of
   100 fetches failed on both hosts, because each dial left one of the 64 handshake slots held;
 - with the cap off, a flood from one address starves a member that dials directly, and a member that
-  dials by relay is served;
+  dials by relay is served (measured before #1111, see the note of 2026-12-27 below);
 - a peer that vanishes keeps its address's share for 30 s.
 
 So the cap is not switched on. A hosted relay box admits no inbound UDP to its coordinator, and that
