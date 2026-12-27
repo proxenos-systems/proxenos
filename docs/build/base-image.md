@@ -475,9 +475,9 @@ an older state.
 self-built kernel another sha256. An ordinary build takes the live mirror's compiler, and
 a release build that of the package day. So one commit moves all of these: the package day
 with its three sums, to a day that has that compiler; `KERNEL_SHA256` in the guest's
-`build-kernel.sh`; and every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line
-under `.github/workflows`. No test compares the copies: with one left behind, CI warns or a
-release build stops.
+`build-kernel.sh`; every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line under
+`.github/workflows`; and the kernel's sum under "Verifying a rebuild" below. No test compares
+the copies, and one left behind can go unreported.
 
 It never falls back: without Docker, without a valid day, or with a kernel already in
 the output folder it stops. Debian's own package source is back in the finished

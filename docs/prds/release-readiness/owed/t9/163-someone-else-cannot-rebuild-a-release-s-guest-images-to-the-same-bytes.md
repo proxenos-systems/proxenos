@@ -26,8 +26,8 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
 - Measured on 2026-12-22 with a draft of the fix, Docker on both sides and one package date: the macOS guest came out
   equal on a Mac and on a hosted arm64 runner, and the Linux and Windows guests on a Mac and on a hosted x86_64 runner.
   For those the Mac reused Debian layers that it had built earlier that day.
-- With podman 5.7.0 three images differed, so the promise names Docker. Not measured: a second Mac, and a build days
-  later with the same package date.
+- With podman 5.7.0 three images differed, so the promise names Docker. Not measured: a second Mac, and, but
+  for the macOS guest (equal after three days on the same Mac), a build days later with the same package date.
 - For Windows the kernel and the raw disk are compared: the finished `.vhdx` carries random ids and never matches. No
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
