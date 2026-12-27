@@ -192,6 +192,10 @@ APPROVED_CHANGES=(
   "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 9ce73206a03c1f8a0d9fe285333d3dbd9aeaf70e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
   "$APP_DIR/CeremonyRequest.swift 12232e8f63a2a4276192762388c54ed8773a40c0 6ea665cf437508a76668e5b0227e296a211d480e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
   "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 f6577ad6641312c583ce7f7be91aa82d5f910123 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  # Two sentences that could contradict the line beside them are left out
+  # (approved by name, rr-operator-readd-later-4).
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 1a925d189cc21bfddb1aef9bef2f282045d0dd8e 5858e2716efaab089527f8169f4a1de074126dc0"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 079db37c1625260bb34d4d3c5d0bf8a070dffeb3 5858e2716efaab089527f8169f4a1de074126dc0"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
