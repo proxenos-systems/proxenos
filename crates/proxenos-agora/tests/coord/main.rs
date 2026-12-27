@@ -2027,7 +2027,7 @@ mod hosted_multitenant {
     /// the directory (byzantion/10.6b).
     ///
     /// Every other hosted test drives crafted requests, so none of them could
-    /// observe the ORDER the real client uses. `coordinator::session` issues
+    /// observe the ORDER the real client uses. `coordinator::session` issued
     /// its self-publish once per session with no retry, and the hosted router
     /// refuses every directory op until a fetch binds the slot — so publishing
     /// first left the directory permanently empty on a hosted relay. That is
@@ -2036,7 +2036,10 @@ mod hosted_multitenant {
     /// seat-to-seat presence cannot re-form after any disruption. Observed
     /// live at the fsn1 flip, where the whole fleet went presence-dark.
     ///
-    /// Splice the publish back ahead of the fetch and this fails.
+    /// The client now publishes again after a refusal, so this test may pass with
+    /// that order broken. What pins the order is
+    /// `an_entry_is_published_after_the_first_fetch_that_is_taken` in
+    /// `proxenos-mesh`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_real_client_publishes_its_node_addr_to_a_hosted_directory() {
         use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor};

@@ -1,4 +1,4 @@
-# owed/release-readiness/t9/79 — the Bun 1.4.4 Windows guest has not booted on HCS
+# owed/release-readiness/t9/79 — the release head's Windows guest has not booted on HCS
 
 > **Status:** Owed
 > **Kind:** defect
@@ -10,6 +10,24 @@
 > **Filed:** 2026-11-19 — PR #869 (the Bun 1.4.4 bump), from its mjolnir runs of `ad9a6a9a`, on the
 > arbiter's terms (rr-bun-bump-mjolnir-2, rr-bun-bump-mjolnir-console-5); number assigned by
 > proxenos-cf
+
+## Where it stands (2026-12-26)
+
+A Windows guest with Bun 1.4.4 has booted on HCS, and the live tests pass the custody check. At
+`797c20397e85c1d9036668fd05feabfd30c20ca6` (PR #1092), on Windows 11 and with admin rights, all
+eleven `native_windows_vm` tests passed and none skipped itself: run
+`20261226-192303Z-2644-000000`, VIOLATED, 11/0. It is a `discriminate-package` run, which expects a
+failing test, so it reads VIOLATED when all of them pass. The guest's build log says
+`guest-trust-check: ok (node 24.24.0, bun 1.4.4)`.
+
+That was no release head, so the gate stays open. What is left is the same test file, once, at the
+release head and on the guest that the release's own build made. That run comes last, after every
+change to the Windows guest that the release takes in.
+
+The unit tests of the backend still open their store on the bare TempDir. They need a temp folder
+under the account's own profile.
+
+The sections below stand as they were written.
 
 ## The gap
 

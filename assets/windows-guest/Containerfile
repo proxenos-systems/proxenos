@@ -59,6 +59,12 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# A release build takes every package from one snapshot.debian.org date
+# (assets/guest-release.sh); an ordinary build leaves this step empty.
+ARG DEBIAN_SNAPSHOT=
+COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh use
+
 # `curl` + `git` are the in-guest HTTP(S) clients for mediated egress (the recipe
 # `setup_command` `npm install -g @anthropic-ai/claude-code` and the git flows go
 # `CONNECT <host>:443` through the in-guest relay -> the per-UVM egress HvSocket
@@ -70,7 +76,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # (release-readiness harness image): the entrypoint formats (`mke2fs`, on the
 # host's `new` only) and checks (`e2fsck -p`) the recipe's harness image before
 # mounting it.
-RUN apt-get update \
+RUN sh /tmp/guest-apt-snapshot.sh update \
  && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -79,7 +85,7 @@ RUN apt-get update \
  && { dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" \
       ge 20250419+deb13u1 \
       || { echo 'ca-certificates is older than 20250419+deb13u1 (DSA-6572-1)' >&2; exit 1; }; } \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /tmp/guest-apt-snapshot.sh
 
 # Node.js 24 LTS runtime from the donor stage: the `node` binary plus the
 # npm/corepack module tree, with the bin symlinks recreated (a whole-directory
@@ -156,7 +162,9 @@ RUN ln -s /sbin/proxenos-init /init
 # passes) live only here and never enter the shipped rootdisk.
 FROM rootfs AS builder
 
-RUN apt-get update \
+ARG DEBIAN_SNAPSHOT=
+COPY guest-apt-snapshot.sh /tmp/guest-apt-snapshot.sh
+RUN sh /tmp/guest-apt-snapshot.sh update \
  && apt-get install -y --no-install-recommends \
         e2fsprogs \
         qemu-utils \

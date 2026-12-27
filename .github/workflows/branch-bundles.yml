@@ -204,9 +204,8 @@ jobs:
     timeout-minutes: 60
     env:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
-      # guest kernel"), part of the cache key. A kernel repin updates this
-      # constant, ci.yml's two copies, release.yml's, and the doc baseline in
-      # the same commit.
+      # guest kernel"), part of the cache key. That file's "A new kernel sum"
+      # says what a kernel repin moves in one commit.
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -725,9 +724,8 @@ jobs:
     timeout-minutes: 90
     env:
       # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
-      # HCS guest kernel"). The restore below is verified against it. A
-      # kernel repin updates this constant, ci.yml's copy, and the doc
-      # baseline in the same commit.
+      # HCS guest kernel"). The restore below is verified against it. That
+      # file's "A new kernel sum" says what a kernel repin moves in one commit.
       WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}

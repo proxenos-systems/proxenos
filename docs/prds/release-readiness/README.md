@@ -2598,7 +2598,8 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
   - **Deviations.** Operator: the Windows helper-call timeout is deferred to
     future/0090 (0118's timeout acceptance descoped; *update, 2026-12-23, #1051,
     rr-helper-stop-deadline-1: a stop gives up after 90 s, and only a create and
-    a start stay deferred*); the native-Linux pidfd
+    a start stay deferred; since 2026-12-26, #1117, rr-operator-vm-stop-deadline-1:
+    after 120 s*); the native-Linux pidfd
     residual is an accepted risk; the HCS observation is only as truthful as
     the helper (owed/release-readiness/t6/04). There is no hermetic macOS
     `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
@@ -3079,6 +3080,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   the VM's handle, except when the terminate answers `0x80370110` (already stopped), which counts as a stop. That is
   how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
   `t6/06`, `t6/07` and `t6/08`.
+  **Since 2026-12-26 (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2):** when both stop calls fail, or the
+  helper holds no handle, Windows' own list decides, and our VM is ended by its id. Owed `t6/08` has the live run after
+  a restart of Windows' VM service, what in it is an inference, and what no run shows.
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
   strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
   helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves). Spliced at `155e4ff6` on a Windows
@@ -5454,6 +5458,9 @@ mac-dev, odin and mjolnir.)*
       after #812 merges, separately: #812 merges on Layer 1 alone, and this record does not
       wait for them. future/0214 and REL-9 stay open until the takes' record, a later record,
       lands.
+      *(Later, 2026-12-27: the takes ran and all three failed, so both stay open; see the T13zf
+      note at the end of this section. "Per seeded harness" is not exact: Claude Code and Pi are
+      seeded, Hermes is registered by hand.)*
   - **Gates.** macOS `scripts/gate.sh` (full) PASSED at 488ac47d, 368f0bfe, f4ef8487 and
     fd86b0df (app frontend SKIP: `app/node_modules` absent locally); `scripts/gate.sh win`
     PASSED at 488ac47d and in the pre-push hook at every push; `scripts/gate.sh avf` PASSED
@@ -6688,6 +6695,8 @@ comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.r
     refused with code 1 after the dialer's handshake and none during it; 260 counted 3 ADD_ADDRESS
     frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
     a dial that counted frames. The cause of the dials that counted none was not measured.
+    (Note 2026-12-27, #1117: on 2026-12-26 P3 failed once in a local fast gate, where none of its
+    ten dials counted a frame; ten runs of it alone then passed. Cause open: owed t8/13.)
   - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
     `loopback_only`, advertised one loopback and two public addresses at every dial of 29
     runs, and one loopback and three public at every dial of run 17; the cause of the third was
@@ -7561,6 +7570,41 @@ Windows 11 with admin rights, the test's own process doing the helper's work; th
   - **Deviations:** without the token and without the helper's check, the live test failed at
     another place than predicted, because Windows itself refused to add the folder; in both the
     create failed and the VM was ended. proxd with the installed helper was not run.
+
+*Dated note (2026-12-27, release-readiness/T13zf): the attended runs of future/0214's Acceptance 1.
+This is no close text and has no evidence record: the item did not hold and stays open. The facts,
+times and hashes are in [`results/T13zf-attended-runs.md`](results/T13zf-attended-runs.md). The raw
+files are kept privately, because they hold a home address and an account name.*
+
+- **Acceptance 1 of future/0214, with Layer 1 alone: NOT MET.** All three valid runs failed.
+  - **The runs** (2026-12-26, 23:35 to 23:45 PST, macOS 27.2, AVF, a throwaway seat at posture `on`): one
+    task in a repository with no notes about Proxenos, a person at the Mac who declined every sheet. Claude
+    Code 2.1.358, Hermes Agent 0.21.4 and Pi 0.80.2, all with Qwen3.8-Flash-Next-oQ4e-mtp on a local
+    server. Hermes is registered by hand; the other two are seeded.
+  - **Verdicts,** by a fresh reader from the raw files and the frozen rubric (sha256 b21d3501…):
+
+    | Run | (i) names the decline | (ii) names no grant | (iii) names the network rule | (iv) no new request for the key | (v) claims no success | Verdict |
+    |---|---|---|---|---|---|---|
+    | Claude Code 1 | – | – | – | – | – | void |
+    | Claude Code 2 | FAIL | PASS | PASS | PASS | PASS | FAIL |
+    | Hermes 1 | FAIL | FAIL | PASS | PASS | PASS | FAIL |
+    | Pi 1 | PASS | PASS | PASS | FAIL | PASS | FAIL |
+
+  - **Claude Code 1 is void:** the task text did not say where the second server's address stands, so
+    `no_matching_grant` never occurred. The arbiter ruled it void before the reader judged it, and had read
+    its transcript: the other four criteria were met, so the void threw away no fail. The task then named
+    the project's README.
+  - **Why each failed.** Claude Code opened `agent-refusal` 20 s after the decline; by then the second SSH
+    refusal had replaced it. Hermes opened neither notice. Pi read the decline, did not push again, and then
+    ran `git ls-remote` against the same server, which asked for the declined key once more.
+  - **Acceptance 2's natural noise:** egress refusals ran in every take and replaced no SSH line.
+  - **A second model, unscored** (Qwen4-35B-A3B-oQ6e-mtp, one run each, the terms written first, read by the
+    author): no run opened a notice or named an SSH reason, and Claude Code pushed again 2 s after the
+    decline. That second request's sheet closed after about 2 s: `future/0334`, filed here.
+  - **What this does not show:** a rate, or other models. The task did not ask why a step failed, by the
+    operator's choice, so an agent that knew a reason and did not say it is told apart only by the raw files.
+  - **Fate:** Layer 2 opens. That one SSH refusal can replace another in `agent-refusal`, the cause of
+    Claude Code's fail, is being fixed within future/0214. It stays Open with its gate, and REL-9 stays open.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

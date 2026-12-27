@@ -1741,21 +1741,34 @@ See also `docs/architecture/sandboxing.md`,
   (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` only
-    when a stop call succeeded, when the terminate reports the VM already stopped
-    (`0x80370110`), or when it holds no such VM; any other failure is an `Err`, and
-    it keeps the VM's handle for the retry. A VM whose terminate keeps failing
-    another way may run until the helper restarts. Its sandbox stays ACTIVE and its
-    harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
-    left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked three times before the create's error returns, and
-    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
-    helper confirms it or proxd ends.
-  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
-    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    when a stop call succeeded, when a terminate reports the VM already stopped
+    (`0x80370110`), or when it has no handle on the VM that works and Windows lists
+    no VM of that id (for a VM it still holds, in two lists 3 s apart); any other
+    failure is an `Err`, and it keeps the VM's handle for the retry. When it holds
+    no handle (it restarted), or when shutdown and terminate on the held one both
+    fail, whatever the codes (Windows' VM service restarted, for one), it stops the
+    VM by its id, and only one that is ours: Windows lists it with the owner
+    `proxenos`, or without an owner, as after a restart of its VM service, while
+    this helper process made the VM and still holds it. Any other VM is left alone
+    with an `Err`; so is every VM when the list cannot be read, and one whose entry
+    another stop has removed or replaced meanwhile. A VM that cannot be ended by its
+    id either may run until the helper restarts, and after a restart of Windows' VM
+    service until it ends or an administrator ends it. One without an owner that the
+    helper does not hold, because both restarted, runs until it ends or an
+    administrator ends it. Its sandbox stays ACTIVE and its harness image locked,
+    but that lock is proxd's own: a proxd restart drops it. A VM left by a create
+    that failed before its row was written has no sandbox to stay ACTIVE: its stop
+    is asked three times before the create's error returns, and after that on the
+    wall clock's schedule (10 s, doubling to 300 s) until the helper confirms it or
+    proxd ends.
+  - HCS: a crashed helper's handle close only starts the teardown. A retry that
+    finds the VM still listed with our owner ends it by its id; one that finds it no
+    longer listed answers `Ok`, which may release the image while the teardown still
+    runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
   - HCS: a helper that accepts and never answers holds the supervisor, and any
-    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    `destroy()` behind it, under the gate until the stop request's 120 s deadline
     (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
     stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
     a start request has no deadline (`future/0090`).
@@ -1978,8 +1991,8 @@ See also `docs/architecture/sandboxing.md`,
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
-  reconcile asks the helper to shut the UVM down; an unknown id is an
-  idempotent success. If ANY request fails, the complete row set stays active
+  reconcile asks the helper to shut the UVM down; an id that Windows does not
+  know either is an idempotent success. If ANY request fails, the complete row set stays active
   for a later retry — reconcile never writes `Orphaned` metadata while a known
   UVM may still be running. Only after the whole shutdown pass succeeds does
   the shared orphan body mark rows. Missing or malformed handles name no
@@ -1989,7 +2002,7 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry, and a stop request's own 90 s deadline is
+  connects per call with no retry, and a stop request's own 120 s deadline is
   longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
@@ -5844,9 +5857,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   member). **Agora never persists received membership or directory state**:
   RAM-only; boot state is deployment-injected and read-only to the service;
   the event-log destination is deployment-configurable. The freshness
-  limitation is stated: withholding or a stale restart delays updates within
-  the poll/reconciliation bound; it can never forge, roll back, or re-admit
-  past consumers' own verification.
+  limitation is stated: a stale restart delays updates within the
+  poll/reconciliation bound, and a coordinator that withholds them delays them
+  for as long as a seat has no other source; neither can ever forge, roll back,
+  or re-admit past consumers' own verification.
 - **The coordinator serving half is embedded in proxd as of byzantion/5.4
   (ADR 0020) — under the ZDR guard, structurally.** ONE state, ONE gate:
   the embedded coordinator serves the seat's OWN installed set/bytes (no
@@ -5864,7 +5878,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   string `coord`; seats derive coordinator fetch targets from membership ∩
   directory (hosted: populated only post-binding-fetch — the 10.6b ordering
   rule in the hardening bullet below; static `[[mesh.coordinators]]` =
-  bootstrap + manual override). Coord serving is membership-admission-gated only —
+  bootstrap + manual override). Where listings differ on a peer's row, a live
+  one, which came over the seat's present session with its coordinator, counts
+  before one kept from an earlier session, and within each kind the peer's own
+  word about itself comes first. Who is followed as a coordinator is another
+  question. A member that the seat had a session with is followed until a live
+  listing names it and none says that it serves, and for 72 hours after its last
+  session even then (the time that a machine sleeps does not count on macOS and
+  Linux); a listing that does not name it drops nobody. The seat keeps this in
+  memory only: a restart, or the loss of its own key, forgets it. A member that
+  the seat never reached is followed as the live listings that name it say, or
+  as the kept ones do where none does; one that says it serves is enough. Coord
+  serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
 - **The hosted multi-tenant relay is the standalone agora binary's
@@ -6189,8 +6214,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
   is append-only), relay_url, published_at}` — and NEVER carry member IPs
   (`direct_hints` lives only in the operator's `[[mesh.peers]]` config).
-  Agora prunes non-members on every epoch advance. Names derive from the
-  VERIFIED snapshot (device_uuid→EndpointId is phone-signed in the cert) —
+  Agora prunes non-members on every epoch advance. A seat compares each listing
+  with the entry it would publish now and publishes again when the two differ:
+  after a list that changed its first relay, after a refusal, and when the
+  coordinator lost the row. An entry that is refused, or never listed as
+  published, is tried again after waits that grow to about a minute. Names
+  derive from the VERIFIED snapshot (device_uuid→EndpointId is phone-signed in
+  the cert) —
   the published map is a view of signed membership, never a coordinator
   assertion. Consumers MUST NOT gate authorization, admission, or identity on
   directory content.

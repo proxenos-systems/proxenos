@@ -95,19 +95,26 @@ ARTIFACT="$OUT_DIR/proxenos-macos-guest.tar.zst"
 
 log() { echo "build-macos-guest: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_check
+
 # Wall-clock seconds since arg-1's epoch.
 elapsed() { echo "$(( $(date +%s) - $1 ))"; }
 
 T_OVERALL=$(date +%s)
 
 # ---- Engine detection ----
-if command -v docker >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_check chose it
+elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
 elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 else
     log "neither docker nor podman in PATH"
-    log "  on macOS: install Docker Desktop, or `brew install colima docker && colima start`"
+    log "  on macOS: install Docker Desktop, or \`brew install colima docker && colima start\`"
     exit 1
 fi
 log "container engine = $ENGINE"
@@ -120,6 +127,7 @@ VOLUME="proxenos-macos-guest-build-$$"
 cleanup() {
     "$ENGINE" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
     "$ENGINE" rmi -f "$ROOTFS_TAG" "$BUILDER_TAG" >/dev/null 2>&1 || true
+    guest_release_cleanup
 }
 trap cleanup EXIT
 
@@ -152,29 +160,33 @@ mkdir -p "$ENTRYPOINT_TARGET_DIR"
 # Uses `cd && pwd -P` for the resolved form rather than GNU `realpath -m`
 # (absent on macOS); all remap targets are existing directories.
 _realpath() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
-ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
-_add_remap() {  # remap $1 -> $2 in both literal and resolved form
-    ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
-    local real; real="$(_realpath "$1")"
-    if [[ "$real" != "$1" ]]; then
-        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
-    fi
-}
-_add_remap "$WORKSPACE_DIR" /proxenos-src
-_add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
-_add_remap "$HOME/.cargo" /cargo-home
-_add_remap "$(rustc --print sysroot)" /rustc-sysroot
-_add_remap "$ENTRYPOINT_TARGET_DIR" /build  # listed last so it wins
-env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
-    RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" \
-    cargo build \
-    --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
-    -p proxenos-agent-entrypoint \
-    --target aarch64-unknown-linux-musl \
-    --release \
-    --target-dir "$ENTRYPOINT_TARGET_DIR" \
-    --quiet
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_release_compile aarch64-unknown-linux-musl entrypoint-build/aarch64-unknown-linux-musl/release
+else
+    ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
+    _add_remap() {  # remap $1 -> $2 in both literal and resolved form
+        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
+        local real; real="$(_realpath "$1")"
+        if [[ "$real" != "$1" ]]; then
+            ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
+        fi
+    }
+    _add_remap "$WORKSPACE_DIR" /proxenos-src
+    _add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
+    _add_remap "$HOME/.cargo" /cargo-home
+    _add_remap "$(rustc --print sysroot)" /rustc-sysroot
+    _add_remap "$ENTRYPOINT_TARGET_DIR" /build  # listed last so it wins
+    env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+        RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" \
+        cargo build \
+        --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
+        -p proxenos-agent-entrypoint \
+        --target aarch64-unknown-linux-musl \
+        --release \
+        --target-dir "$ENTRYPOINT_TARGET_DIR" \
+        --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/aarch64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -192,17 +204,18 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 "$ENGINE" build \
     --platform linux/arm64 \
-    --target rootfs \
+    --target rootfs ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$ROOTFS_TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
 
 "$ENGINE" build \
     --platform linux/arm64 \
-    --target builder \
+    --target builder ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$BUILDER_TAG" \
     --file "$BUILD_CONTEXT/Containerfile" \
     "$BUILD_CONTEXT" >&2
@@ -229,9 +242,10 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
 # tar's exclude silently DROPPED it from the rootfs — the guest then
 # kernel-panicked at boot mounting the Work share. Keep this path out of
 # the guest filesystem namespace.)
-"$ENGINE" run --rm \
+"$ENGINE" run --rm -i \
     --platform linux/arm64 \
     -e SOURCE_DATE_EPOCH \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     -v "$VOLUME:/proxenos-build" \
     "$ROOTFS_TAG" \
     bash -c '
@@ -253,6 +267,10 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
             --exclude=./var/lib/apt/lists/* \
             --exclude=./proxenos-build \
             . | tar -C /proxenos-build/rootfs -xf -
+
+        # The script on stdin; /tmp stays out of the copy above.
+        cat > /tmp/guest-apt-snapshot.sh
+        sh /tmp/guest-apt-snapshot.sh finish /proxenos-build/rootfs sbin/proxenos-init
 
         # Reproducibility (mirrors assets/base-image/build.sh):
         #   (B) scrub/normalize non-deterministic artifacts the
@@ -297,7 +315,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         INITRD=$(ls /boot/initrd.img-* | grep -v rescue | head -1)
         cp "$KERNEL" /proxenos-build/stage/vmlinuz
         cp "$INITRD" /proxenos-build/stage/initrd.img
-    ' >&2
+    ' < "$SCRIPT_DIR/../guest-apt-snapshot.sh" >&2
 
 # Sizes — read via a one-shot container so we don't need the
 # host to walk the volume.
@@ -341,11 +359,13 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
         # remaining source of rootdisk.raw non-reproducibility after the
         # timestamp fixes; s_hash_seed varied in the primary + every
         # backup superblock). Any fixed non-zero value works.
+        # no_copy_xattrs: on an SELinux host mkfs.ext4 -d would copy the label
+        # of every file into its inode, and the bytes would depend on the host.
         /usr/sbin/mkfs.ext4 \
             -F -q \
             -L proxenos-rootfs \
             -U clear \
-            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0,no_copy_xattrs \
             -d /proxenos-build/rootfs \
             /proxenos-build/stage/rootdisk.raw
     " >&2
@@ -392,10 +412,16 @@ log "  done ($(elapsed "$T_STEP")s)"
 # build runs on dev machines as part of every workspace cargo
 # build, so iteration speed matters more here.
 T_STEP=$(date +%s)
-log "[7/7] zstd -19 --long=27 -T0 (host)"
-zstd -19 --long=27 -T0 -q -f \
-    "$OUT_DIR/macos-guest.tar" \
-    -o "$ARTIFACT"
+if [[ -n "$GUEST_RELEASE" ]]; then
+    # A fixed thread count: it changes the bytes.
+    log "[7/7] zstd -19 --long=27 -T4 (compiler container)"
+    guest_tools 'zstd -19 --long=27 -T4 -q -f /out/macos-guest.tar -o /out/proxenos-macos-guest.tar.zst'
+else
+    log "[7/7] zstd -19 --long=27 -T0 (host)"
+    zstd -19 --long=27 -T0 -q -f \
+        "$OUT_DIR/macos-guest.tar" \
+        -o "$ARTIFACT"
+fi
 rm "$OUT_DIR/macos-guest.tar"
 log "  done ($(elapsed "$T_STEP")s)"
 

@@ -91,7 +91,8 @@ the platform's effect is shown on two arm64 hosts, not on CI's x86_64.
 
 **For anyone who checks an image:** an archive CI builds and one built on a
 Mac cannot be compared by one hash. Compare their files, and expect the
-entrypoint to differ.
+entrypoint to differ. (2026-12-27, #1118: so it stays for ordinary builds; a
+release-mode build is compared by one hash, `owed/release-readiness/t9/163`.)
 
 Not shown by that comparison: that two emulated builds agree (shown on 2026-12-24, above), the own times of
 1,835 symlinks, extended attributes, hard links, special files and the ext4
@@ -99,8 +100,9 @@ layout.
 
 The archives still differ, so the runner question is back with the operator,
 with this measurement. The operator has since approved a plan for how the
-guests are built (2026-12-22); nothing of it is on main yet. It is
-`owed/release-readiness/t9/163`.
+guests are built (2026-12-22): `owed/release-readiness/t9/163`. Its first part,
+the release mode and the command that rebuilds a guest, came with #1118
+(2026-12-27); no release uses it yet.
 
 ## Candidate fixes
 
