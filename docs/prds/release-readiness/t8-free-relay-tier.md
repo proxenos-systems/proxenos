@@ -628,10 +628,11 @@ direction.**
   - Premium relays (the $9.99/yr plan) have much higher limits, higher
     availability and more locations.
 - **Sustainability:** §The cost bound's steady-connection estimates (from
-  ~$0.52 to ~$10 a month across its rows), together with T8.2/T8.7's burst
-  and reconnect measurements, inform N2 and the $2.99 lifetime purchase.
-  The table is not a worst-case per-mesh cost under churn. Even its lowest
-  row spends the net price within months at full use, so sustainability
+  ~$1.30 to ~$10 a month across the rows still open), together with
+  T8.2/T8.7's burst and reconnect measurements, inform N2 and the $2.99
+  lifetime purchase. The table is not a worst-case per-mesh cost under
+  churn. Even the lowest of them spends the net price within two months at
+  full use, so sustainability
   rests on typical use being far lower, plus fair use and the deny-list
   (H12); the box cap is the unconditional spend control.
 - **Why a purchase rather than a device ID (privacy shape):** it has the
@@ -990,7 +991,7 @@ that credit and protocol/transport overhead:
 
 | `client_rx` (N2) | per-root cap (N4) | steady rate | base TB / month | at ~$1/TB |
 |---|---|---|---|---|
-| 50 kB/s (0.4 Mbit/s) | 4 | 200 kB/s | 0.52 | ~$0.52 |
+| 50 kB/s (0.4 Mbit/s), ruled out 2026-12-27 | 4 | 200 kB/s | 0.52 | ~$0.52 |
 | 125 kB/s (1 Mbit/s) | 4 | 500 kB/s | 1.30 | ~$1.30 |
 | 125 kB/s (1 Mbit/s) | 8 | 1 MB/s | 2.59 | ~$2.59 |
 | 500 kB/s (4 Mbit/s) | 8 | 4 MB/s | 10.37 | ~$10.37 |
@@ -1239,8 +1240,13 @@ file. B-numbers are build sessions (§Session plan).
   coordinator's exchange). Peak and sustained, per direction.
 - Added 2026-12-27 (operator ruling, rr-operator-3058): two more cases, an
   ssh session through a rate-limited relay while one bulk transfer runs, and
-  while three run at once, on the iroh version we ship. If 125 kB/s cuts
-  running sessions there, the lowest N2 goes up.
+  while three run at once, on the iroh version we ship. Each case runs with
+  the bulk on a connection other than the ssh one, once in each direction,
+  and has an open session and a new ssh dial while the bulk runs: it is a new
+  dial that closes a silent cached connection, with the sessions on it. If
+  125 kB/s cuts running sessions there, the lowest N2 goes up. A new dial
+  that only fails is what the approved words already say; it is recorded and
+  brought to the operator with N2.
 - D6's desk check (no code): can a phone + laptop free mesh coordinate?
 - fsn1's real monthly egress (the provider graph).
 - A rig box's RAM per connection and its throughput (the byzantion H3c
@@ -1416,7 +1422,8 @@ file. B-numbers are build sessions (§Session plan).
 
 - The fair-use page, with BYO relay presented as a first-class path (D3);
   rule 12's copy in Root, the Fleet pane, the pricing
-  page, the release note (finding #16's "box full" line included).
+  page, the release note (finding #16's "box full" line included); §10's
+  "Speed" line, letter for letter, on the fair-use page and in those places.
 - Normative text in the operator's words: `invariants.md`'s free-box rules
   (the hosted-relay text is paid-only), Root's egress lines, "nothing
   root-signed leaves except …", `.claude/rules/mesh.md`.
@@ -1432,7 +1439,8 @@ file. B-numbers are build sessions (§Session plan).
   the cert carries no signing time (D8), so that disclosure line is
   re-worded in the operator's words.
 - `README.md`'s stale billing bullet; ADR 0036 decision 4's lapse note.
-- **T8-9** Accept: the operator approves every normative line;
+- **T8-9** Accept: the operator approves every normative line; the "Speed"
+  line stands letter for letter on the fair-use page and in rule 12's places;
   `tracker.mjs lint` OK. No record.
 
 ### T8.10 — evidence and close (B10, attended)

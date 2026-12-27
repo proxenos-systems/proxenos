@@ -817,7 +817,8 @@ The connect token is unsigned and has no approver (§5).
 - Root's registration and subscription panes;
 - the desktop Fleet pane;
 - the pricing page;
-- the note of the release that ships free relays.
+- the note of the release that ships free relays;
+- the fair-use page (the limits and the "Speed" line).
 
 The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
 
