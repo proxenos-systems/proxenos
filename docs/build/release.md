@@ -190,8 +190,19 @@ The first line must print exactly one release, with `isDraft` true.
        scripts/rebuild-guest-image.sh macos --expect <that sha256> --out "$HOME/macos-guest"
        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$HOME/macos-guest/proxenos-macos-guest.tar.zst" scripts/gate.sh avf
 
-   The first must end with `MATCHES`, the second with `GATE: PASSED (avf)`. It is the only rebuild
-   on a machine that is not GitHub's, and no CI job boots this image. Delete the folder afterwards.
+   The first must end with `MATCHES`, the second with `GATE: PASSED (avf)`.
+
+   Then, in the download directory, check that the app carries the guest you have just rebuilt:
+
+       hdiutil attach -readonly -nobrowse -mountpoint "$PWD/dmg" Proxenos.dmg
+       python3 -c 'import sys; a, b = (open(p, "rb").read() for p in sys.argv[1:]); sys.exit("the first file is empty" if not a else None if a in b else "NOT the guest in this proxd")' \
+         "$HOME/macos-guest/proxenos-macos-guest.tar.zst" dmg/Proxenos.app/Contents/MacOS/proxd && echo "this proxd holds that guest"
+       hdiutil detach "$PWD/dmg"
+
+   It must print `this proxd holds that guest`.
+
+   It is the only rebuild on a machine that is not GitHub's, and no CI job boots this image. Delete
+   the folder afterwards.
 6. **The Linux guest boots.** On a Linux machine with `/dev/kvm`, in the download directory, with a checkout at `<sha>` in
    `$CHECKOUT`:
 
