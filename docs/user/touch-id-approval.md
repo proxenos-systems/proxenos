@@ -287,10 +287,10 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   which names the latest of them. So do all keys at `off`, and any past the
   first 16.
 - **Match it to your request by time and key.** The refusal and the notice travel
-  separately, so poll briefly until the first line's `at=` is no earlier than the
-  moment you sent the request, floored to the second. Then read every line with
-  such a time, not only the first, and compare `key=`: one command can have
-  several keys refused.
+  separately, so poll briefly for a line with your key in `key=` and an `at=` no
+  earlier than the moment you sent the request, floored to the second. If none
+  comes, read every line with such a time: `key=-` names no key, and a shared line
+  names only the latest one.
 - **Every value comes from a fixed list.** Nothing in the line is a byte from
   the guest, except the fingerprint of the key the request named. `key=` and
   `timeout_secs=` are `-` when they do not apply.

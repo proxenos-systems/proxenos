@@ -1372,7 +1372,9 @@ re-voice before 6.3 and 6.4c land.
     later or ask your user");
   - `approval_declined` → "the operator declined this request; do not retry
     without asking your user" (*amended 2026-10-05:* was "… do not retry
-    without asking");
+    without asking"; *superseded 2026-12-27, `future/0214`:* now "… do not
+    retry it or use this key for the same destination again, in any command,
+    without asking your user");
   - `approval_failed` → "the approval factor did not approve this request;
     tell your user" (*amended 2026-09-29, the 6.0 session's ruling:* was
     "the approval factor is unavailable on this seat", false for a finger
