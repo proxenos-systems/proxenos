@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-operator-vm-stop-by-id-1 | 2026-12-26 | Operator: the Windows helper stops a VM by its id when no handle on it answers, only one with our owner, and calls it gone only when Windows does not list it; owed t6/08 is medium and fixed before 1.0. [§](#rr-operator-vm-stop-by-id-1--a-windows-vm-that-the-helper-has-lost) |
 | rr-operator-vm-stop-by-id-2 | 2026-12-26 | Operator: the Windows helper also stops a VM that Windows lists without an owner, if this running helper made it and still holds it. [§](#rr-operator-vm-stop-by-id-2--a-windows-vm-that-has-lost-its-owner) |
+| rr-operator-vm-stop-deadline-1 | 2026-12-26 | Operator: a stop request from proxd to the Windows helper gives up after 120 seconds, no longer 90. [§](#rr-operator-vm-stop-deadline-1--proxd-waits-longer-for-a-windows-stop) |
 
 ### rr-operator-vm-stop-by-id-1 — a Windows VM that the helper has lost
 
@@ -34,3 +35,16 @@
   keeps its VMs across its own restart was not chosen, and accepting every VM without an owner was not offered, since it
   could end another program's VM.
 - **Supersedes:** rr-operator-vm-stop-by-id-1 (in part: our owner's name is no longer the only sign that a VM is ours)
+
+### rr-operator-vm-stop-deadline-1 — proxd waits longer for a Windows stop
+
+- **Date:** 2026-12-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With rr-operator-vm-stop-by-id-1 the helper tries one way more, so one stop can take up to 100 seconds in
+  the helper, where it was 60. How long does proxd wait for its answer?
+- **Decision:** 120 seconds, the connect included. The rest of rr-helper-stop-deadline-1 stays as it is.
+- **Why:** The operator took the recommendation and gave no reasons of their own. The reasons shown: usual stops are not
+  slower; with a helper that never answers, a failed start of a sandbox takes about 6 minutes to give up, where it was
+  about 4.5.
+- **Supersedes:** rr-helper-stop-deadline-1 (in part: the 90 seconds)

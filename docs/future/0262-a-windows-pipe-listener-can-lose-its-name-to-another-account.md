@@ -46,8 +46,8 @@ What stays:
 
 - proxd gives both names up when its shutdown begins, not when its process ends.
 - While creates fail, a client waits instead of being dropped. A call to the HCS
-  helper waits too: a stop gives up after 90 s (rr-helper-stop-deadline-1), a create
-  or a start waits until the helper's creates work again (`future/0090`).
+  helper waits too: a stop gives up after 120 s (rr-operator-vm-stop-deadline-1), a
+  create or a start waits until the helper's creates work again (`future/0090`).
 - Not measured: another account trying to take the name (the tests claim it from
   proxd's own account, which has more rights on the pipe), and a real connect
   that fails.

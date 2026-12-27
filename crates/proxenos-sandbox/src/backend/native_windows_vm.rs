@@ -1586,10 +1586,10 @@ impl NativeWindowsVmBackend {
     /// Shape follows the Firecracker sibling (the other backend whose children
     /// outlive the daemon): kill pass first, shared orphan body second. Identity
     /// comes from the `uvm_<guid>` `backend_handle` `create` persists;
-    /// a helper that also restarted stops the UVM by its id, and says "gone" only
-    /// when Windows does not know it (owed release-readiness/t6/08). The orphan
-    /// body runs only if EVERY addressable shutdown succeeds — a row is never
-    /// orphaned while its UVM may still be live.
+    /// a helper that also restarted stops the UVM by its id if Windows still lists
+    /// it with our owner, and says "gone" only when Windows does not know it (owed
+    /// release-readiness/t6/08). The orphan body runs only if EVERY addressable
+    /// shutdown succeeds — a row is never orphaned while its UVM may still be live.
     ///
     /// **Degraded start.** The helper is an AutoStart service and proxd starts at
     /// login, so "the helper is not reachable yet" is an ordinary startup race,

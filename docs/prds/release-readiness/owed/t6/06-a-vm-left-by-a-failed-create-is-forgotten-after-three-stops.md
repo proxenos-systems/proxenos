@@ -12,11 +12,11 @@ On Windows, a sandbox create can fail after the helper has made the VM and befor
 `stop_after_failed_create` (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs`) then asks the
 helper to stop it. No row names the VM, so no `destroy()` can. What is left:
 
-1. Fixed 2026-12-23 (#1051, rr-failed-create-stop-1): after three failed stops nothing asked again. Now
-   a task goes on asking, 10 s apart and doubling to 300 s, until the helper confirms or proxd ends.
+1. Fixed 2026-12-23 (#1051, rr-failed-create-stop-1): a task now goes on asking after three failed stops.
 2. A create call that fails without a harness image asks for no stop, though a VM may have been made.
-3. A stop that overtakes its VM's create in the helper gets `Ok`; the create then leaves a VM, not
-   started, that nobody stops. proxd reaches this only when its create call fails midway.
+3. A stop that overtakes its VM's create in the helper gets `Ok` while Windows does not list the VM yet; the create
+   then leaves a VM, not started, that nobody stops. Once Windows lists it, the stop ends it by its id, and the helper
+   may keep the dead VM's entry until it restarts. proxd reaches this only when its create call fails midway.
 4. proxd's own end releases the image's lock, and its access entry then or at the next start, with no
    confirmed stop, and ends the asking of part 1: the VM may run, untracked, until the helper restarts, or
    longer, after a restart of `vmcompute`. A create still in its first three stops (5 to 6 minutes when each times
