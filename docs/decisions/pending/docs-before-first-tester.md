@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-153-165 | 2026-12-26 | Spent. Operator: the rule that a start never goes back behind the newest member list the root signed gets one more sentence, on the cases in which it does not hold. proxd's warning about a grant-set file that it cannot read also says, while the seat's own kept set still waits, that no set is in force yet and until when. Owed t13/216 names the switch to another root and back by hand. |
 | rr-operator-183 | 2026-12-26 | Operator: the beta ring counts as done under `future/0325`, and only production is left. [§](#rr-operator-183--the-beta-ring-is-done-under-future0325) |
 | rr-operator-177-180 | 2026-12-26 | Operator: before the first outside tester, the app gets no built-in set of managed relays, the test mesh leaves the item on the renamed channel, and what cannot be tried without a spare phone is first shown in the first tester's guided session. [§](#rr-operator-177-180--three-points-before-the-first-outside-tester) |
 

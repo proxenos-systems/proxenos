@@ -56,6 +56,10 @@ ceiling never widens.
    that secret ships a `proxd` whose verify call site is a no-op — with no proxd
    key and no factor key. **The release/updater key is a separate trust root**
    and should be named as one.
+   *(Note, 2026-12-26: "the daemon helper updates with the app" is about the
+   file. An update replaces `proxd`'s file and leaves the running daemon as it
+   is; the new one runs after the app's refresh or a restart. The point itself
+   stands: whoever holds that key ships the binary.)*
 
 ## Freeze-sensitive gaps
 
