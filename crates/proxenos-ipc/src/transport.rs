@@ -670,6 +670,14 @@ pub trait MembershipView: Send + Sync + std::fmt::Debug {
     /// Whether `id` may be admitted at `after_handshake`.
     fn admits(&self, id: &MeshId) -> bool;
 
+    /// The meshes that a relayed dial from `id` may be counted in before its
+    /// handshake, each as a key of the view's own: the hosted relay names the
+    /// slots that let `id` in. A view that does not tell meshes apart names
+    /// none, and its endpoint then shares out no handshake slots by mesh. `id`
+    /// is the relay's word, not verified yet: the answer chooses a count and
+    /// admits nobody. Required, with no default, as the keyless answer is.
+    fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]>;
+
     /// The keyless rule's answer for a connection between `local` (the
     /// endpoint carrying the hook) and `peer`, on protocol `alpn`, opened from
     /// `side`. Asked after the handshake, and before an outgoing connect sends
@@ -723,6 +731,11 @@ impl MembershipView for RwLock<AuthorizedSet> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.read().map(|s| s.contains_at(id, now)).unwrap_or(false)
+    }
+
+    /// One mesh: there is nothing to share out between meshes.
+    fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
     }
 
     fn keyless_answer(
@@ -1135,6 +1148,9 @@ struct HandshakeCounts {
     unproven: usize,
     proven: HashMap<IpAddr, usize>,
     relayed: HashMap<Option<MeshId>, usize>,
+    /// The relayed ones again, by the mesh each is counted in, where the view
+    /// names one.
+    meshes: HashMap<[u8; 32], usize>,
 }
 
 /// Counts one more of `key`'s handshakes.
@@ -1157,18 +1173,25 @@ fn give_one_back<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: &K)
 struct HandshakePlace {
     counts: Arc<Mutex<HandshakeCounts>>,
     from: DialedFrom,
+    mesh: Option<[u8; 32]>,
 }
 
 impl HandshakePlace {
     /// Counts a dial from `from`, or says why `shares`, or the share of one
-    /// relayed endpoint id, turns it away.
+    /// relayed endpoint id or of its mesh, turns it away. `meshes` is asked only
+    /// once the id's share has room: on a hosted relay it walks every slot, and a
+    /// dial over its share must not cost that. A dial that several of them let in
+    /// is counted in the one that holds the fewest: so a mesh that lists another's
+    /// machine takes nothing from that machine.
     fn take(
         counts: &Arc<Mutex<HandshakeCounts>>,
         from: DialedFrom,
         shares: Option<HandshakeShares>,
         relayed_per_id: Option<usize>,
+        meshes: impl FnOnce() -> Vec<[u8; 32]>,
     ) -> Result<Self, SourceGate> {
         let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mesh = None;
         let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
         match from {
             DialedFrom::Unproven => {
@@ -1189,12 +1212,21 @@ impl HandshakePlace {
                 if id.is_some() && relayed_per_id.is_some_and(|share| n >= share) {
                     return Err(SourceGate::LeaveUnanswered);
                 }
+                let of = |mesh: &[u8; 32]| held.meshes.get(mesh).copied().unwrap_or(0);
+                mesh = meshes().into_iter().min_by_key(of);
+                if mesh.is_some_and(|mesh| of(&mesh) >= COORDINATOR_RELAYED_PER_MESH) {
+                    return Err(SourceGate::LeaveUnanswered);
+                }
                 count_one(&mut held.relayed, id);
+                if let Some(mesh) = mesh {
+                    count_one(&mut held.meshes, mesh);
+                }
             }
         }
         Ok(Self {
             counts: counts.clone(),
             from,
+            mesh,
         })
     }
 }
@@ -1206,6 +1238,9 @@ impl Drop for HandshakePlace {
             DialedFrom::Unproven => held.unproven -= 1,
             DialedFrom::Proven(source) => give_one_back(&mut held.proven, &source),
             DialedFrom::Relayed(id) => give_one_back(&mut held.relayed, &id),
+        }
+        if let Some(mesh) = self.mesh {
+            give_one_back(&mut held.meshes, &mesh);
         }
     }
 }
@@ -1221,6 +1256,12 @@ impl Drop for HandshakePlace {
 /// is the relay's word, not verified yet: a wrong one can cost the endpoint it
 /// names its share, and admits nobody.
 const COORDINATOR_RELAYED_PER_ID: usize = 4;
+
+/// Handshake slots that one mesh may hold by relay on a hosted relay's
+/// coordinator, whichever of its endpoints dial. A choice, not a measurement: four
+/// endpoints at their own share. After a relay restart all of a mesh's seats dial at
+/// once; those past it get in when they send again, or on their next dial.
+const COORDINATOR_RELAYED_PER_MESH: usize = 16;
 
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1523,8 +1564,9 @@ pub struct IrohTransport {
     // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
     // serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<Inflight>,
-    // Where those came from: what `handshake_shares` limits, and what the line
-    // that every slot is held reports. Never held across an await.
+    // Where those came from: what `handshake_shares`, `relayed_per_id` and the
+    // shares by mesh limit, and what the line that every slot is held reports.
+    // Never held across an await.
     handshake_counts: Arc<Mutex<HandshakeCounts>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
@@ -1769,11 +1811,16 @@ impl IrohTransport {
         incoming: &Incoming,
     ) -> (Option<HandshakePlace>, SourceGate) {
         let from = DialedFrom::of(addr, incoming.remote_addr_validated());
+        let meshes = || match from {
+            DialedFrom::Relayed(Some(id)) => self.recipe.admission.view.relayed_meshes(&id),
+            _ => Vec::new(),
+        };
         let place = HandshakePlace::take(
             &self.handshake_counts,
             from,
             self.recipe.handshake_shares,
             self.recipe.relayed_per_id,
+            meshes,
         );
         match place {
             Ok(place) => (Some(place), self.recipe.source_cap.gate(incoming)),
@@ -2250,7 +2297,7 @@ impl MeshTransport for IrohTransport {
                                             tracing::warn!(
                                                 target: "agora",
                                                 count = std::mem::take(unanswered),
-                                                "relayed dials left unanswered: their endpoint already holds its share of the handshake slots"
+                                                "relayed dials left unanswered: their endpoint or their mesh already holds its share of the handshake slots"
                                             );
                                         }
                                     }
@@ -2495,6 +2542,10 @@ mod tests {
     impl MembershipView for AdmitsOnly {
         fn admits(&self, id: &MeshId) -> bool {
             *id == self.0
+        }
+
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
         }
 
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -4034,6 +4085,10 @@ mod tests {
             true
         }
 
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
+        }
+
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
             if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
                 KeylessAnswer::Allowed
@@ -4486,6 +4541,10 @@ mod tests {
         fn admits(&self, _id: &MeshId) -> bool {
             let n = self.asked.fetch_add(1, Ordering::Relaxed);
             n >= self.refuse_first.load(Ordering::Relaxed)
+        }
+
+        fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+            Vec::new()
         }
 
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -5370,7 +5429,7 @@ mod tests {
         let counts = Arc::default();
         let source = DialedFrom::Proven("203.0.113.7".parse().unwrap());
         let take = |from| {
-            HandshakePlace::take(&counts, from, None, None)
+            HandshakePlace::take(&counts, from, None, None, || vec![[9; 32]])
                 .ok()
                 .unwrap()
         };
@@ -5394,7 +5453,7 @@ mod tests {
         assert_eq!(in_flight(&counts), (0, 0, 0));
         let held = counts.lock().unwrap();
         assert!(
-            held.proven.is_empty() && held.relayed.is_empty(),
+            held.proven.is_empty() && held.relayed.is_empty() && held.meshes.is_empty(),
             "a source with no handshake in flight is forgotten"
         );
     }
@@ -5428,7 +5487,8 @@ mod tests {
         }
 
         let counts = Arc::default();
-        let take = |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES), None);
+        let take =
+            |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES), None, Vec::new);
         let mut held = Vec::new();
         for n in 1..=32 {
             let place = take(DialedFrom::Unproven);
@@ -5458,7 +5518,7 @@ mod tests {
     #[test]
     fn one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share() {
         let counts = Arc::default();
-        let take = |from| HandshakePlace::take(&counts, from, None, Some(4));
+        let take = |from| HandshakePlace::take(&counts, from, None, Some(4), Vec::new);
         let (one, other) = ([1; 32], [2; 32]);
         let mut held = Vec::new();
         for n in 1..=4 {
@@ -5474,6 +5534,47 @@ mod tests {
         }
         held.remove(0);
         assert!(take(DialedFrom::Relayed(Some(one))).is_ok());
+    }
+
+    /// One mesh holds as many relayed handshakes as its share, whichever endpoints
+    /// dial, and the next is left unanswered; another mesh's is taken. A dial that two
+    /// meshes let in is counted in the one that holds fewer, so it is turned away
+    /// only once both are full.
+    #[test]
+    fn one_mesh_holds_no_more_relayed_handshakes_than_its_share() {
+        let counts = Arc::default();
+        let mut ids = 0u8..;
+        let mut take = |meshes: &[[u8; 32]]| {
+            let id = [ids.next().unwrap(); 32];
+            HandshakePlace::take(
+                &counts,
+                DialedFrom::Relayed(Some(id)),
+                None,
+                Some(4),
+                || meshes.to_vec(),
+            )
+        };
+        let (one, other) = ([1; 32], [2; 32]);
+        let mut held = Vec::new();
+        for n in 1..=16 {
+            let place = take(&[one]);
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} of one mesh")));
+        }
+        assert!(matches!(take(&[one]), Err(SourceGate::LeaveUnanswered)));
+        for n in 1..=16 {
+            let place = take(&[one, other]);
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} that both let in")));
+        }
+        assert_eq!(
+            counts.lock().unwrap().meshes,
+            HashMap::from([(one, 16), (other, 16)])
+        );
+        assert!(matches!(
+            take(&[one, other]),
+            Err(SourceGate::LeaveUnanswered)
+        ));
+        held.remove(0);
+        assert!(take(&[one]).is_ok(), "a place given back");
     }
 
     /// Owed release-readiness/t13/109: on a seat's endpoint the 32nd dial that
