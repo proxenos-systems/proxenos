@@ -845,12 +845,14 @@ pub type SshDialReply = Result<SshDialed, MeshCallError>;
 /// `returned` says the request has been sent back once already. A second miss is its
 /// answer, so every request ends. `waited` says it waited for another one's fresh dial.
 /// Either way this connection was dialed after the request had come, not before.
+/// `answered_from` goes back with the request ([`Event::SshDial`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reuse(
     conn: Arc<dyn MeshConn>,
     others: Vec<Arc<dyn MeshConn>>,
     returned: bool,
     waited: bool,
+    answered_from: u64,
     peer_device_uuid: String,
     target_service: String,
     loop_tx: mpsc::Sender<Event>,
@@ -873,6 +875,7 @@ pub(crate) async fn reuse(
             target_service,
             stale: Some(conn),
             waited_for: None,
+            answered_from: Some(answered_from),
             reply,
         })
         .await;
@@ -892,6 +895,9 @@ pub(crate) async fn reuse(
 /// to the registration: if it is STILL canonical the loop removes it before
 /// installing the candidate; if another dial already replaced it, this leg joins
 /// that newer winner instead. A dial that fails leaves it standing.
+///
+/// Returns why this leg got no stream, for the requests that wait for its dial.
+/// `None`: it got one, or the supervisor has stopped.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
@@ -902,7 +908,7 @@ pub(crate) async fn dial(
     target_service: String,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
-) {
+) -> Option<String> {
     let dial = async {
         match &relay_url {
             Some(url) => transport.dial_with_relay(peer, url, &hints, SSH_ALPN).await,
@@ -911,13 +917,13 @@ pub(crate) async fn dial(
     };
     let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
         Ok(Ok(c)) => c,
-        Ok(Err(e)) => {
-            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
-            return;
-        }
-        Err(_) => {
-            let _ = reply.send(Err(MeshCallError::Unreachable("dial timed out".into())));
-            return;
+        failed => {
+            let why = match failed {
+                Ok(Err(e)) => e.to_string(),
+                _ => "dial timed out".into(),
+            };
+            let _ = reply.send(Err(MeshCallError::Unreachable(why.clone())));
+            return Some(why);
         }
     };
     let conn = Arc::new(conn);
@@ -928,9 +934,15 @@ pub(crate) async fn dial(
     match open_registered_stream(conn, stale, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &target_service).await);
+            None
         }
         Err(e) => {
+            let why = match &e {
+                MeshCallError::Unreachable(why) => Some(why.clone()),
+                _ => None,
+            };
             let _ = reply.send(Err(e));
+            why
         }
     }
     // The registry owns the selected connection (watcher + sweep). A losing
@@ -1305,6 +1317,7 @@ impl SshClient {
                 target_service,
                 stale: None,
                 waited_for: None,
+                answered_from: None,
                 reply,
             })
             .await
@@ -3200,7 +3213,7 @@ mod dial_tests {
         reply: oneshot::Sender<SshDialReply>,
     ) {
         let Some(conn) = cached else {
-            return dial(
+            dial(
                 transport,
                 peer,
                 relay_url,
@@ -3211,6 +3224,7 @@ mod dial_tests {
                 reply,
             )
             .await;
+            return;
         };
         let (back, mut returned) = mpsc::channel(1);
         let uuid = "the-peer".to_string();
@@ -3219,6 +3233,7 @@ mod dial_tests {
             others,
             false,
             false,
+            0,
             uuid,
             target_service,
             back,
@@ -3257,7 +3272,7 @@ mod dial_tests {
         let (reply, rx) = oneshot::channel();
         let conn = Arc::new(WedgedConn::default());
         let (uuid, service) = ("the-peer".to_string(), "ssh".to_string());
-        let leg = reuse(conn, vec![], true, false, uuid, service, loop_tx, reply);
+        let leg = reuse(conn, vec![], true, false, 0, uuid, service, loop_tx, reply);
         tokio::time::timeout(PATIENCE, leg)
             .await
             .expect("the leg has ended");

@@ -66,11 +66,22 @@ request. Cold ssh dials are single-flight per peer. Pinned by
 `ssh_sessions_started_at_once_share_one_connection`. A request that comes while such
 a dial runs waits for its end, at most 30 s. When the dial has failed, that request
 looks its device up again
-(`a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list`), and those still
-at that endpoint dial in parallel: a peer that recovers in that moment refuses the
-ones past four connections with `ssh-connection-limit`. What this note says
-elsewhere of an ssh arm without a single flight is how it was before. The copy
+(`a_parked_ssh_dial_ends_when_its_peer_has_left_the_member_list`). What this note
+says elsewhere of an ssh arm without a single flight is how it was before. The copy
 stays, so the note stays open.
+
+*Since 2026-12-27 (release-readiness):* the legs differ in a third way, in what
+follows a FAILED cold dial. An ssh request is answered by the first dial that began
+after it came: the requests that came while the failed dial ran, and whose device is
+still at that endpoint, share one more dial, and if that fails too, its failure is
+their answer. Each waits for two dials at most, 30 s each, and for one more if the
+connection it got dies or stays silent before it is answered. A peer that comes back
+gets one connection for all of them. Pinned by
+`ssh_requests_that_wait_share_one_dial_after_a_failed_one`,
+`ssh_requests_whose_shared_connection_dies_share_the_next_dials_failure` and
+`a_target_that_comes_back_gets_one_connection_for_the_ssh_requests_that_wait`. The
+agent leg still dials in parallel there, so the accepted residual above is now the
+agent leg's alone.
 
 ## Why it matters
 
