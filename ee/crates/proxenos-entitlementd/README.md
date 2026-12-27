@@ -243,16 +243,25 @@ A row is not held once this service has stored anything Apple signed about it at
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
 
+**Free relay registrations.** They have a table of their own,
+`basic_registrations`: the root's hash and an end date, nothing else. A
+registration lasts 90 to 120 days unless it is renewed; the end is rounded up to
+a 30-day grid, so a row does not show the day it was made. `serve` deletes the
+expired ones at start and then every hour, and logs only a failure to do so. No
+route writes this table yet.
+
 **Deleting a root's rows on request.** `root delete <hash>` lists the rows the
-request reaches and deletes nothing: the root's rows on both rails, and every
-row under another root that holds the same Apple purchase. A subscriber who
+request reaches and deletes nothing: the root's rows on both rails, its free
+relay registration, and every row under another root that holds the same Apple
+purchase. A subscriber who
 moved their purchase between meshes has one under each root it was bound to.
 `--yes` deletes them all, or, if one of them needs a flag below, refuses,
 deletes nothing and says why: deleting a live row cancels nothing at Apple, the
 mesh loses its relay entitlement, and the row returns when the phone next
 presents the purchase. Neither flag covers the other's rows:
 
-- `--include-live`: this root's own rows that entitle right now;
+- `--include-live`: this root's own rows that entitle right now, and its free
+  relay registration while that is live;
 - `--include-other-root-live`: rows under other roots that are still marked
   `active`, whatever their end date. Such a row is another mesh's purchase,
   which a request for this root does not prove. A period that has just ended may
@@ -260,9 +269,9 @@ presents the purchase. Neither flag covers the other's rows:
   nothing once the row is gone. The flag also deletes a row that really ended but
   whose `EXPIRED` never came.
 
-It does not reach another root's `comp` rows, which hold no Apple id, or a
-different purchase bound to another root, which nothing here ties to the
-requester. And it finds the rows under other roots only through the Apple ids
+It does not reach another root's `comp` rows, which hold no Apple id, another
+root's free relay registration, or a different purchase bound to another root,
+which nothing here ties to the requester. And it finds the rows under other roots only through the Apple ids
 that this root's own rows hold: once those rows are gone, by the sweep or by
 hand, a request for this root no longer finds the others. A delete also takes
 the purchase's count of moves between meshes, which is limited to three in each
@@ -272,7 +281,9 @@ live, and the count starts at zero. There is no HTTP route for any of this.
 Use the by-hand procedure in
 `docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`
 in two cases: to delete only this root's rows while another root's row is still
-marked `active`, and on a host whose build is older than this. Such a build has
+marked `active`, and on a host whose build is older than this. In the first case the
+procedure leaves the root's free relay registration in place: run `root delete
+<hash>` once more afterwards, which then reaches nothing else. An older build has
 no `root delete`, or one that misses the rows under other roots: its
 `root delete --help` does not list `--include-other-root-live`. In the
 procedure's listing, `live` is 0 once a period has ended. Under another root, go
@@ -282,8 +293,8 @@ reason above, so its delete is your decision too.
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,
 and each sweep and each operator delete then empties the write-ahead log,
-which held the older page images, and says so when it could not (the next
-daily sweep tries again). Two limits: bytes freed by a build from
+which held the older page images, and says so when it could not (the hourly
+clean-up of the free relay registrations tries again). Two limits: bytes freed by a build from
 before this rule were not zeroed and stay until that page is reused, and
 nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
 

@@ -541,7 +541,8 @@ pub struct CompDelete {
 /// (rr-entitlement-delete-1). Neither covers the other's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveRows {
-    /// The requested root's own rows that entitle right now.
+    /// The requested root's own rows that entitle right now, its free relay
+    /// registration among them.
     pub this_root: bool,
     /// Rows under other roots that hold the same Apple purchase and are still
     /// marked active, whatever their period end. A renewal Apple has not told
@@ -561,6 +562,9 @@ pub enum RootDelete {
         live: u64,
         /// How many of them were under other roots.
         other_roots: u64,
+        /// Whether the root's free relay registration was removed as well. It
+        /// is in none of the counts.
+        basic_registration: bool,
         /// Whether the write-ahead log was emptied afterwards (see
         /// [`SweepOutcome::wal_truncated`]).
         wal_truncated: bool,
@@ -572,6 +576,8 @@ pub enum RootDelete {
         this_root: u64,
         /// Rows under other roots that are still marked active.
         other_roots: u64,
+        /// Whether the requested root's free relay registration is live.
+        basic_registration: bool,
     },
 }
 
@@ -1103,7 +1109,7 @@ impl SqliteSubscriptionRepo {
     /// `busy` when a reader still holds the log after the busy timeout; that
     /// and a checkpoint error both return `false` (the error is logged), and
     /// nothing is lost but the truncation — every sweep runs this again.
-    async fn truncate_wal(&self) -> bool {
+    pub(crate) async fn truncate_wal(&self) -> bool {
         let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .fetch_one(&self.pool)
             .await
@@ -1176,7 +1182,8 @@ impl SqliteSubscriptionRepo {
     /// Delete every row a deletion request for one root reaches
     /// ([`request_rows`]): the root's rows on both rails, and every row under
     /// another root that holds the same Apple purchase — the operator's answer
-    /// to a deletion request (`root delete`).
+    /// to a deletion request (`root delete`). The root's free relay
+    /// registration goes with them; another root's is another mesh's and stays.
     ///
     /// Two kinds of row are deleted only if `allow` covers them: this root's
     /// that entitle at `now` ([`Subscription::active_at`]), and other roots'
@@ -1191,6 +1198,14 @@ impl SqliteSubscriptionRepo {
     ) -> Result<RootDelete, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = request_rows(&mut tx, root_pub_hash).await?;
+        let basic_live = sqlx::query(
+            "SELECT 1 FROM basic_registrations WHERE root_pub_hash = ? AND expires_at > ?",
+        )
+        .bind(root_pub_hash)
+        .bind(now_unix)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
         let (mut live, mut live_here) = (0, 0);
         let (mut other_roots, mut active_elsewhere) = (0, 0);
         for row in &rows {
@@ -1209,10 +1224,12 @@ impl SqliteSubscriptionRepo {
         } else {
             active_elsewhere
         };
-        if refused_here + refused_elsewhere > 0 {
+        let refused_basic = basic_live && !allow.this_root;
+        if refused_here + refused_elsewhere > 0 || refused_basic {
             return Ok(RootDelete::Refused {
                 this_root: refused_here,
                 other_roots: refused_elsewhere,
+                basic_registration: refused_basic,
             });
         }
         let mut deleted = 0;
@@ -1223,11 +1240,17 @@ impl SqliteSubscriptionRepo {
                 .await?
                 .rows_affected();
         }
+        let basic = sqlx::query("DELETE FROM basic_registrations WHERE root_pub_hash = ?")
+            .bind(root_pub_hash)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         tx.commit().await?;
         Ok(RootDelete::Deleted {
             rows: deleted,
             live,
             other_roots,
+            basic_registration: basic > 0,
             wal_truncated: self.truncate_wal().await,
         })
     }
@@ -1268,6 +1291,33 @@ async fn request_rows(
     .fetch_all(conn)
     .await?;
     rows.iter().map(row_to_subscription).collect()
+}
+
+/// Whether a root has a row that this deployment redeems for paid relays at
+/// `now`: the condition under which `/v1/voucher` mints, read inside the
+/// caller's transaction.
+pub(crate) async fn paid_at(
+    conn: &mut SqliteConnection,
+    root_pub_hash: &str,
+    now_unix: i64,
+    policy: RedemptionPolicy,
+) -> Result<bool, StoreError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE root_pub_hash = ?"
+    ))
+    .bind(root_pub_hash)
+    .fetch_all(conn)
+    .await?;
+    for row in &rows {
+        let row = row_to_subscription(row)?;
+        let tier = redemption_tier(row.rail, row.plan.as_deref());
+        if tier == Some(proxenos_mesh_cert::VOUCHER_TIER_PREMIUM)
+            && row.redeemable_at(now_unix, policy)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[async_trait::async_trait]

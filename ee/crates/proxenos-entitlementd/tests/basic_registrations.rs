@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
+// Copyright 2026 Proxenos Systems PBC
+
+//! The free relay registrations through the real store (release-readiness
+//! T8.5): how long one lasts, what registering, renewing and deleting write,
+//! the cap, and the hourly clean-up.
+
+use std::time::Duration;
+
+use proxenos_entitlementd::appstore::model::Environment;
+use proxenos_entitlementd::basic_store::{
+    self, BasicRegister, MAX_REGISTRATIONS, REGISTRATION_GRID_SECS, REGISTRATION_MIN_SECS,
+    registration_end,
+};
+use proxenos_entitlementd::store::{
+    self, FirstBindLiveness, RedemptionPolicy, SqliteSubscriptionRepo,
+};
+
+const DAY: i64 = 86_400;
+/// On the grid, so the ends below are easy to read.
+const NOW: i64 = 600 * REGISTRATION_GRID_SECS;
+const PRODUCTION: RedemptionPolicy = RedemptionPolicy {
+    app_store_environment: Some(Environment::Production),
+};
+
+async fn temp_repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let pool = store::open(&dir.path().join("test.db"))
+        .await
+        .expect("open store");
+    (dir, SqliteSubscriptionRepo::new(pool))
+}
+
+fn root(tag: char) -> String {
+    tag.to_string().repeat(64)
+}
+
+async fn register(repo: &SqliteSubscriptionRepo, root: &str, now: i64) -> BasicRegister {
+    repo.register_basic(root, PRODUCTION, now)
+        .await
+        .expect("register")
+}
+
+async fn held(repo: &SqliteSubscriptionRepo, root: &str) -> Option<i64> {
+    repo.basic_registration(root).await.expect("read")
+}
+
+async fn stored(repo: &SqliteSubscriptionRepo) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM basic_registrations")
+        .fetch_one(repo.pool())
+        .await
+        .expect("count")
+}
+
+/// A yearly purchase bound to `root` in `environment`, ending at `end`.
+async fn purchase(repo: &SqliteSubscriptionRepo, root: &str, environment: &str, end: i64) {
+    repo.bind_app_store_transaction(
+        root,
+        &format!("txn-{root}"),
+        "systems.proxenos.relay.yearly",
+        environment,
+        Some(end),
+        1_000,
+        1_000,
+        FirstBindLiveness::Confirmed,
+    )
+    .await
+    .expect("bind");
+}
+
+/// The approved numbers, spelled out once: a change to a constant is a change
+/// to this test too.
+#[test]
+fn a_registration_lasts_90_to_120_days_and_ends_on_the_grid() {
+    assert_eq!(REGISTRATION_MIN_SECS, 90 * DAY);
+    assert_eq!(REGISTRATION_GRID_SECS, 30 * DAY);
+    assert_eq!(MAX_REGISTRATIONS, 100_000);
+
+    for (now, end) in [
+        (0, 90 * DAY),
+        (1, 120 * DAY),
+        (30 * DAY - 1, 120 * DAY),
+        (30 * DAY, 120 * DAY),
+        (30 * DAY + 1, 150 * DAY),
+    ] {
+        assert_eq!(registration_end(now), end, "at {now}");
+    }
+    // Two years in steps that hit every hour of the day.
+    for step in 0..(2 * 365 * 24) {
+        let now = NOW + step * 3_601;
+        let end = registration_end(now);
+        assert_eq!(end % REGISTRATION_GRID_SECS, 0, "off the grid at {now}");
+        assert!(
+            (90 * DAY..120 * DAY).contains(&(end - now)),
+            "{} days at {now}",
+            (end - now) / DAY
+        );
+    }
+}
+
+/// The table holds a hash and an end and no rowid, which would keep the order
+/// of the registrations.
+#[tokio::test]
+async fn the_table_holds_a_hash_and_an_end_and_nothing_else() {
+    let (_dir, repo) = temp_repo().await;
+    let columns: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('basic_registrations')")
+            .fetch_all(repo.pool())
+            .await
+            .expect("columns");
+    assert_eq!(columns, ["root_pub_hash", "expires_at"]);
+    let rowid = sqlx::query("SELECT rowid FROM basic_registrations")
+        .fetch_all(repo.pool())
+        .await;
+    assert!(rowid.is_err(), "the table keeps a rowid");
+}
+
+#[tokio::test]
+async fn registering_writes_a_row_and_an_end_never_moves_back() {
+    let (_dir, repo) = temp_repo().await;
+    let end = registration_end(NOW);
+    let registered = |expires_at, new| BasicRegister::Registered { expires_at, new };
+    assert_eq!(
+        register(&repo, &root('a'), NOW).await,
+        registered(end, true)
+    );
+    assert_eq!(
+        register(&repo, &root('a'), NOW).await,
+        registered(end, false)
+    );
+
+    // A day later the grid's next mark: extended.
+    let later = registration_end(NOW + DAY);
+    assert_eq!(later, end + 30 * DAY);
+    assert_eq!(
+        register(&repo, &root('a'), NOW + DAY).await,
+        registered(later, false)
+    );
+
+    // The clock steps back: neither registering nor renewing shortens it.
+    assert_eq!(
+        register(&repo, &root('a'), NOW).await,
+        registered(later, false)
+    );
+    assert_eq!(
+        repo.renew_basic(&root('a'), NOW).await.expect("renew"),
+        Some(later)
+    );
+    assert_eq!(held(&repo, &root('a')).await, Some(later));
+
+    // Once it has expired, registering starts a new one.
+    assert_eq!(
+        register(&repo, &root('a'), later).await,
+        registered(registration_end(later), true)
+    );
+    assert_eq!(stored(&repo).await, 1);
+}
+
+/// Renewal extends a live registration and creates none, and a caller cannot
+/// tell a root that never registered from one that let it expire.
+#[tokio::test]
+async fn renewing_extends_a_live_registration_and_creates_none() {
+    let (_dir, repo) = temp_repo().await;
+    let end = registration_end(NOW);
+    register(&repo, &root('a'), NOW).await;
+
+    let renew = async |root: &str, now| repo.renew_basic(root, now).await.expect("renew");
+    assert_eq!(
+        renew(&root('a'), end - 1).await,
+        Some(registration_end(end - 1)),
+        "live to the last second"
+    );
+
+    register(&repo, &root('b'), NOW).await;
+    assert_eq!(renew(&root('b'), end).await, None, "expired");
+    assert_eq!(renew(&root('c'), end).await, None, "never registered");
+    assert_eq!(held(&repo, &root('b')).await, Some(end), "left as it was");
+    assert_eq!(held(&repo, &root('c')).await, None);
+}
+
+/// Registering under an entitled paid row writes nothing. A paid row that this
+/// deployment mints nothing for does not stand in the way.
+#[tokio::test]
+async fn a_paid_root_is_not_registered_and_an_unredeemable_one_is() {
+    let (_dir, repo) = temp_repo().await;
+    purchase(&repo, &root('a'), "Production", NOW + 1).await;
+    assert_eq!(
+        register(&repo, &root('a'), NOW).await,
+        BasicRegister::AlreadyPaid
+    );
+    assert_eq!(held(&repo, &root('a')).await, None);
+
+    // The last paid second has passed.
+    assert!(matches!(
+        register(&repo, &root('a'), NOW + 1).await,
+        BasicRegister::Registered { new: true, .. }
+    ));
+
+    purchase(&repo, &root('b'), "Sandbox", NOW + 1).await;
+    assert!(matches!(
+        register(&repo, &root('b'), NOW).await,
+        BasicRegister::Registered { new: true, .. }
+    ));
+}
+
+/// The free row survives a purchase and can still be renewed.
+#[tokio::test]
+async fn a_purchase_leaves_the_registration_and_its_renewal_alone() {
+    let (_dir, repo) = temp_repo().await;
+    register(&repo, &root('a'), NOW).await;
+    purchase(&repo, &root('a'), "Production", NOW + 365 * DAY).await;
+    assert_eq!(
+        repo.renew_basic(&root('a'), NOW + DAY)
+            .await
+            .expect("renew"),
+        Some(registration_end(NOW + DAY))
+    );
+}
+
+/// A purchase that commits while a registration is under way is seen by it:
+/// the check and the write are one transaction, begun after the purchase's.
+#[tokio::test]
+async fn a_registration_cannot_slip_past_a_purchase_in_progress() {
+    let (_dir, repo) = temp_repo().await;
+    let mut buying = repo
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .expect("begin");
+    sqlx::query(
+        "INSERT INTO subscriptions (root_pub_hash, rail, status, created_at, updated_at) \
+         VALUES (?, 'comp', 'active', 1, 1)",
+    )
+    .bind(root('a'))
+    .execute(&mut *buying)
+    .await
+    .expect("insert");
+
+    let registering = tokio::spawn({
+        let repo = repo.clone();
+        async move { register(&repo, &root('a'), NOW).await }
+    });
+    // Long enough for a check outside the transaction to have read "not paid".
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!registering.is_finished(), "it did not wait for the lock");
+    buying.commit().await.expect("commit");
+    assert_eq!(registering.await.expect("join"), BasicRegister::AlreadyPaid);
+    assert_eq!(held(&repo, &root('a')).await, None);
+}
+
+/// A full table refuses new roots and nothing else.
+#[tokio::test]
+async fn the_cap_refuses_new_registrations_and_no_renewal() {
+    let (_dir, repo) = temp_repo().await;
+    let end = registration_end(NOW);
+    register(&repo, &root('a'), NOW).await;
+    register(&repo, &root('b'), NOW - 60 * DAY).await;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+         INSERT INTO basic_registrations SELECT printf('%064x', i), ?2 FROM n",
+    )
+    .bind(MAX_REGISTRATIONS - 3)
+    .bind(end)
+    .execute(repo.pool())
+    .await
+    .expect("fill");
+
+    // One place is left, and then none.
+    assert!(matches!(
+        register(&repo, &root('c'), NOW).await,
+        BasicRegister::Registered { new: true, .. }
+    ));
+    assert_eq!(stored(&repo).await, MAX_REGISTRATIONS);
+    assert_eq!(register(&repo, &root('d'), NOW).await, BasicRegister::Full);
+    assert_eq!(held(&repo, &root('d')).await, None);
+
+    // Those that are in keep working, one that has expired in place included.
+    assert!(matches!(
+        register(&repo, &root('a'), NOW + DAY).await,
+        BasicRegister::Registered { new: false, .. }
+    ));
+    assert!(
+        repo.renew_basic(&root('a'), NOW + DAY)
+            .await
+            .expect("renew")
+            .is_some()
+    );
+    let expired = held(&repo, &root('b')).await.expect("still stored");
+    assert!(matches!(
+        register(&repo, &root('b'), expired).await,
+        BasicRegister::Registered { new: true, .. }
+    ));
+
+    // A delete makes room for one.
+    repo.delete_basic(&root('a')).await.expect("delete");
+    assert!(matches!(
+        register(&repo, &root('d'), NOW).await,
+        BasicRegister::Registered { new: true, .. }
+    ));
+    assert_eq!(register(&repo, &root('a'), NOW).await, BasicRegister::Full);
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}
+
+/// The clean-up deletes at the end and not a second before, and an expired or
+/// deleted registration leaves no bytes in the store's files.
+#[tokio::test]
+async fn the_clean_up_deletes_expired_registrations_and_their_bytes() {
+    let (dir, repo) = temp_repo().await;
+    let files = || {
+        let mut bytes = std::fs::read(dir.path().join("test.db")).expect("database file");
+        bytes.extend(std::fs::read(dir.path().join("test.db-wal")).unwrap_or_default());
+        bytes
+    };
+    let expiring = "5ca1ab1e".repeat(8);
+    let leaving = "0ddba11c".repeat(8);
+    let end = registration_end(NOW);
+    register(&repo, &expiring, NOW).await;
+    register(&repo, &leaving, NOW).await;
+    register(&repo, &root('b'), NOW + DAY).await;
+
+    assert!(
+        repo.sweep_basic_registrations(end - 1)
+            .await
+            .expect("sweep")
+    );
+    assert_eq!(stored(&repo).await, 3);
+    for marked in [&expiring, &leaving] {
+        assert!(contains(&files(), marked), "instrument: not in the files");
+    }
+
+    repo.delete_basic(&leaving).await.expect("delete");
+    assert_eq!(held(&repo, &leaving).await, None);
+    assert!(repo.sweep_basic_registrations(end).await.expect("sweep"));
+    assert_eq!(held(&repo, &expiring).await, None);
+    assert_eq!(held(&repo, &root('b')).await, Some(end + 30 * DAY));
+    for marked in [&expiring, &leaving] {
+        assert!(!contains(&files(), marked), "{marked} is still there");
+    }
+}
+
+/// The loop `serve` spawns cleans up at once, without waiting an hour.
+#[tokio::test]
+async fn the_clean_up_loop_runs_at_start() {
+    let (_dir, repo) = temp_repo().await;
+    register(&repo, &root('a'), 0).await; // long expired by the real clock
+    let cleaning = tokio::spawn(basic_store::run_basic_housekeeping(
+        repo.clone(),
+        Duration::from_secs(3_600),
+    ));
+    let gone = tokio::time::timeout(Duration::from_secs(10), async {
+        while stored(&repo).await > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    cleaning.abort();
+    assert!(gone.is_ok(), "the first clean-up did not run at start");
+}

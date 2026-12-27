@@ -27,7 +27,7 @@ use proxenos_entitlementd::signer::{
 use proxenos_entitlementd::store::{
     LiveRows, RootDelete, SqliteSubscriptionRepo, SubscriptionStatus,
 };
-use proxenos_entitlementd::{comp, encode_hex, store};
+use proxenos_entitlementd::{basic_store, comp, encode_hex, store};
 
 /// The Proxenos entitlement service (the ee/ commercial tier,
 /// byzantion/10.3): mints relay vouchers for subscribed mesh roots.
@@ -241,8 +241,9 @@ enum CompCmd {
 
 #[derive(Subcommand)]
 enum RootCmd {
-    /// Delete every subscription row of one mesh root, on both rails, and
-    /// every row under another root that holds the same Apple purchase.
+    /// Delete every subscription row of one mesh root, on both rails, its free
+    /// relay registration, and every row under another root that holds the same
+    /// Apple purchase.
     ///
     /// Without `--yes` it lists the rows and deletes nothing.
     Delete {
@@ -251,8 +252,9 @@ enum RootCmd {
         /// Delete the listed rows.
         #[arg(long)]
         yes: bool,
-        /// Also delete this root's rows that entitle right now. Deleting one
-        /// cancels nothing at Apple: see the refusal's text.
+        /// Also delete this root's rows that entitle right now, a live free
+        /// relay registration included. Deleting one cancels nothing at Apple:
+        /// see the refusal's text.
         #[arg(long, requires = "yes")]
         include_live: bool,
         /// Also delete rows under other roots that hold the same Apple
@@ -383,6 +385,10 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     tokio::spawn(store::run_retention_sweeps(
         repo.clone(),
         store::RETENTION_SWEEP_INTERVAL,
+    ));
+    tokio::spawn(basic_store::run_basic_housekeeping(
+        repo.clone(),
+        basic_store::HOUSEKEEPING_INTERVAL,
     ));
     let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
     tracing::info!(
@@ -636,14 +642,14 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
 /// but the write-ahead log could not be emptied behind them.
 const WAL_NOT_EMPTIED: &str = "note: the write-ahead log could not be emptied (a reader held it, or \
      the checkpoint failed), so it may still hold deleted rows\' earlier bytes. A running \
-     service tries again at its next daily sweep; with no service running, run this command \
+     service tries again within the hour; with no service running, run this command \
      again";
 
 /// Why `root delete` refused: `this_root` and `other_roots` count the rows that
-/// `allow` does not cover ([`RootDelete::Refused`]). It names every flag the
-/// delete needs, those already given included, so the line can be typed as
-/// shown.
-fn refusal_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
+/// `allow` does not cover, and `basic` says whether the free relay registration
+/// is one more ([`RootDelete::Refused`]). It names every flag the delete needs,
+/// those already given included, so the line can be typed as shown.
+fn refusal_text(this_root: u64, other_roots: u64, basic: bool, allow: LiveRows) -> String {
     let mut counts = Vec::new();
     let mut other_mesh = "";
     if this_root > 0 {
@@ -659,20 +665,33 @@ fn refusal_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
              row's period has ended, because Apple's renewal notice can still be on its way. To \
              delete only this root's rows, use the by-hand procedure that the README names under \
              \"Deleting a root's rows on request\"; the rows under other roots then keep the Apple \
-             id, and this command no longer finds them from this root.";
+             id, and this command no longer finds them from this root. Afterwards run this command \
+             again: it then reaches only this root's free relay registration, if it has one.";
+    }
+    let mut effects = String::new();
+    if this_root + other_roots > 0 {
+        effects.push_str(
+            " Deleting a live row cancels nothing: for an App Store subscription Apple keeps \
+             billing, the mesh loses its relay entitlement, and the row comes back when the \
+             phone next presents the purchase.",
+        );
+    }
+    if basic {
+        counts.push("this root's free relay registration is live".to_string());
+        effects.push_str(
+            " Without its registration the mesh loses the free relays when its last voucher ends, \
+             and it comes back when the phone registers the mesh again.",
+        );
     }
     let mut flags = "--yes".to_string();
-    if allow.this_root || this_root > 0 {
+    if allow.this_root || this_root > 0 || basic {
         flags.push_str(" --include-live");
     }
     if allow.other_roots || other_roots > 0 {
         flags.push_str(" --include-other-root-live");
     }
     format!(
-        "nothing deleted: {}.{other_mesh} Deleting a live \
-         row cancels nothing: for an App Store subscription Apple keeps billing, the \
-         mesh loses its relay entitlement, and the row comes back when the phone next \
-         presents the purchase. To delete them anyway, re-run with {flags}",
+        "nothing deleted: {}.{other_mesh}{effects} To delete anyway, re-run with {flags}",
         counts.join(" and "),
     )
 }
@@ -697,7 +716,8 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
 
     if !yes {
         let rows = repo.rows_for_deletion(&root).await?;
-        if rows.is_empty() {
+        let basic = repo.basic_registration(&root).await?;
+        if rows.is_empty() && basic.is_none() {
             println!("no rows for this root");
             return Ok(());
         }
@@ -725,9 +745,16 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
                 },
             );
         }
+        if let Some(end) = basic {
+            println!(
+                "free relay registration  until={}{}",
+                format_rfc3339(end),
+                if now < end { "  LIVE" } else { "" },
+            );
+        }
         anyhow::bail!(
             "nothing deleted: re-run with --yes to delete these {} row(s)",
-            rows.len()
+            rows.len() + usize::from(basic.is_some())
         );
     }
 
@@ -740,6 +767,7 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
             rows,
             live,
             other_roots,
+            basic_registration,
             wal_truncated,
         } => {
             if other_roots == 0 {
@@ -750,6 +778,9 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
                      other roots that held the same Apple purchase"
                 );
             }
+            if basic_registration {
+                println!("deleted this root's free relay registration");
+            }
             if !wal_truncated {
                 eprintln!("{WAL_NOT_EMPTIED}");
             }
@@ -758,7 +789,13 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
         RootDelete::Refused {
             this_root,
             other_roots,
-        } => anyhow::bail!(refusal_text(this_root, other_roots, allow)),
+            basic_registration,
+        } => anyhow::bail!(refusal_text(
+            this_root,
+            other_roots,
+            basic_registration,
+            allow
+        )),
     }
 }
 

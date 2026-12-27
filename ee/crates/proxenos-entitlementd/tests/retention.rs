@@ -206,12 +206,25 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 /// Every byte of the database file and its write-ahead log.
+///
+/// Read by another process, never by this one: closing a file drops every lock
+/// the closing process holds on it, SQLite's own included, and a command that a
+/// test runs next would then work on a store this process still has open as if
+/// nobody had.
 fn store_bytes(db: &Path) -> Vec<u8> {
-    let mut bytes = std::fs::read(db).expect("read the database file");
+    let read = |path: &std::ffi::OsStr| {
+        std::process::Command::new("cat")
+            .arg(path)
+            .output()
+            .expect("run cat")
+    };
+    let file = read(db.as_os_str());
+    assert!(file.status.success(), "read the database file");
+    let mut bytes = file.stdout;
     let mut wal = db.as_os_str().to_owned();
     wal.push("-wal");
     // An emptied log may be a zero-length file or absent; both hold nothing.
-    bytes.extend(std::fs::read(wal).unwrap_or_default());
+    bytes.extend(read(&wal).stdout);
     bytes
 }
 
@@ -325,6 +338,7 @@ async fn a_deletion_request_takes_every_row_of_a_moved_purchase() {
                 rows: 9 - survivors.len() as u64,
                 live: 0,
                 other_roots: 2,
+                basic_registration: false,
                 wal_truncated: true
             },
             "requested root {requested}"
@@ -444,6 +458,7 @@ async fn each_permission_covers_only_its_own_rows() {
                     RootDelete::Refused {
                         this_root,
                         other_roots,
+                        basic_registration: false,
                     },
                     3,
                 ),
@@ -452,6 +467,7 @@ async fn each_permission_covers_only_its_own_rows() {
                         rows: 3,
                         live: u64::from(live_here) + u64::from(elsewhere == Live),
                         other_roots: 1,
+                        basic_registration: false,
                         wal_truncated: true,
                     },
                     0,
@@ -480,6 +496,7 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
             rows: 1,
             live: 0,
             other_roots: 0,
+            basic_registration: false,
             wal_truncated: true
         }
     );
@@ -494,6 +511,7 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
             rows: 0,
             live: 0,
             other_roots: 0,
+            basic_registration: false,
             wal_truncated: true
         }
     );
@@ -595,6 +613,122 @@ async fn the_root_delete_command_lists_then_refuses_then_deletes() {
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("64 hex characters"));
 }
 
+/// The free relay registration, as the operator meets it: listed, behind the
+/// same flag while it is live, then gone from the files. Another root's stays.
+#[tokio::test]
+async fn the_root_delete_command_takes_the_free_relay_registration() {
+    let (dir, repo) = temp_repo().await;
+    let db = dir.path().join("test.db");
+    let marked = "5ca1ab1e".repeat(8);
+    let far_future = 32_503_680_000; // year 3000: live by any real clock
+    for root in [&marked, &root('b')] {
+        sqlx::query("INSERT INTO basic_registrations VALUES (?, ?)")
+            .bind(root)
+            .bind(far_future)
+            .execute(repo.pool())
+            .await
+            .expect("register");
+    }
+    let held = async |root: &str| repo.basic_registration(root).await.expect("read");
+    assert!(
+        contains(&store_bytes(&db), &marked),
+        "instrument: the root hash is not in the files before the delete"
+    );
+
+    let listed = root_delete(&db, &[&marked]);
+    assert!(!listed.status.success());
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert!(
+        stdout.contains("free relay registration  until=3000-01-01T00:00:00Z  LIVE"),
+        "{stdout}"
+    );
+    assert!(String::from_utf8_lossy(&listed.stderr).contains("these 1 row(s)"));
+
+    let refused = root_delete(&db, &[&marked, "--yes"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    for expected in [
+        "nothing deleted: this root's free relay registration is live",
+        "comes back when the phone registers the mesh again",
+        "re-run with --yes --include-live",
+    ] {
+        assert!(
+            stderr.contains(expected),
+            "missing {expected:?} in: {stderr}"
+        );
+    }
+    assert!(!stderr.contains("Apple"), "nothing was bought: {stderr}");
+    assert_eq!(held(&marked).await, Some(far_future));
+
+    let deleted = root_delete(&db, &[&marked, "--yes", "--include-live"]);
+    assert!(
+        deleted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&deleted.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&deleted.stdout);
+    assert!(
+        stdout.contains("deleted this root's free relay registration"),
+        "{stdout}"
+    );
+    assert_eq!(held(&marked).await, None);
+    assert_eq!(held(&root('b')).await, Some(far_future));
+    assert!(
+        !contains(&store_bytes(&db), &marked),
+        "the deleted registration's root hash is still in the store's files"
+    );
+}
+
+/// An expired registration needs no second flag, and a refusal over a paid row
+/// leaves the registration in place too: all or nothing.
+#[tokio::test]
+async fn a_root_delete_takes_the_registration_with_the_rows_or_not_at_all() {
+    let (_dir, repo) = temp_repo().await;
+    bind(&repo, &root('a'), "txn-1", END).await;
+    sqlx::query("INSERT INTO basic_registrations VALUES (?, ?)")
+        .bind(root('a'))
+        .bind(END - 10)
+        .execute(repo.pool())
+        .await
+        .expect("register");
+
+    let refused = repo
+        .delete_root_rows(&root('a'), NO_LIVE, END - 1)
+        .await
+        .expect("delete");
+    assert_eq!(
+        refused,
+        RootDelete::Refused {
+            this_root: 1,
+            other_roots: 0,
+            basic_registration: false,
+        }
+    );
+    assert_eq!(
+        repo.basic_registration(&root('a')).await.expect("read"),
+        Some(END - 10)
+    );
+
+    let deleted = repo
+        .delete_root_rows(&root('a'), NO_LIVE, END)
+        .await
+        .expect("delete");
+    assert_eq!(
+        deleted,
+        RootDelete::Deleted {
+            rows: 1,
+            live: 0,
+            other_roots: 0,
+            basic_registration: true,
+            wal_truncated: true
+        }
+    );
+    assert_eq!(
+        repo.basic_registration(&root('a')).await.expect("read"),
+        None
+    );
+}
+
 /// The command when the live row is another mesh's: the listing marks it, each
 /// refusal names exactly the flags the delete needs and the way to delete only
 /// the named root's rows, and no output holds the Apple id.
@@ -644,7 +778,8 @@ async fn the_root_delete_command_keeps_another_mesh_behind_its_own_flag() {
             "Another root is another mesh, which a request for this root does not prove",
             "To delete only this root's rows, use the by-hand procedure",
             "the rows under other roots then keep the Apple id, and this command no longer \
-             finds them from this root.",
+             finds them from this root. Afterwards run this command again: it then reaches only \
+             this root's free relay registration, if it has one.",
         ] {
             assert!(
                 refused.contains(expected),
@@ -886,6 +1021,7 @@ async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
             rows: 1,
             live: 1,
             other_roots: 0,
+            basic_registration: false,
             wal_truncated: true
         }
     );

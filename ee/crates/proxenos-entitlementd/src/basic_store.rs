@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
+// Copyright 2026 Proxenos Systems PBC
+
+//! The free relay registrations in the store (release-readiness T8.5, ADR 0028
+//! rule 6): one row per root, its hash and its end, nothing else.
+//!
+//! Nothing here logs what it did, to whom or how often ([`crate::basic`] says
+//! why). The hourly clean-up is not a route, and it names only a failure.
+
+use sqlx::Row as _;
+
+use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError, paid_at};
+
+/// How long a registration lasts at least: 90 days, the longest device
+/// certificate, so each signing on the phone comes in time to renew it.
+pub const REGISTRATION_MIN_SECS: i64 = 90 * 86_400;
+
+/// The grid a registration's end is rounded up to: 30 days. A row then shows
+/// when its mesh registered to 30 days, never to the day.
+pub const REGISTRATION_GRID_SECS: i64 = 30 * 86_400;
+
+/// The most registrations stored. A full table refuses new ones and still
+/// renews; it protects the disk that the paid rows are written to.
+pub const MAX_REGISTRATIONS: i64 = 100_000;
+
+/// How often `serve` deletes expired registrations, after once at start.
+pub const HOUSEKEEPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3_600);
+
+/// The end of a registration made or renewed at `now`: 90 days on, then up to
+/// the grid, so 90 to 120 days.
+pub fn registration_end(now_unix: i64) -> i64 {
+    let earliest = now_unix.saturating_add(REGISTRATION_MIN_SECS);
+    match earliest.rem_euclid(REGISTRATION_GRID_SECS) {
+        0 => earliest,
+        past => earliest.saturating_add(REGISTRATION_GRID_SECS - past),
+    }
+}
+
+/// What [`SqliteSubscriptionRepo::register_basic`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasicRegister {
+    /// The root is registered until `expires_at`.
+    Registered {
+        /// Unix seconds, exclusive.
+        expires_at: i64,
+        /// It held no live registration before. What the daily total counts.
+        new: bool,
+    },
+    /// The root is entitled to paid relays; nothing was written.
+    AlreadyPaid,
+    /// [`MAX_REGISTRATIONS`] are stored and this would add one.
+    Full,
+}
+
+impl SqliteSubscriptionRepo {
+    /// Register a root, or extend the registration it holds; an end is never
+    /// moved back.
+    ///
+    /// Whether the root has paid, whether there is room, and the write are one
+    /// transaction, IMMEDIATE for the reason on
+    /// [`SqliteSubscriptionRepo::bind_app_store_transaction`]: a purchase or
+    /// another registration cannot land between them.
+    ///
+    /// "Paid" is what `/v1/voucher` would mint for, not any live row: a mesh
+    /// whose row this deployment does not redeem gets no paid voucher, so it
+    /// must not be refused the free relays because of it.
+    pub async fn register_basic(
+        &self,
+        root_pub_hash: &str,
+        policy: RedemptionPolicy,
+        now_unix: i64,
+    ) -> Result<BasicRegister, StoreError> {
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+        if paid_at(&mut tx, root_pub_hash, now_unix, policy).await? {
+            return Ok(BasicRegister::AlreadyPaid);
+        }
+        let held: Option<i64> =
+            sqlx::query("SELECT expires_at FROM basic_registrations WHERE root_pub_hash = ?")
+                .bind(root_pub_hash)
+                .fetch_optional(&mut *tx)
+                .await?
+                .map(|row| row.try_get(0))
+                .transpose()?;
+        // A row that has expired and is not deleted yet is reused, so it needs
+        // no room; every other new registration does.
+        if held.is_none() {
+            let stored: i64 = sqlx::query("SELECT COUNT(*) FROM basic_registrations")
+                .fetch_one(&mut *tx)
+                .await?
+                .try_get(0)?;
+            if stored >= MAX_REGISTRATIONS {
+                return Ok(BasicRegister::Full);
+            }
+        }
+        let end = registration_end(now_unix);
+        let expires_at = held.map_or(end, |held| held.max(end));
+        sqlx::query(
+            "INSERT INTO basic_registrations (root_pub_hash, expires_at) VALUES (?1, ?2) \
+             ON CONFLICT (root_pub_hash) DO UPDATE SET expires_at = excluded.expires_at",
+        )
+        .bind(root_pub_hash)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(BasicRegister::Registered {
+            expires_at,
+            new: held.is_none_or(|held| held <= now_unix),
+        })
+    }
+
+    /// Extend a live registration and return its end; an end is never moved
+    /// back. `None` for a root that has none, and just the same for one whose
+    /// registration has expired: nothing is written for either.
+    ///
+    /// A root that has paid since is extended too (ADR 0028 rule 6: the free
+    /// row survives a purchase).
+    pub async fn renew_basic(
+        &self,
+        root_pub_hash: &str,
+        now_unix: i64,
+    ) -> Result<Option<i64>, StoreError> {
+        let renewed = sqlx::query(
+            "UPDATE basic_registrations SET expires_at = MAX(expires_at, ?1) \
+             WHERE root_pub_hash = ?2 AND expires_at > ?3 RETURNING expires_at",
+        )
+        .bind(registration_end(now_unix))
+        .bind(root_pub_hash)
+        .bind(now_unix)
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(renewed.map(|row| row.try_get(0)).transpose()?)
+    }
+
+    /// Delete a root's registration, if it has one. Whether it had is not
+    /// returned: the answer to the caller must not say.
+    ///
+    /// The row's bytes are zeroed in the database file at once; the write-ahead
+    /// log is emptied by the hourly clean-up, never here, where a caller could
+    /// make the service do it at will.
+    pub async fn delete_basic(&self, root_pub_hash: &str) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM basic_registrations WHERE root_pub_hash = ?")
+            .bind(root_pub_hash)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
+
+    /// The end of the registration stored for a root, live or expired.
+    pub async fn basic_registration(&self, root_pub_hash: &str) -> Result<Option<i64>, StoreError> {
+        let row = sqlx::query("SELECT expires_at FROM basic_registrations WHERE root_pub_hash = ?")
+            .bind(root_pub_hash)
+            .fetch_optional(self.pool())
+            .await?;
+        Ok(row.map(|row| row.try_get(0)).transpose()?)
+    }
+
+    /// Delete every registration that has expired at `now`, then empty the
+    /// write-ahead log. Returns whether the log was emptied.
+    ///
+    /// A clock that is wrong and far ahead deletes live registrations. Unlike a
+    /// paid row they are not held against that: nothing was paid, and the phone
+    /// registers the mesh again.
+    pub async fn sweep_basic_registrations(&self, now_unix: i64) -> Result<bool, StoreError> {
+        sqlx::query("DELETE FROM basic_registrations WHERE expires_at <= ?")
+            .bind(now_unix)
+            .execute(self.pool())
+            .await?;
+        Ok(self.truncate_wal().await)
+    }
+}
+
+/// Clean up now, then every `every`, for the life of the process (`serve`
+/// spawns this once). It runs whether or not the free routes are configured, so
+/// that switching them off leaves no row behind its end.
+///
+/// How many rows went is not logged: with an hourly line, a small number would
+/// say when single meshes ended.
+pub async fn run_basic_housekeeping(repo: SqliteSubscriptionRepo, every: std::time::Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        let Ok(now) = i64::try_from(crate::routes::now_unix()) else {
+            continue;
+        };
+        match repo.sweep_basic_registrations(now).await {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(
+                event = "basic_housekeeping",
+                "the write-ahead log was not emptied; the next clean-up tries again"
+            ),
+            Err(error) => tracing::warn!(
+                event = "basic_housekeeping_failed",
+                %error,
+                "deleting expired free relay registrations failed; the next clean-up retries"
+            ),
+        }
+    }
+}
