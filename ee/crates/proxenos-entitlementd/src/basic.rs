@@ -4,11 +4,14 @@
 //! The BASIC relay registration (release-readiness T8.5, ADR 0028 rules 4, 6
 //! and 10): its numbers, and the per-network limits in front of its routes.
 //!
-//! **Nothing on these routes writes a log line, at any level.** A line would
+//! **Our code on these routes writes no log line, at any level.** A line would
 //! tie a time to a mesh or an address, which is what the registration row is
 //! built not to hold. So this module uses the silent forms of the shared
 //! helpers ([`NonceStore::issue_silently`] among them), and new code here logs
-//! nothing either.
+//! nothing either. [`crate::store::open`] switches off the database driver's
+//! line per statement. Two warnings of the shared pool stay, and neither says
+//! which route it was: a wait of more than two seconds for a connection, and a
+//! connection closed because it came back inside a transaction.
 //!
 //! [`NonceStore::issue_silently`]: crate::subscribe::NonceStore::issue_silently
 
@@ -38,6 +41,11 @@ pub const ACTIONS_PER_NETWORK: u32 = 30;
 /// allowance a registration needs.
 pub const VOUCHER_FETCHES_PER_SOURCE: u32 = 60;
 
+/// Voucher fetches per window from one IPv6 /48. The source map holds 65,536
+/// sources, exactly the /64s of one /48, so without this one network could fill
+/// it and shut every new caller out for the rest of the window.
+pub const VOUCHER_FETCHES_PER_NETWORK: u32 = 300;
+
 /// The address with everything past its first `prefix` bits cleared.
 fn network(ip: Ipv6Addr, prefix: u32) -> IpAddr {
     IpAddr::V6(Ipv6Addr::from(
@@ -64,16 +72,14 @@ fn network_of(ip: IpAddr) -> Option<IpAddr> {
     }
 }
 
-/// The per-network limits in front of the BASIC routes.
-pub struct BasicLimiter {
-    actions_by_source: RateLimiter,
-    actions_by_network: RateLimiter,
-    vouchers_by_source: RateLimiter,
+/// One count per source and one per IPv6 /48 over it.
+struct Limit {
+    by_source: RateLimiter,
+    by_network: RateLimiter,
 }
 
-impl BasicLimiter {
-    /// The limits above.
-    pub fn new() -> Self {
+impl Limit {
+    fn new(per_source: u32, per_network: u32) -> Self {
         let per_window = |max_per_window| {
             RateLimiter::new(RateLimitConfig {
                 max_per_window,
@@ -81,44 +87,76 @@ impl BasicLimiter {
             })
         };
         Self {
-            actions_by_source: per_window(ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION),
-            actions_by_network: per_window(ACTIONS_PER_NETWORK * REQUESTS_PER_ACTION),
-            vouchers_by_source: per_window(VOUCHER_FETCHES_PER_SOURCE),
+            by_source: per_window(per_source),
+            by_network: per_window(per_network),
         }
     }
 
-    /// Admit and count one request of an action: its nonce, or itself.
-    ///
     /// The /48 is asked before its /64 is counted, so an exhausted /48 cannot
     /// go on filling the source map with fresh /64s. It is counted only after
     /// its /64 is admitted, so one /64 over its own limit cannot spend the
     /// allowance of its neighbours.
-    pub fn admit_action(&self, ip: IpAddr, now_unix: u64) -> bool {
+    fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
         let network = network_of(ip);
         if let Some(network) = network
-            && !self.actions_by_network.has_room(network, now_unix)
+            && !self.by_network.has_room(network, now_unix)
         {
             return false;
         }
-        if self.actions_by_source.try_admit(source_of(ip), now_unix) != Admission::Admitted {
+        if self.by_source.try_admit(source_of(ip), now_unix) != Admission::Admitted {
             return false;
         }
         // Decides again: two requests may both have seen the last free place.
         network.is_none_or(|network| {
-            self.actions_by_network.try_admit(network, now_unix) == Admission::Admitted
+            self.by_network.try_admit(network, now_unix) == Admission::Admitted
         })
+    }
+
+    fn forget_elapsed(&self, now_unix: u64) {
+        self.by_source.forget_elapsed(now_unix);
+        self.by_network.forget_elapsed(now_unix);
+    }
+}
+
+/// The per-network limits in front of the BASIC routes.
+pub struct BasicLimiter {
+    actions: Limit,
+    vouchers: Limit,
+}
+
+impl BasicLimiter {
+    /// The limits above.
+    pub fn new() -> Self {
+        Self {
+            actions: Limit::new(
+                ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION,
+                ACTIONS_PER_NETWORK * REQUESTS_PER_ACTION,
+            ),
+            vouchers: Limit::new(VOUCHER_FETCHES_PER_SOURCE, VOUCHER_FETCHES_PER_NETWORK),
+        }
+    }
+
+    /// Admit and count one request of an action: its nonce, or itself.
+    pub fn admit_action(&self, ip: IpAddr, now_unix: u64) -> bool {
+        self.actions.admit(ip, now_unix)
     }
 
     /// Admit and count one voucher fetch.
     pub fn admit_voucher(&self, ip: IpAddr, now_unix: u64) -> bool {
-        self.vouchers_by_source.try_admit(source_of(ip), now_unix) == Admission::Admitted
+        self.vouchers.admit(ip, now_unix)
     }
 
     /// Seconds a refused caller should wait: the rest of the window, at most
-    /// `RETRY_AFTER_MAX_SECS`, so a later try may be refused again. All three
-    /// limits turn over together, so one answer serves them all.
+    /// `RETRY_AFTER_MAX_SECS`, so a later try may be refused again. All four
+    /// counts turn over together, so one answer serves them all.
     pub fn retry_after_secs(&self, now_unix: u64) -> u64 {
-        self.actions_by_source.retry_after_secs(now_unix)
+        self.actions.by_source.retry_after_secs(now_unix)
+    }
+
+    /// Drop the counts of a window that has ended.
+    pub fn forget_elapsed(&self, now_unix: u64) {
+        self.actions.forget_elapsed(now_unix);
+        self.vouchers.forget_elapsed(now_unix);
     }
 }
 
@@ -229,9 +267,66 @@ mod tests {
             limiter.admit_action(host(1, n), 0);
         }
         assert_eq!(
-            limiter.actions_by_source.tracked_sources(),
+            limiter.actions.by_source.tracked_sources(),
             PER_NETWORK as usize
         );
+    }
+
+    #[test]
+    fn a_48_is_limited_in_its_voucher_fetches_too() {
+        let limiter = BasicLimiter::new();
+        assert_eq!(VOUCHER_FETCHES_PER_NETWORK, 300);
+        let passed = (0..=u16::MAX)
+            .filter(|n| limiter.admit_voucher(host(1, *n), 0))
+            .count();
+        assert_eq!(passed, 300, "one fetch from each /64 of one /48");
+        assert_eq!(
+            limiter.vouchers.by_source.tracked_sources(),
+            300,
+            "and the refused ones took no place in the source map"
+        );
+        assert!(
+            limiter.admit_voucher(host(2, 0), 0),
+            "another /48 is served"
+        );
+        assert!(limiter.admit_voucher(ip("192.0.2.1"), 0), "and so is IPv4");
+        assert!(
+            limiter.admit_action(host(1, 0), 0),
+            "nor do its fetches spend its actions"
+        );
+    }
+
+    #[test]
+    fn a_64_over_its_voucher_limit_does_not_spend_its_neighbours_allowance() {
+        let limiter = BasicLimiter::new();
+        let fetched = |n: u16| {
+            (0..VOUCHER_FETCHES_PER_NETWORK * 2)
+                .filter(|_| limiter.admit_voucher(host(1, n), 0))
+                .count() as u32
+        };
+        assert_eq!(fetched(0), VOUCHER_FETCHES_PER_SOURCE);
+        assert_eq!(fetched(1), VOUCHER_FETCHES_PER_SOURCE);
+    }
+
+    /// An address is in memory for its window, and gone at the clean-up after
+    /// it even when no further request comes.
+    #[test]
+    fn the_counts_of_an_ended_window_are_dropped_without_a_request() {
+        let limiter = BasicLimiter::new();
+        limiter.admit_action(host(1, 0), 0);
+        limiter.admit_voucher(host(1, 0), 0);
+        let held = || {
+            [&limiter.actions, &limiter.vouchers].map(|limit| {
+                (
+                    limit.by_source.tracked_sources(),
+                    limit.by_network.tracked_sources(),
+                )
+            })
+        };
+        limiter.forget_elapsed(RATE_WINDOW_SECS - 1);
+        assert_eq!(held(), [(1, 1); 2], "a running window keeps its counts");
+        limiter.forget_elapsed(RATE_WINDOW_SECS);
+        assert_eq!(held(), [(0, 0); 2]);
     }
 
     #[test]

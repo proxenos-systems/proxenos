@@ -15,7 +15,8 @@
 //!   `assemble_voucher` instead);
 //! - the HTTP surface ([`routes`]) — `/healthz` + `POST /v1/voucher` (the
 //!   body carries the FULL 65-byte SEC1 root key, never the bare hash), with
-//!   a per-source rate limit.
+//!   a per-source rate limit; and, once a BASIC issuer key is configured, the
+//!   free relay registration's five routes ([`basic_routes`]).
 //!
 //! Operator grants are the on-box `comp` CLI ([`comp`]) — direct store
 //! writes, deliberately NO admin HTTP endpoint. No rail is wired at 10.3
@@ -37,6 +38,7 @@ compile_error!(
 
 pub mod appstore;
 pub mod basic;
+pub mod basic_routes;
 pub mod basic_store;
 pub mod comp;
 pub mod notifications;

@@ -20,6 +20,7 @@ use proxenos_entitlementd::appstore::anchors;
 use proxenos_entitlementd::appstore::client::{self, AppStoreServerApi, AscCredentials};
 use proxenos_entitlementd::appstore::liveness::LivenessCheck;
 use proxenos_entitlementd::appstore::model::{Environment, NotificationPayload};
+use proxenos_entitlementd::basic_routes::BasicRelays;
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{
     SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
@@ -41,7 +42,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Serve `/healthz` + `POST /v1/voucher`, plus `/v1/subscribe*` when the
-    /// App Store rail is configured.
+    /// App Store rail is configured and `/v1/basic/*` when a BASIC issuer key
+    /// is.
     Serve {
         /// Listen address (the default is a dev loopback; deployments set this).
         #[arg(
@@ -57,6 +59,12 @@ enum Cmd {
         /// Issuer seed file: 64 hex chars, mode 0600 (provision with `keygen`).
         #[arg(long, env = "PROXENOS_ENTITLEMENT_ISSUER_KEY_FILE")]
         issuer_key_file: PathBuf,
+        /// The BASIC issuer seed file (provision with `keygen --tier basic`).
+        /// Supplying it MOUNTS the free relay registration, `/v1/basic/*`;
+        /// without it those routes are absent entirely. Never the key above:
+        /// `serve` refuses to start on the same key twice.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE")]
+        basic_issuer_key_file: Option<PathBuf>,
         /// Max `POST /v1/voucher` requests per source IP per window (0 disables).
         #[arg(long, env = "PROXENOS_ENTITLEMENT_RATE_LIMIT", default_value_t = 60)]
         rate_limit: u32,
@@ -145,6 +153,11 @@ enum Cmd {
         /// secret, and the relay usually runs as another user.
         #[arg(long)]
         pub_out: Option<PathBuf>,
+        /// Which vouchers the key is for: `premium` (the paid relays) or
+        /// `basic` (the free ones). The key is the same kind either way; what
+        /// changes is where its public half may be pinned.
+        #[arg(long, value_enum, default_value_t = KeyTier::Premium)]
+        tier: KeyTier,
     },
     /// Talk TO Apple: reconcile one subscription, or verify the notification
     /// URL is wired before a purchase depends on it. CLI-only by design —
@@ -172,6 +185,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AppStoreCmd,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum KeyTier {
+    Premium,
+    Basic,
 }
 
 #[derive(Subcommand)]
@@ -273,6 +292,7 @@ async fn main() -> anyhow::Result<()> {
             listen,
             db,
             issuer_key_file,
+            basic_issuer_key_file,
             rate_limit,
             rate_window_secs,
             trust_forwarded_for,
@@ -287,6 +307,7 @@ async fn main() -> anyhow::Result<()> {
                 listen,
                 db,
                 issuer_key_file,
+                basic_issuer_key_file,
                 rate_limit,
                 rate_window_secs,
                 trust_forwarded_for,
@@ -301,7 +322,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Comp { db, cmd } => run_comp(db, cmd).await,
         Cmd::Root { db, cmd } => run_root(db, cmd).await,
-        Cmd::Keygen { out, pub_out } => {
+        Cmd::Keygen { out, pub_out, tier } => {
             let signer = generate_key_file(&out)?;
             println!("issuer key written: {} (mode 0600)", out.display());
             println!("issuer_pub_sec1: {}", encode_hex(&signer.issuer_pub_sec1()));
@@ -309,10 +330,23 @@ async fn main() -> anyhow::Result<()> {
             if let Some(pub_out) = pub_out {
                 write_public_key_file(&pub_out, &signer.issuer_pub_sec1())
                     .with_context(|| format!("write {}", pub_out.display()))?;
+                match tier {
+                    KeyTier::Premium => println!(
+                        "issuer pub written: {} (65 raw bytes — pin THIS path in \
+                         [relay.entitlement] issuer_pubs)",
+                        pub_out.display()
+                    ),
+                    KeyTier::Basic => println!(
+                        "issuer pub written: {} (65 raw bytes, for free relays only)",
+                        pub_out.display()
+                    ),
+                }
+            }
+            if let KeyTier::Basic = tier {
                 println!(
-                    "issuer pub written: {} (65 raw bytes — pin THIS path in \
-                     [relay.entitlement] issuer_pubs)",
-                    pub_out.display()
+                    "BASIC issuer key: give it to `serve --basic-issuer-key-file`. NEVER pin its \
+                     public half on a paid relay: whoever got hold of this key could then sign \
+                     paid vouchers that the relay accepts."
                 );
             }
             Ok(())
@@ -346,6 +380,7 @@ struct ServeArgs {
     listen: SocketAddr,
     db: PathBuf,
     issuer_key_file: PathBuf,
+    basic_issuer_key_file: Option<PathBuf>,
     rate_limit: u32,
     rate_window_secs: u64,
     trust_forwarded_for: bool,
@@ -362,6 +397,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         listen,
         db,
         issuer_key_file,
+        basic_issuer_key_file,
         rate_limit,
         rate_window_secs,
         trust_forwarded_for,
@@ -386,11 +422,15 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         repo.clone(),
         store::RETENTION_SWEEP_INTERVAL,
     ));
+    let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
+    let basic = basic_issuer_key_file
+        .map(|path| load_basic_relays(&path, &signer))
+        .transpose()?;
     tokio::spawn(basic_store::run_basic_housekeeping(
         repo.clone(),
+        basic.clone(),
         basic_store::HOUSEKEEPING_INTERVAL,
     ));
-    let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
     tracing::info!(
         %listen,
         issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
@@ -425,6 +465,10 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         },
     )
     .trusting_forwarded_for(trust_forwarded_for);
+
+    if let Some(basic) = basic {
+        state = state.with_basic_relays(basic);
+    }
 
     // The App Store rail mounts only when fully specified. A half-configured
     // rail is refused at startup rather than served in a state where some
@@ -481,6 +525,26 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+/// Load the BASIC issuer key and refuse it when it is the paid one. One key for
+/// both tiers would let whoever gets hold of the BASIC key sign paid vouchers
+/// too (ADR 0028 rule 13).
+fn load_basic_relays(
+    path: &Path,
+    paid: &SoftwareVoucherSigner,
+) -> anyhow::Result<Arc<BasicRelays>> {
+    let signer = SoftwareVoucherSigner::load(path)?;
+    anyhow::ensure!(
+        signer.issuer_pub_sec1() != paid.issuer_pub_sec1(),
+        "--basic-issuer-key-file holds the same key as --issuer-key-file; the free relays need \
+         an issuer key of their own (`keygen --tier basic`)"
+    );
+    tracing::info!(
+        issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
+        "basic relay registration enabled"
+    );
+    Ok(Arc::new(BasicRelays::new(Arc::new(signer))))
 }
 
 /// Build the FIRST-bind liveness source for this deployment, and the client the

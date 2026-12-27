@@ -15,7 +15,7 @@
 use std::path::Path;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
-use sqlx::{Connection as _, Row as _, SqliteConnection, SqlitePool};
+use sqlx::{ConnectOptions as _, Connection as _, Row as _, SqliteConnection, SqlitePool};
 
 use crate::appstore::fold::{NotificationEvent, RowMutation, decide};
 use crate::appstore::model::Environment;
@@ -619,7 +619,12 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
         // the database file, not left in a free cell. Per connection, so it is
         // set here, on the one door every pooled connection comes through.
         // The write-ahead log is the other copy: see `truncate_wal`.
-        .pragma("secure_delete", "ON");
+        .pragma("secure_delete", "ON")
+        // sqlx logs each statement at `debug`, and at `warn`, which a
+        // deployment shows, one that takes a second. Such a line on a free
+        // relay registration is a time beside a sign-up ([`crate::basic`]). The
+        // switch is the pool's, so the paid routes lose these lines too.
+        .disable_statement_logging();
     let pool = SqlitePoolOptions::new()
         // A connection still inside a transaction must not go back into the
         // pool: it holds the write lock, so every other connection's writes

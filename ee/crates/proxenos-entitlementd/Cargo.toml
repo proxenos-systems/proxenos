@@ -46,6 +46,8 @@ storekit-dev = []
 [dev-dependencies]
 prost.workspace = true
 tempfile.workspace = true
+# `test-util`: a paused clock, so a test of a wait does not wait.
+tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 # The H6 matrix mints its own Apple-shaped certificate chain IN-PROCESS, so no
 # certificates and — the point — no private key are ever committed. These

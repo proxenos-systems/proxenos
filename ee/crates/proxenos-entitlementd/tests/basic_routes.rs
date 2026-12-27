@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial
+// Copyright 2026 Proxenos Systems PBC
+
+//! `/v1/basic/*` through the real router and a real store (release-readiness
+//! T8.5): who may do what, in which order the checks run, and what a caller can
+//! and cannot tell from the answers.
+
+mod support;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use proxenos_entitlementd::basic::{ACTIONS_PER_SOURCE, REQUESTS_PER_ACTION};
+use proxenos_entitlementd::basic_routes::MAX_BODY_BYTES;
+use proxenos_entitlementd::basic_store::{MAX_REGISTRATIONS, registration_end};
+use proxenos_entitlementd::routes::{AppState, RateLimitConfig, VOUCHER_VALIDITY_SECS, router};
+use proxenos_entitlementd::signer::SoftwareVoucherSigner;
+use proxenos_mesh_cert::{
+    RelayRegistrationAction, VoucherError, VoucherIssuerKey, decode_token, verify_basic_voucher,
+    verify_voucher,
+};
+use support::{ACTIONS, Root, Service};
+
+type Action = (&'static str, RelayRegistrationAction);
+const REGISTER: Action = ACTIONS[0];
+const RENEW: Action = ACTIONS[1];
+const DELETE: Action = ACTIONS[2];
+
+fn now() -> i64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock");
+    i64::try_from(since.as_secs()).expect("fits")
+}
+
+/// Store a registration that ends at `end`, as an earlier one would have left it.
+async fn stored(service: &Service, root: &Root, end: i64) {
+    sqlx::query("INSERT INTO basic_registrations VALUES (?, ?)")
+        .bind(root.hash())
+        .bind(end)
+        .execute(service.repo.pool())
+        .await
+        .expect("insert");
+}
+
+async fn held(service: &Service, root: &Root) -> Option<i64> {
+    let hash = root.hash();
+    service.repo.basic_registration(&hash).await.expect("read")
+}
+
+#[tokio::test]
+async fn a_mesh_registers_fetches_renews_and_deletes() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+
+    let before = now();
+    let registered = service.act(&root, REGISTER).await;
+    assert_eq!(registered.status, StatusCode::OK, "{registered:?}");
+    assert_eq!(registered.json()["outcome"], "registered");
+    let end = held(&service, &root).await.expect("a row");
+    assert_eq!(registered.json()["expires_at"], end);
+    assert!((registration_end(before)..=registration_end(now())).contains(&end));
+
+    let voucher = service.voucher("/v1/basic/voucher", &root).await;
+    assert_eq!(voucher.status, StatusCode::OK, "{voucher:?}");
+    let voucher = decode_token(voucher.json()["token"].as_str().expect("token")).expect("decode");
+    let at = u64::try_from(now()).expect("positive");
+    let basic = verify_basic_voucher(&voucher, &[&service.basic_pub], at).expect("a BASIC voucher");
+    assert_eq!(basic.root_pub_sec1(), root.pub_sec1());
+    assert!(
+        basic.expires_at_unix() <= at + VOUCHER_VALIDITY_SECS
+            && basic.expires_at_unix() + 60 >= at + VOUCHER_VALIDITY_SECS,
+        "seven days, as a paid one"
+    );
+    // Neither the other check nor the other key takes it.
+    assert_eq!(
+        verify_voucher(&voucher, &[&service.basic_pub], at).err(),
+        Some(VoucherError::UnknownTier)
+    );
+    assert!(verify_basic_voucher(&voucher, &[&service.paid_pub], at).is_err());
+
+    let renewed = service.act(&root, RENEW).await;
+    assert_eq!(renewed.status, StatusCode::OK, "{renewed:?}");
+    assert_eq!(renewed.json()["outcome"], "renewed");
+    assert!(renewed.json()["expires_at"].as_i64().expect("an end") >= end);
+
+    let deleted = service.act(&root, DELETE).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(held(&service, &root).await, None);
+    let gone = service.voucher("/v1/basic/voucher", &root).await;
+    assert_eq!(
+        (gone.status, gone.error().as_str()),
+        (StatusCode::NOT_FOUND, "unknown_root")
+    );
+}
+
+/// Without a BASIC issuer key the routes are not refused, they are not there.
+#[tokio::test]
+async fn unconfigured_none_of_the_routes_exists() {
+    let mut dark = Service::start().await;
+    dark.router = router(AppState::new(
+        dark.repo.clone(),
+        Arc::new(SoftwareVoucherSigner::new(VoucherIssuerKey::generate())),
+        RateLimitConfig {
+            max_per_window: 0,
+            window_secs: 3_600,
+        },
+    ));
+    let nowhere = dark.post("/v1/nowhere", Body::empty()).await;
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+    for path in ["nonce", "register", "renew", "delete", "voucher"] {
+        let answer = dark.post(&format!("/v1/basic/{path}"), Body::empty()).await;
+        assert_eq!(answer, nowhere, "{path}");
+    }
+}
+
+/// What the approver read on the phone is all that the proof can do.
+#[tokio::test]
+async fn a_proof_for_one_action_is_refused_at_the_other_two() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    let end = now() + 1_000;
+    stored(&service, &root, end).await;
+    for (_, signed) in ACTIONS {
+        for (path, served) in ACTIONS {
+            if signed == served {
+                continue;
+            }
+            let nonce = service.nonce().await;
+            let answer = service.post(path, root.request(signed, &nonce)).await;
+            assert_eq!(
+                (answer.status, answer.error().as_str()),
+                (StatusCode::UNAUTHORIZED, "bad_pop_signature"),
+                "signed for {signed:?} at {path}"
+            );
+        }
+    }
+    assert_eq!(
+        held(&service, &root).await,
+        Some(end),
+        "nothing was written"
+    );
+}
+
+/// Knowing a mesh's root key is not enough to act for it.
+#[tokio::test]
+async fn another_keys_proof_is_refused() {
+    let service = Service::start().await;
+    let (root, impostor) = (Root::new(0x21), Root::new(0x99));
+    stored(&service, &root, now() + 1_000).await;
+    let nonce = service.nonce().await;
+    let forged = serde_json::json!({
+        "root_pub_sec1": root.pub_hex(),
+        "nonce": nonce,
+        "pop_sig": impostor.sign(DELETE.1, &nonce),
+    });
+    let answer = service.post(DELETE.0, forged.to_string()).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    assert!(held(&service, &root).await.is_some());
+}
+
+#[tokio::test]
+async fn a_nonce_is_spent_by_the_first_attempt_good_or_bad() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+
+    // A bad proof spends it: the good one that follows comes too late.
+    let nonce = service.nonce().await;
+    let bad = service
+        .post(REGISTER.0, root.request(RENEW.1, &nonce))
+        .await;
+    assert_eq!(bad.error(), "bad_pop_signature");
+    let good = service
+        .post(REGISTER.0, root.request(REGISTER.1, &nonce))
+        .await;
+    assert_eq!(
+        (good.status, good.error().as_str()),
+        (StatusCode::UNAUTHORIZED, "bad_nonce")
+    );
+    assert_eq!(held(&service, &root).await, None);
+
+    // A good one spends it too.
+    let nonce = service.nonce().await;
+    let request = root.request(REGISTER.1, &nonce);
+    assert_eq!(
+        service.post(REGISTER.0, request.clone()).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(service.post(REGISTER.0, request).await.error(), "bad_nonce");
+
+    // And one that this service never issued is none.
+    let made_up = root.request(REGISTER.1, &"5a".repeat(32));
+    assert_eq!(service.post(REGISTER.0, made_up).await.error(), "bad_nonce");
+}
+
+/// A limited caller costs nothing and loses nothing: its nonce is still good.
+/// The limit also stands before the decode, so junk is counted like the rest.
+#[tokio::test]
+async fn a_limited_caller_spends_no_nonce() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    let nonce = service.nonce().await;
+    let peer = service.fresh_peer();
+    for n in 0..ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION {
+        let junk = service.post_from(peer, REGISTER.0, "junk").await;
+        assert_eq!(junk.error(), "malformed_request", "request {n}");
+    }
+    let request = root.request(REGISTER.1, &nonce);
+    for (path, body) in [
+        (REGISTER.0, request.clone()),
+        (RENEW.0, "junk".into()),
+        ("/v1/basic/nonce", String::new()),
+    ] {
+        let limited = service.post_from(peer, path, body).await;
+        assert_eq!(
+            (limited.status, limited.error().as_str()),
+            (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            "{path}"
+        );
+    }
+    // The seats behind the same address go on fetching.
+    let body = format!(r#"{{"root_pub_sec1":"{}"}}"#, root.pub_hex());
+    let fetch = service.post_from(peer, "/v1/basic/voucher", body).await;
+    assert_eq!(fetch.status, StatusCode::NOT_FOUND);
+
+    let registered = service.post(REGISTER.0, request).await;
+    assert_eq!(registered.status, StatusCode::OK, "{registered:?}");
+}
+
+/// Behind the front proxy every request has the proxy's address: the limits
+/// must count the client that it names.
+#[tokio::test]
+async fn the_limits_count_the_forwarded_client() {
+    let service = Service::with(|state| state.trusting_forwarded_for(true)).await;
+    let proxy = service.fresh_peer();
+    let ask = async |client: &str| {
+        let request = Request::post("/v1/basic/nonce")
+            .header("x-forwarded-for", client)
+            .extension(ConnectInfo(SocketAddr::new(proxy, 40_000)))
+            .body(Body::empty())
+            .expect("request");
+        service.send(request).await.status
+    };
+    for _ in 0..ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION {
+        assert_eq!(ask("192.0.2.1").await, StatusCode::OK);
+    }
+    assert_eq!(ask("192.0.2.1").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(ask("192.0.2.2").await, StatusCode::OK);
+}
+
+/// A renewal creates nothing, and its refusal does not say whether there ever
+/// was a registration.
+#[tokio::test]
+async fn an_absent_and_an_expired_registration_answer_alike() {
+    let service = Service::start().await;
+    let (absent, expired) = (Root::new(0x21), Root::new(0x22));
+    let ended = now() - 10;
+    stored(&service, &expired, ended).await;
+
+    let renewals = [
+        service.act(&absent, RENEW).await,
+        service.act(&expired, RENEW).await,
+    ];
+    assert_eq!(renewals[0], renewals[1]);
+    assert_eq!(
+        (renewals[0].status, renewals[0].error().as_str()),
+        (StatusCode::NOT_FOUND, "not_registered")
+    );
+    assert_eq!(held(&service, &absent).await, None);
+    assert_eq!(held(&service, &expired).await, Some(ended));
+
+    let path = "/v1/basic/voucher";
+    let fetches = [
+        service.voucher(path, &absent).await,
+        service.voucher(path, &expired).await,
+    ];
+    assert_eq!(fetches[0], fetches[1]);
+    assert_eq!(fetches[0].error(), "unknown_root");
+
+    let deletes = [
+        service.act(&absent, DELETE).await,
+        service.act(&expired, DELETE).await,
+    ];
+    assert_eq!(deletes[0], deletes[1]);
+    assert_eq!(deletes[0].body, r#"{"outcome":"deleted"}"#);
+}
+
+/// The paid route does not say that a mesh is registered for the free relays.
+#[tokio::test]
+async fn the_paid_voucher_route_answers_a_free_mesh_like_an_unknown_one() {
+    let service = Service::start().await;
+    let (free, unknown) = (Root::new(0x21), Root::new(0x22));
+    stored(&service, &free, now() + 1_000).await;
+    let answer = service.voucher("/v1/voucher", &free).await;
+    assert_eq!(answer, service.voucher("/v1/voucher", &unknown).await);
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+}
+
+/// ADR 0028 rule 6: a paid mesh is not registered on top, and a registration
+/// made before the purchase lives on and can be renewed.
+#[tokio::test]
+async fn a_paid_mesh_is_not_registered_but_keeps_what_it_has() {
+    let service = Service::start().await;
+    let (fresh, before) = (Root::new(0x21), Root::new(0x22));
+    let end = now() + 1_000;
+    stored(&service, &before, end).await;
+    for root in [&fresh, &before] {
+        service
+            .repo
+            .insert_comp(&root.hash(), None, now())
+            .await
+            .expect("comp");
+        let answer = service.act(root, REGISTER).await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(answer.body, r#"{"outcome":"already_paid"}"#);
+    }
+    assert_eq!(held(&service, &fresh).await, None);
+    assert_eq!(held(&service, &before).await, Some(end), "nor extended");
+
+    let renewed = service.act(&before, RENEW).await;
+    assert_eq!(renewed.json()["outcome"], "renewed");
+    assert!(held(&service, &before).await > Some(end));
+}
+
+/// A voucher does not outlive the registration, and there is no grace.
+#[tokio::test]
+async fn a_voucher_ends_with_the_registration() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    let end = now() + 3_600;
+    stored(&service, &root, end).await;
+    let answer = service.voucher("/v1/basic/voucher", &root).await;
+    let voucher = decode_token(answer.json()["token"].as_str().expect("token")).expect("decode");
+    let at = u64::try_from(now()).expect("positive");
+    let voucher = verify_basic_voucher(&voucher, &[&service.basic_pub], at).expect("verifies");
+    assert_eq!(
+        voucher.expires_at_unix(),
+        u64::try_from(end).expect("positive")
+    );
+}
+
+#[tokio::test]
+async fn a_full_table_refuses_new_meshes_and_still_renews() {
+    let service = Service::start().await;
+    let (inside, outside) = (Root::new(0x21), Root::new(0x22));
+    let end = now() + 1_000;
+    stored(&service, &inside, end).await;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+         INSERT INTO basic_registrations SELECT printf('%064x', i), ?2 FROM n",
+    )
+    .bind(MAX_REGISTRATIONS)
+    .bind(end)
+    .execute(service.repo.pool())
+    .await
+    .expect("fill");
+
+    let refused = service.act(&outside, REGISTER).await;
+    assert_eq!(
+        (refused.status, refused.error().as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, "registrations_full")
+    );
+    assert_eq!(held(&service, &outside).await, None);
+    let renewed = service.act(&inside, RENEW).await;
+    assert_eq!(renewed.status, StatusCode::OK, "{renewed:?}");
+}
+
+#[tokio::test]
+async fn malformed_requests_are_refused_by_name() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    let nonce = service.nonce().await;
+    let good: serde_json::Value =
+        serde_json::from_str(&root.request(REGISTER.1, &nonce)).expect("json");
+    let with = |field: &str, value: &str| {
+        let mut request = good.clone();
+        request[field] = value.into();
+        request.to_string()
+    };
+    // A compressed key names the same point and hashes to another root.
+    let compressed = format!("02{}", &root.pub_hex()[2..66]);
+    for (body, error) in [
+        (String::new(), "malformed_request"),
+        ("{}".into(), "malformed_request"),
+        (with("root_pub_sec1", &compressed), "malformed_root_key"),
+        (with("root_pub_sec1", "zz"), "malformed_root_key"),
+        (with("nonce", "zz"), "malformed_request"),
+        (with("pop_sig", "zz"), "malformed_request"),
+    ] {
+        let answer = service.post(REGISTER.0, body.clone()).await;
+        assert_eq!(
+            (answer.status, answer.error().as_str()),
+            (StatusCode::BAD_REQUEST, error),
+            "{body}"
+        );
+    }
+    for path in [REGISTER.0, "/v1/basic/voucher"] {
+        let answer = service.post(path, " ".repeat(MAX_BODY_BYTES + 1)).await;
+        assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+    }
+    // None of them spent the nonce.
+    let answer = service.post(REGISTER.0, good.to_string()).await;
+    assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+}
+
+fn entitlementd(args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_proxenos-entitlementd"));
+    command.args(args);
+    command
+}
+
+/// One key for both tiers would let whoever gets hold of the BASIC key sign paid
+/// vouchers too (ADR 0028 rule 13).
+#[test]
+fn serve_refuses_one_key_for_both_tiers() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let path = |name: &str| dir.path().join(name).to_str().expect("utf-8").to_owned();
+    let (key, copy) = (path("paid.key"), path("basic.key"));
+    let made = entitlementd(&["keygen", "--out", &key])
+        .output()
+        .expect("run");
+    assert!(made.status.success());
+    // `copy` keeps the mode, which the loader checks.
+    std::fs::copy(&key, &copy).expect("copy");
+
+    let mut serve = entitlementd(&[
+        "serve",
+        "--listen",
+        "127.0.0.1:0",
+        "--db",
+        &path("test.db"),
+        "--issuer-key-file",
+        &key,
+        "--basic-issuer-key-file",
+        &copy,
+    ])
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("run");
+    // It would serve for ever if it did not refuse.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = serve.try_wait().expect("wait") {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            serve.kill().expect("kill");
+            serve.wait().expect("wait");
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.map(|s| s.success()), Some(false), "it started");
+    let stderr = std::io::read_to_string(serve.stderr.take().expect("piped")).expect("read");
+    assert!(
+        stderr.contains("holds the same key as --issuer-key-file"),
+        "{stderr}"
+    );
+}
+
+/// The words after `keygen` are what the operator does next: a paid relay that
+/// pinned the BASIC key would accept paid vouchers signed with it.
+#[test]
+fn keygen_says_where_a_basic_key_must_not_be_pinned() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let keygen = |tier: &[&str], name: &str| {
+        let out = dir.path().join(name);
+        let public = out.with_extension("pub");
+        let output = entitlementd(&["keygen", "--out"])
+            .arg(&out)
+            .arg("--pub-out")
+            .arg(&public)
+            .args(tier)
+            .output()
+            .expect("run");
+        assert!(output.status.success());
+        assert_eq!(std::fs::read(public).expect("public half").len(), 65);
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    const PIN_IT: &str = "pin THIS path in [relay.entitlement] issuer_pubs";
+    let paid = keygen(&[], "paid");
+    assert!(paid.contains(PIN_IT), "{paid}");
+    let basic = keygen(&["--tier", "basic"], "basic");
+    assert!(!basic.contains(PIN_IT), "{basic}");
+    assert!(
+        basic.contains("NEVER pin its public half on a paid relay"),
+        "{basic}"
+    );
+}

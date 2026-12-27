@@ -123,6 +123,25 @@ struct Generations {
     previous: HashMap<[u8; 32], u64>,
 }
 
+impl Generations {
+    /// Make `epoch` the current generation.
+    fn rotate(&mut self, epoch: u64) {
+        if self.epoch == epoch {
+            return;
+        }
+        let carried = std::mem::take(&mut self.current);
+        // One generation back is still spendable; two back cannot be. A
+        // backwards clock step lands here too and drops both, which costs
+        // the holders one extra round trip and never admits a dead nonce.
+        self.previous = if epoch == self.epoch + 1 {
+            carried
+        } else {
+            HashMap::new()
+        };
+        self.epoch = epoch;
+    }
+}
+
 impl NonceStore {
     /// A store with the standard TTL.
     pub fn new() -> Self {
@@ -172,27 +191,31 @@ impl NonceStore {
         let mut nonce = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut nonce);
 
-        let mut guard = self.live.lock().expect("nonce store mutex poisoned");
-        let live = &mut *guard;
-        let epoch = now_unix / self.ttl_secs;
-        if live.epoch != epoch {
-            let carried = std::mem::take(&mut live.current);
-            // One generation back is still spendable; two back cannot be. A
-            // backwards clock step lands here too and drops both, which costs
-            // the holders one extra round trip and never admits a dead nonce.
-            live.previous = if epoch == live.epoch + 1 {
-                carried
-            } else {
-                HashMap::new()
-            };
-            live.epoch = epoch;
-        }
+        let mut live = self.live.lock().expect("nonce store mutex poisoned");
+        live.rotate(now_unix / self.ttl_secs);
         if live.current.len() >= NONCE_MAP_MAX_PER_GENERATION {
             // Saturated: refuse rather than grow or evict.
             return None;
         }
         live.current.insert(nonce, now_unix + self.ttl_secs);
         Some(nonce)
+    }
+
+    /// Drop the generations in which every nonce is dead. An [`issue`] does it
+    /// too; this is for the hours in which none comes.
+    ///
+    /// [`issue`]: NonceStore::issue
+    pub(crate) fn forget_elapsed(&self, now_unix: u64) {
+        self.live
+            .lock()
+            .expect("nonce store mutex poisoned")
+            .rotate(now_unix / self.ttl_secs);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        let live = self.live.lock().expect("nonce store mutex poisoned");
+        live.current.len() + live.previous.len()
     }
 
     /// Spend a nonce. Returns whether it was live.

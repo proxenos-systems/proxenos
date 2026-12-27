@@ -6,6 +6,8 @@
 //!
 //! The rail's routes are MOUNTED conditionally rather than refusing when
 //! unconfigured, so a deployment without it exposes nothing about it at all.
+//! The BASIC relay registration's `/v1/basic/*` ([`crate::basic_routes`]) are
+//! mounted the same way, on a configured BASIC issuer key.
 //!
 //! The voucher endpoint is deliberately UNAUTHENTICATED beyond possession of
 //! the full 65-byte SEC1 root key — the hash preimage is the auth bar
@@ -44,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::appstore::liveness::LivenessCheck;
+use crate::basic_routes::BasicRelays;
 use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
 use crate::subscribe::NonceStore;
@@ -241,6 +244,16 @@ impl RateLimiter {
         }
     }
 
+    /// Drop the counts of a window that has ended. A request does it too; this
+    /// is for the hours in which none comes.
+    pub(crate) fn forget_elapsed(&self, now_unix: u64) {
+        let window = now_unix / self.window_secs;
+        let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
+        if guard.0 != window {
+            *guard = (window, HashMap::new());
+        }
+    }
+
     /// Whether [`RateLimiter::try_admit`] would admit `ip` now, counting
     /// nothing.
     pub(crate) fn has_room(&self, ip: IpAddr, now_unix: u64) -> bool {
@@ -313,6 +326,8 @@ pub struct AppState {
     pub(crate) notification_rate: RateLimiter,
     pub(crate) nonces: NonceStore,
     pub(crate) app_store: Option<AppStoreConfig>,
+    /// The BASIC relay registration, when an issuer key is configured for it.
+    pub(crate) basic: Option<Arc<BasicRelays>>,
     /// Whether to believe `X-Forwarded-For`. OFF by default; see [`client_ip`].
     pub(crate) trust_forwarded_for: bool,
 }
@@ -336,6 +351,7 @@ impl AppState {
             }),
             nonces: NonceStore::new(),
             app_store: None,
+            basic: None,
             trust_forwarded_for: false,
         }
     }
@@ -343,6 +359,13 @@ impl AppState {
     /// Enable the App Store rail, mounting `/v1/subscribe*`.
     pub fn with_app_store(mut self, config: AppStoreConfig) -> Self {
         self.app_store = Some(config);
+        self
+    }
+
+    /// Enable the BASIC relay registration, mounting `/v1/basic/*`. Shared, so
+    /// the hourly clean-up can reach what it keeps in memory.
+    pub fn with_basic_relays(mut self, basic: Arc<BasicRelays>) -> Self {
+        self.basic = Some(basic);
         self
     }
 
@@ -373,6 +396,7 @@ impl AppState {
 /// than admitted unlimited (fail closed).
 pub fn router(state: AppState) -> Router {
     let app_store_configured = state.app_store.is_some();
+    let basic_configured = state.basic.is_some();
     let mut router = Router::new().route("/healthz", get(healthz)).route(
         "/v1/voucher",
         // Per-route, NOT router-wide: a shared layer would silently cap the
@@ -397,6 +421,9 @@ pub fn router(state: AppState) -> Router {
                 "/v1/appstore/notifications",
                 post(crate::notifications::appstore_notification).layer(body_limit),
             );
+    }
+    if basic_configured {
+        router = router.merge(crate::basic_routes::routes());
     }
     router.with_state(Arc::new(state))
 }

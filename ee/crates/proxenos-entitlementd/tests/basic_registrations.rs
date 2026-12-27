@@ -350,6 +350,7 @@ async fn the_clean_up_loop_runs_at_start() {
     register(&repo, &root('a'), 0).await; // long expired by the real clock
     let cleaning = tokio::spawn(basic_store::run_basic_housekeeping(
         repo.clone(),
+        None,
         Duration::from_secs(3_600),
     ));
     let gone = tokio::time::timeout(Duration::from_secs(10), async {

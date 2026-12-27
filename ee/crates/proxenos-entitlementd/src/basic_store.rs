@@ -7,8 +7,11 @@
 //! Nothing here logs what it did, to whom or how often ([`crate::basic`] says
 //! why). The hourly clean-up is not a route, and it names only a failure.
 
+use std::sync::Arc;
+
 use sqlx::Row as _;
 
+use crate::basic_routes::BasicRelays;
 use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError, paid_at};
 
 /// How long a registration lasts at least: 90 days, the longest device
@@ -135,9 +138,10 @@ impl SqliteSubscriptionRepo {
     /// Delete a root's registration, if it has one. Whether it had is not
     /// returned: the answer to the caller must not say.
     ///
-    /// The row's bytes are zeroed in the database file at once; the write-ahead
-    /// log is emptied by the hourly clean-up, never here, where a caller could
-    /// make the service do it at will.
+    /// The row's bytes stay until the write-ahead log is written back: the page
+    /// that zeroes them goes to the log first. The hourly clean-up does that and
+    /// empties the log, never this function: a caller could make the service do
+    /// it at will.
     pub async fn delete_basic(&self, root_pub_hash: &str) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM basic_registrations WHERE root_pub_hash = ?")
             .bind(root_pub_hash)
@@ -172,15 +176,24 @@ impl SqliteSubscriptionRepo {
 
 /// Clean up now, then every `every`, for the life of the process (`serve`
 /// spawns this once). It runs whether or not the free routes are configured, so
-/// that switching them off leaves no row behind its end.
+/// that switching them off leaves no row behind its end; `basic` is what they
+/// keep in memory when they are.
 ///
 /// How many rows went is not logged: with an hourly line, a small number would
 /// say when single meshes ended.
-pub async fn run_basic_housekeeping(repo: SqliteSubscriptionRepo, every: std::time::Duration) {
+pub async fn run_basic_housekeeping(
+    repo: SqliteSubscriptionRepo,
+    basic: Option<Arc<BasicRelays>>,
+    every: std::time::Duration,
+) {
     let mut tick = tokio::time::interval(every);
     loop {
         tick.tick().await;
-        let Ok(now) = i64::try_from(crate::routes::now_unix()) else {
+        let now = crate::routes::now_unix();
+        if let Some(basic) = &basic {
+            basic.forget_elapsed(now);
+        }
+        let Ok(now) = i64::try_from(now) else {
             continue;
         };
         match repo.sweep_basic_registrations(now).await {

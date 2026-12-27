@@ -247,8 +247,17 @@ clock 180 days ahead deletes it, and `comp add` restores it.
 `basic_registrations`: the root's hash and an end date, nothing else. A
 registration lasts 90 to 120 days unless it is renewed; the end is rounded up to
 a 30-day grid, so a row does not show the day it was made. `serve` deletes the
-expired ones at start and then every hour, and logs only a failure to do so. No
-route writes this table yet.
+expired ones at start and then every hour, and logs only a failure to do so.
+
+Without a BASIC issuer key (`--basic-issuer-key-file`, from
+`keygen --tier basic`) nothing writes this table and `/v1/basic/*` does not
+exist. Our code writes no log line on those routes, at any level: a line would
+put a time beside a sign-up. For the same reason `serve` switches off the
+database driver's own line per statement, the warning about a slow one included,
+for the paid routes too: they share its connections. Two warnings about those
+connections stay, for both sides: the driver's, when a request waited more than
+two seconds for one, and ours, when one came back inside a transaction and was
+closed, as a dropped request can cause. Neither says which request.
 
 **Deleting a root's rows on request.** `root delete <hash>` lists the rows the
 request reaches and deletes nothing: the root's rows on both rails, its free
@@ -291,12 +300,15 @@ by `status` instead: a row marked `active` there may be a paying mesh's, for the
 reason above, so its delete is your decision too.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
-SQLite zeroes a deleted row's bytes in the database file, indexes included,
-and each sweep and each operator delete then empties the write-ahead log,
-which held the older page images, and says so when it could not (the hourly
-clean-up of the free relay registrations tries again). Two limits: bytes freed by a build from
-before this rule were not zeroed and stay until that page is reused, and
-nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
+SQLite zeroes a deleted row's bytes, indexes included. The zeroed page goes to
+the write-ahead log first, and the database file keeps the old bytes until the
+log is written back. Each sweep and each operator delete does that and empties
+the log, and says so when it could not; the hourly clean-up of the free relay
+registrations does it too, so a registration that a phone deletes is out of the
+files at the next clean-up that empties the log. Two limits: bytes freed by a
+build from before this rule were not zeroed and stay until that page is reused,
+and nothing here reaches below SQLite (the filesystem, the disk, a host
+snapshot).
 
 **No backups.** The entitlement database is not backed up today, on either ring, and the host provider's backups and snapshots stay off. A backup would keep rows this service has already deleted. If a host or its database is lost:
 - operator grants are re-added with `comp add`;
