@@ -844,7 +844,7 @@ pub type SshDialReply = Result<SshDialed, MeshCallError>;
 ///
 /// `returned` says the request has been sent back once already. A second miss is its
 /// answer, so every request ends. `waited` says it waited for another one's fresh dial.
-/// Either way this connection was dialed after the request had come, not before.
+/// Either way this connection came up after the request had come, not before.
 /// `answered_from` goes back with the request ([`Event::SshDial`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reuse(

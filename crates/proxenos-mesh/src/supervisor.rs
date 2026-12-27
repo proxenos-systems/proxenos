@@ -620,8 +620,9 @@ pub(crate) enum Event {
         /// The peer whose fresh dial by another request this one waited for: that
         /// was a dial for this one too ([`crate::ssh::SshDialed::reused`]).
         waited_for: Option<MeshId>,
-        /// The first cold dial that can answer this request, a failure too: the number
-        /// of the next one to begin when the request came. `None` on its first pass.
+        /// The first cold dial whose failure answers this request: the number of the
+        /// next one to begin when the request came. The connection of a dial that ran
+        /// already can serve it too. `None` on its first pass.
         answered_from: Option<u64>,
         reply: oneshot::Sender<crate::ssh::SshDialReply>,
     },
