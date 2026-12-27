@@ -3,10 +3,10 @@
 This runbook stands up the BETA ring and takes it down again. It is for the
 operator, who runs every step. Each step is written as `!` lines to copy, in
 order, and each says how to undo it. W2 (2026-11-10 and 11) ran Parts A and
-B as they stood then; "As run in W2" below says what differed. A2's build on
-the Mac and B6's clock and memory checks were written later (2026-12-22).
-Part A's A10, Part C and Part E have not been run, and no whole run of Part D
-is recorded.
+B as they stood then; "As run in W2" below says what differed. Both have
+changed since, the last time on 2026-12-26, when Part A was rewritten for its
+own host; no whole run of either in today's form is recorded. Part A's A10,
+Part C and Part E have not been run, and no whole run of Part D is recorded.
 
 A ring is `{issuer keypair, entitlementd, relay set, app build}`
 ([`future/0057`](../future/0057-entitlement-deployment-rings.md)). The beta
@@ -28,7 +28,7 @@ W2 (2026-11-10 and 11) built the beta ring on two new Debian 13 hosts in
 Hetzner's US West location, not on the existing entitlement host and not on
 fsn1: `proxenos-entitlement-beta-1` for Part A and `proxenos-relay-beta-1`
 for Part B (B0a). Part A is written for that host:
-- **Which host.** Every command of Part A names the beta host
+- **Which host.** Every login of Part A names the beta host
   (`<beta entitlement host>`), `proxenos-entitlement-beta-1`. Production's
   entitlement host is another machine, and no step of Part A touches it.
 - **What a fresh host needs first:** Debian's own `docker.io`, `docker-cli`,
@@ -318,12 +318,15 @@ Then stop Caddy and remove its stored certificate for the beta name. The
 Debian package keeps its data under `/var/lib/caddy`:
 
 ```
-! ssh root@<beta entitlement host> 'systemctl disable --now caddy; find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l'
+! ssh root@<beta entitlement host> 'h=$(hostname); if [ "$h" != proxenos-entitlement-beta-1 ]; then echo "hostname is $h, not proxenos-entitlement-beta-1: caddy KEPT"; else systemctl disable --now caddy; find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l; fi'
 ```
 
-Expect the removed directory's path, then `0`. Then delete the DNS record
-(A1), and only after that the host, in the hosting console: nothing else runs
-on it, and its address can go to another customer, so the name must not point
+Expect the removed directory's path, then `0`. "caddy KEPT" means that the
+line ran on another host, or that the beta host has another name: look which
+before you go on, since on production's host this would stop its web proxy.
+Then delete the DNS record (A1), and only after that the host
+`proxenos-entitlement-beta-1`, in the hosting console: nothing else runs on
+it, and its address can go to another customer, so the name must not point
 there any more.
 
 Finally revoke the beta ASC key in App Store Connect. On your Mac, delete
