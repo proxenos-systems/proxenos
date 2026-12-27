@@ -16,12 +16,12 @@
 //!    the sequence. The Child is spawned `kill_on_drop(false)`, so an
 //!    aborted or dropped task never takes the VM down implicitly. A VMM
 //!    that outlives proxd is the next start's to end (reconcile).
-//! 2. **The walk-back aborts the accept tasks.** The per-VM mux
+//! 2. **The walk-back ends the accept tasks.** The per-VM mux
 //!    listeners are host-side `UnixListener`s that outlive the VMM
-//!    (unlike AVF's in-VM socket device, whose accept loop errors out
-//!    when the VM dies) and never end on a transient accept fault
-//!    (future/0089), so the supervisor must take the `ActiveVm` entry
-//!    and abort its accept-loop tasks explicitly or they leak.
+//!    and never end on a transient accept fault (future/0089). The
+//!    supervisor takes the `ActiveVm` entry, whose `AcceptTasks` own
+//!    the loops, and waits for their end before it clears the
+//!    sandbox's control channel.
 //!
 //! VM-level OOM classification (byzantion/8.4, PRD ledger 14;
 //! future/0085): on exit, the task reads `memory.events` from the
@@ -53,21 +53,20 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
-use crate::backend::gate::ExitGate;
+use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
 use crate::backend::oom_evidence::{
     OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
 };
 use crate::egress::EgressProxy;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
-use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_audit::AuditLog;
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use time::OffsetDateTime;
 use tokio::sync::RwLock;
 
 /// Inputs the supervisor task needs — the shape of
@@ -139,7 +138,17 @@ impl std::fmt::Debug for Context {
 /// backend's `ActiveVm`; `destroy()` deliberately does NOT abort it —
 /// the task must survive to reap the killed VMM (module doc).
 pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx))
+    tokio::spawn(run(ctx, wall_clock_retry_backoff))
+}
+
+/// [`spawn`] over an injected schedule for the terminal row's new tries, so
+/// the hermetic tests see them in milliseconds.
+#[cfg(test)]
+pub(super) fn spawn_with_backoff(
+    ctx: Context,
+    backoff: fn(u32) -> Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(run(ctx, backoff))
 }
 
 enum Outcome {
@@ -220,7 +229,17 @@ fn classify_outcome(
     result
 }
 
-async fn run(mut ctx: Context) {
+/// `backoff` is the schedule of the terminal row's new tries. They run after
+/// [`run_to_close`] has returned, and with it given the exit gate back.
+async fn run(mut ctx: Context, backoff: fn(u32) -> Duration) {
+    if let Some(row) = run_to_close(&mut ctx).await {
+        row.retry(&ctx.store, &*ctx.audit, backoff).await;
+    }
+}
+
+/// The task up to its close: `Some` is a terminal row that could not be
+/// written yet.
+async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
     let outcome = tokio::select! {
         status = ctx.child.wait() => {
             if let Err(error) = &status {
@@ -319,20 +338,29 @@ async fn run(mut ctx: Context) {
             sandbox_id = %ctx.sandbox_id,
             "firecracker supervisor exiting silently: destroy() owns cleanup"
         );
-        return;
+        return None;
     }
 
     let (reason, exit_code) =
         classify_outcome(ctx.sandbox_id, outcome, evidence, destroy_signalled);
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
-    // Taking the ActiveVm entry aborts the accept-loop tasks — the
-    // host-side mux listeners outlive the VMM and never error out on
-    // their own (module doc, difference 2). The entry's own
-    // `supervisor` handle is this task; dropping it here merely
-    // detaches a finishing task.
-    if let Some(active) = ctx.active_vms.write().await.remove(&ctx.sandbox_id) {
-        active.abort_accept_tasks();
+    // The policy goes first, as in destroy(): a connection that a loop accepted
+    // lives on in a task of its own, and the wait for the loops can take its
+    // bound.
+    if let Some(egress) = &ctx.egress {
+        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
+    }
+    // The accept loops (`AcceptTasks`) end first: the host-side mux listeners
+    // outlive the VMM and never error out on their own (module doc,
+    // difference 2), and the control loop runs the handshake, which puts the
+    // channel in `live_control_channels`, so that map is cleared after it.
+    // Bound first, so the wait is not under the map's lock. The entry's own
+    // `supervisor` handle is this task; dropping it here merely detaches a
+    // finishing task.
+    let removed = ctx.active_vms.write().await.remove(&ctx.sandbox_id);
+    if let Some(mut active) = removed {
+        active.accept.end(ctx.sandbox_id).await;
     }
     ctx.attribution.unregister_vsock(ctx.cid).await;
     ctx.pending_nonces.write().await.remove(&ctx.sandbox_id);
@@ -358,18 +386,8 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
-    if let Some(egress) = &ctx.egress {
-        egress.unregister_sandbox_policy(ctx.sandbox_id).await;
-    }
 
-    let when = OffsetDateTime::now_utc();
-    if let Err(error) = ctx
-        .store
-        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-        .await
-    {
-        super::supervisor_row_write_failed(ctx.sandbox_id, &reason, &error);
-    }
+    let unwritten = super::UnwrittenRow::write(&ctx.store, ctx.sandbox_id, &reason).await;
 
     let event = super::supervisor_terminal_event(
         &ctx.gate,
@@ -379,7 +397,7 @@ async fn run(mut ctx: Context) {
         ctx.actor_user,
         Some(ctx.sandbox_id),
     );
-    ctx.audit.append_or_log(event).await;
+    super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await
 }
 
 #[cfg(test)]

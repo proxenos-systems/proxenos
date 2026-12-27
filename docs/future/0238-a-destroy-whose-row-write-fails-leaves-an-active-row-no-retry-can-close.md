@@ -40,15 +40,31 @@ be written …; the next daemon start's reconcile closes it")`, which reaches th
 wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
 `sandbox_error_wire_code`).
 
-On macOS and Windows a `destroy()` whose row write fails still returns the
-store's bare error and logs nothing itself (`native_macos_vm.rs`,
-`native_windows_vm.rs`): `row_write_failed` is built for Linux only. Mapping it
-there is owed with the next change of those files.
+Since 2026-12-25 a `destroy()` on macOS and Windows says the same and logs the
+same ERROR (`row_write_failed`). A Windows VM that outlived the last proxd is
+the exception: after a degraded start its row stays known, so the next
+`destroy()` closes it, and the error says so.
+
+That exception reaches further than its own case. On Windows, a row that a
+failed write left ACTIVE is kept as such a survivor too when the next start is
+degraded. A `destroy()` then closes it as `Killed { 9 }` with its own
+`sandbox.destroyed`, although the sandbox ended earlier, by itself, at its wall
+clock or by another destroy.
 
 A supervisor has the same path: when a sandbox ends by itself, or at its wall
 clock, and that row write fails, the terminal event is appended but the row
 stays ACTIVE until the next daemon start. All four supervisors dropped the
-error; since 2026-12-25 they log one ERROR. The row and the order are as before.
+error; since 2026-12-25 they log one ERROR.
+
+Since 2026-12-25 a supervisor tries again, after 10, 20, 40, 80 and 160 s
+(`UnwrittenRow` in `backend/mod.rs`), and the ERROR comes when all five new tries have
+failed. An event that the audit log did not take goes first: the row is written only
+when the event is in the log. If all fail, the row stays ACTIVE until the next daemon
+start, as before. A `destroy()` during the tries finds no entry and answers `Ok(())`.
+One case is left: the first row write reports an error although it landed, and the event
+then fails in every try. The ERROR then says that the row is ACTIVE, which it is not,
+and no event is there.
+
 The container tier's start-up reconcile (`native_linux.rs`) still drops the same
 error and appends `sandbox.orphan_reconciled` all the same; the row then closes at
 the next start that can write it. That tier gets no more work before 1.0

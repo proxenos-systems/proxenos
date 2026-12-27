@@ -150,6 +150,11 @@ prototype); the review of each `objc2-virtualization` bump is the selector/type 
   (`vm_supervisor_task.rs`) becomes the on-queue read at the same 100 ms cadence;
   `windows_uvm_supervisor_task.rs:16` is a doc comment. `node tools/evidence/evidence.mjs touched` on
   the port PR names any record pin among them.
+  *Note (2026-12-25): `avf_control_handshake_future_owns_its_connection_until_polled`
+  went with the function it tested. The control loop now takes the accepted connection
+  itself; `aborting_the_control_loop_closes_the_connection_it_serves`
+  (`crates/proxenos-sandbox/src/backend/control_host.rs`) pins that it closes with the
+  loop.*
 - **Q8 for the plan:** R23's serialized starts (`spawn_serialized_start` and its pin
   `timed_out_start_holds_slot_through_completion_and_rollback`, native_macos_vm.rs:2303) lose their cause once completions
   are per-VM: keep serialization as a stated resource policy, or retire the shim.
