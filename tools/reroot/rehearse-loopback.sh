@@ -90,6 +90,11 @@ step() { printf '\n== %s\n' "$*"; }
 ok() { printf 'OK    %s\n' "$*"; }
 die() { printf 'FAIL  %s\n' "$*"; echo "logs: $RUN" >&2; exit 1; }
 
+# Whether a process id is still one of this shell's own running jobs. `kill -0`
+# cannot say that: the id of a daemon that ended earlier can belong to somebody else.
+own_job() { # pid
+  [[ $'\n'"$(jobs -rp)"$'\n' == *$'\n'"$1"$'\n'* ]]
+}
 cleanup() {
   # Only what this shell still knows as its own running jobs: the id of a daemon
   # that ended earlier can belong to somebody else by now.
@@ -155,7 +160,7 @@ start_seat() { # n
 stop_seat() { # n — the rig's own process, then the state lock must be free
   local pid
   eval "pid=\$SEAT$1_PID"
-  kill "$pid" 2>/dev/null || true
+  if own_job "$pid"; then kill "$pid" 2>/dev/null || true; fi
   wait "$pid" 2>/dev/null || true
   wait_for 20 "seat$1 released its state lock" state_lock_free "$W/seat$1"
 }
@@ -206,6 +211,11 @@ EOF
 start_agora() {
   RUST_LOG=info "$BIN/proxenos-agora" --config "$RUN/agora.toml" >> "$RUN/agora.log" 2>&1 &
   AGORA_PID=$!
+}
+stop_agora() {
+  own_job "$AGORA_PID" || die "agora ended by itself"
+  kill "$AGORA_PID"
+  wait "$AGORA_PID" 2>/dev/null || true
 }
 agora_config "$W/A"
 start_agora
@@ -391,8 +401,7 @@ start_seat 1
 wait_for 60 "seat1 forward again into slot B" allowed_in "$EP1" "$HASH_B" "$from"
 
 step "10. the relay swap LAST: agora restarted on B's root and boot snapshot"
-kill "$AGORA_PID"
-wait "$AGORA_PID" 2>/dev/null || true
+stop_agora
 agora_config "$W/B"
 from=$(mark)
 start_agora
@@ -443,13 +452,9 @@ start_ent() { # 1 (the first service) or 2, always on $ENT_PORT
   wait_for 30 "entitlementd $1 answers /healthz" curl -fsS "http://127.0.0.1:$ENT_PORT/healthz"
 }
 stop_ent() {
+  own_job "$ENT_PID" || die "entitlementd ended by itself"
   kill "$ENT_PID"
   wait "$ENT_PID" 2>/dev/null || true
-}
-restart_agora() {
-  kill "$AGORA_PID"
-  wait "$AGORA_PID" 2>/dev/null || true
-  start_agora
 }
 # The rig's 60 s refresh would hide the forced one, so seat1 gets the default, a day.
 stop_seat 1
@@ -461,6 +466,12 @@ wait_for 60 "seat1 admitted on the first issuer's voucher" allowed_in "$EP1" "$H
 cp "$W/seat1/mesh/voucher.b64" "$OLD_VOUCHER"
 issued_by "$OLD_VOUCHER" "$KEY1" || die "seat1's voucher does not hold the first issuer's key id"
 if issued_by "$OLD_VOUCHER" "$KEY2"; then die "seat1's voucher holds the second issuer's key id already"; fi
+# A seat binds its relay again at most once in 10 minutes, and seat2 can have done so
+# after its last start; step 13 needs that one, so seat2 starts afresh.
+stop_seat 2
+from=$(mark)
+start_seat 2
+wait_for 60 "seat2 admitted on the first issuer's voucher" allowed_in "$EP2" "$HASH_B" "$from"
 ok "issuer $KEY1 is pinned; the second issuer is $KEY2"
 
 step "13. the change: the second service in the first one's place, then agora with ONLY the new key"
@@ -469,12 +480,14 @@ start_ent 2
 # seat2 still refreshes every 60 s: it fetches a new voucher in the gap.
 wait_for 120 "seat2 holds a new voucher before agora restarts" issued_by "$W/seat2/mesh/voucher.b64" "$KEY2"
 issued_by "$W/seat1/mesh/voucher.b64" "$KEY1" || die "seat1 has fetched from the second service: it no longer stands for a seat with the old voucher"
-from=$(mark)
-from1=$(seat_mark 1) from2=$(seat_mark 2)
 PINNED="$ISSUER2"
 agora_config "$W/B"
 t0=$SECONDS
-restart_agora
+stop_agora
+# Marked only now: the old agora can still admit a seat until it has ended.
+from=$(mark)
+from1=$(seat_mark 1) from2=$(seat_mark 2)
+start_agora
 wait_for 30 "agora boot-seeded B again" filled_slot "$HASH_B" "$from"
 wait_for 90 "seat1's old voucher is refused: $FOREIGN" entitlement_denied "$EP1" "$FOREIGN" "$from"
 wait_for 60 "seat1 forces one refresh" seat_logged 1 "$from1" "forcing one voucher refresh" "$RELAY"
@@ -484,7 +497,7 @@ wait_for 120 "seat1 admitted on the second issuer's voucher" allowed_in "$EP1" "
 printf '      seat1 back %s s after agora was stopped\n' "$((SECONDS - t0))"
 wait_for 120 "seat2 admitted on the second issuer's voucher" allowed_in "$EP2" "$HASH_B" "$from"
 printf '      seat2 back at the latest %s s after agora was stopped\n' "$((SECONDS - t0))"
-for p in "$SEAT1_PID" "$SEAT2_PID"; do kill -0 "$p" || die "a seat's process ended"; done
+for p in "$SEAT1_PID" "$SEAT2_PID"; do own_job "$p" || die "a seat's process ended"; done
 for n in 1 2; do
   issued_by "$W/seat$n/mesh/voucher.b64" "$KEY2" || die "seat$n was admitted, but its cache does not hold the second issuer's key id"
 done
@@ -517,10 +530,16 @@ if [ "$SLOW" = 1 ]; then
   from=$(mark)
   from1=$(seat_mark 1)
   start_seat 1
-  wait_for 90 "seat1 forces a refresh, which the first service answers" seat_logged 1 "$from1" "forcing one voucher refresh" "$RELAY"
+  # Its fetch at start comes first. Kept, so that the forced one can be told from it.
+  wait_for 30 "seat1's fetch at start" not_same_file "$OLD_VOUCHER" "$W/seat1/mesh/voucher.b64"
+  cp "$W/seat1/mesh/voucher.b64" "$RUN/seat1-start.voucher"
+  wait_for 90 "seat1 forces a refresh" seat_logged 1 "$from1" "forcing one voucher refresh" "$RELAY"
   t0=$SECONDS
   sleep 30
   if allowed_in "$EP1" "$HASH_B" "$from"; then die "15: a voucher of the first issuer was admitted"; fi
+  # Without an answer from the first service, seat1 would come back after the same 10 minutes.
+  { not_same_file "$RUN/seat1-start.voucher" "$W/seat1/mesh/voucher.b64" && issued_by "$W/seat1/mesh/voucher.b64" "$KEY1"; } ||
+    die "15: the first service has not answered seat1's forced refresh"
   stop_ent
   start_ent 2
   wait_for 780 "seat1 comes back at its next forced refresh" allowed_in "$EP1" "$HASH_B" "$from"
