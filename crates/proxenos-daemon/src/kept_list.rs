@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use proxenos_mesh::{KeptList, MeshConfig};
+use prost::Message as _;
+use proxenos_mesh::{KeptList, MeshConfig, SavedList};
+use proxenos_mesh_cert::{SignedSnapshot, SnapshotHashes};
 use tokio::sync::watch;
 
 use crate::grants::{KEPT_SET_FILE, KEPT_SET_TEMP};
@@ -72,24 +74,35 @@ pub fn refuse_own_file(key: &str, named: &Path, mesh_dir: &Path) -> anyhow::Resu
 /// Have the supervisor read and keep its member list in `mesh_dir`. The
 /// returned task is the one writer; the caller spawns it. It ends when the
 /// supervisor drops its sender, never on the shutdown signal: the supervisor
-/// can still finish an install after that.
+/// can still finish an install after that. With it, which list the kept file
+/// holds, for what the seat says of its list ([`crate::keryx`]).
 pub fn keep_member_list(
     cfg: &mut MeshConfig,
     mesh_dir: &Path,
-) -> impl Future<Output = ()> + Send + use<> {
+) -> (SavedList, impl Future<Output = ()> + Send + use<>) {
     let (installs, installed) = watch::channel(None);
     let path = mesh_dir.join(KEPT_LIST_FILE);
+    let saved = SavedList::default();
     cfg.kept_list = Some(KeptList {
         path: path.clone(),
         installs,
+        saved: saved.clone(),
     });
-    write_installs(
+    let written = saved.clone();
+    let writer = write_installs(
         path,
         installed,
         RETRY,
-        |to, list| write_kept(to, KEPT_LIST_TEMP, list),
+        move |to, list| {
+            write_kept(to, KEPT_LIST_TEMP, list)?;
+            // It was installed, so the root's signature on it is good.
+            let list = SignedSnapshot::decode(list).ok();
+            written.set(list.map(|list| SnapshotHashes::payload_of(&list)));
+            Ok(())
+        },
         list_not_saved,
-    )
+    );
+    (saved, writer)
 }
 
 /// What [`write_installs`] says of a member list it could not save: while

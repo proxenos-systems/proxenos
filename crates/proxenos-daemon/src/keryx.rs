@@ -18,7 +18,7 @@ use proxenos_kernel::stoa::{encode_delegated_grant, enforce_envelope_grant};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::keryx::{Artifact, Heard, Posture, Standing, State};
 use proxenos_mesh::{
-    AuthorizedSet, CapabilityEnvelopePayload, KeryxError, KeryxHandler, verify_envelope,
+    AuthorizedSet, CapabilityEnvelopePayload, KeryxError, KeryxHandler, SavedList, verify_envelope,
 };
 use proxenos_mesh_cert::CapabilityEnvelope;
 use proxenos_proto::audit as audit_proto;
@@ -45,6 +45,7 @@ pub(crate) struct Serves {
 pub(crate) struct KernelKeryxHandler {
     plane: Arc<GrantPlane>,
     sets: SetRecord,
+    lists: SavedList,
     audit: Arc<dyn AuditLog>,
     local_endpoint_id: MeshId,
     serves: Serves,
@@ -56,6 +57,7 @@ impl KernelKeryxHandler {
     pub(crate) fn new(
         plane: Arc<GrantPlane>,
         sets: SetRecord,
+        lists: SavedList,
         audit: Arc<dyn AuditLog>,
         local_endpoint_id: MeshId,
         serves: Serves,
@@ -63,6 +65,7 @@ impl KernelKeryxHandler {
         Self {
             plane,
             sets,
+            lists,
             audit,
             local_endpoint_id,
             serves,
@@ -154,6 +157,18 @@ impl KernelKeryxHandler {
     }
 }
 
+/// The member list in force. Whether it is saved asks for proxd's own copy, also of a list
+/// that the operator's file holds: that file can be replaced at any moment.
+pub(crate) fn member_list(saved: &SavedList, set: &AuthorizedSet) -> Option<Artifact> {
+    let payload = set.hashes()?.payload;
+    let standing = if saved.holds(payload) {
+        Standing::InForce
+    } else {
+        Standing::NotSaved
+    };
+    Some(artifact(standing, set.epoch(), payload))
+}
+
 fn artifact(standing: Standing, seq: u64, payload_sha256: [u8; 32]) -> Artifact {
     Artifact {
         standing: standing.into(),
@@ -192,7 +207,7 @@ impl KeryxHandler for KernelKeryxHandler {
         };
         State {
             root_sha256: hashes.map(|h| h.root.to_vec()).unwrap_or_default(),
-            list: hashes.map(|h| artifact(Standing::InForce, set.epoch(), h.payload)),
+            list: member_list(&self.lists, &set),
             set: self.grant_set((self.clock)()),
             posture: posture.into(),
             serves_ssh: Some(self.serves.ssh),

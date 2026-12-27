@@ -41,7 +41,7 @@ use proxenos_ipc::{
 };
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
-    CertPayload, SignedSnapshot, SnapshotPayload, VerifierPolicy, mint_envelope,
+    CertPayload, SignedSnapshot, SnapshotHashes, SnapshotPayload, VerifierPolicy, mint_envelope,
     verify_snapshot_root_signature,
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -243,6 +243,27 @@ pub struct KeptList {
     /// Each installed list, byte for byte. One place, the newest wins: an
     /// install never waits for the disk.
     pub installs: watch::Sender<Option<Vec<u8>>>,
+    /// Which list the kept file holds.
+    pub saved: SavedList,
+}
+
+/// The payload hash of the list that the kept file holds under the root's signature:
+/// what a seat says of its list rests on it (`future/0102`). The start fills it from the
+/// file, the daemon's writer after each write.
+#[derive(Clone, Default)]
+pub struct SavedList(Arc<Mutex<Option<[u8; 32]>>>);
+
+impl SavedList {
+    /// The kept file holds the list with this payload hash; `None` = no list that this
+    /// root signed.
+    pub fn set(&self, payload_sha256: Option<[u8; 32]>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = payload_sha256;
+    }
+
+    /// Whether the kept file holds the list with this payload hash.
+    pub fn holds(&self, payload_sha256: [u8; 32]) -> bool {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) == Some(payload_sha256)
+    }
 }
 
 /// Everything the supervisor needs to start. The daemon builds this from the
@@ -1844,6 +1865,8 @@ struct BootLists<'a> {
     /// every start until a newer list arrives; except one that names another
     /// root (a re-root), which is of no more use.
     keep_file_install: bool,
+    /// The payload hash of the kept list, if the root signed it ([`SavedList`]).
+    saved: Option<[u8; 32]>,
 }
 
 impl<'a> BootLists<'a> {
@@ -1852,35 +1875,43 @@ impl<'a> BootLists<'a> {
     /// refuses still counts as the newest.
     fn choose(file: Option<&'a [u8]>, kept: Option<&'a [u8]>, root_pub: &[u8]) -> Self {
         let signed = |bytes: &'a [u8]| {
-            let epoch = SignedSnapshot::decode(bytes)
+            let read = SignedSnapshot::decode(bytes)
                 .map_err(|_| CertError::BadPayload)
-                .and_then(|s| verify_snapshot_root_signature(&s, root_pub))
-                .map(|payload| payload.epoch);
-            (bytes, epoch)
+                .and_then(|s| {
+                    let payload = verify_snapshot_root_signature(&s, root_pub)?;
+                    Ok((payload.epoch, SnapshotHashes::payload_of(&s)))
+                });
+            (bytes, read)
         };
         let mut lists = Self {
             unsigned: Vec::new(),
             newest: None,
             passed_over: None,
             keep_file_install: true,
+            saved: None,
         };
         match file.map(signed) {
-            Some((bytes, Ok(epoch))) => lists.newest = Some((bytes, SnapshotSource::File, epoch)),
+            Some((bytes, Ok((epoch, _)))) => {
+                lists.newest = Some((bytes, SnapshotSource::File, epoch));
+            }
             Some((bytes, Err(_))) => lists.unsigned.push((bytes, SnapshotSource::File)),
             None => {}
         }
         match kept.map(signed) {
-            Some((bytes, Ok(epoch))) => match lists.newest {
-                // The same bytes are the file's, and are kept already.
-                Some((from_file, ..)) if from_file == bytes => lists.keep_file_install = false,
-                Some((_, _, from_file)) if from_file > epoch => {}
-                // Other bytes at the same epoch are the kept list's: the
-                // running gate refuses such a file too.
-                from_file => {
-                    lists.passed_over = from_file.map(|(.., e)| e);
-                    lists.newest = Some((bytes, SnapshotSource::Kept, epoch));
+            Some((bytes, Ok((epoch, hash)))) => {
+                lists.saved = Some(hash);
+                match lists.newest {
+                    // The same bytes are the file's, and are kept already.
+                    Some((from_file, ..)) if from_file == bytes => lists.keep_file_install = false,
+                    Some((_, _, from_file)) if from_file > epoch => {}
+                    // Other bytes at the same epoch are the kept list's: the
+                    // running gate refuses such a file too.
+                    from_file => {
+                        lists.passed_over = from_file.map(|(.., e)| e);
+                        lists.newest = Some((bytes, SnapshotSource::Kept, epoch));
+                    }
                 }
-            },
+            }
             Some((bytes, Err(e))) => {
                 lists.unsigned.push((bytes, SnapshotSource::Kept));
                 lists.keep_file_install = e == CertError::SnapshotAuthorityMismatch;
@@ -6031,11 +6062,16 @@ impl MeshSupervisor {
                 }
             },
         };
-        let (kept_path, keep_installs) = kept_list.map(|kept| (kept.path, kept.installs)).unzip();
         // Shared with the core below so a corrupt snapshot file cannot
         // double-report across the boot/first-tick seam (R27).
         let rejection_throttle = Mutex::new(RejectionThrottle::default());
         let lists = BootLists::choose(boot_bytes.as_deref(), kept_bytes.as_deref(), &root_pub);
+        if let Some(kept) = &kept_list {
+            // Before any list is offered: the writer's word on a list it saved must not
+            // be overwritten by the start's word on the file that was there.
+            kept.saved.set(lists.saved);
+        }
+        let (kept_path, keep_installs) = kept_list.map(|kept| (kept.path, kept.installs)).unzip();
         let snapshot_floor = lists.newest.map_or(0, |(.., epoch)| epoch);
         let offer = |bytes: &[u8], source: SnapshotSource| {
             install_snapshot(
@@ -11151,6 +11187,7 @@ mod tests {
         cfg.kept_list = Some(KeptList {
             path: dir.path().join(KEPT),
             installs: watch::channel(None).0,
+            saved: SavedList::default(),
         });
         let (mut tap, sup) = start_tapped(cfg).await;
         let (epoch, member) = {
@@ -11224,6 +11261,7 @@ mod tests {
             cfg.kept_list = Some(KeptList {
                 path: dir.path().join(KEPT),
                 installs: tx,
+                saved: SavedList::default(),
             });
             let sup = MeshSupervisor::start(cfg).await.unwrap();
             Self {
@@ -11520,6 +11558,7 @@ mod tests {
         cfg.kept_list = Some(KeptList {
             path: kept.clone(),
             installs: watch::channel(None).0,
+            saved: SavedList::default(),
         });
         let Err(refused) = MeshSupervisor::start(cfg).await else {
             panic!("started without the list it could not read");
@@ -20756,6 +20795,7 @@ mod tests {
                 cfg.kept_list = Some(KeptList {
                     path: dir.join("snapshot.kept.bin"),
                     installs: watch::channel(None).0,
+                    saved: SavedList::default(),
                 });
                 cfg
             };

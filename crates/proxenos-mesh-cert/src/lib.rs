@@ -1994,6 +1994,13 @@ pub struct SnapshotHashes {
     pub payload: [u8; 32],
 }
 
+impl SnapshotHashes {
+    /// [`Self::payload`] of this list. It says nothing of the signature.
+    pub fn payload_of(snapshot: &SignedSnapshot) -> [u8; 32] {
+        Sha256::digest(&snapshot.payload).into()
+    }
+}
+
 /// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
 #[derive(Clone, Debug)]
 pub(crate) struct MemberRecord {
@@ -2204,7 +2211,7 @@ impl AuthorizedSet {
             ceiling_dropped_not_after,
             hashes: Some(SnapshotHashes {
                 root: Sha256::digest(root_public_sec1).into(),
-                payload: Sha256::digest(&snapshot.payload).into(),
+                payload: SnapshotHashes::payload_of(snapshot),
             }),
         })
     }

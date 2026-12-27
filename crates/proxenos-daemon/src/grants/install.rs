@@ -4362,6 +4362,7 @@ mod tests {
         crate::keryx::KernelKeryxHandler::new(
             plane.clone(),
             record.clone(),
+            proxenos_mesh::SavedList::default(),
             audit,
             endpoint(1),
             serves,

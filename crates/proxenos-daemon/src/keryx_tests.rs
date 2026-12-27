@@ -76,6 +76,13 @@ fn authorized(list: &[u8], root: &MeshRoot, now: u64) -> AuthorizedSet {
     AuthorizedSet::from_snapshot(&list, &root.root_public_sec1(), now, policy).unwrap()
 }
 
+/// The seat's own copy holds this list.
+fn saved(list: &AuthorizedSet) -> SavedList {
+    let saved = SavedList::default();
+    saved.set(list.hashes().map(|hashes| hashes.payload));
+    saved
+}
+
 fn cert(root: &MeshRoot, id: MeshId, uuid: &str, key: Vec<u8>, now: u64) -> DeviceCert {
     root.mint(CertPayload {
         endpoint_id: id.to_vec(),
@@ -140,6 +147,7 @@ impl Rig {
                 DEFAULT_MAX_SET_STALENESS_SECS,
             ),
             SetRecord::default(),
+            saved(&list),
             audit.clone(),
             endpoint(1),
             Serves {
@@ -486,6 +494,23 @@ async fn a_stale_set_that_is_not_saved_is_told_as_stale() {
     }
 }
 
+/// The list in force is told as saved only if the seat's own copy holds that very list.
+#[tokio::test]
+async fn a_seat_says_whether_its_member_list_is_saved() {
+    let rig = Rig::new().await;
+    let payload = rig.list.hashes().unwrap().payload;
+    for (held, standing) in [
+        (None, Standing::NotSaved),
+        (Some([7; 32]), Standing::NotSaved),
+        (Some(payload), Standing::InForce),
+    ] {
+        rig.handler.lists.set(held);
+        assert_eq!(rig.state().await.list, Some(artifact(standing, 7, payload)));
+    }
+    let none = AuthorizedSet::default();
+    assert_eq!(rig.handler.state(endpoint(2), none).await.list, None);
+}
+
 /// Test 6, the postures.
 #[tokio::test]
 async fn a_seat_says_its_posture() {
@@ -531,6 +556,7 @@ async fn a_changed_wrapper_is_the_same_set_and_the_same_list() {
         other.encode_to_vec(),
     ] {
         rig.list = authorized(&bytes, &rig.root, NOW);
+        rig.handler.lists = saved(&rig.list);
         let list = rig.state().await.list.unwrap();
         assert_eq!(list.standing(), Standing::InForce);
         told.push((list.seq, list.payload_sha256));
@@ -711,7 +737,12 @@ async fn seat(
     sets.set_saved(Some(verified.payload_sha256()));
     plane.install_if_greater(verified);
     let audit = audit_log(dir.path()).await;
-    let mut handler = KernelKeryxHandler::new(plane, sets, audit.clone(), id, setup.serves);
+    let lists = saved(&authorized(
+        &list.encode_to_vec(),
+        root,
+        crate::grants::now_unix(),
+    ));
+    let mut handler = KernelKeryxHandler::new(plane, sets, lists, audit.clone(), id, setup.serves);
     handler.clock = setup.clock;
     let watched = Arc::new(Watched {
         handler,

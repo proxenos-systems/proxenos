@@ -200,7 +200,7 @@ pub use stoa::{StoaClient, StoaHandler, StoaRequest, StoaResponse};
 pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, KeptList, MeshConfig,
     MeshEvent, MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
-    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer, path_kind_str,
+    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, SavedList, StaticPeer, path_kind_str,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

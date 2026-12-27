@@ -2015,10 +2015,9 @@ async fn daemon_main() -> anyhow::Result<()> {
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
         // release-readiness t13/215: the list this seat installs is there
         // again after a restart.
-        tasks.spawn(kept_list::keep_member_list(
-            &mut cfg,
-            &state_dir.join("mesh"),
-        ));
+        let (saved_list, list_writer) =
+            kept_list::keep_member_list(&mut cfg, &state_dir.join("mesh"));
+        tasks.spawn(list_writer);
         // gortyn/1.1: hand the supervisor the SAME membership handle the grant
         // plane holds, so the seat the plane resolves and the set the mesh
         // serves against can never be two different things. The supervisor
@@ -2115,6 +2114,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
             grant_plane.clone(),
             grant_set_keeper.record().clone(),
+            saved_list,
             audit.clone(),
             local_id,
             keryx::Serves {
