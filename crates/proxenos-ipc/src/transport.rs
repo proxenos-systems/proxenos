@@ -949,6 +949,8 @@ enum SourceGate {
     Retry,
     /// Over its share: refuse before any handshake.
     Refuse,
+    /// A relayed dial over its share: no answer, and no handshake.
+    LeaveUnanswered,
 }
 
 /// One live connection's hold on its source's share; released on drop.
@@ -1101,9 +1103,10 @@ enum DialedFrom {
     Unproven,
     /// Directly, from an address the dialer receives at.
     Proven(IpAddr),
-    /// Over a relay. A custom transport's address falls here too, as it is no
-    /// IP address; no endpoint of ours has such a transport.
-    Relayed,
+    /// Over a relay, from the endpoint id that the relay names. A custom
+    /// transport's address falls here too, with no id, as it is no IP address;
+    /// no endpoint of ours has such a transport.
+    Relayed(Option<MeshId>),
 }
 
 impl DialedFrom {
@@ -1111,7 +1114,8 @@ impl DialedFrom {
         match addr {
             IncomingAddr::Ip(addr) if validated => Self::Proven(handshake_source_of(addr.ip())),
             IncomingAddr::Ip(_) => Self::Unproven,
-            _ => Self::Relayed,
+            IncomingAddr::Relay { endpoint_id, .. } => Self::Relayed(Some(*endpoint_id.as_bytes())),
+            _ => Self::Relayed(None),
         }
     }
 }
@@ -1130,7 +1134,22 @@ fn handshake_source_of(ip: IpAddr) -> IpAddr {
 struct HandshakeCounts {
     unproven: usize,
     proven: HashMap<IpAddr, usize>,
-    relayed: usize,
+    relayed: HashMap<Option<MeshId>, usize>,
+}
+
+/// Counts one more of `key`'s handshakes.
+fn count_one<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: K) {
+    *held.entry(key).or_insert(0) += 1;
+}
+
+/// Gives one of `key`'s handshakes back; a key with none left is forgotten.
+fn give_one_back<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: &K) {
+    if let Some(n) = held.get_mut(key) {
+        *n -= 1;
+        if *n == 0 {
+            held.remove(key);
+        }
+    }
 }
 
 /// One handshake's place in the counts; released on drop, with the future that
@@ -1141,11 +1160,13 @@ struct HandshakePlace {
 }
 
 impl HandshakePlace {
-    /// Counts a dial from `from`, or says why `shares` turns it away.
+    /// Counts a dial from `from`, or says why `shares`, or the share of one
+    /// relayed endpoint id, turns it away.
     fn take(
         counts: &Arc<Mutex<HandshakeCounts>>,
         from: DialedFrom,
         shares: Option<HandshakeShares>,
+        relayed_per_id: Option<usize>,
     ) -> Result<Self, SourceGate> {
         let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
         let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
@@ -1161,9 +1182,15 @@ impl HandshakePlace {
                 if n >= share(|s| s.per_source) {
                     return Err(SourceGate::Refuse);
                 }
-                held.proven.insert(source, n + 1);
+                count_one(&mut held.proven, source);
             }
-            DialedFrom::Relayed => held.relayed += 1,
+            DialedFrom::Relayed(id) => {
+                let n = held.relayed.get(&id).copied().unwrap_or(0);
+                if id.is_some() && relayed_per_id.is_some_and(|share| n >= share) {
+                    return Err(SourceGate::LeaveUnanswered);
+                }
+                count_one(&mut held.relayed, id);
+            }
         }
         Ok(Self {
             counts: counts.clone(),
@@ -1177,18 +1204,23 @@ impl Drop for HandshakePlace {
         let mut held = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         match self.from {
             DialedFrom::Unproven => held.unproven -= 1,
-            DialedFrom::Proven(source) => {
-                if let Some(n) = held.proven.get_mut(&source) {
-                    *n -= 1;
-                    if *n == 0 {
-                        held.proven.remove(&source);
-                    }
-                }
-            }
-            DialedFrom::Relayed => held.relayed -= 1,
+            DialedFrom::Proven(source) => give_one_back(&mut held.proven, &source),
+            DialedFrom::Relayed(id) => give_one_back(&mut held.relayed, &id),
         }
     }
 }
+
+/// Handshake slots that one endpoint id may hold by relay on a relay box's
+/// coordinator. A choice, not a measurement: a seat has one coordinator dial at a
+/// time, and the rest is room for dials it gave up less than
+/// [`INBOUND_HANDSHAKE_DEADLINE`] ago.
+///
+/// Past it a dial is left unanswered, not refused. Its dialer sends again after
+/// waits that grow from one second to seven, and gets in on the same dial if a slot
+/// frees in time, otherwise on its next one; a refusal would end the dial. The id
+/// is the relay's word, not verified yet: a wrong one can cost the endpoint it
+/// names its share, and admits nobody.
+const COORDINATOR_RELAYED_PER_ID: usize = 4;
 
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1228,20 +1260,25 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The least time between two of one endpoint's lines that every handshake
-/// slot is held: whoever fills the slots must not choose how fast the log grows.
+/// slot is held, and between two on relayed dials left unanswered: whoever
+/// fills the slots must not choose how fast the log grows.
 const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
 
-/// Whether that line is due at `now`, the previous one written at `last`.
+/// Whether such a line is due at `now`, the previous one written at `last`.
 fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.duration_since(last) >= FULL_SLOTS_LINE_EVERY)
 }
 
-/// The handshakes in flight, and when the line that every slot is held was
-/// last written.
+/// The handshakes in flight, when the line that every slot is held was last
+/// written, and the same for the line on relayed dials left unanswered, with
+/// the number of attempts left so since: a dial counts again each time it sends
+/// again, and can count twice for one flight (see [`SourceCap::refused`]).
 #[derive(Default)]
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
     full_line_at: Option<Instant>,
+    unanswered_line_at: Option<Instant>,
+    unanswered: u64,
 }
 
 /// What the accept loop does with an `Incoming` before its handshake.
@@ -1441,6 +1478,9 @@ struct BindRecipe {
     /// `Some` on a seat's endpoint only; a relay's endpoints have
     /// `source_cap`.
     handshake_shares: Option<HandshakeShares>,
+    /// Handshake slots that one endpoint id may hold by relay: `Some` on a
+    /// relay box's coordinator only.
+    relayed_per_id: Option<usize>,
     /// The door's request cap: `Some` only for the snapshot door's
     /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
     /// and no port mapping.
@@ -1610,25 +1650,28 @@ impl IrohTransport {
         lan_discovery: Option<&str>,
         source_cap: SourceCap,
     ) -> Result<ExemptTransport, MeshError> {
-        let transport = Self::bind_at(
-            secret,
-            vec![exemption.alpn().to_vec()],
-            relay,
-            AdmissionHook::with_view(view),
+        let relayed_per_id = match exemption {
+            RegistrationExemption::SingleMeshCoordinator
+            | RegistrationExemption::HostedCoordinator => Some(COORDINATOR_RELAYED_PER_ID),
+            RegistrationExemption::SnapshotDoor => None,
+        };
+        let recipe = BindRecipe {
+            alpns: vec![exemption.alpn().to_vec()],
+            admission: AdmissionHook::with_view(view),
             bind_addr,
-            lan_discovery,
+            lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
-            None,
-        )
-        .await?;
+            handshake_shares: None,
+            relayed_per_id,
+            door_request_cap: None,
+        };
+        let transport = Self::bind_recipe(secret, relay, recipe).await?;
         Ok(ExemptTransport {
             transport: Arc::new(transport),
         })
     }
 
-    /// The bind behind [`bind`](Self::bind) and
-    /// [`bind_exempt`](Self::bind_exempt). It returns no [`Registrar`] and no
-    /// [`ExemptTransport`]: those two each add their own.
+    /// The bind behind [`bind`](Self::bind), which adds the [`Registrar`].
     #[allow(clippy::too_many_arguments)]
     async fn bind_at(
         secret: SecretKey,
@@ -1647,6 +1690,7 @@ impl IrohTransport {
             lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
             handshake_shares,
+            relayed_per_id: None,
             door_request_cap: None,
         };
         Self::bind_recipe(secret, relay, recipe).await
@@ -1677,6 +1721,7 @@ impl IrohTransport {
             lan_source: None,
             source_cap,
             handshake_shares: None,
+            relayed_per_id: None,
             door_request_cap: Some(request_cap),
         };
         let transport = Self::bind_recipe(secret, RelayMode::Disabled, recipe).await?;
@@ -1716,15 +1761,21 @@ impl IrohTransport {
         })
     }
 
-    /// What a seat's shares, then the per-source cap, say to one dial; with
-    /// `Take`, its place in the counts.
+    /// What the shares of the handshake slots, then the per-source cap, say to
+    /// one dial; with `Take`, its place in the counts.
     fn gate(
         &self,
         addr: &IncomingAddr,
         incoming: &Incoming,
     ) -> (Option<HandshakePlace>, SourceGate) {
         let from = DialedFrom::of(addr, incoming.remote_addr_validated());
-        match HandshakePlace::take(&self.handshake_counts, from, self.recipe.handshake_shares) {
+        let place = HandshakePlace::take(
+            &self.handshake_counts,
+            from,
+            self.recipe.handshake_shares,
+            self.recipe.relayed_per_id,
+        );
+        match place {
             Ok(place) => (Some(place), self.recipe.source_cap.gate(incoming)),
             Err(turned_away) => (None, turned_away),
         }
@@ -2104,6 +2155,8 @@ impl MeshTransport for IrohTransport {
         let Inflight {
             handshakes: inflight,
             full_line_at,
+            unanswered_line_at,
+            unanswered,
         } = &mut *inflight;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
@@ -2111,12 +2164,12 @@ impl MeshTransport for IrohTransport {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
                         Some(incoming) => {
-                            // The order is safe: the check ignores only relay
-                            // dials, and the cap and a seat's shares turn away
-                            // only direct ones (pinned by agora's
+                            // The order is safe: the check leaves a non-member's
+                            // relayed dial before the share of its id is asked, and
+                            // the cap and a seat's shares by address turn away only
+                            // direct dials (pinned by agora's
                             // `a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`
-                            // and by `a_seats_shares_by_source` here),
-                            // so none decides a dial another would.
+                            // and by `a_seats_shares_by_source` here).
                             let addr = incoming.remote_addr();
                             match early_admission(&addr, &self.recipe.admission) {
                                 Early::Ignore => {
@@ -2161,7 +2214,7 @@ impl MeshTransport for IrohTransport {
                                                 (
                                                     held.unproven,
                                                     held.proven.values().sum::<usize>(),
-                                                    held.relayed,
+                                                    held.relayed.values().sum::<usize>(),
                                                 )
                                             };
                                             // Counts only: no address and no peer id.
@@ -2185,6 +2238,21 @@ impl MeshTransport for IrohTransport {
                                         self.recipe.source_cap.inner.refused.fetch_add(1, Ordering::Relaxed);
                                         tracing::debug!("mesh inbound dial refused: its source is at its limit");
                                         incoming.refuse();
+                                    }
+                                    (_, SourceGate::LeaveUnanswered) => {
+                                        incoming.ignore();
+                                        *unanswered += 1;
+                                        let now = Instant::now();
+                                        if full_slots_line_due(*unanswered_line_at, now) {
+                                            *unanswered_line_at = Some(now);
+                                            // A count only: no peer id. The target is
+                                            // the one a relay box's journal shows.
+                                            tracing::warn!(
+                                                target: "agora",
+                                                count = std::mem::take(unanswered),
+                                                "relayed dials left unanswered: their endpoint already holds its share of the handshake slots"
+                                            );
+                                        }
                                     }
                                 },
                             }
@@ -3471,6 +3539,7 @@ mod tests {
             lan_source: Some(LanSource::Fixed(Arc::new(source))),
             source_cap: SourceCap::off(),
             handshake_shares: Some(SEAT_HANDSHAKE_SHARES),
+            relayed_per_id: None,
             door_request_cap: None,
         };
         IrohTransport::bind_recipe(secret, relay, recipe)
@@ -5289,17 +5358,26 @@ mod tests {
     /// The handshakes in flight: unproven, proven, relayed.
     fn in_flight(counts: &Mutex<HandshakeCounts>) -> (usize, usize, usize) {
         let held = counts.lock().unwrap();
-        (held.unproven, held.proven.values().sum(), held.relayed)
+        (
+            held.unproven,
+            held.proven.values().sum(),
+            held.relayed.values().sum(),
+        )
     }
 
     #[test]
     fn a_handshake_is_counted_by_where_it_came_from_until_it_is_dropped() {
         let counts = Arc::default();
         let source = DialedFrom::Proven("203.0.113.7".parse().unwrap());
-        let take = |from| HandshakePlace::take(&counts, from, None).ok().unwrap();
+        let take = |from| {
+            HandshakePlace::take(&counts, from, None, None)
+                .ok()
+                .unwrap()
+        };
+        let relayed = DialedFrom::Relayed(Some([7; 32]));
         let unproven = [take(DialedFrom::Unproven), take(DialedFrom::Unproven)];
         let proven = [take(source), take(source)];
-        let relayed = [take(DialedFrom::Relayed), take(DialedFrom::Relayed)];
+        let relayed = [take(relayed), take(relayed)];
         assert_eq!(in_flight(&counts), (2, 2, 2));
         let [first, second] = unproven;
         drop(first);
@@ -5314,8 +5392,9 @@ mod tests {
         assert_eq!(in_flight(&counts), (0, 0, 1));
         drop(second);
         assert_eq!(in_flight(&counts), (0, 0, 0));
+        let held = counts.lock().unwrap();
         assert!(
-            counts.lock().unwrap().proven.is_empty(),
+            held.proven.is_empty() && held.relayed.is_empty(),
             "a source with no handshake in flight is forgotten"
         );
     }
@@ -5338,16 +5417,18 @@ mod tests {
             assert_eq!(ip(one, true) == ip(other, true), same, "{one} and {other}");
         }
         assert_eq!(ip("203.0.113.7", false), DialedFrom::Unproven);
+        let dialer = random_secret().public();
         let relayed = IncomingAddr::Relay {
             url: "https://relay.example.test".parse().unwrap(),
-            endpoint_id: random_secret().public(),
+            endpoint_id: dialer,
         };
+        let from_dialer = DialedFrom::Relayed(Some(*dialer.as_bytes()));
         for validated in [false, true] {
-            assert_eq!(DialedFrom::of(&relayed, validated), DialedFrom::Relayed);
+            assert_eq!(DialedFrom::of(&relayed, validated), from_dialer);
         }
 
         let counts = Arc::default();
-        let take = |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES));
+        let take = |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES), None);
         let mut held = Vec::new();
         for n in 1..=32 {
             let place = take(DialedFrom::Unproven);
@@ -5365,10 +5446,34 @@ mod tests {
             "another source gets in"
         );
         for n in 1..=MAX_INFLIGHT_HANDSHAKES {
-            let place = take(DialedFrom::Relayed);
+            let place = take(from_dialer);
             held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
         }
         assert_eq!(in_flight(&counts), (32, 8, MAX_INFLIGHT_HANDSHAKES));
+    }
+
+    /// One endpoint id holds as many relayed handshakes as its share, and its next
+    /// dial is left unanswered; another id's is taken, and so is this one's once a
+    /// place is given back. An address that names no id has no share.
+    #[test]
+    fn one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share() {
+        let counts = Arc::default();
+        let take = |from| HandshakePlace::take(&counts, from, None, Some(4));
+        let (one, other) = ([1; 32], [2; 32]);
+        let mut held = Vec::new();
+        for n in 1..=4 {
+            let place = take(DialedFrom::Relayed(Some(one)));
+            held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
+        }
+        let over = take(DialedFrom::Relayed(Some(one)));
+        assert!(matches!(over, Err(SourceGate::LeaveUnanswered)));
+        assert!(take(DialedFrom::Relayed(Some(other))).is_ok());
+        for n in 1..=5 {
+            let place = take(DialedFrom::Relayed(None));
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} with no id")));
+        }
+        held.remove(0);
+        assert!(take(DialedFrom::Relayed(Some(one))).is_ok());
     }
 
     /// Owed release-readiness/t13/109: on a seat's endpoint the 32nd dial that
@@ -5591,8 +5696,10 @@ mod tests {
         stalled
     }
 
-    /// The operator's ruling rr-t13-109-slots-1: seats only. A relay's two
-    /// endpoints keep the per-source cap they are given and share out no slots.
+    /// Which endpoint shares out its handshake slots, and how: a seat's by the
+    /// address of a direct dial, a relay's coordinators' by the endpoint id of a
+    /// relayed one. A relay's two endpoints keep the per-source cap they are given
+    /// and share out nothing by address.
     #[tokio::test]
     async fn only_a_seats_endpoint_shares_out_its_handshake_slots() {
         let seat = CapRig::start_seat().await;
@@ -5603,21 +5710,32 @@ mod tests {
                 per_source: 8
             })
         );
+        assert_eq!(seat.server.recipe.relayed_per_id, None);
         let view = || Arc::new(CountingView::default());
-        let coordinator = IrohTransport::bind_exempt(
-            RegistrationExemption::HostedCoordinator,
-            random_secret(),
-            RelayMode::Disabled,
-            view(),
-            BindAddr::LoopbackOnly,
-            None,
-            SourceCap::off(),
-        );
+        let coordinator = |exemption| {
+            IrohTransport::bind_exempt(
+                exemption,
+                random_secret(),
+                RelayMode::Disabled,
+                view(),
+                BindAddr::LoopbackOnly,
+                None,
+                SourceCap::off(),
+            )
+        };
+        let hosted = coordinator(RegistrationExemption::HostedCoordinator);
+        let single = coordinator(RegistrationExemption::SingleMeshCoordinator);
         let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let door =
             IrohTransport::bind_door(random_secret(), view(), any_port, SourceCap::off(), 16);
-        for relays in [coordinator.await.unwrap(), door.await.unwrap()] {
-            assert_eq!(relays.transport().recipe.handshake_shares, None);
+        for (relays, relayed_per_id) in [
+            (hosted.await.unwrap(), Some(4)),
+            (single.await.unwrap(), Some(4)),
+            (door.await.unwrap(), None),
+        ] {
+            let recipe = &relays.transport().recipe;
+            assert_eq!(recipe.handshake_shares, None);
+            assert_eq!(recipe.relayed_per_id, relayed_per_id);
         }
     }
 
