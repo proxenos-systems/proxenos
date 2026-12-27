@@ -3,8 +3,10 @@
 This runbook stands up the BETA ring and takes it down again. It is for the
 operator, who runs every step. Each step is written as `!` lines to copy, in
 order, and each says how to undo it. W2 (2026-11-10 and 11) ran Parts A and
-B; "As run in W2" below says what differed. Part A's A10, Part C and Part E
-have not been run, and no whole run of Part D is recorded.
+B as they stood then; "As run in W2" below says what differed. A2's build on
+the Mac and B6's clock and memory checks were written later (2026-12-22).
+Part A's A10, Part C and Part E have not been run, and no whole run of Part D
+is recorded.
 
 A ring is `{issuer keypair, entitlementd, relay set, app build}`
 ([`future/0057`](../future/0057-entitlement-deployment-rings.md)). The beta
@@ -63,9 +65,9 @@ docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml
 ```
 
 The beta service is `entitlementd-beta`, and production's is `entitlementd`.
-W2 put neither that project nor that file on production's host, so a beta
-`comp add` typed there by mistake fails and does not write production's
-database.
+A beta `comp add` typed on production's host by mistake names another
+project, file and service than production's, so it does not write
+production's database.
 
 ### A1. DNS
 
@@ -319,13 +321,14 @@ Debian package keeps its data under `/var/lib/caddy`:
 ! ssh root@<beta entitlement host> 'systemctl disable --now caddy; find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l'
 ```
 
-Expect the removed directory's path, then `0`. Nothing else runs on this
-host, so delete it next, in the hosting console.
+Expect the removed directory's path, then `0`. Then delete the DNS record
+(A1), and only after that the host, in the hosting console: nothing else runs
+on it, and its address can go to another customer, so the name must not point
+there any more.
 
-Finally delete the DNS record and revoke the beta ASC key in App Store
-Connect. On your Mac, delete each `~/entitlementd-<sha>` folder and its
-`proxenos-entitlementd:beta-<sha>` image. There is no undo: the beta ring is
-gone, which is the point.
+Finally revoke the beta ASC key in App Store Connect. On your Mac, delete
+each `~/entitlementd-<sha>` folder and its `proxenos-entitlementd:beta-<sha>`
+image. There is no undo: the beta ring is gone, which is the point.
 
 ---
 
@@ -860,16 +863,20 @@ off before step 2, and on again at the end of step 6.
    member list. So look on the relay too, for the first machine that joins:
 
    ```
-   ! ssh root@<beta relay IP> 'journalctl -u proxenos-agora-beta --since "-30 min" --no-pager -o cat | grep snapshot_installed'
+   ! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p ActiveEnterTimestamp; journalctl -u proxenos-agora-beta --since "-30 min" --no-pager -o cat | grep snapshot_installed'
    ```
 
-   Expect a line with `source=publish epoch=1` and `members=` the tester's
-   machines plus one. It names no machine and no mesh, so it proves this only
-   while no other new mesh joins the same relay in that half hour: hold no
-   second session then. No such line after two minutes: the relay has not
-   taken the list, whatever the pane shows. If the pane does not show "yes",
-   or this line does not come, the session ends there: undo the joins
-   (below), then step 7, and remove the comp grant (A9).
+   Expect first the time of the relay's last start, more than half an hour
+   ago. Then a line with `source=publish epoch=1` and `members=` the tester's
+   machines plus one, and a time (UTC, at the start of the line) after the
+   tester turned the switch on. The line names no machine and no mesh, and
+   another mesh that is still on its first list gives the same one when it
+   hands that list in, also again after a relay restart. So hold no second
+   session in that half hour, and if the relay restarted in it, or more than
+   one line fits, count that as no line. No such line after two minutes: do
+   not take the list as handed in, whatever the pane shows. If the pane does
+   not show "yes", or this line does not come, the session ends there: undo
+   the joins (below), then step 7, and remove the comp grant (A9).
 
 **Undoing the joins.** If the session ends after `proxd join` has been run on
 any machine, whatever the reason (a join that stopped part-way, a daemon that

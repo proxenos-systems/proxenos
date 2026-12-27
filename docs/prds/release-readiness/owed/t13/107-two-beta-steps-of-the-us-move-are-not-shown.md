@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Gate BETA, outside distribution: before the first distribution outside the PBC (the operator's pick of 2026-11-27)
 > **Filed:** 2026-11-27 — docs-lane-j, from the operator's pick of that date; number assigned by the orchestrator
-> **Fixed:** aa3a773573c9212ff769e9d89930323d66dc4fe7 (2026-12-26) — shipped docs/beta/seat-config.toml::managed_suffixes; deviation the first step is dropped by the operator, since the app has no built-in set of managed relays, and the second is shown by reads on the hosts, not by a test; pin none the pin is a relay's live setting, which no test in this repository reads; run none; applies when a seat uses the beta ring
+> **Fixed:** b85fa0426d065d1a2b5522d1d223e81f24e995f5 (2026-12-26) — shipped docs/beta/seat-config.toml::managed_suffixes; deviation the first step is dropped by the operator, since the app has no built-in set of managed relays, and the second is shown by reads on the hosts, not by a test; pin none the pin is a relay's live setting, which no test in this repository reads; run none; applies when a seat uses the beta ring
 
 ## The gap
 

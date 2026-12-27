@@ -96,6 +96,9 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
      capability key;
    - that the desktop app's Fleet pane shows the coordinator as connected only once the relay has
      accepted that list;
+     *(Note, 2026-12-26: by the code the pane shows the connection before the list is handed in; the
+     relay's own line shows that the list was taken (`docs/beta/operator-runbook.md`, Part E,
+     step 6).)*
    - that the phone app's build matches this tree: the rows for a member with no capability key,
      and the shorter line of point 3;
    - how the request file reaches the phone from a Mac and from Linux.

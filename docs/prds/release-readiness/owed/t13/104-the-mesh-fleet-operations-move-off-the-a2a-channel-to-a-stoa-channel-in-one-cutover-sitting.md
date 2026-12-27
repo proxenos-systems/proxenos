@@ -6,7 +6,7 @@
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-23 — docs-lane-h, on the operator's ruling rr-fleet-plan2-2 (2026-11-19);
 > number assigned by the orchestrator
-> **Fixed:** PR #878 (2026-11-27) — shipped crates/proxenos-mesh/src/lib.rs::STOA_ALPN; deviation the company's seats were not moved in one sitting, and the test mesh is taken out of the item; pin proxenos-mesh::a_seat_refuses_the_unbound_a2a_literal; run 20261126-210218Z-76523-000000 MET; applies when a seat runs a build that holds #878
+> **Fixed:** PR #878 (2026-11-27) — shipped crates/proxenos-mesh/src/lib.rs::STOA_ALPN; deviation the company's seats were not moved in one sitting, and the test mesh is taken out of the item; pin proxenos-mesh::a_seat_refuses_the_unbound_a2a_literal; run 20261126-210218Z-76523-000000 MET 0/1; applies when a seat runs a build that holds #878
 > **Blocking:** **Outside distribution**: before the first proxd build distributed outside the PBC
 > (the operator's ruling rr-fleet-plan2-2, 2026-11-19).
 
