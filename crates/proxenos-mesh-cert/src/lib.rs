@@ -2331,6 +2331,16 @@ impl AuthorizedSet {
             .any(|m| &m.endpoint_id == endpoint_id && m.capability_pubkey.is_empty())
     }
 
+    /// The capability public key of the member that `endpoint_id` binds, empty for a
+    /// keyless one; `None` for no member. For a caller that has judged a proof and must
+    /// see, when it acts on it, whether the member still has that key (`future/0102`).
+    pub fn capability_pubkey_of(&self, endpoint_id: &[u8; 32]) -> Option<&[u8]> {
+        self.members
+            .values()
+            .find(|m| &m.endpoint_id == endpoint_id)
+            .map(|m| m.capability_pubkey.as_slice())
+    }
+
     /// Number of authorized endpoints.
     pub fn len(&self) -> usize {
         self.ids.len()

@@ -208,6 +208,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `[mesh].serve_ssh_agent` (it wraps the grant plane and the upstream
         // agent socket, which config resolution never sees).
         ssh_agent_handler: None,
+        keryx_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.

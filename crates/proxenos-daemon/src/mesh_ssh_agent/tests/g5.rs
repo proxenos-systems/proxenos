@@ -830,6 +830,7 @@ fn mesh_config(
         inference_handler: None,
         ssh_handler: None,
         ssh_agent_handler: ssh_agent_handler.map(|h| h as Arc<dyn proxenos_mesh::SshAgentHandler>),
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: Some(authorized),

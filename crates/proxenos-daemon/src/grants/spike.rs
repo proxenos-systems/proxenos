@@ -324,6 +324,7 @@ impl LiveLeg {
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -865,6 +866,7 @@ impl TwoSeatRig {
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -913,6 +915,7 @@ impl TwoSeatRig {
             ssh_handler: None,
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,

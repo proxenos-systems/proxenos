@@ -54,6 +54,7 @@ use crate::coord_server::{
 };
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
+use crate::keryx::{self, KeryxError, KeryxHandler};
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{
     ConnHealth, ConnMachine, GoneReason, Input, KeylessEnd, PeerPresence, Thresholds, derive_peer,
@@ -61,8 +62,8 @@ use crate::presence::{
 use crate::relays::{RelayCeiling, effective_relays};
 use crate::stoa::{self, StoaHandler, StoaRequest, stoa_request, stoa_response};
 use crate::{
-    CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, MeshCallError, PRESENCE_ALPN,
-    SSH_AGENT_ALPN, SSH_ALPN, STOA_ALPN,
+    CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, KERYX_ALPN, MeshCallError,
+    PRESENCE_ALPN, SSH_AGENT_ALPN, SSH_ALPN, STOA_ALPN,
 };
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
@@ -368,6 +369,10 @@ pub struct MeshConfig {
     /// [`SSH_AGENT_ALPN`](crate::SSH_AGENT_ALPN) on why an `agent` flag is refused
     /// outright rather than deferred.
     pub ssh_agent_handler: Option<Arc<dyn crate::ssh_agent::SshAgentHandler>>,
+    /// The daemon's half of `proxenos/keryx/1` (`future/0102`). **Fail-closed
+    /// binding**: the protocol is offered iff this is `Some` **and** the seat has a
+    /// capability key, because the accepting side proves its own key too.
+    pub keryx_handler: Option<Arc<dyn KeryxHandler>>,
     /// Serve the embedded coordinator (byzantion/5.4, ADR 0020 —
     /// `[mesh].serve_coordinator`). **Fail-closed binding**: `true` offers
     /// `proxenos/coord/1` and constructs the serving state INSIDE
@@ -544,6 +549,20 @@ pub(crate) enum Event {
         ttl_secs: u64,
         op: stoa_request::Op,
         reply: oneshot::Sender<Result<stoa_response::Body, MeshCallError>>,
+    },
+    /// An outbound keryx exchange ([`crate::KeryxClient`] sends these). The loop makes
+    /// this seat's proof and spawns the leg, as for a stoa call.
+    KeryxCall {
+        peer_device_uuid: String,
+        reply: oneshot::Sender<Result<keryx::State, KeryxError>>,
+    },
+    /// This seat's own proof for a member that dialed keryx and proved its key: the
+    /// serving task asks, because the capability key never leaves the loop. `None` if
+    /// there is none to give.
+    KeryxProof {
+        peer: MeshId,
+        grant: Vec<u8>,
+        reply: oneshot::Sender<Option<CapabilityEnvelope>>,
     },
     /// A status-snapshot request (byzantion/4.2 — the daemon's
     /// [`crate::PeerStatusClient`] sends these): answered synchronously from
@@ -995,16 +1014,21 @@ pub(crate) enum ConnKind {
     /// CONNECTION bound `agent-connection-limit` without registering it. The
     /// kind the `ssh-signing` key-coverage sweep clause applies to.
     SshAgent,
+    /// A keryx connection (`future/0102`): one exchange, then its end.
+    Keryx,
 }
 
 /// How many stoa connections of one member this seat serves at a time. One call is one
 /// connection.
 const MEMBER_STOA_CONNECTION_LIMIT: usize = 16;
 
-/// The same for SSH, for presence and for the coordinator, each on its own. An honest
+/// The same for SSH, for presence, for the coordinator and for keryx, each on its own. An honest
 /// member has one; the rest is room for connections whose path died and that have not
 /// timed out yet.
 const MEMBER_SINGLE_CONNECTION_LIMIT: usize = 4;
+
+/// The nil UUID, for an envelope that proxd shows for itself.
+const NO_SESSION: &str = "00000000-0000-0000-0000-000000000000";
 
 /// What a registry entry holds of its connection.
 enum Held {
@@ -1510,6 +1534,10 @@ pub(crate) struct SupervisorCore {
     /// verdict and key retention on one injected object rather than two that
     /// can disagree (the `SshHandler` two-methods-one-trait reasoning).
     ssh_agent_handler: Option<Served<dyn crate::ssh_agent::SshAgentHandler>>,
+    /// The daemon's half of keryx, for both directions.
+    keryx_handler: Option<Served<dyn KeryxHandler>>,
+    /// The places of the keryx exchanges this seat accepted.
+    keryx_places: keryx::Places,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -3524,6 +3552,8 @@ impl SupervisorCore {
             ConnKind::Ssh
         } else if alpn == SSH_AGENT_ALPN {
             ConnKind::SshAgent
+        } else if alpn == KERYX_ALPN {
+            ConnKind::Keryx
         } else {
             tracing::warn!(
                 target: "mesh",
@@ -3547,6 +3577,7 @@ impl SupervisorCore {
             Coord(Arc<CoordServerState>),
             Ssh(Served<dyn crate::ssh::SshHandler>),
             SshAgent(Served<dyn crate::ssh_agent::SshAgentHandler>),
+            Keryx(Served<dyn KeryxHandler>),
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
@@ -3648,6 +3679,21 @@ impl SupervisorCore {
                     }
                 },
             },
+            ConnKind::Keryx => match direction {
+                Direction::WeDialed => Serving::Nothing,
+                Direction::TheyDialed => match &self.keryx_handler {
+                    Some(h) if self.capability_key.is_some() => Serving::Keryx(h.clone()),
+                    _ => {
+                        tracing::warn!(
+                            target: "mesh",
+                            peer = %hex(&conn.peer_id()),
+                            "keryx connection without a handler or a capability key; closing"
+                        );
+                        conn.close(CLOSE_PROTOCOL_ERROR, b"keryx-not-served");
+                        return None;
+                    }
+                },
+            },
         };
 
         // The per-peer CONNECTION bound (gortyn/4.1, P4-7). Enforced HERE,
@@ -3676,6 +3722,7 @@ impl SupervisorCore {
                     (MEMBER_SINGLE_CONNECTION_LIMIT, b"presence-connection-limit")
                 }
                 ConnKind::Coord => (MEMBER_SINGLE_CONNECTION_LIMIT, b"coord-connection-limit"),
+                ConnKind::Keryx => (MEMBER_SINGLE_CONNECTION_LIMIT, b"keryx-connection-limit"),
             };
             let serving = self
                 .registry
@@ -3782,6 +3829,16 @@ impl SupervisorCore {
                 // handles request streams until the connection dies.
                 self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.serve(stoa::serve_conn(conn, handler.behind(gate)));
+            }
+            Serving::Keryx(handler) => {
+                let places = self.keryx_places.of(peer);
+                self.serve(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.serve(keryx::serve_conn(
+                    conn,
+                    handler.behind(gate),
+                    places,
+                    self.tx.clone(),
+                ));
             }
             Serving::Inference(handler) => {
                 let room = self.inference_rooms.of(peer);
@@ -4111,7 +4168,13 @@ impl SupervisorCore {
                 // the loop (the key never leaves it), then spawn the dial
                 // leg — which registers the connection and hands the stream
                 // to the client's pump. The loop never pumps.
-                match self.mint_for_peer(&peer_device_uuid, grant_payload, on_behalf_of, ttl_secs) {
+                match self.mint_for_peer(
+                    &peer_device_uuid,
+                    grant_payload,
+                    on_behalf_of,
+                    now_unix(),
+                    ttl_secs,
+                ) {
                     Err(e) => {
                         let _ = reply.send(Err(e));
                     }
@@ -4127,6 +4190,28 @@ impl SupervisorCore {
                         ));
                     }
                 }
+            }
+            Event::KeryxCall {
+                peer_device_uuid,
+                reply,
+            } => self.handle_keryx_call(peer_device_uuid, reply),
+            Event::KeryxProof { peer, grant, reply } => {
+                let device = self
+                    .authorized
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .device_uuid_of(&peer)
+                    .map(str::to_owned);
+                let proof = device.map(|device| self.keryx_proof(&device, grant));
+                if let Some(Err(e)) = &proof {
+                    tracing::debug!(
+                        target: "mesh",
+                        peer = %hex(&peer),
+                        error = %e,
+                        "this seat could not make its own keryx proof"
+                    );
+                }
+                let _ = reply.send(proof.and_then(Result::ok).map(|(envelope, ..)| envelope));
             }
             Event::RequestOutbound { conn, registered } => {
                 // A failed send means the leg is gone. Its guard has closed
@@ -4970,14 +5055,19 @@ impl SupervisorCore {
         op: stoa_request::Op,
         reply: oneshot::Sender<Result<stoa_response::Body, MeshCallError>>,
     ) {
-        let (envelope, audience_endpoint, relay_url, hints) =
-            match self.mint_for_peer(&peer_device_uuid, grant_payload, on_behalf_of, ttl_secs) {
-                Ok(minted) => minted,
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    return;
-                }
-            };
+        let (envelope, audience_endpoint, relay_url, hints) = match self.mint_for_peer(
+            &peer_device_uuid,
+            grant_payload,
+            on_behalf_of,
+            now_unix(),
+            ttl_secs,
+        ) {
+            Ok(minted) => minted,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
         let frame = StoaRequest {
             envelope: Some(envelope),
             op: Some(op),
@@ -4996,14 +5086,15 @@ impl SupervisorCore {
     /// The shared outbound-mint block (byzantion/4.3 — the second caller):
     /// capability-key presence, CURRENT-set audience/issuer resolution, the
     /// envelope mint (the key never leaves the loop), and the dial-address
-    /// resolution. The op's TTL window is the caller's (the per-op table
-    /// lives in the typed client methods).
+    /// resolution. The op's window is the caller's: its start, and its TTL (the
+    /// per-op table lives in the typed client methods).
     #[allow(clippy::type_complexity)]
     fn mint_for_peer(
         &mut self,
         peer_device_uuid: &str,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
+        issued_at_unix: u64,
         ttl_secs: u64,
     ) -> Result<(CapabilityEnvelope, MeshId, Option<String>, Vec<SocketAddr>), MeshCallError> {
         let Some(key) = &self.capability_key else {
@@ -5024,21 +5115,73 @@ impl SupervisorCore {
             };
             (audience_endpoint, issuer.to_string())
         };
-        let now = now_unix();
         let payload = CapabilityEnvelopePayload {
             format_version: 0, // stamped by mint
             grant_payload,
             issuer_device_uuid,
             audience_device_uuid: peer_device_uuid.to_string(),
-            issued_at_unix: now,
+            issued_at_unix,
             // The op's window, pinned by the typed client method (the
             // byzantion/4.2 per-op TTL table).
-            expires_at_unix: now + ttl_secs,
+            expires_at_unix: issued_at_unix + ttl_secs,
             on_behalf_of_session: on_behalf_of,
         };
         let envelope = mint_envelope(key, payload).map_err(|e| MeshCallError::Mint(e.reason()))?;
         let (relay_url, hints) = self.address_for_peer(audience_endpoint);
         Ok((envelope, audience_endpoint, relay_url, hints))
+    }
+
+    /// This seat's proof on keryx, with where to dial the peer. Dated back and ahead
+    /// ([`keryx::PROOF_SKEW_SECS`]); it names no session, because proxd shows it for
+    /// itself.
+    #[allow(clippy::type_complexity)]
+    fn keryx_proof(
+        &mut self,
+        peer_device_uuid: &str,
+        grant: Vec<u8>,
+    ) -> Result<(CapabilityEnvelope, MeshId, Option<String>, Vec<SocketAddr>), MeshCallError> {
+        self.mint_for_peer(
+            peer_device_uuid,
+            grant,
+            NO_SESSION.to_owned(),
+            now_unix().saturating_sub(keryx::PROOF_SKEW_SECS),
+            2 * keryx::PROOF_SKEW_SECS,
+        )
+    }
+
+    /// The loop's half of an outbound keryx exchange.
+    fn handle_keryx_call(
+        &mut self,
+        peer_device_uuid: String,
+        reply: oneshot::Sender<Result<keryx::State, KeryxError>>,
+    ) {
+        let Some(handler) = self.keryx_handler.clone() else {
+            let e = MeshCallError::Protocol("keryx is not configured on this seat".into());
+            let _ = reply.send(Err(e.into()));
+            return;
+        };
+        // The grant is about no peer, and the gate is made for the one that is dialed.
+        let (proof, peer, relay_url, hints) =
+            match self.keryx_proof(&peer_device_uuid, handler.keryx_grant()) {
+                Ok(minted) => minted,
+                Err(e) => {
+                    let _ = reply.send(Err(e.into()));
+                    return;
+                }
+            };
+        let gate = CarrierGate::new(peer, self.authorized.clone());
+        self.tasks.spawn(keryx::call(
+            self.transport.clone(),
+            keryx::Target {
+                peer,
+                relay_url,
+                hints,
+            },
+            proof,
+            handler.behind(gate),
+            self.tx.clone(),
+            reply,
+        ));
     }
 
     /// The shared dial-address half of outbound resolution (gortyn/2.1 P2-2
@@ -6017,6 +6160,9 @@ impl MeshSupervisor {
         if cfg.ssh_agent_handler.is_some() {
             alpns.push(SSH_AGENT_ALPN.to_vec());
         }
+        if cfg.keryx_handler.is_some() && capability_key.is_some() {
+            alpns.push(KERYX_ALPN.to_vec());
+        }
 
         // The self-published directory services (byzantion/2.1 →
         // byzantion/5.4): `presence` always; `stoa` iff the handler is
@@ -6094,6 +6240,8 @@ impl MeshSupervisor {
             inference_handler: cfg.inference_handler.map(Served::new),
             ssh_handler: cfg.ssh_handler.map(Served::new),
             ssh_agent_handler: cfg.ssh_agent_handler.map(Served::new),
+            keryx_handler: cfg.keryx_handler.map(Served::new),
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -6248,6 +6396,14 @@ impl MeshSupervisor {
     /// obtained like [`relay_auth_client`](Self::relay_auth_client).
     pub fn grant_sweep_client(&self) -> GrantSweepClient {
         GrantSweepClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
+    /// The outbound keryx handle (`future/0102`), obtained like
+    /// [`stoa_client`](Self::stoa_client).
+    pub fn keryx_client(&self) -> crate::keryx::KeryxClient {
+        crate::keryx::KeryxClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -6846,6 +7002,7 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -8314,6 +8471,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -8459,6 +8618,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -9753,6 +9914,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -9794,6 +9957,7 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000d3",
                 b"grant".to_vec(),
                 "session".into(),
+                now_unix(),
                 60,
             )
             .unwrap();
@@ -9813,6 +9977,7 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000d3",
                 b"grant".to_vec(),
                 "session".into(),
+                now_unix(),
                 60,
             )
             .unwrap();
@@ -9827,6 +9992,7 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000d3",
                 b"grant".to_vec(),
                 "session".into(),
+                now_unix(),
                 60,
             )
             .unwrap();
@@ -9907,6 +10073,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10169,6 +10337,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -11734,6 +11904,8 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             ssh_agent_handler: None,
+            keryx_handler: None,
+            keryx_places: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -12951,7 +13123,11 @@ mod tests {
             core.installed.clone(),
         )));
 
-        let table: [(&[u8], ConnKind); 6] = [
+        core.keryx_handler = serve(Arc::new(keryx_seats::Judge(id_self)));
+        core.capability_key = Some(CapabilityKey::generate());
+
+        let table: [(&[u8], ConnKind); 7] = [
+            (b"proxenos/keryx/1", ConnKind::Keryx),
             (b"proxenos/presence/1", ConnKind::Presence),
             (b"proxenos/stoa/1", ConnKind::Stoa),
             (b"proxenos/inference/1", ConnKind::Inference),
@@ -20720,6 +20896,8 @@ mod tests {
                 inference_handler: None,
                 ssh_handler: None,
                 ssh_agent_handler: None,
+                keryx_handler: None,
+                keryx_places: Default::default(),
                 agent_slots: HashMap::new(),
                 inference_rooms: Default::default(),
                 agent_dial_flights: DialFlights::default(),
@@ -22037,7 +22215,7 @@ mod tests {
         }
 
         /// A member may have 16 stoa connections here that it dialed, and 4 each for
-        /// ssh, presence and the coordinator. One more is closed with the reason of its
+        /// ssh, presence, the coordinator and keryx. One more is closed with the reason of its
         /// protocol and never registered. The others stand, those of another member, of
         /// another protocol and our own are not counted, and one that goes makes room.
         #[tokio::test]
@@ -22054,7 +22232,10 @@ mod tests {
                 core.try_install(&snap, SnapshotSource::File, now_unix())
                     .installed()
             );
-            let kinds: [(&[u8], usize, &[u8]); 4] = [
+            core.keryx_handler = serve(Arc::new(keryx_seats::Judge(id_self)));
+            core.capability_key = Some(CapabilityKey::generate());
+            let kinds: [(&[u8], usize, &[u8]); 5] = [
+                (KERYX_ALPN, 4, b"keryx-connection-limit"),
                 (STOA_ALPN, 16, b"stoa-connection-limit"),
                 (SSH_ALPN, 4, b"ssh-connection-limit"),
                 (PRESENCE_ALPN, 4, b"presence-connection-limit"),
@@ -22102,9 +22283,12 @@ mod tests {
                 INFERENCE_ALPN,
                 SSH_ALPN,
                 crate::SSH_AGENT_ALPN,
+                KERYX_ALPN,
             ] {
                 let at = String::from_utf8_lossy(alpn);
-                let (mut core, _root, _, id_peer) = serving_core().await;
+                let (mut core, _root, id_self, id_peer) = serving_core().await;
+                core.keryx_handler = serve(Arc::new(keryx_seats::Judge(id_self)));
+                core.capability_key = Some(CapabilityKey::generate());
                 let (tap, mut tapped) = mpsc::unbounded_channel();
                 core.tap = Some(tap);
                 let id_gone = *random_secret().public().as_bytes();
@@ -25294,6 +25478,337 @@ mod tests {
             assert!(rig.closes().is_empty(), "closing is the sweep's");
             rig.core.sweep(now_unix());
             assert_eq!(rig.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
+        }
+    }
+
+    /// `proxenos/keryx/1` in the supervisor (`future/0102`): the offer, the
+    /// proof, the places when the seat itself ends a connection, and whole exchanges
+    /// between two real seats.
+    mod keryx_seats {
+        use proxenos_mesh_cert::verify_envelope;
+        use tokio::sync::Barrier;
+
+        use super::registration_order::{SELF_UUID, TARGET_UUID, serving_core};
+        use super::*;
+        use crate::keryx::{Heard, KeryxClient, State};
+        use crate::stoa::{StoaRefused, StoaRequest, StoaResponse, stoa_response::Body};
+
+        const A: &str = "00000000-0000-4000-8000-00000000ca01";
+        const B: &str = "00000000-0000-4000-8000-00000000ca02";
+
+        /// `CapabilityGrant::Keryx` as the capabilities codec encodes it.
+        const GRANT: [u8; 3] = [0xF2, 0x01, 0];
+
+        /// Judges as the envelope's own check does, for the seat that it names.
+        pub(super) struct Judge(pub(super) MeshId);
+
+        #[async_trait::async_trait]
+        impl KeryxHandler for Judge {
+            fn grant(&self) -> Vec<u8> {
+                GRANT.to_vec()
+            }
+            async fn judge(
+                &self,
+                _: MeshId,
+                set: AuthorizedSet,
+                envelope: CapabilityEnvelope,
+            ) -> Result<(), &'static str> {
+                let judged = verify_envelope(&envelope, &self.0, &set, now_unix());
+                judged.map(|_| ()).map_err(|e| e.reason())
+            }
+            async fn state(&self, _: MeshId, set: AuthorizedSet) -> State {
+                let root_sha256 = self.0.to_vec();
+                assert_eq!(set.epoch(), 1);
+                State {
+                    root_sha256,
+                    ..Default::default()
+                }
+            }
+            async fn heard(&self, _: MeshId, _: Heard) {}
+        }
+
+        /// Refuses every proof.
+        struct Refusing;
+
+        #[async_trait::async_trait]
+        impl KeryxHandler for Refusing {
+            fn grant(&self) -> Vec<u8> {
+                GRANT.to_vec()
+            }
+            async fn judge(
+                &self,
+                _: MeshId,
+                _: AuthorizedSet,
+                _: CapabilityEnvelope,
+            ) -> Result<(), &'static str> {
+                Err("expired")
+            }
+            async fn state(&self, _: MeshId, _: AuthorizedSet) -> State {
+                unreachable!("no proof was accepted")
+            }
+            async fn heard(&self, _: MeshId, _: Heard) {}
+        }
+
+        /// Judges like [`Judge`], and its first judgement waits for the other seat's.
+        struct Together(Judge, Arc<Barrier>, std::sync::atomic::AtomicBool);
+
+        #[async_trait::async_trait]
+        impl KeryxHandler for Together {
+            fn grant(&self) -> Vec<u8> {
+                self.0.grant()
+            }
+            async fn judge(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                envelope: CapabilityEnvelope,
+            ) -> Result<(), &'static str> {
+                if !self.2.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    self.1.wait().await;
+                }
+                self.0.judge(peer, set, envelope).await
+            }
+            async fn state(&self, peer: MeshId, set: AuthorizedSet) -> State {
+                self.0.state(peer, set).await
+            }
+            async fn heard(&self, _: MeshId, _: Heard) {}
+        }
+
+        /// Keeps when each envelope it gets was issued, and until when it is good.
+        #[derive(Default)]
+        struct Windows(std::sync::Mutex<Vec<(u64, u64)>>);
+
+        #[async_trait::async_trait]
+        impl StoaHandler for Windows {
+            async fn handle(&self, _: MeshId, _: AuthorizedSet, r: StoaRequest) -> StoaResponse {
+                self.0.lock().unwrap().push(window(&r.envelope.unwrap()));
+                let reason = "seen".into();
+                StoaResponse {
+                    body: Some(Body::Refused(StoaRefused { reason })),
+                }
+            }
+        }
+
+        fn window(envelope: &CapabilityEnvelope) -> (u64, u64) {
+            let payload = CapabilityEnvelopePayload::decode(envelope.payload.as_slice()).unwrap();
+            (payload.issued_at_unix, payload.expires_at_unix)
+        }
+
+        struct Seat {
+            id: MeshId,
+            keryx: KeryxClient,
+            stoa: crate::StoaClient,
+            stop: CancellationToken,
+            run: tokio::task::JoinHandle<()>,
+        }
+
+        /// How a test sets one seat up.
+        type Setup<'a> = &'a dyn Fn(&mut MeshConfig, MeshId);
+
+        /// Two real seats on loopback, each a member with its own capability key and
+        /// each knowing where the other is.
+        async fn two_seats(set_up: [Setup<'_>; 2]) -> ([Seat; 2], [tempfile::TempDir; 2]) {
+            let root = MeshRoot::generate();
+            let dirs = [custody_tempdir(), custody_tempdir()];
+            let mut ids = Vec::new();
+            let mut certs = Vec::new();
+            for (dir, uuid) in dirs.iter().zip([A, B]) {
+                let mesh = dir.path().join("mesh");
+                let key = load_or_create_transport_key(&mesh.join("transport.key")).unwrap();
+                let capability =
+                    crate::load_or_create_capability_key(&mesh.join("capability.key")).unwrap();
+                let id = key.endpoint_id();
+                let mut payload = member_payload(id, uuid);
+                payload.capability_pubkey = capability.public_bytes().to_vec();
+                certs.push(root.mint(payload).unwrap());
+                ids.push(id);
+            }
+            let list = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+            let mut seats = Vec::new();
+            for ((dir, id), set_up) in dirs.iter().zip(&ids).zip(set_up) {
+                let paths = write_paths(dir.path(), &root, &list);
+                let mut cfg = config(&paths, inert_keepalive(), vec![]);
+                set_up(&mut cfg, *id);
+                seats.push(MeshSupervisor::start(cfg).await.unwrap());
+            }
+            let at: Vec<_> = seats.iter().map(|seat| seat.bound_sockets()).collect();
+            for (seat, other) in seats.iter_mut().zip([1, 0]) {
+                seat.core.static_peers = vec![StaticPeer {
+                    id: ids[other],
+                    hints: at[other].clone(),
+                    relay_url: None,
+                }];
+            }
+            let mut running = seats.into_iter().zip(ids).map(|(seat, id)| {
+                let stop = CancellationToken::new();
+                Seat {
+                    id,
+                    keryx: seat.keryx_client(),
+                    stoa: seat.stoa_client(),
+                    run: tokio::spawn(seat.run(stop.clone())),
+                    stop,
+                }
+            });
+            ([running.next().unwrap(), running.next().unwrap()], dirs)
+        }
+
+        impl Seat {
+            async fn ask(&self, uuid: &str) -> Result<State, KeryxError> {
+                let asked = self.keryx.exchange(uuid.to_owned());
+                let answer = tokio::time::timeout(PATIENCE, asked).await;
+                answer.expect("the exchange ends")
+            }
+
+            async fn stop(self) {
+                self.stop.cancel();
+                self.run.await.unwrap();
+            }
+        }
+
+        fn judging(cfg: &mut MeshConfig, id: MeshId) {
+            cfg.keryx_handler = Some(Arc::new(Judge(id)));
+        }
+
+        fn refusing(cfg: &mut MeshConfig, _: MeshId) {
+            cfg.keryx_handler = Some(Arc::new(Refusing));
+        }
+
+        /// Test 15. Two real seats prove their keys and tell each other what they have,
+        /// dialed from either end; and a refusal's word arrives, whichever side says it.
+        #[tokio::test]
+        async fn two_seats_exchange_their_state_and_a_refusal_arrives() {
+            let ([a, b], _dirs) = two_seats([&judging, &judging]).await;
+            assert_eq!(a.ask(B).await.unwrap().root_sha256, b.id);
+            assert_eq!(b.ask(A).await.unwrap().root_sha256, a.id);
+            a.stop().await;
+            b.stop().await;
+
+            let ([a, b], _dirs) = two_seats([&judging, &refusing]).await;
+            let told = a.ask(B).await;
+            assert!(
+                matches!(told, Err(KeryxError::Refused(Some("expired")))),
+                "{told:?}"
+            );
+            let own = b.ask(A).await;
+            assert!(
+                matches!(own, Err(KeryxError::ProofRefused("expired"))),
+                "{own:?}"
+            );
+            a.stop().await;
+            b.stop().await;
+        }
+
+        /// Test 18. Two seats dial each other at the same moment and both exchanges end:
+        /// what a seat dials holds no place that the other's dial waits for.
+        #[tokio::test]
+        async fn two_seats_that_dial_each_other_at_once_both_finish() {
+            let both = Arc::new(Barrier::new(2));
+            let together = |cfg: &mut MeshConfig, id| {
+                let handler = Together(Judge(id), both.clone(), Default::default());
+                cfg.keryx_handler = Some(Arc::new(handler));
+            };
+            let ([a, b], _dirs) = two_seats([&together, &together]).await;
+            let (from_a, from_b) = tokio::join!(a.ask(B), b.ask(A));
+            assert_eq!(from_a.unwrap().root_sha256, b.id);
+            assert_eq!(from_b.unwrap().root_sha256, a.id);
+            a.stop().await;
+            b.stop().await;
+        }
+
+        /// Test 11. Without a handler, or without a capability key, the protocol is not
+        /// offered: the dialer hears that by name. The same seat is reachable, and with
+        /// both it is offered.
+        #[tokio::test]
+        async fn keryx_is_offered_only_with_a_handler_and_a_capability_key() {
+            let keyless = |cfg: &mut MeshConfig, id| {
+                judging(cfg, id);
+                cfg.capability_key_path = cfg.capability_key_path.with_file_name("none.key");
+            };
+            // Side by side: a seat that refused a handshake takes a while to stop.
+            let row = async |at: &str, target: Setup<'_>, offered: bool| {
+                let ([a, b], _dirs) = two_seats([&judging, target]).await;
+                let answer = a.ask(B).await;
+                match offered {
+                    true => assert!(answer.is_ok(), "{at}: {answer:?}"),
+                    false => assert!(
+                        matches!(answer, Err(KeryxError::NotOffered)),
+                        "{at}: {answer:?}"
+                    ),
+                }
+                a.stop().await;
+                b.stop().await;
+            };
+            tokio::join!(
+                row("no handler", &|_, _| {}, false),
+                row("no key", &keyless, false),
+                row("both", &judging, true),
+            );
+        }
+
+        /// Tests 12 and 13. This seat's proof is good from 24 hours back to 24 hours
+        /// ahead, so a clock that is off by less still works, and it fits into a frame
+        /// many times over. A stoa envelope is dated now.
+        #[tokio::test]
+        async fn a_keryx_proof_is_dated_a_day_back_and_a_day_ahead() {
+            const DAY: u64 = 24 * 3600;
+            let (mut core, _root, _, _) = serving_core().await;
+            core.capability_key = Some(CapabilityKey::generate());
+            let before = now_unix();
+            let (proof, ..) = core.keryx_proof(TARGET_UUID, GRANT.to_vec()).unwrap();
+            let after = now_unix();
+            let (from, until) = window(&proof);
+            assert!((before - DAY..=after - DAY).contains(&from), "{from}");
+            assert_eq!(until - from, 2 * DAY);
+            // Every part of a proof has a fixed length: ids are UUIDs, the grant names
+            // nothing, and the two dates take five bytes each until the year 3058.
+            let hello = crate::keryx::Hello {
+                envelope: Some(proof),
+            };
+            let body = Some(crate::keryx::Body::Hello(hello));
+            assert_eq!(crate::keryx::Frame { body }.encoded_len(), 208);
+
+            let seen = Arc::new(Windows::default());
+            let stoa = |cfg: &mut MeshConfig, _| cfg.stoa_handler = Some(seen.clone());
+            let ([a, b], _dirs) = two_seats([&judging, &stoa]).await;
+            let before = now_unix();
+            let asked = a
+                .stoa
+                .query_peer_pools(B.into(), GRANT.to_vec(), "s".into());
+            let answer = tokio::time::timeout(PATIENCE, asked).await.unwrap();
+            assert!(
+                matches!(answer, Err(MeshCallError::Refused(_))),
+                "{answer:?}"
+            );
+            let after = now_unix();
+            let (from, _) = seen.0.lock().unwrap()[0];
+            assert!((before..=after).contains(&from), "stoa: {from}");
+            a.stop().await;
+            b.stop().await;
+        }
+
+        /// Test 7, the two ways out that are the seat's: the sweep closes the connection
+        /// of a removed member, and proxd stops. Both places are free again.
+        #[tokio::test]
+        async fn a_connection_the_seat_ends_gives_its_places_back() {
+            for stops in [false, true] {
+                let (mut core, root, id_self, id_peer) = serving_core().await;
+                core.keryx_handler = serve(Arc::new(Judge(id_self)));
+                core.capability_key = Some(CapabilityKey::generate());
+                // A connection whose peer opens no stream, and which really ends.
+                let conn = crate::keryx::testing::Idle::new(id_peer);
+                assert!(core.register_stub(conn.clone(), Direction::TheyDialed));
+                crate::keryx::testing::settled(&mut core.keryx_places, id_peer, 15).await;
+                if stops {
+                    core.shutdown();
+                } else {
+                    let list = snapshot_bytes(&root, 2, &[(id_self, SELF_UUID)], &[]);
+                    let installed = core.try_install(&list, SnapshotSource::File, now_unix());
+                    assert!(installed.installed());
+                    core.sweep(now_unix());
+                }
+                assert!(conn.ended(), "stops={stops}: the seat closed it");
+                crate::keryx::testing::settled(&mut core.keryx_places, id_peer, 16).await;
+            }
         }
     }
 }
