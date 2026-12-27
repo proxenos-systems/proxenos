@@ -122,14 +122,29 @@ pub enum GrantSetDisposition {
         /// revoked", and the consumer's audit comment says so.
         revoked_grant_ids: Vec<String>,
     },
-    /// Equal or lower sequence — refused, and the installed set stands.
+    /// The installed set itself, by what the root signed: its wrapper may
+    /// differ. Nothing happened.
+    Same {
+        /// The installed sequence.
+        seq: u64,
+    },
+    /// Another set at the installed sequence — refused, and the installed set
+    /// stands.
     ///
-    /// Equal counts as a rollback deliberately. Revocation is omission, so two
-    /// different sets sharing a sequence are two different answers to "what is
-    /// authorized here", and honouring the second would let a replayed or
-    /// forked set undo a revocation without ever going backwards. The signer
-    /// owns the counter and advances it by exactly one; a collision is its bug,
-    /// and refusing to the set already held is the safe direction.
+    /// Revocation is omission, so two different sets sharing a sequence are
+    /// two different answers to "what is authorized here", and honouring the
+    /// second would let a replayed or forked set undo a revocation without
+    /// ever going backwards. The signer owns the counter and advances it by
+    /// exactly one; a collision is its bug, and refusing to the set already
+    /// held is the safe direction. Only a set with a higher sequence ends it.
+    Conflict {
+        /// The sequence of both.
+        seq: u64,
+        /// Whether this content is offered for the first time while the
+        /// installed set is installed.
+        first: bool,
+    },
+    /// Lower sequence — refused, and the installed set stands.
     RollbackRefused {
         /// The sequence still installed, or the floor when no set is.
         current: u64,
@@ -200,6 +215,10 @@ pub struct GrantPlane {
     /// so that clone can outlive the guard — a `RwLockReadGuard` is `!Send` and
     /// must never be held across the ledger await.
     installed: RwLock<Option<Arc<VerifiedGrantSet>>>,
+    /// The payload hashes of the other sets that were offered at the installed
+    /// set's sequence. Emptied by an install; locked only under `installed`'s
+    /// write lock. Only the root can add to it: a set gets here verified.
+    conflicts: Mutex<HashSet<[u8; 32]>>,
     /// The lowest sequence this run installs: the number of the newest set
     /// the seat knew of at its start, which the daemon reads from what it
     /// kept on disk. 0 until [`Self::set_floor`], never lowered. It holds
@@ -262,6 +281,7 @@ impl GrantPlane {
             ledger,
             authorized,
             installed: RwLock::new(None),
+            conflicts: Mutex::default(),
             floor: AtomicU64::new(0),
             local_endpoint_id,
             subject_user: RwLock::new(subject_user.map(canonical_subject)),
@@ -411,15 +431,18 @@ impl GrantPlane {
     /// cross-set monotonicity check the ADR assigns to the consumer, and it is
     /// what makes revocation-by-omission irreversible.
     ///
-    /// Byte-identical redelivery is the CALLER's to absorb: the file poller
-    /// holds the last bytes it read and never re-verifies unchanged ones, which
-    /// is the same split the snapshot path uses (`last_snapshot_bytes` at the
-    /// tick, ahead of the gate). With one source that is the whole story. A
-    /// second source — coordinator publish — arrives with its own bytes and
-    /// will need an `AlreadyCurrent` arm here; it is deliberately absent rather
-    /// than present-and-unreachable.
+    /// At the installed sequence the payload hashes decide: the installed set
+    /// again is [`GrantSetDisposition::Same`], any other a
+    /// [`GrantSetDisposition::Conflict`]. While no set is installed there is
+    /// nothing to compare with, and a candidate at the floor installs.
+    ///
+    /// Unchanged bytes are still the CALLER's to absorb: the file poller holds
+    /// the last bytes it read and never re-verifies them, which is the same
+    /// split the snapshot path uses (`last_snapshot_bytes` at the tick, ahead
+    /// of the gate).
     pub fn install_if_greater(&self, candidate: VerifiedGrantSet) -> GrantSetDisposition {
         let seq = candidate.seq();
+        let hash = candidate.payload_sha256();
         let installed = Arc::new(candidate);
         // The revocation diff is taken across the swap but computed OUTSIDE
         // the lock: both `Arc`s are cloned under it (two refcount bumps), so
@@ -433,6 +456,18 @@ impl GrantPlane {
                 .installed
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut conflicts = self
+                .conflicts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(held) = slot.as_ref().filter(|held| held.seq() == seq) {
+                return if held.payload_sha256() == hash {
+                    GrantSetDisposition::Same { seq }
+                } else {
+                    let first = conflicts.insert(hash);
+                    GrantSetDisposition::Conflict { seq, first }
+                };
+            }
             let floor = self.floor.load(Ordering::Acquire);
             let held = slot.as_ref().map(|s| s.seq());
             if seq < floor || held.is_some_and(|held| seq <= held) {
@@ -441,11 +476,12 @@ impl GrantPlane {
                     candidate: seq,
                 };
             }
+            conflicts.clear();
             slot.replace(Arc::clone(&installed))
         };
         // A newer set is the one event that can take this seat back out of the
         // aging band, so it re-arms the once-per-entry latch. Deliberately on
-        // this arm only: a REFUSED rollback leaves the installed set exactly as
+        // this arm only: a refused candidate leaves the installed set exactly as
         // aged as it was, and re-arming there would let a seat being fed stale
         // candidates re-report on every one.
         self.aging_latched.store(false, Ordering::Relaxed);
@@ -1048,8 +1084,10 @@ mod tests {
     use proxenos_grants::{Binding, GrantClass, LedgerError, encode_binding};
     use proxenos_mesh_cert::{
         CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1, GrantRecordPayload,
-        MeshRoot, VerifierPolicy, verify_grant_set,
+        GrantSet, MeshRoot, VerifierPolicy, verify_grant_set,
     };
+
+    use prost::Message as _;
 
     const NOW: u64 = 1_800_000_000;
     const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
@@ -1317,18 +1355,13 @@ mod tests {
             seq,
             revoked_grant_ids: vec![],
         };
+        let same = |seq| GrantSetDisposition::Same { seq };
         let refused =
             |current, candidate| GrantSetDisposition::RollbackRefused { current, candidate };
         // (floor, the offers in order, each with the answer it gets)
         let table: &[(u64, &[(u64, GrantSetDisposition)])] = &[
-            (
-                0,
-                &[(1, installed(1)), (1, refused(1, 1)), (2, installed(2))],
-            ),
-            (
-                2,
-                &[(1, refused(2, 1)), (2, installed(2)), (2, refused(2, 2))],
-            ),
+            (0, &[(1, installed(1)), (1, same(1)), (2, installed(2))]),
+            (2, &[(1, refused(2, 1)), (2, installed(2)), (2, same(2))]),
             (
                 2,
                 &[(1, refused(2, 1)), (1, refused(2, 1)), (3, installed(3))],
@@ -1360,6 +1393,119 @@ mod tests {
                 assert!(highest.is_none_or(|held| held >= *floor), "{at}");
             }
         }
+    }
+
+    /// At the installed set's number what the root signed decides: the installed set
+    /// again is no refusal, any other set at that number is one, and neither moves the
+    /// gate. Revocation is omission, so to take the other set could undo one.
+    #[test]
+    fn at_the_installed_number_the_signed_content_decides_table() {
+        let root = MeshRoot::generate();
+        let five = || set_with(&root, 5, &["g-1"]);
+        let refused =
+            |current, candidate| GrantSetDisposition::RollbackRefused { current, candidate };
+        let installed = |seq, revoked: &[&str]| GrantSetDisposition::Installed {
+            seq,
+            revoked_grant_ids: revoked.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        // The same signed bytes in a file that somebody added a field to.
+        let mut changed = root
+            .sign_grant_set(GRANT_SET_PROFILE_V1, 7, NOW, None, None, vec![])
+            .unwrap()
+            .encode_to_vec();
+        let seven = GrantSet::decode(changed.as_slice()).unwrap();
+        prost::encoding::string::encode(99, &"added".to_owned(), &mut changed);
+        let [seven, changed] = [seven, GrantSet::decode(changed.as_slice()).unwrap()]
+            .map(|set| verify_grant_set(&set, &root.root_public_sec1(), SEAT).unwrap());
+
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        p.set_floor(3);
+        let conflict = GrantSetDisposition::Conflict {
+            seq: 5,
+            first: true,
+        };
+        for (row, set, answer, held) in [
+            (
+                "below the floor, none installed",
+                set_with(&root, 2, &[]),
+                refused(3, 2),
+                None,
+            ),
+            ("the first", five(), installed(5, &[]), Some(5)),
+            (
+                "itself",
+                five(),
+                GrantSetDisposition::Same { seq: 5 },
+                Some(5),
+            ),
+            (
+                "another at its number",
+                set_with(&root, 5, &[]),
+                conflict,
+                Some(5),
+            ),
+            (
+                "itself after that",
+                five(),
+                GrantSetDisposition::Same { seq: 5 },
+                Some(5),
+            ),
+            (
+                "lower",
+                set_with(&root, 4, &["g-1"]),
+                refused(5, 4),
+                Some(5),
+            ),
+            (
+                "below the floor",
+                set_with(&root, 2, &[]),
+                refused(5, 2),
+                Some(5),
+            ),
+            ("higher", seven, installed(7, &["g-1"]), Some(7)),
+            (
+                "itself, wrapper changed",
+                changed,
+                GrantSetDisposition::Same { seq: 7 },
+                Some(7),
+            ),
+        ] {
+            let before = p.installed().map(|set| set.payload_sha256());
+            let hash = set.payload_sha256();
+            let installs = matches!(answer, GrantSetDisposition::Installed { .. });
+            assert_eq!(p.install_if_greater(set), answer, "{row}");
+            assert_eq!(p.installed().map(|set| set.seq()), held, "{row}");
+            let after = p.installed().map(|set| set.payload_sha256());
+            assert_eq!(after, if installs { Some(hash) } else { before }, "{row}");
+        }
+    }
+
+    /// Another set at the installed number is new once, each of them, and once more
+    /// after an install: the caller writes its row by that.
+    #[test]
+    fn a_conflict_is_new_once_while_the_installed_set_stays() {
+        let root = MeshRoot::generate();
+        let p = plane(AuthorizedSet::default(), endpoint(1), 90 * DAY);
+        p.install_if_greater(set_with(&root, 1, &[]));
+        let offer = |seq, id| match p.install_if_greater(set_with(&root, seq, &[id])) {
+            GrantSetDisposition::Conflict { seq: at, first } if at == seq => first,
+            other => panic!("{seq} {id}: {other:?}"),
+        };
+        assert_eq!(
+            [
+                offer(1, "g-1"),
+                offer(1, "g-1"),
+                offer(1, "g-2"),
+                offer(1, "g-1")
+            ],
+            [true, false, true, false]
+        );
+        p.install_if_greater(set_with(&root, 2, &[]));
+        assert_eq!([offer(2, "g-1"), offer(2, "g-1")], [true, false]);
+        // What was seen goes with the set it was seen beside.
+        assert_eq!(p.conflicts.lock().unwrap().len(), 1);
+        p.install_if_greater(set_with(&root, 3, &[]));
+        assert!(p.conflicts.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1396,17 +1542,10 @@ mod tests {
             },
             "a lower sequence is a rollback"
         );
-        // Equal refuses too. Revocation is omission, so two different sets at
-        // one sequence are two different answers to "what is authorized here",
-        // and honouring the second would undo a revocation without ever going
-        // backwards.
         assert_eq!(
             p.install_if_greater(set_with(&root, 2, &[])),
-            GrantSetDisposition::RollbackRefused {
-                current: 2,
-                candidate: 2
-            },
-            "an equal sequence is a rollback"
+            GrantSetDisposition::Same { seq: 2 },
+            "the installed set again"
         );
         assert_eq!(
             p.installed().map(|s| s.seq()),
@@ -1462,9 +1601,9 @@ mod tests {
         // so a rollback must not be reported as a mass revocation.
         assert_eq!(
             p.install_if_greater(set_with(&root, 2, &[])),
-            GrantSetDisposition::RollbackRefused {
-                current: 2,
-                candidate: 2
+            GrantSetDisposition::Conflict {
+                seq: 2,
+                first: true
             }
         );
         assert_eq!(
@@ -1944,6 +2083,27 @@ mod tests {
             None,
             "latched: the same set never reports twice"
         );
+
+        for (offered, answer) in [
+            (
+                set_refresh(&root, 1, None),
+                GrantSetDisposition::Same { seq: 1 },
+            ),
+            (
+                set_refresh(&root, 1, Some(CEILING)),
+                GrantSetDisposition::Conflict {
+                    seq: 1,
+                    first: true,
+                },
+            ),
+        ] {
+            assert_eq!(plane.install_if_greater(offered), answer);
+            assert_eq!(
+                plane.aging_check(NOW + CEILING / 2, None),
+                None,
+                "only an install re-arms the latch: {answer:?}"
+            );
+        }
 
         plane.install_if_greater(set_refresh(&root, 2, None));
         assert!(

@@ -890,6 +890,11 @@ message GrantSetInstalledPayload {
 // only when the file is still held at the next poll, since one held poll is a
 // copy still writing). Both keep the installed set; the boot read refuses
 // startup on either instead, and writes no row.
+// future/0102 appends one: "same_seq_other_content" (a root-signed set with
+// the installed set's sequence and another content). The installed set stays.
+// Only a set with a higher sequence replaces it, after a restart too as long as
+// the seat's own copy holds it. One row for each such content while that set is
+// installed. The installed set itself, offered again, writes no row.
 //
 // A PARKED delivery emits NOTHING and is not a rejection: a seat whose
 // membership snapshot has not installed cannot scope-verify any set, so it has
@@ -904,8 +909,9 @@ message GrantSetInstalledPayload {
 message GrantSetRejectedPayload {
   string reason = 1;                    // the append-only refusal vocabulary above
   string source = 2;                    // file | coordinator | publish | kept (append-only)
-  // Both sequences are meaningful ONLY when reason = "rollback_refused", and
-  // are 0 on every other reason BY DESIGN. Elsewhere the candidate's payload
+  // Both sequences are meaningful ONLY when reason = "rollback_refused" or
+  // "same_seq_other_content" (where they are equal), and are 0 on every other
+  // reason BY DESIGN. Elsewhere the candidate's payload
   // is either undecodable or not yet authenticated, and copying a `seq` out of
   // an unverified payload would put attacker-chosen data on the hash chain
   // (the mesh `gate_reason` discipline: only signed fields decide, and only

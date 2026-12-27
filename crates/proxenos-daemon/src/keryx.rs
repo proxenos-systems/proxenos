@@ -23,6 +23,7 @@ use proxenos_mesh::{
 use proxenos_mesh_cert::CapabilityEnvelope;
 use proxenos_proto::audit as audit_proto;
 
+use crate::grants::SetRecord;
 use crate::grants::refusal_budget::{RefusalBudget, RowVerdict};
 use crate::mesh::hex;
 
@@ -43,6 +44,7 @@ pub(crate) struct Serves {
 
 pub(crate) struct KernelKeryxHandler {
     plane: Arc<GrantPlane>,
+    sets: SetRecord,
     audit: Arc<dyn AuditLog>,
     local_endpoint_id: MeshId,
     serves: Serves,
@@ -53,18 +55,27 @@ pub(crate) struct KernelKeryxHandler {
 impl KernelKeryxHandler {
     pub(crate) fn new(
         plane: Arc<GrantPlane>,
+        sets: SetRecord,
         audit: Arc<dyn AuditLog>,
         local_endpoint_id: MeshId,
         serves: Serves,
     ) -> Self {
         Self {
             plane,
+            sets,
             audit,
             local_endpoint_id,
             serves,
             refusals: RefusalBudget::new(REFUSAL_ROWS, REFUSAL_WINDOW_SECS),
             clock: crate::grants::now_unix,
         }
+    }
+
+    /// Pin the clock (tests only).
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: fn() -> u64) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The envelope's own check does not ask who shows it, so the issuer is compared
@@ -85,8 +96,9 @@ impl KernelKeryxHandler {
         enforce_envelope_grant(proof.grant_payload(), &CapabilityGrant::Keryx)
     }
 
-    /// The refusal's line, and its row while the seat's budget lasts. A row that cannot
-    /// be written changes nothing: the proof is refused already.
+    /// The refusal's line, and its row while the seat's budget lasts. If the row cannot
+    /// be written the proof stays refused, and the count that the row carried is in the
+    /// line alone.
     async fn record_refusal(
         &self,
         peer: MeshId,
@@ -114,15 +126,29 @@ impl KernelKeryxHandler {
         }
     }
 
-    /// The set that decides here, by the clock and the rule that the verdicts use.
+    /// The set that decides here, by the clock and the rule that the verdicts use. A
+    /// stale one refuses everything, saved or not. If none decides, the newest one that
+    /// was refused or waits.
     fn grant_set(&self, now: u64) -> Option<Artifact> {
-        let set = self.plane.installed()?;
+        let Some(set) = self.plane.installed() else {
+            let held = self.sets.held_back()?;
+            let standing = match held.refused {
+                Some(_) => Standing::Refused,
+                None => Standing::Waiting,
+            };
+            return Some(Artifact {
+                reason: held.refused.unwrap_or_default().to_owned(),
+                ..artifact(standing, held.seq, held.payload_sha256)
+            });
+        };
         let ceiling = self.plane.effective_staleness_secs(&set);
         let stale = proxenos_grants::set_freshness(set.issued_at_unix(), now, ceiling).stale;
         let standing = if stale {
             Standing::Stale
-        } else {
+        } else if self.sets.is_saved(set.payload_sha256()) {
             Standing::InForce
+        } else {
+            Standing::NotSaved
         };
         Some(artifact(standing, set.seq(), set.payload_sha256()))
     }

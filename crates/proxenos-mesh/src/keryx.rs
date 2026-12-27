@@ -187,7 +187,7 @@ pub enum Standing {
     InForce = 1,
     /// It is there and refuses everything: too old, or dated ahead of the clock.
     Stale = 2,
-    /// It decides there and could not be saved.
+    /// It decides there and is not saved, so a restart would lose it.
     NotSaved = 3,
     /// The seat refused it.
     Refused = 4,

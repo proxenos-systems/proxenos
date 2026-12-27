@@ -119,9 +119,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   append-only from birth (the nineteen `GrantError::reason()` strings +
   `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
   for a polled file that is there but was never read, gortyn/phase-8's
-  Astra round) and its two sequence fields are populated
-  ONLY on `rollback_refused`, the one arm where the candidate is
-  authenticated; `grant.set_installed` carries the pinned
+  Astra round, then `same_seq_other_content` for another root-signed set at
+  the installed one's sequence, `future/0102`) and its two sequence fields
+  are populated ONLY on `rollback_refused` and `same_seq_other_content`, the
+  two arms where the candidate is authenticated; `grant.set_installed`
+  carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
   install omitted — revocation is BY OMISSION, so the diff is the
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
@@ -6721,10 +6723,15 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
   `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
   and `read_failed`, for a polled file that is there but was never read, once
-  per refused file and never at boot, where the read refuses startup instead),
+  per refused file and never at boot, where the read refuses startup instead;
+  `future/0102` appended `same_seq_other_content`, for another root-signed set
+  at the installed one's sequence, once per content while that set is
+  installed: the installed set stays, and only a higher sequence replaces it,
+  after a restart too as long as the seat's own copy holds it),
   and its two sequence fields are populated ONLY on
-  `rollback_refused`, the one arm where the candidate is authenticated —
-  elsewhere copying a `seq` out of an unverified payload would put
+  `rollback_refused` and `same_seq_other_content`, the two arms where the
+  candidate is authenticated — elsewhere copying a `seq` out of an unverified
+  payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
   pinned `authority_key_hex` it verified against (a swapped anchor is otherwise
   indistinguishable from a legitimate install) and the `revoked_grant_ids` the

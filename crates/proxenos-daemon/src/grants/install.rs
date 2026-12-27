@@ -35,14 +35,14 @@ use proxenos_audit::{AuditLog, AuditLogExt as _, build_event};
 use proxenos_kernel::{GrantPlane, GrantSetDisposition};
 use proxenos_mesh::GrantSweepClient;
 use proxenos_mesh_cert::{
-    GRANT_SET_MAX_SEQ, GrantError, GrantSet, GrantSetPayload, grant_set_root_signature,
+    GRANT_SET_MAX_SEQ, GrantError, GrantSet, GrantSetPayload, GrantSetRootSignature,
     verify_grant_set,
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::hex;
 use tokio_util::sync::CancellationToken;
 
-use super::kept::{KeptSet, SetKeeper};
+use super::kept::{HeldBack, KeptSet, SetKeeper, root_signature};
 
 /// Where a delivered grant set came from.
 ///
@@ -118,6 +118,9 @@ const REJECT_REASON_DECODE: &str = "decode";
 /// The reason for a candidate the install gate refused as a rollback.
 const REJECT_REASON_ROLLBACK: &str = "rollback_refused";
 
+/// The reason for another set at the installed one's sequence.
+const REJECT_REASON_CONFLICT: &str = "same_seq_other_content";
+
 /// The reason for a polled grant-set file the custody check refused (Windows:
 /// it, or the directory holding it, grants another principal). Its bytes were
 /// never read, so it never reached the decoder or the gate. It is a row and
@@ -147,8 +150,18 @@ pub(crate) enum GrantSetOutcome {
         /// The newly installed sequence.
         seq: u64,
     },
-    /// Verified, but at or below the installed sequence, or below the run's
-    /// floor.
+    /// The set in force, by what the root signed. No row and no WARN.
+    Same {
+        /// The installed sequence.
+        seq: u64,
+    },
+    /// Verified, and another set at the installed sequence. The installed one
+    /// stays. One WARN and one row for each such set while it is installed.
+    Conflict {
+        /// The sequence of both.
+        seq: u64,
+    },
+    /// Verified, but below the installed sequence, or below the run's floor.
     RollbackRefused {
         /// The sequence still installed, or the floor when no set is.
         current: u64,
@@ -190,7 +203,8 @@ pub(crate) enum GrantSetOutcome {
 /// installed-grants surface, and only then arms. Arming against a set nobody
 /// has inspected is how a rollout becomes an outage.
 ///
-/// Every disposition except a park appends one `grant.*` row, FIRE-AND-FORGET
+/// Every disposition appends one `grant.*` row, except a park, the installed
+/// set again, and a conflict that has its row, FIRE-AND-FORGET
 /// (`append_or_log`) and AFTER the swap. Fail-closed would be the wrong
 /// direction here, unlike `mesh.inference_served`: the consequential act has
 /// already happened, and refusing an install because the audit write failed
@@ -366,6 +380,30 @@ pub(crate) async fn install_grant_set(
                 .await;
             GrantSetOutcome::Installed { seq }
         }
+        GrantSetDisposition::Same { seq } => {
+            tracing::debug!(
+                target: "grants",
+                seq,
+                source = %source,
+                "the grant set in force was offered again"
+            );
+            GrantSetOutcome::Same { seq }
+        }
+        GrantSetDisposition::Conflict { seq, first: false } => GrantSetOutcome::Conflict { seq },
+        GrantSetDisposition::Conflict { seq, first: true } => {
+            tracing::warn!(
+                target: "grants",
+                reason = REJECT_REASON_CONFLICT,
+                seq,
+                source = %source,
+                "grant_set_rejected: the root signed another grant set with the number of \
+                 the one in force, which stays. Only a set with a higher number ends this: \
+                 sign a new one"
+            );
+            // Both sequences are authenticated, as on the rollback arm.
+            audit_rejection(audit, REJECT_REASON_CONFLICT, source, seq, seq).await;
+            GrantSetOutcome::Conflict { seq }
+        }
         GrantSetDisposition::RollbackRefused { current, candidate } => {
             tracing::warn!(
                 target: "grants",
@@ -375,7 +413,7 @@ pub(crate) async fn install_grant_set(
                 source = %source,
                 "grant_set_rejected"
             );
-            // The one arm where both sequences ARE authenticated: the candidate
+            // Here both sequences ARE authenticated: the candidate
             // cleared its root signature before the gate saw it.
             audit_rejection(audit, REJECT_REASON_ROLLBACK, source, current, candidate).await;
             GrantSetOutcome::RollbackRefused { current, candidate }
@@ -445,10 +483,6 @@ pub(crate) struct GrantSetPoller {
     /// The set this seat kept, as the start read it, until this run's first
     /// offer ([`Self::first_offer`]).
     kept: Option<KeptSet>,
-    /// The kept set's bytes while it is the set in force: it installed at
-    /// this run's first offer and no set has installed since. The same bytes
-    /// at the operator's path are then the set in force, not a rollback.
-    kept_in_force: Option<Vec<u8>>,
     /// Whether the read behind this tick found the file there and did not
     /// read it ([`Self::on_read`] says so for the one tick it hands on).
     file_unread: bool,
@@ -486,7 +520,6 @@ impl GrantSetPoller {
             read_failure: None,
             held_at_last_poll: false,
             kept: None,
-            kept_in_force: None,
             file_unread: false,
             keeper: None,
             started: false,
@@ -530,8 +563,8 @@ impl GrantSetPoller {
     /// reported, once per refused file: a WARN, and a `grant.set_rejected`
     /// row (Astra round, operator ruling 2026-10-16), because the seat keeps
     /// running on that set and a revocation in the file takes no effect. Both
-    /// sequences stay 0, as on every reason but `rollback_refused`: no bytes
-    /// were read.
+    /// sequences stay 0, as on every reason but `rollback_refused` and
+    /// `same_seq_other_content`: no bytes were read.
     ///
     /// A custody refusal is budgeted by the latch the other trusted-file
     /// pollers share, and any other failure here, by the same rule: reported
@@ -675,9 +708,8 @@ impl GrantSetPoller {
     /// Byte-identical redelivery is absorbed HERE rather than in the plane's
     /// install gate, which is the same split the snapshot path uses
     /// (`last_snapshot_bytes` at the tick, ahead of the gate): re-verifying an
-    /// unchanged file every few seconds is signature work for nothing, and its
-    /// disposition would be `RollbackRefused` — an alarm about the operator's
-    /// own current set. It is also what holds the audit chain to one
+    /// unchanged file every few seconds is signature work for nothing. It is
+    /// also what holds the audit chain to one
     /// `grant.set_*` row per DELIVERED ARTIFACT rather than one per tick.
     pub(crate) async fn on_tick(&mut self, bytes: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
         let outcome = self.install_tick(bytes).await;
@@ -720,6 +752,9 @@ impl GrantSetPoller {
             self.started = true;
             return self.first_offer(seat, bytes).await;
         }
+        if !self.started {
+            self.tell_waiting(seat, bytes.as_deref());
+        }
         self.offer_file(seat, bytes?, true).await
     }
 
@@ -736,10 +771,17 @@ impl GrantSetPoller {
     /// WARN and the row it has always had.
     async fn first_offer(&mut self, seat: &str, file: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
         let kept = self.kept.take().filter(|kept| self.kept_counts(kept, seat));
+        if let Some(keeper) = &self.keeper {
+            keeper.record().hold_back(None);
+            keeper
+                .record()
+                .set_saved(kept.as_ref().map(|kept| kept.signed.payload_sha256));
+        }
+        let seat = Some(seat);
         let file_seq = file
             .as_deref()
-            .and_then(|bytes| self.counting_seq(bytes, seat));
-        let seat = Some(seat);
+            .and_then(|bytes| self.counted(bytes, seat))
+            .map(|signed| signed.seq);
         let Some(kept) = kept else {
             if let Some(seq) = file_seq {
                 self.plane.set_floor(seq);
@@ -759,9 +801,6 @@ impl GrantSetPoller {
         let outcome = self
             .offer(seat, &kept.bytes, GrantSetSource::Kept, false)
             .await;
-        if matches!(outcome, GrantSetOutcome::Installed { .. }) {
-            self.kept_in_force = Some(kept.bytes);
-        }
         match (file, file_seq) {
             (Some(file), Some(file_seq)) if file_seq < kept_seq => {
                 tracing::info!(
@@ -812,21 +851,59 @@ impl GrantSetPoller {
         true
     }
 
-    /// The number of a set the pinned root signed for this seat, whatever
-    /// the gate goes on to say of it: everything [`verify_grant_set`] accepts
+    /// Whether the pinned root signed this set for this seat, whatever the
+    /// gate goes on to say of it: everything [`verify_grant_set`] accepts
     /// counts. A number outside the range the gate accepts does not: as the
-    /// run's floor it would be above every set that can install.
-    fn counting_seq(&self, bytes: &[u8], seat: &str) -> Option<u64> {
-        let signed = GrantSet::decode(bytes)
-            .ok()
-            .and_then(|set| grant_set_root_signature(&set).ok())?;
-        (signed.authority_key_sec1 == self.root_pub_sec1
+    /// run's floor it would be above every set that can install. While the
+    /// seat has no name, only a set for every seat counts.
+    fn counts(&self, signed: &GrantSetRootSignature, seat: Option<&str>) -> bool {
+        signed.authority_key_sec1 == self.root_pub_sec1
             && (1..=GRANT_SET_MAX_SEQ).contains(&signed.seq)
             && signed
                 .scope_device_uuid
                 .as_deref()
-                .is_none_or(|scope| scope == seat))
-        .then_some(signed.seq)
+                .is_none_or(|scope| Some(scope) == seat)
+    }
+
+    /// `bytes`' signature, if the set counts ([`Self::counts`]).
+    fn counted(&self, bytes: &[u8], seat: Option<&str>) -> Option<GrantSetRootSignature> {
+        root_signature(bytes)
+            .ok()
+            .filter(|signed| self.counts(signed, seat))
+    }
+
+    /// Before this run's first offer, for the seat's state: the newest set
+    /// that waits for it, as far as this tick knows.
+    fn tell_waiting(&self, seat: Option<&str>, file: Option<&[u8]>) {
+        let Some(keeper) = &self.keeper else { return };
+        let file = file.and_then(|bytes| self.counted(bytes, seat));
+        let kept = self.kept.as_ref().map(|kept| &kept.signed);
+        let newest = file
+            .iter()
+            .chain(kept.filter(|signed| self.counts(signed, seat)))
+            .max_by_key(|signed| signed.seq);
+        keeper.record().hold_back(newest.map(|signed| HeldBack {
+            seq: signed.seq,
+            payload_sha256: signed.payload_sha256,
+            refused: None,
+        }));
+    }
+
+    /// For the seat's state: a set that counts and that the gate refused, if
+    /// no newer one was refused before it.
+    fn tell_refused(&self, seat: Option<&str>, bytes: &[u8], reason: &'static str) {
+        let Some(keeper) = &self.keeper else { return };
+        let Some(signed) = self.counted(bytes, seat) else {
+            return;
+        };
+        let record = keeper.record();
+        if record.held_back().is_none_or(|held| held.seq < signed.seq) {
+            record.hold_back(Some(HeldBack {
+                seq: signed.seq,
+                payload_sha256: signed.payload_sha256,
+                refused: Some(reason),
+            }));
+        }
     }
 
     /// One set to the gate, with the seat's name as this tick read it.
@@ -837,7 +914,7 @@ impl GrantSetPoller {
         source: GrantSetSource,
         keep: bool,
     ) -> GrantSetOutcome {
-        install_grant_set(
+        let outcome = install_grant_set(
             &self.plane,
             seat,
             self.audit.as_ref(),
@@ -848,7 +925,11 @@ impl GrantSetPoller {
             self.serve_ssh_agent,
             self.keeper.as_ref().filter(|_| keep),
         )
-        .await
+        .await;
+        if let GrantSetOutcome::Rejected { reason } = outcome {
+            self.tell_refused(seat, bytes, reason);
+        }
+        outcome
     }
 
     /// The file's set to the gate, unless these bytes were judged before.
@@ -861,17 +942,7 @@ impl GrantSetPoller {
         if self.last_bytes.as_deref() == Some(bytes.as_slice()) {
             return None;
         }
-        // The kept set this run installed, put at the operator's path while
-        // it is still the set in force: the gate would refuse it as a
-        // rollback to its own number.
-        if self.kept_in_force.as_deref() == Some(bytes.as_slice()) {
-            self.last_bytes = Some(bytes);
-            return None;
-        }
         let outcome = self.offer(seat, &bytes, GrantSetSource::File, keep).await;
-        if matches!(outcome, GrantSetOutcome::Installed { .. }) {
-            self.kept_in_force = None;
-        }
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
         // must not re-log every tick — but a park is not a verdict about these
         // bytes at all: the seat could not name itself, and the tick after the
@@ -1894,8 +1965,7 @@ mod tests {
         );
 
         // Unchanged bytes never reach the gate again: re-verifying a signature
-        // every tick is work for nothing, and the disposition would be
-        // RollbackRefused — an alarm about the operator's own current set.
+        // every tick is work for nothing.
         assert_eq!(poller.on_tick(Some(bytes.clone())).await, None);
         assert_eq!(rig.installed_seq(), Some(2));
 
@@ -2943,10 +3013,7 @@ mod tests {
         // not the poller's byte-identical case, a genuine fork.
         assert_eq!(
             rig.install(&rig.set_bytes(5, Some(SEAT))).await,
-            GrantSetOutcome::RollbackRefused {
-                current: 5,
-                candidate: 5
-            }
+            GrantSetOutcome::Conflict { seq: 5 }
         );
         assert_eq!(
             rig.install(&rig.set_bytes(4, None)).await,
@@ -2961,14 +3028,21 @@ mod tests {
             GrantSetOutcome::Installed { seq: 6 }
         );
 
-        // The rollback arm is the ONE refusal whose sequences are
-        // authenticated — the candidate cleared its root signature before the
-        // gate ever saw it — so it is the one that may record them.
-        let rows = rig.audit.0.lock().unwrap();
-        let rollback = audit_proto::GrantSetRejectedPayload::decode(rows[1].payload.as_slice())
-            .expect("decode");
-        assert_eq!(rollback.reason, REJECT_REASON_ROLLBACK);
-        assert_eq!((rollback.current_seq, rollback.candidate_seq), (5, 5));
+        // These two are the refusals whose sequences are authenticated — the
+        // candidate cleared its root signature before the gate ever saw it —
+        // so they are the ones that may record them.
+        let rows = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+        let told: Vec<_> = rows
+            .iter()
+            .map(|row| (row.reason.as_str(), row.current_seq, row.candidate_seq))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (REJECT_REASON_CONFLICT, 5, 5),
+                (REJECT_REASON_ROLLBACK, 5, 4)
+            ]
+        );
     }
 
     /// A grant is revoked by leaving it out of the next set, and the seat
@@ -3134,7 +3208,7 @@ mod tests {
                 refused.current_seq,
                 refused.candidate_seq
             ),
-            ("rollback_refused", "file", 2, 2)
+            ("same_seq_other_content", "file", 2, 2)
         );
         assert_eq!(poller.on_tick(Some(other)).await, None, "silent after that");
         assert_eq!(rig.audit.kinds().len(), rows + 2);
@@ -3854,7 +3928,8 @@ mod tests {
             Some(GrantSetOutcome::Installed { seq: 2 }),
             "INSTRUMENT: the kept set installs"
         );
-        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "no file");
+        let same = Some(GrantSetOutcome::Same { seq: 2 });
+        assert_eq!(poller.on_tick(Some(two.clone())).await, same, "no file");
         assert_eq!(poller.on_tick(Some(two.clone())).await, None, "no file");
         assert_eq!(
             rig.audit.kinds()[rows..],
@@ -3873,7 +3948,7 @@ mod tests {
             Some(GrantSetOutcome::Installed { seq: 2 }),
             "INSTRUMENT: the kept set installs, the older file is passed over"
         );
-        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "older file");
+        assert_eq!(poller.on_tick(Some(two.clone())).await, same, "older file");
         assert_eq!(
             rig.audit.kinds()[rows..],
             ["grant.set_installed"],
@@ -3887,7 +3962,7 @@ mod tests {
                 candidate: 1
             })
         );
-        assert_eq!(poller.on_tick(Some(two.clone())).await, None, "and back");
+        assert_eq!(poller.on_tick(Some(two.clone())).await, same, "and back");
 
         // A newer set installs: the kept set is no longer the one in force.
         assert_eq!(
@@ -4257,5 +4332,339 @@ mod tests {
             .await
             .expect("the poller exits on shutdown")
             .expect("the poller does not panic");
+    }
+
+    /// The same signed set in other bytes: a field added to the file, and the other
+    /// signature that ECDSA has for every message. Anybody can make both.
+    fn rewrapped(bytes: &[u8]) -> [Vec<u8>; 2] {
+        let mut added = bytes.to_vec();
+        prost::encoding::string::encode(99, &"added".to_owned(), &mut added);
+        let mut set = GrantSet::decode(bytes).unwrap();
+        let signature = p256::ecdsa::Signature::from_slice(&set.root_sig).unwrap();
+        let (r, s) = signature.split_scalars();
+        let other = p256::ecdsa::Signature::from_scalars(r, -s).unwrap();
+        assert_ne!(other, signature);
+        set.root_sig = other.to_bytes().to_vec();
+        [added, set.encode_to_vec()]
+    }
+
+    /// What a seat with this plane and this record tells another one of its set.
+    async fn told(
+        plane: &Arc<GrantPlane>,
+        record: &super::super::kept::SetRecord,
+    ) -> Option<proxenos_mesh::keryx::Artifact> {
+        use proxenos_mesh::KeryxHandler as _;
+        let serves = crate::keryx::Serves {
+            ssh: false,
+            ssh_agent: false,
+        };
+        let audit = Arc::new(RecordingAudit::default());
+        crate::keryx::KernelKeryxHandler::new(
+            plane.clone(),
+            record.clone(),
+            audit,
+            endpoint(1),
+            serves,
+        )
+        .with_clock(|| NOW)
+        .state(endpoint(2), AuthorizedSet::default())
+        .await
+        .set
+    }
+
+    fn standing(
+        standing: proxenos_mesh::keryx::Standing,
+        set: &[u8],
+        reason: &str,
+    ) -> Option<proxenos_mesh::keryx::Artifact> {
+        use sha2::Digest as _;
+        let set = GrantSet::decode(set).unwrap();
+        Some(proxenos_mesh::keryx::Artifact {
+            standing: standing.into(),
+            seq: Some(GrantSetPayload::decode(set.payload.as_slice()).unwrap().seq),
+            payload_sha256: sha2::Sha256::digest(&set.payload).to_vec(),
+            reason: reason.to_owned(),
+        })
+    }
+
+    async fn until_told(
+        plane: &Arc<GrantPlane>,
+        record: &super::super::kept::SetRecord,
+        expected: Option<proxenos_mesh::keryx::Artifact>,
+    ) {
+        let waited = tokio::time::timeout(Duration::from_secs(150), async {
+            while told(plane, record).await != expected {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        if waited.await.is_err() {
+            panic!("told {:?}, not {expected:?}", told(plane, record).await);
+        }
+    }
+
+    /// The set in force offered again in other bytes is no refusal: no row, no WARN,
+    /// and the kept file stays as it is. After a start too, where the kept set is in
+    /// force and the file holds it in another wrapper.
+    #[tokio::test]
+    async fn the_set_in_force_in_another_wrapper_is_the_same_set() {
+        let mut rig = Rig::new();
+        rig.enroll_subject();
+        let set = rig.set_bytes_with(2, &["g-1"]);
+        let (log, _sink) = log_sink();
+        let mut poller = rig.seat_poller();
+        poller.on_tick(Some(set.clone())).await;
+        for other in rewrapped(&set) {
+            assert_eq!(
+                poller.on_tick(Some(other)).await,
+                Some(GrantSetOutcome::Same { seq: 2 })
+            );
+        }
+        assert_eq!(rig.audit.kinds(), ["grant.set_installed"]);
+        drop(poller);
+        rig.stop().await;
+        assert_eq!(rig.kept_bytes().as_deref(), Some(set.as_slice()));
+
+        for other in rewrapped(&set) {
+            rig.restart().await;
+            rig.enroll_subject();
+            let rows = rig.audit.kinds().len();
+            let mut poller = rig.seat_poller();
+            assert_eq!(
+                poller.on_tick(Some(other)).await,
+                Some(GrantSetOutcome::Installed { seq: 2 })
+            );
+            assert!(rig.admits().await);
+            assert_eq!(rig.audit.kinds()[rows..], ["grant.set_installed"]);
+        }
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert!(!said.contains("WARN"), "{said}");
+    }
+
+    /// Another set at the number of the one in force: that one stays, whichever of the
+    /// two grants more. One WARN, which says what ends it, and one row, also when the
+    /// file goes back and forth.
+    #[tokio::test]
+    async fn another_set_at_the_number_in_force_is_a_conflict_and_changes_nothing() {
+        for granted in [true, false] {
+            let rig = Rig::new();
+            rig.enroll_subject();
+            let sets = [rig.set_bytes_with(2, &["g-1"]), rig.set_bytes(2, None)];
+            let [one, other] = if granted {
+                sets
+            } else {
+                let [with, without] = sets;
+                [without, with]
+            };
+            let (log, _sink) = log_sink();
+            let mut poller = rig.poller_at(|| NOW);
+            poller.on_tick(Some(one.clone())).await;
+            for _ in 0..2 {
+                assert_eq!(
+                    poller.on_tick(Some(other.clone())).await,
+                    Some(GrantSetOutcome::Conflict { seq: 2 })
+                );
+                assert_eq!(rig.admits().await, granted);
+                assert_eq!(
+                    poller.on_tick(Some(one.clone())).await,
+                    Some(GrantSetOutcome::Same { seq: 2 })
+                );
+            }
+            let rows = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+            let [row] = rows.as_slice() else {
+                panic!("one row, got {}", rows.len());
+            };
+            assert_eq!(
+                (row.reason.as_str(), row.source.as_str()),
+                ("same_seq_other_content", "file")
+            );
+            assert_eq!((row.current_seq, row.candidate_seq), (2, 2));
+            let said = std::fs::read_to_string(log.path()).unwrap();
+            assert_eq!(said.matches("WARN").count(), 1, "{said}");
+            assert!(
+                said.contains("Only a set with a higher number ends this"),
+                "{said}"
+            );
+        }
+    }
+
+    /// A seat says that its set is in force only when its own copy holds that set: not
+    /// while the write fails, and not while the copy still holds the set before. What a
+    /// start reads back is saved already.
+    #[tokio::test(start_paused = true)]
+    async fn a_set_is_told_as_not_saved_until_the_kept_file_holds_it() {
+        use proxenos_mesh::keryx::Standing;
+        let mut rig = Rig::new();
+        rig.enroll();
+        proxenos_mesh::create_mesh_dir(&rig.mesh_dir()).unwrap();
+        // A folder at the temporary file's name: no write gets past it.
+        let in_the_way = rig.mesh_dir().join(super::super::kept::KEPT_SET_TEMP);
+        let (one, two) = (rig.set_bytes(1, None), rig.set_bytes(2, None));
+        let (log, _sink) = log_sink();
+        let mut poller = rig.seat_poller();
+        let record = poller.keeper.as_ref().unwrap().record().clone();
+        for (set, failures) in [(&one, 1), (&two, 2)] {
+            std::fs::create_dir(&in_the_way).unwrap();
+            poller.on_tick(Some(set.clone())).await;
+            let not_saved = standing(Standing::NotSaved, set, "");
+            assert_eq!(told(&rig.plane, &record).await, not_saved);
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let failed = || {
+                    let said = std::fs::read_to_string(log.path()).unwrap();
+                    said.matches("was not saved").count() == failures
+                };
+                while !failed() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("INSTRUMENT: the write fails");
+            assert_eq!(told(&rig.plane, &record).await, not_saved);
+            std::fs::remove_dir(&in_the_way).unwrap();
+            until_told(&rig.plane, &record, standing(Standing::InForce, set, "")).await;
+            assert_eq!(rig.kept_bytes().as_ref(), Some(set));
+        }
+        drop(poller);
+
+        rig.restart().await;
+        rig.enroll();
+        let mut poller = rig.seat_poller();
+        let record = poller.keeper.as_ref().unwrap().record().clone();
+        poller.on_tick(None).await;
+        assert_eq!(
+            told(&rig.plane, &record).await,
+            standing(Standing::InForce, &two, "")
+        );
+    }
+
+    /// The newest set the root signed for the seat, refused by the gate, is told with
+    /// its own number and the gate's word, from either file, and never the older one,
+    /// refused or not. The set that ends it can have the refused one's number: it is
+    /// not saved yet although the kept file has a set with that number.
+    #[tokio::test]
+    async fn a_refused_newest_set_is_told_with_its_number_and_the_gates_word() {
+        use proxenos_mesh::keryx::Standing;
+        let root = p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).expect("fixture key");
+        let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+        // `refresh_interval_secs`, tag 7 and the payload's last: 0, which is refused.
+        let zero = |message: &mut Vec<u8>| message.extend_from_slice(&[0x38, 0x00]);
+        let newest = root_signed(&root, 2, NOW, zero);
+        let older = root_signed(&root, 1, NOW, |_| {});
+        let older_refused = root_signed(&root, 1, NOW, zero);
+        let twin = root_signed(&root, 2, NOW - 1, |_| {});
+        let word = GrantError::ZeroRefreshInterval.reason();
+        let refused = standing(Standing::Refused, &newest, word);
+        for (kept, file) in [
+            (Some(&newest), None),
+            (Some(&newest), Some(&older)),
+            (Some(&newest), Some(&older_refused)),
+            (Some(&older), Some(&newest)),
+            (None, Some(&newest)),
+        ] {
+            let mut rig = Rig::new();
+            if let Some(kept) = kept {
+                rig.put_kept(kept);
+            }
+            rig.start().await.expect("the root's own set starts");
+            rig.enroll();
+            let (keeper, writer) = super::super::kept::keep_grant_set(&rig.mesh_dir());
+            let record = keeper.record().clone();
+            let mut poller =
+                GrantSetPoller::new(rig.plane.clone(), rig.audit.clone(), root_pub.clone())
+                    .with_clock(|| NOW)
+                    .with_kept(rig.kept.lock().unwrap().take(), Some(keeper));
+            for file in [file, Some(&older), Some(&older_refused)] {
+                poller.on_tick(file.cloned()).await;
+                assert_eq!(told(&rig.plane, &record).await, refused);
+            }
+            // The writer runs only from here on.
+            poller.on_tick(Some(twin.clone())).await;
+            assert_eq!(
+                told(&rig.plane, &record).await,
+                standing(Standing::NotSaved, &twin, "")
+            );
+            drop(poller);
+            tokio::time::timeout(Duration::from_secs(15), writer)
+                .await
+                .expect("the writer ends although the seat's state is still read");
+            assert_eq!(
+                told(&rig.plane, &record).await,
+                standing(Standing::InForce, &twin, "")
+            );
+        }
+    }
+
+    /// While the operator's file is there and cannot be read the start chooses nothing,
+    /// and the seat says that its kept set waits. It says nothing of a set that another
+    /// root signed or that is for another seat.
+    #[tokio::test]
+    async fn a_kept_set_waits_while_the_file_cannot_be_read() {
+        use proxenos_mesh::keryx::Standing;
+        let path = Path::new("grant-set.bin");
+        let unread = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        for (case, kept, waits) in [
+            ("no kept set", None, false),
+            ("this seat's", Some((false, Some(SEAT))), true),
+            ("every seat's", Some((false, None)), true),
+            ("another seat's", Some((false, Some(OTHER))), false),
+            ("another root's", Some((true, None)), false),
+        ] {
+            let mut rig = Rig::new();
+            let kept = kept.map(|(other_root, scope)| {
+                let other = MeshRoot::generate();
+                let root = if other_root { &other } else { &rig.root };
+                rig.set_bytes_from(root, 3, scope, vec![])
+            });
+            if let Some(kept) = &kept {
+                rig.put_kept(kept);
+            }
+            rig.start().await.expect("the start");
+            let mut poller = rig.seat_poller();
+            let record = poller.keeper.as_ref().unwrap().record().clone();
+            rig.enroll();
+            for _ in 0..2 {
+                poller.on_read(path, unread(), None).await;
+                let waiting = kept.as_ref().filter(|_| waits);
+                assert_eq!(
+                    told(&rig.plane, &record).await,
+                    waiting.and_then(|kept| standing(Standing::Waiting, kept, "")),
+                    "{case}"
+                );
+            }
+            // The file is gone: the start chooses, and what waited is in force.
+            poller
+                .on_read(path, Err(std::io::ErrorKind::NotFound.into()), None)
+                .await;
+            assert_eq!(
+                told(&rig.plane, &record).await,
+                kept.as_ref().filter(|_| waits).and_then(|kept| standing(
+                    Standing::InForce,
+                    kept,
+                    ""
+                )),
+                "{case}"
+            );
+        }
+    }
+
+    /// Before a list names the seat, a file's set for every seat waits; whether one for
+    /// a named seat is this one's cannot be told yet.
+    #[tokio::test]
+    async fn before_a_list_names_the_seat_only_a_set_for_every_seat_waits() {
+        use proxenos_mesh::keryx::Standing;
+        let rig = Rig::new();
+        let mut poller = rig.seat_poller();
+        let record = poller.keeper.as_ref().unwrap().record().clone();
+        for (set, waits) in [
+            (rig.set_bytes(1, None), true),
+            (rig.set_bytes(1, Some(SEAT)), false),
+        ] {
+            poller.on_tick(Some(set.clone())).await;
+            assert_eq!(
+                told(&rig.plane, &record).await,
+                waits
+                    .then(|| standing(Standing::Waiting, &set, ""))
+                    .flatten()
+            );
+        }
     }
 }

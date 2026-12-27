@@ -2109,10 +2109,12 @@ async fn daemon_main() -> anyhow::Result<()> {
             ));
             mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
+        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
         // future/0102: on every mesh seat. The protocol is offered only if the seat
         // has a capability key too.
         cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
             grant_plane.clone(),
+            grant_set_keeper.record().clone(),
             audit.clone(),
             local_id,
             keryx::Serves {
@@ -2274,7 +2276,6 @@ async fn daemon_main() -> anyhow::Result<()> {
         // The set it installs is there again after a restart: the writer of
         // the seat's own kept set ends when the poller, which holds the
         // keeper, has ended.
-        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
         tasks.spawn(grant_set_writer);
         tasks.spawn(grants::grant_set_file_task(
             grant_plane.clone(),

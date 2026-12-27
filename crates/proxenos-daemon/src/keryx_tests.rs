@@ -139,6 +139,7 @@ impl Rig {
                 EnforcePosture::Off,
                 DEFAULT_MAX_SET_STALENESS_SECS,
             ),
+            SetRecord::default(),
             audit.clone(),
             endpoint(1),
             Serves {
@@ -190,6 +191,7 @@ impl Rig {
     fn install(&self, bytes: &[u8]) {
         let set = GrantSet::decode(bytes).unwrap();
         let set = verify_grant_set(&set, &self.root.root_public_sec1(), SEAT).unwrap();
+        self.handler.sets.set_saved(Some(set.payload_sha256()));
         self.handler.plane.install_if_greater(set);
     }
 
@@ -470,6 +472,20 @@ async fn a_seat_says_whether_its_grant_set_decides() {
     }
 }
 
+/// A stale set refuses everything, so that is said of it whether it is saved or not.
+#[tokio::test]
+async fn a_stale_set_that_is_not_saved_is_told_as_stale() {
+    let rig = Rig::new().await;
+    for (seq, issued_at, standing) in [
+        (1, NOW, Standing::NotSaved),
+        (2, NOW + 301, Standing::Stale),
+    ] {
+        rig.install(&rig.set(seq, issued_at, None).encode_to_vec());
+        rig.handler.sets.set_saved(None);
+        assert_eq!(rig.state().await.set.unwrap().standing(), standing);
+    }
+}
+
 /// Test 6, the postures.
 #[tokio::test]
 async fn a_seat_says_its_posture() {
@@ -690,9 +706,12 @@ async fn seat(
         )
         .unwrap();
     let plane = plane(id, setup.posture, DEFAULT_MAX_SET_STALENESS_SECS);
-    plane.install_if_greater(verify_grant_set(&set, &root_pub, SEAT).unwrap());
+    let verified = verify_grant_set(&set, &root_pub, SEAT).unwrap();
+    let sets = SetRecord::default();
+    sets.set_saved(Some(verified.payload_sha256()));
+    plane.install_if_greater(verified);
     let audit = audit_log(dir.path()).await;
-    let mut handler = KernelKeryxHandler::new(plane, audit.clone(), id, setup.serves);
+    let mut handler = KernelKeryxHandler::new(plane, sets, audit.clone(), id, setup.serves);
     handler.clock = setup.clock;
     let watched = Arc::new(Watched {
         handler,

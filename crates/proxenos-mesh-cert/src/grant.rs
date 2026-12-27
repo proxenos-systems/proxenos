@@ -2131,6 +2131,8 @@ pub struct GrantSetRootSignature {
     pub seq: u64,
     /// The seat the set is complete for, or `None` for a fleet-wide set.
     pub scope_device_uuid: Option<String>,
+    /// As [`VerifiedGrantSet::payload_sha256`].
+    pub payload_sha256: [u8; 32],
 }
 
 /// The root's signature over a grant set, under the key the payload names,
@@ -2166,6 +2168,7 @@ pub fn grant_set_root_signature(set: &GrantSet) -> Result<GrantSetRootSignature,
         authority_key_sec1: payload.authority_key_sec1,
         seq: payload.seq,
         scope_device_uuid: payload.scope_device_uuid,
+        payload_sha256: Sha256::digest(&set.payload).into(),
     })
 }
 
