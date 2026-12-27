@@ -255,7 +255,8 @@ done
 fresh; row macos-ordinary-without-an-engine 1 "or \`brew install colima docker && colima start\`" \
     env PATH="$tmp/no-engine" bash "$tmp/tree/assets/macos-guest/build.sh"
 fresh; row an-ordinary-build-takes-another-kernel 0 'sha256 = 0000' kernel firecracker
-# As in the archive of the kernel's sources: build-kernel.sh without our other files.
+# As in the archive of the kernel's sources: build-kernel.sh without our other files,
+# and, as a release publishes it, with the three of the release mode beside it.
 for g in firecracker windows; do
     fresh; rm -rf "${tmp:?}/alone" && mkdir "$tmp/alone" \
         && cp "$tmp/tree/assets/$g-guest/build-kernel.sh" "$tmp/alone/" || instrument "no lone script"
@@ -264,6 +265,12 @@ for g in firecracker windows; do
     : >"$CALLS"
     PROXENOS_GUEST_RELEASE=1 row "$g-kernel-script-alone-is-no-release" 1 'guest-release.sh' bash "$tmp/alone/build-kernel.sh"
     uncalled "$g-kernel-script-alone-starts-no-release" ' run '
+    fresh; cp "$tmp"/tree/assets/{guest-release.sh,guest-apt-snapshot.sh,guest-snapshot} "$tmp/alone/" || instrument "no three files"
+    PROXENOS_GUEST_RELEASE=1 KERNEL_SUM="$(expected "$g")" row "$g-kernel-script-from-a-release-builds" 0 "sha256 = $(expected "$g")" \
+        bash "$tmp/alone/build-kernel.sh"
+    called "$g-kernel-script-from-a-release-takes-the-date" "^docker run .*-e DEBIAN_SNAPSHOT=$day"
+    if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-script-from-a-release-gets-the-script" ""
+    else verdict "$g-kernel-script-from-a-release-gets-the-script" "another stdin"; fi
     fresh; PROXENOS_GUEST_RELEASE=yes row "$g-kernel-another-value" 1 "is 'yes'; set it to 1" kernel "$g"
 done
 

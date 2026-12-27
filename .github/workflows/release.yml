@@ -8,7 +8,8 @@
 #
 # STRUCTURAL: guest-image, on Linux, builds the macOS guest image (the same
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
-# runners have native Docker) and hands it to the macOS job via artifact;
+# runners have native Docker — and in its release mode) and hands it to the
+# macOS job via artifact;
 # the macOS job points PROXENOS_PREBUILT_MACOS_GUEST_IMAGE at it, so the
 # released proxd embeds the real image. The Linux twin: guest-image-firecracker
 # builds the Firecracker guest and the base image and appimage-linux points
@@ -154,6 +155,8 @@ jobs:
             echo "::error::tag $TAG is neither vX.Y.Z nor vX.Y.Z-<pre-release> (build metadata and other shapes are refused)"
             exit 1
           fi
+      - name: Refuse guests whose Debian packages are more than 14 days old
+        run: scripts/check-guest-snapshot-age.sh
 
   source-runtimes:
     # The sources that every file of the release shares: Bun, Node.js and the
@@ -205,7 +208,8 @@ jobs:
     # Every job waits on the tag policy, so a refused tag fails in seconds.
     needs: [tag-policy, source-runtimes]
     name: Build AVF guest image (Linux)
-    runs-on: ubuntu-latest
+    # The guest is linux/arm64, so this runner builds it without emulation.
+    runs-on: ubuntu-24.04-arm
     outputs:
       archive-sha256: ${{ steps.sum.outputs.macos }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -224,64 +228,19 @@ jobs:
         with:
           # Build scripts run below: leave no token in .git/config.
           persist-credentials: false
-      - name: Rust toolchain (rust-toolchain.toml)
-        # assets/macos-guest/build.sh cross-compiles proxenos-agent-entrypoint
-        # to aarch64-unknown-linux-musl; that target now comes from
-        # rust-toolchain.toml, which pins the compiler as well.
-        shell: bash
-        run: |
-          rustup --version
-          rustup show active-toolchain || rustup toolchain install
-          rustup show active-toolchain
-          rustc -vV
-      - name: Install zstd + protoc
-        # protoc is NOT optional here, despite this job only building an image:
-        # build.sh cross-compiles proxenos-agent-entrypoint, which depends on
-        # proxenos-proto, whose build.rs compiles the control-channel protos.
-        # Missing it fails the job in ~40s with a build-script panic. It went
-        # unnoticed because build.sh's only other caller is proxenos-sandbox's
-        # build.rs on a developer mac, where brew supplies protoc — this job
-        # had never actually run until it was dispatched on 2026-08-20.
-        # ubuntu-latest (24.04) ships 3.21, well past the >= 3.15 that proto3
-        # `optional` needs, so apt is fine here (unlike the 22.04 lanes).
-        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
-      - name: Register binfmt handlers (arm64 emulation)
-        # The AVF guest rootfs is linux/arm64 and this runner is x86_64:
-        # without a registered binfmt handler, the rootfs build dies at
-        # `exec /bin/sh: exec format error` (dispatch 2026-08-20; the gap is
-        # invisible on an Apple-Silicon host, the only place build.sh had run
-        # before). Registering QEMU user emulation lets the unmodified
-        # build.sh run here.
-        #
-        # Evidence for trusting an emulated image, recorded in full in
-        # docs/release-engineering-followups.md (guest-image item):
-        # FUNCTIONAL — a CI-emulated image passed the live AVF boot AND
-        # exec-in-guest e2es on a real Apple-Silicon host (2026-08-21).
-        # DETERMINISM — two same-commit dispatches were NOT byte-identical
-        # (initrd.img + rootdisk.raw differ, vmlinuz identical, sizes equal);
-        # each image is self-consistent and runtime-hash-validated per
-        # bundle, but the byte-honesty half of the followups item stays OPEN
-        # for a tagged release.
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-        with:
-          # Pinned by digest: this image runs privileged and emulates every arm64
-          # step of the rootfs build. It is tonistiigi/binfmt's qemu-v10.2.3, what
-          # `latest` named on 2026-12-21. No cache: an image loaded from one is not
-          # checked against the digest.
-          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-          cache-image: false
       - name: Build the guest image
         # The same script build.rs invokes on macOS; run standalone here
         # with its two documented inputs. Docker is preinstalled on the
-        # ubuntu runner.
+        # ubuntu runner, and the release mode needs nothing else of it.
         env:
+          PROXENOS_GUEST_RELEASE: "1"
           OUT_DIR: ${{ runner.temp }}/guest
           WORKSPACE_DIR: ${{ github.workspace }}
           SOURCE_DATE_EPOCH: "1"
         run: |
           mkdir -p "$OUT_DIR"
           assets/macos-guest/build.sh
-      - name: Hash the archive for the draft's text
+      - name: Hash the archive for guest-images.sha256
         id: sum
         run: |
           set -euo pipefail
@@ -331,14 +290,12 @@ jobs:
       contents: read
     env:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md), compared
-      # after the build. A kernel repin updates this constant, ci.yml's three
-      # copies, branch-bundles.yml's, and the doc baseline in the same commit.
+      # after the build. docs/build/base-image.md, "A new kernel sum", says what
+      # a kernel repin moves in one commit.
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       guest-sha256: ${{ steps.sum.outputs.guest }}
       base-sha256: ${{ steps.sum.outputs.base }}
-      vmlinux-sha256: ${{ steps.sum.outputs.vmlinux }}
-      rootdisk-sha256: ${{ steps.sum.outputs.rootdisk }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
@@ -362,11 +319,23 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
       - name: Install zstd + protoc
-        # protoc for the entrypoint's proxenos-proto build.rs (see
-        # `guest-image`); x86_64 guest on an x86_64 runner, so no binfmt.
+        # For the base image, as is the toolchain above: protoc for the
+        # entrypoint's proxenos-proto build.rs. The guest needs neither.
         run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Register binfmt handlers (arm64 emulation)
+        # The compiler container of the release mode is always linux/arm64 and this
+        # runner is x86_64.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          # Pinned by digest: this image runs privileged and emulates every arm64
+          # step of the build. It is tonistiigi/binfmt's qemu-v10.2.3, what
+          # `latest` named on 2026-12-21. No cache: an image loaded from one is not
+          # checked against the digest.
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
       - name: Build the guest image
         env:
+          PROXENOS_GUEST_RELEASE: "1"
           OUT_DIR: ${{ runner.temp }}/guest
           WORKSPACE_DIR: ${{ github.workspace }}
           SOURCE_DATE_EPOCH: "1"
@@ -374,16 +343,13 @@ jobs:
           mkdir -p "$OUT_DIR"
           assets/firecracker-guest/build.sh
       - name: Compare the built vmlinux with the doc baseline
-        # A warning, as in ci.yml's producer: the build's apt toolchain is not
-        # pinned, so a kernel that drifted ships, but never unseen.
+        # Another kernel stops the release; in ci.yml's producer it is a warning.
+        # The build has compared it with build-kernel.sh's own copy of the sum.
         env:
           OUT_DIR: ${{ runner.temp }}/guest
         run: |
-          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
-            echo "built vmlinux matches the doc-baseline sha"
-          else
-            echo "::warning::built vmlinux does not match FCGUEST_VMLINUX_SHA256 (reconcile the pin with docs/build/base-image.md)"
-          fi
+          echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c \
+            || { echo "::error::built vmlinux does not match FCGUEST_VMLINUX_SHA256 (docs/build/base-image.md, \"A new kernel sum\")"; exit 1; }
       - name: Build the base image
         # Not in build.rs: its licence texts and package list then lie beside the
         # archive at a known path, and the bundle carries them (owed
@@ -405,18 +371,13 @@ jobs:
           assets/base-image/build.sh
           img="${OUT_DIR}/proxenos-base-image.tar.zst"
           [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
-      - name: Hash both archives and the guest's two files for the draft's text
+      - name: Hash both archives for guest-images.sha256 and the draft's text
         id: sum
         run: |
           set -euo pipefail
           guest="$(sha256sum < "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst")"
           base="$(sha256sum < "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst")"
-          files="$(mktemp -d)"
-          zstd -dc "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" | tar -C "$files" -xf -
-          vmlinux="$(sha256sum < "$files/vmlinux")"
-          rootdisk="$(sha256sum < "$files/rootdisk.ext4")"
-          rm -r "$files"
-          { echo "guest=${guest%% *}"; echo "base=${base%% *}"; echo "vmlinux=${vmlinux%% *}"; echo "rootdisk=${rootdisk%% *}"; } >> "$GITHUB_OUTPUT"
+          { echo "guest=${guest%% *}"; echo "base=${base%% *}"; } >> "$GITHUB_OUTPUT"
       - name: Fetch, pack and check the sources of both images
         timeout-minutes: 30
         run: |
@@ -427,6 +388,9 @@ jobs:
             --manifest "${RUNNER_TEMP}/guest/proxenos-firecracker-guest-packages.jsonl" \
             --image "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" \
             --build assets/firecracker-guest/build-kernel.sh \
+            --build assets/guest-release.sh \
+            --build assets/guest-apt-snapshot.sh \
+            --build assets/guest-snapshot \
             --build "${RUNNER_TEMP}/guest/vmlinux.config"
       - name: Upload the sources, before anything built from them
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -452,6 +416,49 @@ jobs:
             ${{ runner.temp }}/base-image/proxenos-base-image-packages.jsonl
           retention-days: 1
           if-no-files-found: error
+
+  # The two guests once more, on fresh machines, with the command that anybody can
+  # run. updater-manifest needs both, so there is no draft unless both give the same
+  # bytes. They have no `if`: a skipped rebuild would have compared nothing.
+  guest-image-again:
+    needs: [tag-policy, guest-image]
+    name: Rebuild the AVF guest image and compare
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rebuild and compare
+        env:
+          EXPECT: ${{ needs.guest-image.outputs.archive-sha256 }}
+        run: scripts/rebuild-guest-image.sh macos --expect "${EXPECT:?}"
+
+  guest-image-firecracker-again:
+    needs: [tag-policy, guest-image-firecracker]
+    name: Rebuild the Firecracker guest image and compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # As in guest-image-firecracker.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Rebuild and compare
+        env:
+          EXPECT: ${{ needs.guest-image-firecracker.outputs.guest-sha256 }}
+        run: scripts/rebuild-guest-image.sh linux --expect "${EXPECT:?}"
 
   build-app-macos:
     # Builds and holds no secret; `release` signs and builds nothing (owed
@@ -1180,7 +1187,7 @@ jobs:
     # environment. The operator checks the draft and publishes it by hand
     # (docs/build/release.md); until then no client sees latest.json.
     name: Assemble latest.json + create the draft Release
-    needs: [release, sign-appimage, attest-proxd, appimage-linux, source-runtimes, guest-image, guest-image-firecracker]
+    needs: [release, sign-appimage, attest-proxd, appimage-linux, source-runtimes, guest-image, guest-image-firecracker, guest-image-again, guest-image-firecracker-again]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -1202,15 +1209,17 @@ jobs:
         run: |
           : "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}" "${LINUX_UPDATER:?}" "${LINUX_SIG:?}"
           : "${RUNTIMES:?}" "${MACOS_GUEST:?}" "${LINUX_GUESTS:?}" "${LIBRARIES:?}"
-      - name: Refuse a draft whose text would miss a guest image's hash
+      - name: List the guest images' hashes, and refuse a draft that would miss one
         env:
           MACOS: ${{ needs.guest-image.outputs.archive-sha256 }}
           GUEST: ${{ needs.guest-image-firecracker.outputs.guest-sha256 }}
           BASE: ${{ needs.guest-image-firecracker.outputs.base-sha256 }}
-          VMLINUX: ${{ needs.guest-image-firecracker.outputs.vmlinux-sha256 }}
-          ROOTDISK: ${{ needs.guest-image-firecracker.outputs.rootdisk-sha256 }}
         run: |
-          : "${MACOS:?}" "${GUEST:?}" "${BASE:?}" "${VMLINUX:?}" "${ROOTDISK:?}"
+          : "${BASE:?}"
+          # sha256sum's own form: scripts/rebuild-guest-image.sh compares whole lines.
+          printf '%s  %s\n' "${MACOS:?}" proxenos-macos-guest.tar.zst \
+            "${GUEST:?}" proxenos-firecracker-guest.tar.zst > guest-images.sha256
+          cat guest-images.sha256
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.source-runtimes.outputs.artifact-id }}
@@ -1288,7 +1297,9 @@ jobs:
           body: |
             **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
 
-            **The guest images in these files**, by the sha256 of their archives. In the macOS app: `${{ needs.guest-image.outputs.archive-sha256 }}`. In the AppImage and the Linux proxd bundle: the Firecracker guest `${{ needs.guest-image-firecracker.outputs.guest-sha256 }}` and the Linux base image `${{ needs.guest-image-firecracker.outputs.base-sha256 }}`. To rebuild the Firecracker guest and compare, use podman and the pinned Rust toolchain without its `rust-src` component, while Debian's mirror still has the same package versions. Another version of `tar` or `zstd` can give another hash from the same files; then compare the unpacked files: `vmlinux` `${{ needs.guest-image-firecracker.outputs.vmlinux-sha256 }}` and `rootdisk.ext4` `${{ needs.guest-image-firecracker.outputs.rootdisk-sha256 }}`.
+            **The guest images in these files** are listed by sha256 in `guest-images.sha256`. To rebuild one and compare, use an Apple Silicon Mac with Docker, check out this tag, and run `scripts/rebuild-guest-image.sh macos` for the guest in the macOS app, or `scripts/rebuild-guest-image.sh linux` for the Firecracker guest in the AppImage and the Linux proxd bundle. This works as long as Debian's snapshot archive and the other downloads are served. A match shows that our build machines added nothing to these images. It says nothing about the app, `proxd`, or the packages inside.
+
+            The old container image, which the AppImage and the Linux proxd bundle still carry but no sandbox uses, `${{ needs.guest-image-firecracker.outputs.base-sha256 }}`, cannot be rebuilt this way.
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz
@@ -1302,4 +1313,5 @@ jobs:
             dist/sources/source-macos-guest-*.tar
             dist/sources/source-runtimes-*.tar
             dist/sources/source-appimage-*.tar
+            guest-images.sha256
             latest.json
