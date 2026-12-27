@@ -136,7 +136,7 @@ fn sample_recipe(name: &str) -> HarnessRecipe {
             "@anthropic-ai/claude-code".into(),
         ]),
         entrypoint: vec!["claude".into()],
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
             cpu_millicores: 2000,
@@ -233,7 +233,7 @@ async fn register_then_get_round_trips_and_emits() {
         payload.recipe_content_hash,
         proxenos_recipes::content_hash(&got).unwrap()
     );
-    assert_eq!(payload.kind_requested, "native");
+    assert_eq!(payload.kind_requested, "native_vm");
 }
 
 #[tokio::test]
@@ -677,13 +677,71 @@ async fn updated_rows(audit: &Arc<dyn AuditLog>) -> Vec<audit_proto::RecipeUpdat
         .collect()
 }
 
+/// A recipe that an earlier version stored with a kind that no longer exists (the
+/// container's, ADR 0039) hides no other: it is listed and opened with its number,
+/// can be changed to a kind that exists, and can be removed. No door writes one.
+#[tokio::test]
+async fn a_stored_recipe_whose_kind_does_not_exist_hides_no_other() {
+    let (_tmp, store, _audit, reg, actor) = open_registry().await;
+    let mut ids = Vec::new();
+    for name in ["one", "old", "older", "two"] {
+        ids.push(registered(&reg, actor, name).await);
+    }
+    let [one, mut old, mut older, two] = ids.try_into().unwrap();
+    for recipe in [&mut old, &mut older] {
+        recipe.kind_requested = SandboxKindRequest::Unknown(1);
+        sqlx::query("UPDATE recipes SET descriptor_blob = ? WHERE id = ?")
+            .bind(proxenos_recipes::codec::encode_recipe(recipe).unwrap())
+            .bind(recipe.id.0.to_string())
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    let all = [one, old.clone(), older.clone(), two];
+    assert_eq!(reg.list_recipes(true).await.unwrap(), all);
+    assert_eq!(reg.get_recipe(&old.id).await.unwrap(), Some(old.clone()));
+
+    let refused = |r: Result<String, RecipeError>| {
+        assert!(
+            matches!(&r, Err(RecipeError::InvalidEncoding(m)) if *m == "unknown sandbox kind"),
+            "{r:?}"
+        );
+    };
+    for number in [1, 99] {
+        let mut new = sample_recipe("new");
+        new.kind_requested = SandboxKindRequest::Unknown(number);
+        refused(
+            reg.register_recipe(new, actor)
+                .await
+                .map(|id| id.0.to_string()),
+        );
+        let mut changed = old.clone();
+        changed.name = "renamed".into();
+        changed.kind_requested = SandboxKindRequest::Unknown(number);
+        let hash = proxenos_recipes::content_hash(&old).unwrap();
+        refused(reg.update_recipe(changed, &hash, actor).await);
+    }
+    assert_eq!(
+        reg.list_recipes(true).await.unwrap(),
+        all,
+        "nothing was written"
+    );
+
+    let hash = proxenos_recipes::content_hash(&old).unwrap();
+    old.kind_requested = SandboxKindRequest::NativeVm;
+    reg.update_recipe(old.clone(), &hash, actor).await.unwrap();
+    reg.remove_recipe(&older.id, actor).await.unwrap();
+    assert_eq!(reg.get_recipe(&old.id).await.unwrap(), Some(old));
+    assert_eq!(reg.get_recipe(&older.id).await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn an_update_keeps_the_id_and_records_the_diff() {
     let (_tmp, _store, audit, reg, actor) = open_registry().await;
     let loaded = registered(&reg, actor, "cc").await;
     let loaded_hash = proxenos_recipes::content_hash(&loaded).unwrap();
     let mut next = loaded.clone();
-    next.kind_requested = SandboxKindRequest::NativeVm;
+    next.kind_requested = SandboxKindRequest::Wasm;
     next.name = "cc2".into();
 
     let new_hash = reg
@@ -708,8 +766,8 @@ async fn an_update_keeps_the_id_and_records_the_diff() {
     assert_eq!(row.recipe_content_hash, new_hash);
     assert_eq!(row.changed_fields, vec!["kind_requested", "name"]);
     assert_eq!(row.changes[0].field, "kind_requested");
-    assert_eq!(row.changes[0].old_value, "native");
-    assert_eq!(row.changes[0].new_value, "native_vm");
+    assert_eq!(row.changes[0].old_value, "native_vm");
+    assert_eq!(row.changes[0].new_value, "wasm");
     assert_eq!(row.changes[1].old_value, "cc");
     assert_eq!(row.changes[1].new_value, "cc2");
 }

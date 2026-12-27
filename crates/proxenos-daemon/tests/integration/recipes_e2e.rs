@@ -503,8 +503,8 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 /// dropped.
 ///
 /// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
-/// scratch arm, `unavailable` here because the tier itself is absent; never a
-/// silent container downgrade (ADR 0008/0023).
+/// scratch arm, `unavailable` here because the tier itself is absent, and the
+/// refusal offers nothing else (ADR 0039).
 ///
 /// (iii) a WORKSPACE-ONLY launch — the shape the tier actually supports — gets
 /// past resolution (workspace binds as a 9p share, harness is the image) and
@@ -619,13 +619,9 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
                 "the refusal names the absent tier + the probe finding: {}",
                 e.message
             );
-            // release-readiness T7f: with no key, the one other tier is named
-            // as the opt-in it is.
             anyhow::ensure!(
-                e.message
-                    .contains("`allow_container = true` under `[sandbox]`")
-                    && e.message.contains("--tier container"),
-                "the tier-less refusal names the container opt-in: {}",
+                !e.message.contains("container"),
+                "the tier-less refusal offers nothing else: {}",
                 e.message
             );
             eprintln!(

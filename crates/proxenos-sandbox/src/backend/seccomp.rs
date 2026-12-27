@@ -97,8 +97,9 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
     // (git's sideband demultiplexer, any worker-thread program) die with
     // "Operation not permitted". Returning ENOSYS makes the fallback fire while
     // keeping the clone3 namespace-flag surface closed. This is exactly what
-    // Docker/containerd/podman's default profiles do, and resolves the
-    // `live_glibc_fork_pipeline_clone3` watch-item for the THREAD path.
+    // Docker/containerd/podman's default profiles do. The micro-VM guest's own
+    // filter answers the same, which
+    // `a_thread_and_a_spawn_work_under_the_armed_in_guest_stack` pins.
     let clone3_enosys: LinuxSyscall = LinuxSyscallBuilder::default()
         .names(vec!["clone3".to_string()])
         .action(LinuxSeccompAction::ScmpActErrno)

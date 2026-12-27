@@ -39,7 +39,7 @@
 
 **[18](./18-exits-before-create-leave-the-recipe-directory.md)** A launch that ends before create leaves the recipe's directory behind — Fixed · defect · low · later-phase. Fixed: PR #987 (2026-12-21) — shipped crates/proxenos-kernel/src/recipe_launch.rs::remove_image_dir_after_failed_create; deviation a launch dropped during the create or during the clean-up and a prepare that refuses its own directory still leave it, as the item says, and the second stop check and a failed mint have no folder test of their own because they reach the same clean-up as the tested exits; pin proxenos-kernel::a_failed_pre_issue_leaves_no_recipe_dir_it_created; run 20261222-013040Z-3675616-000000 MET 1/2; applies when the harness role is the recipe's image, on Linux Firecracker and Windows HCS
 
-<!-- owed/release-readiness/t4/19: unfiled -->
+**[19](./19-a-harness-image-is-not-refused-below-a-relative-home.md)** A recipe's harness image is not refused below a home that is no absolute path — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t4/20: unfiled -->
 

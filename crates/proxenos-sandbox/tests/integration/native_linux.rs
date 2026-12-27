@@ -76,9 +76,8 @@ async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
 /// backend refuses is skipped with its fix, and a host it admits is tested.
 ///
 /// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` (ci.yml's
-/// `linux` job) a refused host FAILS the calling test instead of skipping it,
-/// as the daemon suites' `common::kernel_skip_reason` does, so a misprovisioned
-/// runner (no session bus, no `busctl`, ...) can never pass by skipping.
+/// `linux` job) a refused host FAILS the calling test instead of skipping it, so
+/// a misprovisioned runner (no session bus, no `busctl`, ...) can never pass by skipping.
 #[track_caller]
 fn should_skip() -> Option<&'static str> {
     use proxenos_sandbox::backend::host_posture::{classify, probe};
@@ -384,7 +383,7 @@ async fn issue_sandbox_lifecycle(
 
 fn fixture_spec() -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 128 * 1024 * 1024,
             cpu_millicores: 500,

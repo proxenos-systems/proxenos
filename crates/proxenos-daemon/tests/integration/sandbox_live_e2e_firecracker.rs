@@ -3,8 +3,9 @@
 
 //! Live tests of raw sandbox creates on the Firecracker micro-VM tier, through a
 //! real `proxd` subprocess. Without that tier each says so and passes, or fails
-//! where it is required (`common::defer_firecracker_tier`). The recipe launches on
-//! this tier are in `recipes_live_e2e.rs`.
+//! where it is required (`common::defer_firecracker_tier`). Here is what only this
+//! tier has, and a credential's way into its guest; the scenarios that every system
+//! has are in `sandbox_live_e2e.rs`, the recipe launches in `recipes_live_e2e.rs`.
 
 #![cfg(target_os = "linux")]
 
@@ -12,11 +13,241 @@ use crate::common::*;
 use anyhow::{Context, Result};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
-use proxenos_capabilities::{CapabilityGrant, encode_grant};
+use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
 use proxenos_proto::audit as audit_proto;
+use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::sandbox as sbx;
+use proxenos_types::CredentialId;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
+use uuid::Uuid;
+
+/// create -> exec -> destroy through the daemon, with a shared folder and a brokered
+/// credential: a program in the guest finds the credential's exact value in its
+/// environment, though the value is on no command line (the daemon sends it after the
+/// handshake), and the use is audited as this sandbox's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_happy_path_create_exec_destroy() -> Result<()> {
+    let _serial = serial_guard().await;
+
+    // Host workspace with a known file.
+    let workspace = TempDir::new()?;
+    let file_bytes = b"proxenos-live-e2e-workspace-payload\n";
+    std::fs::write(workspace.path().join("data.txt"), file_bytes)?;
+
+    // The secret + its sha256, so the in-guest /bin/sh compares the EXACT
+    // value without ever echoing it to stdout.
+    let secret = b"s3cr3t-live-e2e-value";
+    let secret_hash = sha256_hex(secret);
+
+    let mut d = LiveDaemon::spawn().await?;
+    open_session(&mut d).await?;
+
+    // Resolve the owner's seeded caps; CredentialUse is NOT seeded, so mint it.
+    let caps = list_capabilities(&mut d, "session").await?;
+    let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // Enroll a credential, mint a CredentialUse cap covering it, issue a handle.
+    let credential_id = enroll_credential(&mut d, secret, &manage_cap).await?;
+    let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
+    let use_grant = CapabilityGrant::CredentialUse {
+        credential_ids: vec![CredentialId(cred_uuid)],
+        operations: vec![CredentialOperation::EnvInject(SECRET_ENV.into())],
+    };
+    let use_cap = issue_capability(&mut d, &encode_grant(&use_grant), "live-cred-use").await?;
+    let handle_id = issue_handle(
+        &mut d,
+        &credential_id,
+        vec![format!("env_inject:{SECRET_ENV}")],
+        &use_cap,
+    )
+    .await?;
+
+    let credential = sbx::EnvEntryProto {
+        name: SECRET_ENV.into(),
+        value: Some(sbx::EnvValueProto {
+            value: Some(sbx::env_value_proto::Value::Credential(
+                sbx::EnvCredentialProto {
+                    handle_id,
+                    operation: Some(cap_proto::CredentialOperationProto {
+                        op: Some(cap_proto::credential_operation_proto::Op::EnvInject(
+                            SECRET_ENV.into(),
+                        )),
+                    }),
+                },
+            )),
+        }),
+    };
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![
+            daemon_socket_mount(),
+            bind_mount(workspace.path(), "/workspace", /* readonly= */ false),
+        ],
+        vec![credential],
+        minimal_limits(),
+        "live-happy",
+        "live_happy_path_create_exec_destroy",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        // Exec a REAL dynamic binary that reads the workspace file and compares
+        // the credential's EXACT value (via sha256, never echoing the secret).
+        let script = format!(
+            "cat /workspace/data.txt && test \"$(printf %s \"${SECRET_ENV}\" | sha256sum | cut -d' ' -f1)\" = \"{secret_hash}\""
+        );
+        let cmd = sbx::ExecCommandProto {
+            argv: vec!["/bin/sh".into(), "-c".into(), script],
+            env: vec![],
+            cwd: String::new(),
+            stdin: vec![],
+            has_stdin: false,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time_ms: 15_000,
+        };
+        let report = sandbox_exec_when_ready(d, &sandbox_id, &cmd, &exec_cap).await?;
+        assert!(
+            report.has_exit_code,
+            "exec produced no exit code: {report:?}"
+        );
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        assert_eq!(
+            report.exit_code, 0,
+            "exec should succeed (exact secret + workspace read); stderr: {stderr}"
+        );
+        assert_eq!(
+            &report.stdout[..],
+            &file_bytes[..],
+            "stdout should be the workspace file bytes"
+        );
+
+        // `bun` runs in-guest (the guest image's Bun donor stage). Invoked by
+        // absolute path — /usr/local/bin is NOT on a bare exec's default PATH
+        // (only recipe launches set it).
+        // Readiness is already established above, so a plain `sandbox_exec`
+        // suffices; a SEPARATE exec keeps the exact-stdout assertion intact.
+        let bun = sandbox_exec(
+            d,
+            &sandbox_id,
+            &recipe_sh("/usr/local/bin/bun --version", 15_000),
+            &exec_cap,
+        )
+        .await?;
+        assert!(
+            bun.has_exit_code,
+            "bun --version produced no exit code: {bun:?}"
+        );
+        let bun_stderr = String::from_utf8_lossy(&bun.stderr).into_owned();
+        assert_eq!(
+            bun.exit_code, 0,
+            "`bun --version` should run in-guest (Bun donor stage); stderr: {bun_stderr}"
+        );
+        let bun_version = String::from_utf8_lossy(&bun.stdout).trim().to_string();
+        assert!(
+            !bun_version.is_empty(),
+            "`bun --version` printed nothing; stderr: {bun_stderr}"
+        );
+        eprintln!("live_happy_path: in-guest bun {bun_version}");
+
+        // An exec that takes twice the sandbox's memory is killed, by the limit the
+        // spec carried over IPC, and the sandbox serves the next exec.
+        let hog = r#"exec perl -e 'push @a, "a" x (1 << 22) for 1..128; print "all of it"'"#;
+        let hog = sandbox_exec(d, &sandbox_id, &recipe_sh(hog, 30_000), &exec_cap).await?;
+        assert_eq!(
+            (hog.has_exit_code, hog.termination_reason.as_str()),
+            (false, "killed:9"),
+            "{hog:?}"
+        );
+
+        // A forking pipeline runs, and /dev/null takes a write.
+        let pipe = recipe_sh("ls / | wc -l && : > /dev/null", 15_000);
+        let pipe = sandbox_exec(d, &sandbox_id, &pipe, &exec_cap).await?;
+        let lines = String::from_utf8_lossy(&pipe.stdout).trim().parse::<u32>();
+        assert!(
+            pipe.has_exit_code && pipe.exit_code == 0 && lines.is_ok_and(|n| n > 0),
+            "{pipe:?}"
+        );
+
+        // Landlock refuses a new file in /dev, a file system that is writable: EACCES,
+        // where a read-only mount would say EROFS and seccomp EPERM.
+        let denied = recipe_sh("LC_ALL=C touch /dev/proxenos-probe", 15_000);
+        let denied = sandbox_exec(d, &sandbox_id, &denied, &exec_cap).await?;
+        assert!(
+            denied.has_exit_code
+                && denied.exit_code != 0
+                && String::from_utf8_lossy(&denied.stderr).contains("Permission denied"),
+            "{denied:?}"
+        );
+
+        // Destroy, which takes the micro-VM's own folder with it.
+        let dir = d.state_dir.path().join("fc").join(&sandbox_id);
+        assert!(dir.is_dir(), "INSTRUMENT: no {}", dir.display());
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await?;
+        assert!(!dir.exists(), "not cleaned: {}", dir.display());
+        Ok(())
+    })
+    .await?;
+
+    // ---- Shutdown + audit asserts -------------------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    assert!(
+        chain.valid,
+        "chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+
+    let entries = audit.query(AuditQuery::default()).await?;
+    // handle.used with calling_sandbox == sandbox_id (resolved at handshake).
+    let handle_used = entries
+        .iter()
+        .filter(|e| e.event_kind == "handle.used")
+        .filter_map(|e| audit_proto::HandleUsedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.calling_sandbox == sandbox_id);
+    assert!(
+        handle_used.is_some(),
+        "expected a handle.used audit with calling_sandbox == {sandbox_id}; kinds present: {:?}",
+        entries
+            .iter()
+            .map(|e| e.event_kind.as_str())
+            .collect::<Vec<_>>()
+    );
+    // The lifecycle chain is present.
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    for k in [
+        "sandbox.created",
+        "sandbox.exec_started",
+        "sandbox.exec_completed",
+        "sandbox.destroyed",
+    ] {
+        assert!(
+            kinds.contains(k),
+            "missing audit kind {k}; present: {kinds:?}"
+        );
+    }
+    // An exec that does not end with exit code 0 has an exec_failed row that says how it
+    // ended: the killed one, then the refused one, and no other.
+    let failed = entries
+        .iter()
+        .filter(|e| e.event_kind == "sandbox.exec_failed")
+        .map(|e| {
+            let p = audit_proto::SandboxExecFailedPayload::decode(&e.payload[..])?;
+            Ok(format!("{} {}", p.reason, p.detail))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(failed, ["child_spawn signal=9", "child_spawn exit_code=1"]);
+
+    store.close().await;
+    Ok(())
+}
 
 /// A folder shared with a micro-VM through a link of the system's, and one behind
 /// a link of the user's own, on a real daemon. The create core's own tests use a

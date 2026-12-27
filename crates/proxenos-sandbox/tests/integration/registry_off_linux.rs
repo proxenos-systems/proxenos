@@ -178,14 +178,16 @@ async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode)
     err
 }
 
+/// `registry.rs` has the Linux twin of this name.
 #[tokio::test]
 async fn a_container_create_is_refused_before_the_backend_runs() {
-    let err = refusal(SandboxKindRequest::Native, NetworkingMode::None).await;
-    assert!(
-        matches!(&err, SandboxError::TierUnavailable(m)
-            if m.starts_with("this computer has no container tier")),
-        "{err:?}"
-    );
+    for number in [1, 99] {
+        let err = refusal(SandboxKindRequest::Unknown(number), NetworkingMode::None).await;
+        assert!(
+            matches!(&err, SandboxError::InvalidSpec(m) if m == "unknown sandbox kind"),
+            "{number}: {err:?}"
+        );
+    }
     let err = refusal(SandboxKindRequest::NativeVm, NetworkingMode::None).await;
     assert!(
         matches!(&err, SandboxError::InvalidSpec(m) if m.contains("SPLITS_THE_LINE")),
@@ -197,7 +199,7 @@ async fn a_container_create_is_refused_before_the_backend_runs() {
 #[tokio::test]
 async fn host_networking_is_refused_at_the_door() {
     for kind_requested in [
-        SandboxKindRequest::Native,
+        SandboxKindRequest::Unknown(1),
         SandboxKindRequest::NativeVm,
         SandboxKindRequest::Wasm,
     ] {

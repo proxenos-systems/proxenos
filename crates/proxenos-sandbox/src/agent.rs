@@ -620,7 +620,7 @@ mod forwarding_tests {
             }
         }
         let spec = |mounts: Vec<crate::Mount>| crate::SandboxSpec {
-            kind_requested: crate::SandboxKindRequest::Native,
+            kind_requested: crate::SandboxKindRequest::NativeVm,
             limits: crate::ResourceLimits {
                 memory_bytes: 64 * 1024 * 1024,
                 cpu_millicores: 500,

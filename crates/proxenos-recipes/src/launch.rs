@@ -53,13 +53,11 @@ pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 /// `allow_writable_binds` — this crate stays pure and platform-agnostic so
 /// every combination is unit-testable on every CI lane. As built
 /// (release-readiness harness image): the HARNESS role is [`GuestImage`] on
-/// Linux × `NativeVm` (Firecracker) and on Windows HCS (both kinds), or
+/// Linux (Firecracker) and on Windows HCS, or
 /// [`GuestTmpfs`] there when the lifecycle lacks the axis; the WORKSPACE role
-/// on the two `NativeVm` cells is [`HostBind`] when a path is supplied and
-/// [`GuestTmpfs`] otherwise. Every other cell — the Linux container, macOS
-/// AVF, Windows `Native`'s workspace — is [`HostBind`]: Linux containers
-/// bind-mount, macOS AVF realizes Bind as virtio-fs, Windows `Native` as a
-/// vp9fs share. Where the harness role binds, the kernel supplies an omitted
+/// on those two is [`HostBind`] when a path is supplied and
+/// [`GuestTmpfs`] otherwise. Every other cell — macOS AVF — is [`HostBind`],
+/// which AVF realizes as virtio-fs. Where the harness role binds, the kernel supplies an omitted
 /// HARNESS path itself — the recipe's managed harness folder
 /// (release-readiness `future/0141` B-lite) — so this layer still sees one
 /// path per bound role.
@@ -106,17 +104,16 @@ pub enum MountRealization {
 ///   harness path is refused on both arms. `recipe_launch` mints its own
 ///   lifecycle and passes `true`; the `false` rows go live with a non-owner
 ///   launcher.
-/// - **Workspace**, on the two `NativeVm` cells, binds the supplied host
+/// - **Workspace**, on those two platforms, binds the supplied host
 ///   path — a 9p share (Firecracker, byzantion/9.3) or a vp9fs share
 ///   (Windows HCS, byzantion/9.7) — and falls back to guest tmpfs scratch
 ///   when none is supplied, which is the byzantion/8.3 zero-config launch
 ///   preserved.
-/// - **macOS AVF** (both kinds) joins the Harness arm above once
+/// - **macOS AVF** joins the Harness arm above once
 ///   [`proxenos_sandbox::AVF_HARNESS_IMAGE`] is on; it is OFF until the AVF
 ///   attach's security review (the operator's D3 ruling, 2026-10-20), so
 ///   AVF's harness binds today. Its workspace binds either way.
-/// - **Every other cell binds**: the Linux container, macOS AVF (while its
-///   switch is off), Windows `Native`'s workspace. There an
+/// - **Every other cell binds**: macOS AVF (while its switch is off). There an
 ///   omitted harness path realizes as the recipe's managed harness folder
 ///   (release-readiness `future/0141` B-lite, ADR 0026 decision 6 as amended
 ///   2026-10-13) — the kernel's `managed_harness`.
@@ -151,19 +148,13 @@ fn realization_with_avf_image(
     path_supplied: bool,
     writable_axis: bool,
 ) -> MountRealization {
-    let vm_kind = matches!(
-        kind,
-        SandboxKindRequest::Native | SandboxKindRequest::NativeVm
-    );
+    let vm_kind = kind == SandboxKindRequest::NativeVm;
     let macos = !linux && !windows;
-    // The tiers that attach a harness image: Firecracker, HCS (both kinds)
-    // and, once its switch is on, macOS AVF (both kinds: AVF is the only
-    // native tier there, as HCS is on Windows).
-    let image_tier = (linux && kind == SandboxKindRequest::NativeVm)
-        || (windows && vm_kind)
-        || (macos && avf_image && vm_kind);
+    // The tiers that attach a harness image: Firecracker, HCS and, once its
+    // switch is on, macOS AVF.
+    let image_tier = vm_kind && (linux || windows || (macos && avf_image));
     // The read-only-root VM cells whose workspace may be scratch.
-    let split_tier = kind == SandboxKindRequest::NativeVm && (linux || windows);
+    let split_tier = vm_kind && (linux || windows);
     match role {
         MountRole::Harness if image_tier && writable_axis => MountRealization::GuestImage,
         MountRole::Harness if image_tier => MountRealization::GuestTmpfs,
@@ -1365,7 +1356,7 @@ mod tests {
     fn launch_realization_is_per_role() {
         use MountRealization::{GuestImage, GuestTmpfs, HostBind};
         use MountRole::{Harness, Workspace};
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        use SandboxKindRequest::{NativeVm, Unknown, Wasm};
 
         // (linux, windows, kind, role, path_supplied, writable_axis) → realization
         let cases = [
@@ -1384,27 +1375,16 @@ mod tests {
             (true, false, NativeVm, Workspace, true, true, HostBind),
             (true, false, NativeVm, Workspace, false, true, GuestTmpfs),
             (true, false, NativeVm, Workspace, false, false, GuestTmpfs),
-            // --- Windows HCS: the image on BOTH kinds ---------------------
+            // --- Windows HCS: the image too -------------------------------
             (false, true, NativeVm, Harness, false, true, GuestImage),
             (false, true, NativeVm, Harness, true, true, GuestImage),
             (false, true, NativeVm, Harness, false, false, GuestTmpfs),
-            (false, true, Native, Harness, false, true, GuestImage),
-            (false, true, Native, Harness, true, true, GuestImage),
-            (false, true, Native, Harness, false, false, GuestTmpfs),
-            // `NativeVm`'s workspace splits as on Firecracker; `Native`'s
-            // stays a required vp9fs share (only the requested kind decides,
-            // never the backend's name — 0141 §Drift).
+            // Its workspace splits as on Firecracker.
             (false, true, NativeVm, Workspace, true, true, HostBind),
             (false, true, NativeVm, Workspace, false, true, GuestTmpfs),
-            (false, true, Native, Workspace, true, true, HostBind),
-            (false, true, Native, Workspace, false, true, HostBind),
-            (false, true, Native, Workspace, false, false, HostBind),
-            // --- the Linux container keeps its folder ---------------------
-            // An omitted harness path there becomes the managed harness
-            // folder (0141 B-lite); the axis does not change the form.
-            (true, false, Native, Harness, false, true, HostBind),
-            (true, false, Native, Harness, false, false, HostBind),
-            (true, false, Native, Workspace, true, true, HostBind),
+            // --- a kind that no launch gets this far with -----------------
+            (true, false, Unknown(1), Harness, false, true, HostBind),
+            (false, true, Unknown(1), Workspace, false, true, HostBind),
             (true, false, Wasm, Workspace, false, true, HostBind),
             (false, true, Wasm, Harness, false, true, HostBind),
             // --- macOS AVF keeps its virtio-fs folder until its own build -
@@ -1412,8 +1392,6 @@ mod tests {
             (false, false, NativeVm, Harness, true, true, HostBind),
             (false, false, NativeVm, Harness, false, true, HostBind),
             (false, false, NativeVm, Harness, false, false, HostBind),
-            (false, false, Native, Harness, false, true, HostBind),
-            (false, false, Native, Workspace, false, true, HostBind),
         ];
 
         for (linux, windows, kind, role, supplied, axis, want) in cases {
@@ -1429,14 +1407,14 @@ mod tests {
     /// The macOS AVF image row (release-readiness harness image, the AVF
     /// build): built, and OFF while the operator's D3 ruling holds (the
     /// table above pins the shipped switch's rows: AVF binds). With the
-    /// switch on, AVF's harness is the image on both kinds — guest tmpfs
+    /// switch on, AVF's harness is the image — guest tmpfs
     /// without the axis, as on Firecracker and HCS — its workspace still
     /// binds, and no other platform's cell moves.
     #[test]
     fn the_avf_image_row_is_built_and_off() {
         use MountRealization::{GuestImage, GuestTmpfs, HostBind};
         use MountRole::{Harness, Workspace};
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        use SandboxKindRequest::{NativeVm, Unknown, Wasm};
 
         const {
             assert!(
@@ -1449,11 +1427,11 @@ mod tests {
             (NativeVm, Harness, false, true, GuestImage),
             (NativeVm, Harness, true, true, GuestImage),
             (NativeVm, Harness, false, false, GuestTmpfs),
-            (Native, Harness, false, true, GuestImage),
-            (Native, Harness, true, false, GuestTmpfs),
+            (NativeVm, Harness, true, false, GuestTmpfs),
             (NativeVm, Workspace, true, true, HostBind),
             (NativeVm, Workspace, false, true, HostBind),
-            (Native, Workspace, false, false, HostBind),
+            (NativeVm, Workspace, false, false, HostBind),
+            (Unknown(1), Harness, false, true, HostBind),
             (Wasm, Harness, false, true, HostBind),
         ];
         for (kind, role, supplied, axis, want) in on {
@@ -1470,7 +1448,7 @@ mod tests {
         }
         // The switch is macOS's alone.
         for (linux, windows) in [(true, false), (false, true)] {
-            for kind in [Native, NativeVm, Wasm] {
+            for kind in [Unknown(1), NativeVm, Wasm] {
                 for role in [Harness, Workspace] {
                     for supplied in [false, true] {
                         for axis in [false, true] {

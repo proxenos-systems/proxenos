@@ -7,7 +7,11 @@
 // deliberate work and nothing else, so the Checkpoint schedules its N — ≥ 30
 // forwarded signs across the two tiers inside 4.6's window, PRD §Checkpoint —
 // rather than waiting for one to accumulate). One tier per invocation, run on
-// that tier's DIALING seat:
+// that tier's DIALING seat.
+//
+// 2026-12-27 (ADR 0039): neither leg can run any more. The Linux container
+// tier is gone, and `recipe register` no longer takes `--tier`. The recorded
+// evidence, its validator and `--self-test` stand.
 //
 //   --tier avf        on mac-dev → K = odin-dev, the control (uncounted)
 //                     key, an AVF (`virtualized`) sandbox reaching
