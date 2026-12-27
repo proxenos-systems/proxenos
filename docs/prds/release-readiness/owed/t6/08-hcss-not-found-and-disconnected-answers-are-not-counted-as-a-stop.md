@@ -1,10 +1,11 @@
 # owed/release-readiness/t6/08 — After Windows' VM service restarts, a running VM cannot be stopped, and a restarted helper reports it gone
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Blocking:** **Gate RELEASE**: before 1.0 (operator ruling rr-operator-vm-stop-by-id-1; before it, rr-t6-08-gate-1 asked for the measurement only).
 > **Filed:** 2026-12-21 — the review of PR #989, finding 4; number assigned by the orchestrator
+> **Fixed:** PR #1117 (2026-12-27) — shipped crates/proxenos-hcs-helper/src/stop_policy.rs::stop_uvm; deviation a helper that restarted after Windows' VM service leaves our VM alone with an error that names `hcsdiag kill`, a helper that holds no handle says gone after one list without the VM, the 3 s before the second list are chosen and that wait was not run live, and not measured are a crash of the service, several VMs at once and the installed helper; pin proxenos-hcs-helper::a_vm_without_a_handle_that_answers_is_stopped_by_its_id; run 20261227-195859Z-53588-000000 MET 0/1; applies when a VM of a sandbox is stopped on Windows
 
 ## The gap
 
@@ -32,16 +33,17 @@ last handle did not end the VM either, although its document asks for that. Endi
 
 ## Candidate fix
 
-Built; the close line follows with its proof runs. When shutdown and terminate on the held handle both fail, or the
-helper holds none, Windows' own list decides (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2): our VM
-is opened by its id and ended, another owner's is left alone with an error, "gone" is said only of one not listed.
+Built in #1117. When shutdown and terminate on the held handle both fail, or the helper holds none, Windows' own list decides (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2): our VM is opened by its id and ended, another owner's is left alone with an error, "gone" is said only of one not listed.
 
-Measured on the same box on 2026-12-26, after restarts by an administrator. The list kept the running VM, but without
-its owner. The dead handle answers no fixed code: `0x800706b5` after one restart, `0x800706bf` after others. At
-`8831ea75` (run `20261227-063509Z-23148-000000`, one test, passed; the record's own verdict is "violated", because its
-suite waits for a red test): one `Restart-Service`, whose own answer was "stop failed", and a new `vmcompute` process
-0.7 s later. The service's own log of that minute says "shut down successfully", then "started successfully".
-A second helper refused the VM. The one that made it logged a failed shutdown, a failed terminate (both `0x800706bf`)
-with "stopping the VM by its id", and 30 ms later its stop. That the terminate by the id ended the VM is an inference,
-not a line of the log: right before that stop the VM had its worker process, right after it neither a worker process
-nor an entry in the list.
+**Live with real VMs,** on the same box on 2026-12-26, by an administrator, the helper in the test's own process. The first three runs had one restart of `vmcompute` each. The suite waits for a red test, so a run that passed reads "violated". The second list for a held VM came after these runs; none of them took that way.
+- `20261227-050147Z-3028-000000` at `509723b9` failed as an instrument: the file that tells the test of the restart never came. The list kept the running VM, but without its owner. So the rule took in a held VM without one.
+- `20261227-055054Z-25140-000000` at `1be39773` failed: the dead handle answered `0x800706bf`; after another restart it was `0x800706b5`. So the codes decide nothing any more.
+- `20261227-063509Z-23148-000000` at `8831ea75` passed. A second helper refused the VM. The one that made it logged that both calls failed, "stopping the VM by its id", and 30 ms later its stop. That the terminate by the id ended the VM is an inference: right before that stop the VM had its worker process, right after it neither that nor an entry in the list. `Restart-Service` itself had answered "stop failed"; the service's own log says "shut down successfully", then "started successfully".
+- Without a restart, at `1be39773`: a new helper stops our VM and no other, passed, `20261227-055020Z-26676-000000`. With "gone" said without the list it failed and the VM ran on, `20261227-055028Z-18988-000000`; with other owners' VMs ended it failed, `20261227-055046Z-23320-000000`.
+
+**The rule, taken out piece by piece,** on 2026-12-27 on a Mac at main `5b6182a46a17d639a8d34e0d330df78ce967035e`, suite `discriminate-package`: each splice MET 0/1 with the panic predicted before the first run, each test's control passed. An uncited trial at `27c7373f` came first, all as predicted; after it only the check of the last splice's panic was made stricter.
+- `a_vm_without_a_handle_that_answers_is_stopped_by_its_id` (control `20261227-195842Z-39488-000000`): a dead handle ends the stop with an error, as before #1117 `20261227-195859Z-53588-000000`; only the two codes seen after a restart lead to the list `20261227-195901Z-54519-000000`; without a handle "gone" is said unasked, as before #1117 `20261227-195902Z-55439-000000`; a list that fails counts as "not listed" `20261227-195903Z-56334-000000`; a held VM without an owner is refused `20261227-195905Z-57244-000000`; one that is not held is ended `20261227-195906Z-57960-000000`; another owner's VM is ended `20261227-195908Z-58597-000000`.
+- `a_late_stop_by_id_opens_no_new_vm_of_the_same_id` (control `20261227-195851Z-47554-000000`): a late stop ends the new VM `20261227-195909Z-59254-000000`.
+- `a_held_vm_that_only_one_list_lacks_is_not_gone` (control `20261227-195852Z-48761-000000`): one list is enough `20261227-195910Z-59901-000000`; a second list that fails counts as "not listed" `20261227-195912Z-60495-000000`.
+- `an_id_is_ours_only_with_our_whole_owner` (control `20261227-195853Z-49733-000000`): an owner that begins with ours is ours `20261227-195913Z-61137-000000`; no owner is ours `20261227-195914Z-61776-000000`; of an id listed twice our entry wins when it comes last `20261227-195916Z-62585-000000`.
+- `a_list_that_cannot_be_read_is_an_error` (control `20261227-195859Z-53052-000000`): such a list counts as empty `20261227-195917Z-63251-000000`.
