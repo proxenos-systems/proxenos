@@ -87,9 +87,12 @@ guest_release_compile() {
     ' "$1" "$2"
 }
 
-# For the build.sh cleanup traps. The layers stay in Docker's build cache.
+# For the build.sh cleanup traps: what guest_release_compile makes, also when it fails.
+# The layers stay in Docker's build cache.
 guest_release_cleanup() {
-    [[ -z "$GUEST_RELEASE" ]] || "$ENGINE" rmi -f "$GUEST_TOOLS_TAG" >/dev/null 2>&1 || true
+    [[ -n "$GUEST_RELEASE" ]] || return 0
+    "$ENGINE" rmi -f "$GUEST_TOOLS_TAG" >/dev/null 2>&1 || true
+    rm -rf "$OUT_DIR/guest-tools-context" "$OUT_DIR/entrypoint-build"
 }
 
 # guest_release_kernel SHA256 EXPECTED: a kernel that is not the one written in the

@@ -45,7 +45,7 @@ for a in "$@"; do
         debian:trixie-slim@*) image=kernel ;;
     esac
 done
-[ -z "${FAKE_BROKEN:-}" ] || exit 1
+case $all in *"${FAKE_BROKEN:-nothing is broken}"*) exit 1 ;; esac
 [ "$verb" = run ] || exit 0
 case $all in *" -i "*) cat >"$CALLS.stdin" ;; esac
 echo "vmlinuz=1 initrd=1 rootfs_kb=1"
@@ -64,6 +64,7 @@ cp "$tmp/bin/docker" "$tmp/bin/podman"
 cat >"$tmp/bin/cargo" <<'FAKE'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$CALLS"
+[ -z "${FAKE_CARGO:-}" ] || exit "$FAKE_CARGO"
 while [ $# -gt 0 ]; do
     case $1 in --target) t=$2 ;; --target-dir) d=$2 ;; esac
     shift
@@ -208,6 +209,15 @@ for g in firecracker windows; do
     if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-gets-the-script" ""
     else verdict "$g-kernel-gets-the-script" "another stdin"; fi
 done
+# A compile that fails, or whose container cannot be built, leaves nothing behind.
+empty_folder() { [ -z "$(/bin/ls -A "$OUT_DIR")" ]; }
+for g in macos firecracker windows; do
+    fresh; FAKE_BROKEN='cargo build' row "$g-failed-compile" 1 'compiling proxenos-agent-entrypoint' guest "$g"
+    called "$g-failed-compile-drops-the-container-image" '^docker rmi -f proxenos-guest-tools-'
+    row "$g-failed-compile-leaves-no-file" 0 '' empty_folder
+    fresh; FAKE_BROKEN=/guest-tools-context/ row "$g-failed-compiler-container" 1 'compiling proxenos-agent-entrypoint' guest "$g"
+    row "$g-failed-compiler-container-leaves-no-file" 0 '' empty_folder
+done
 # Each of a guest's builds, the one that writes out the root file system included.
 # Not the `node` stage, which only names an image by its digest.
 all_without_cache() {
@@ -228,6 +238,11 @@ for g in macos firecracker windows; do
     called "$g-ordinary-compiles-on-the-host" '^cargo build'
     called "$g-ordinary-checks-the-root-file-system" 'finish /.* sbin/proxenos-init'
     called "$g-ordinary-disk-takes-no-host-labels" "$no_labels"
+done
+# These two choose their engine after the compile, so a failed one has none to call.
+for g in firecracker windows; do
+    fresh; FAKE_CARGO=101 row "$g-ordinary-failed-compile" 101 'compiling proxenos-agent-entrypoint' guest "$g"
+    uncalled "$g-ordinary-failed-compile-calls-no-engine" '^(docker|podman) '
 done
 # The advice is printed, not run.
 fresh; row macos-ordinary-without-an-engine 1 "or \`brew install colima docker && colima start\`" \
@@ -322,7 +337,7 @@ for g in firecracker windows; do
     KERNEL_SUM="$(expected "$g")" row "the-command-matches-$image" 0 MATCHES rebuild "$image" --expect "$same"
     row "another-kernel-is-no-mismatch-$image" 2 'nothing was compared' rebuild "$image" --expect "$same"
 done
-FAKE_BROKEN=1 row a-failed-build-is-no-mismatch 2 'nothing was compared' rebuild macos --expect "$other"
+FAKE_BROKEN=build row a-failed-build-is-no-mismatch 2 'nothing was compared' rebuild macos --expect "$other"
 row an-unknown-image 2 'usage:' rebuild container
 row no-image 2 'usage:' rebuild
 row an-unknown-option 2 'usage:' rebuild macos --expected "$same"
