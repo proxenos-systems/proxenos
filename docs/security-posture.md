@@ -128,6 +128,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `owed/release-readiness/t13/61` | Whoever can serve the update manifest can withhold updates | The risk lands at a release, not at the source gate. Due before 1.0. | rr-sweep-picks-1, rr-posture-rows-17 |
 | `owed/release-readiness/t9/176` | The daily advisory check does not read the lockfile of `spikes/iroh-mesh`, from which the tools of the mesh ceremonies are built, so an advisory against a crate that only it holds can go unseen | The tools are not shipped. A one-off check on 2026-12-23 found 13 vulnerability findings in that lockfile; which of them the tools can reach was not checked. The phone shows what it signs, and the coordinator checks the signature of a published snapshot. | rr-posture-rows-15 |
 | `owed/release-readiness/t9/180` | The daily advisory check does not report an advisory until the RustSec database has given it a number | In the year to 2026-12-27 that took more than a day for 26 of 804 advisories, and 75 hours at most. | rr-posture-t9-180-1 |
+| `owed/release-readiness/t9/181` | The release workflow does not check the lockfiles for advisories, so a release could ship a crate or package with an advisory that came after the last daily check | The first release waits for this check. | rr-279-answer-1 |
 
 ### Stated limits of the design and the approval screen
 

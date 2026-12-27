@@ -2121,7 +2121,8 @@ items above keep their own shape.)*
   and `t9/175` is fixed: ruling rr-operator-advisory-scan-1. With the settings
   and locks of that fix both checks read `advisories ok`, by cargo-deny 0.20.2
   and advisory-db 3efcfee5. An advisory that has no number yet is still not
-  reported: `owed/release-readiness/t9/180`.)
+  reported: `owed/release-readiness/t9/180`. That root result left one out:
+  `z3` 0.21.1, later RUSTSEC-2026-0725, cleared by the move to 0.25.1.)
   REL-4 itself stays open:
   its CLA clause is not closed here.
 
