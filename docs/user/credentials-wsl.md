@@ -42,8 +42,8 @@ WSL environment.
   sudo apt install -y protobuf-compiler libdbus-1-dev pkg-config
   ```
   The workspace's `keyring` crate is configured with the
-  `sync-secret-service` feature, which talks to D-Bus directly via
-  `zbus` and does **not** link `libsecret`. `libsecret-1-dev` is
+  `sync-secret-service` feature, which talks to D-Bus through the
+  system's `libdbus` and does **not** link `libsecret`. `libsecret-1-dev` is
   not required.
 
 - For inspection / troubleshooting (`secret-tool` referenced

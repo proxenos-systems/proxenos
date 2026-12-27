@@ -148,4 +148,6 @@ What each step printed:
 
 With only the iOS check red, the remediation step names only that lock. With both red it answers for each on its own.
 
-The root and `ee/` configurations do not report every unsound crate yet: `owed/release-readiness/t9/175`.
+The root and `ee/` configurations did not report every unsound crate then. Since 2026-12-27 they ask for all of them:
+`owed/release-readiness/t9/175`. An advisory that RustSec has published without a number yet is still not reported by any
+of the four checks: `owed/release-readiness/t9/180`.

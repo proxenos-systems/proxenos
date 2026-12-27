@@ -324,7 +324,7 @@ What was validated on both paths:
 
 - Workspace builds cleanly with `protobuf-compiler libdbus-1-dev
   pkg-config` only — `libsecret-1-dev` is **not** required (the
-  `keyring` crate uses `sync-secret-service` over `zbus`, not
+  `keyring` crate uses `sync-secret-service` over the system's `libdbus`, not
   `libsecret`). The user doc previously listed `libsecret-1-dev`
   as a prereq; corrected in 3.12.
 - Four-check acceptance gate (`fmt`, `clippy -D warnings`, `test`,

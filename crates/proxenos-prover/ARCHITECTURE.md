@@ -71,7 +71,7 @@ still has an egress pattern reaching an attacker host.
 
 ## Context model
 
-The `z3` 0.20 API is context-free (a thread-local/implicit Z3 context), so no
+The `z3` API is context-free (a thread-local/implicit Z3 context), so no
 `Context` is threaded through the predicate builders or the chain. `Solver`,
 `ast::{Bool, Int, String}` carry no lifetime parameter.
 

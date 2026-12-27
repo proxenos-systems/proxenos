@@ -945,6 +945,14 @@ jobs:
     # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
     timeout-minutes: 60
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the linux job's checkout comment: default `clean` runs
       # `git clean -ffdx`, and -x deletes the ignored warm target/ a
       # persistent runner exists to keep.
@@ -1221,6 +1229,14 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: "false"
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # See the macos job's checkout comment: default `clean` runs
@@ -4389,6 +4405,14 @@ jobs:
     # runner, and every PR's `macos` job queues behind it.
     timeout-minutes: 45
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the macos job: `clean` would delete a persistent runner's ignored
       # target/; fetch-depth 2 gives the filter the PR merge's parents.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
