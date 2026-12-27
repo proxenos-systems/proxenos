@@ -60,9 +60,22 @@ pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u
 /// armed G3 rig's one (gortyn/3.4: a seat names itself by SOLE binding, so
 /// one member is exactly the shape a single armed daemon needs).
 pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) -> Vec<u8> {
+    let key = || {
+        let key = proxenos_mesh_cert::CapabilityKey::generate();
+        key.public_bytes().to_vec()
+    };
+    let members: Vec<_> = members.iter().map(|(ep, dev)| (*ep, *dev, key())).collect();
+    snapshot_bytes_with_keys(root, &members)
+}
+
+/// [`snapshot_bytes_for`] with each member's capability key.
+pub(super) fn snapshot_bytes_with_keys(
+    root: &MeshRoot,
+    members: &[([u8; 32], &str, Vec<u8>)],
+) -> Vec<u8> {
     let certs: Vec<_> = members
         .iter()
-        .map(|(ep, dev)| {
+        .map(|(ep, dev, key)| {
             root.mint(CertPayload {
                 format_version: 0,
                 endpoint_id: ep.to_vec(),
@@ -73,9 +86,7 @@ pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) 
                 not_after_unix: now_unix() + 86_400,
                 // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
                 // with an empty slot on every protocol but coordination.
-                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
-                    .public_bytes()
-                    .to_vec(),
+                capability_pubkey: key.clone(),
                 transport_key_kind: 0,
                 not_before_unix: now_unix().saturating_sub(86_400),
                 key_provenance: 0,

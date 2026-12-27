@@ -68,6 +68,8 @@ mod kept_list;
 // future/0102: the judge of another seat's proof, and what this seat says it has.
 #[cfg(feature = "mesh")]
 mod keryx;
+#[cfg(feature = "mesh")]
+mod keryx_task;
 mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
@@ -2109,12 +2111,16 @@ async fn daemon_main() -> anyhow::Result<()> {
             mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
         let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        let seat_states = std::sync::Arc::<proxenos_kernel::seat_states::SeatStates>::default();
+        let _ = kernel.seat_states.set(seat_states.clone());
+        let keryx_asked = std::sync::Arc::new(keryx_task::Asked::new(seat_states));
         // future/0102: on every mesh seat. The protocol is offered only if the seat
         // has a capability key too.
         cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
             grant_plane.clone(),
             grant_set_keeper.record().clone(),
             saved_list,
+            keryx_asked.clone(),
             audit.clone(),
             local_id,
             keryx::Serves {
@@ -2231,6 +2237,29 @@ async fn daemon_main() -> anyhow::Result<()> {
                 },
                 forced_rx,
                 token,
+            ));
+        }
+        // future/0102: ask every member what it has, whatever this seat serves.
+        {
+            let status = supervisor.peer_status_client();
+            let client = supervisor.keryx_client();
+            tasks.spawn(keryx_task::ask_members(
+                grant_plane.clone(),
+                keryx_asked,
+                supervisor.capability_key().is_some(),
+                move || {
+                    let status = status.clone();
+                    async move {
+                        let peers = status.peers().await.unwrap_or_default();
+                        let present = peers.into_iter().filter(|peer| peer.present);
+                        present.map(|peer| peer.endpoint_id).collect()
+                    }
+                },
+                move |peer| {
+                    let client = client.clone();
+                    async move { client.exchange(peer).await }
+                },
+                shutdown.clone(),
             ));
         }
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on

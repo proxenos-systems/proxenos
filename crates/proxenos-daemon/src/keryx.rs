@@ -14,17 +14,19 @@ use prost::Message as _;
 use proxenos_audit::{AuditLog, build_event};
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_ipc::MeshId;
+use proxenos_kernel::seat_states::Outcome;
 use proxenos_kernel::stoa::{encode_delegated_grant, enforce_envelope_grant};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::keryx::{Artifact, Heard, Posture, Standing, State};
 use proxenos_mesh::{
-    AuthorizedSet, CapabilityEnvelopePayload, KeryxError, KeryxHandler, SavedList, verify_envelope,
+    AuthorizedSet, CapabilityEnvelopePayload, KeryxHandler, SavedList, verify_envelope,
 };
 use proxenos_mesh_cert::CapabilityEnvelope;
 use proxenos_proto::audit as audit_proto;
 
 use crate::grants::SetRecord;
 use crate::grants::refusal_budget::{RefusalBudget, RowVerdict};
+use crate::keryx_task::{Asked, answered};
 use crate::mesh::hex;
 
 /// Rows for one seat's refused proofs in [`REFUSAL_WINDOW_SECS`]: enough to show that
@@ -46,6 +48,7 @@ pub(crate) struct KernelKeryxHandler {
     plane: Arc<GrantPlane>,
     sets: SetRecord,
     lists: SavedList,
+    asked: Arc<Asked>,
     audit: Arc<dyn AuditLog>,
     local_endpoint_id: MeshId,
     serves: Serves,
@@ -58,6 +61,7 @@ impl KernelKeryxHandler {
         plane: Arc<GrantPlane>,
         sets: SetRecord,
         lists: SavedList,
+        asked: Arc<Asked>,
         audit: Arc<dyn AuditLog>,
         local_endpoint_id: MeshId,
         serves: Serves,
@@ -66,6 +70,7 @@ impl KernelKeryxHandler {
             plane,
             sets,
             lists,
+            asked,
             audit,
             local_endpoint_id,
             serves,
@@ -194,6 +199,9 @@ impl KeryxHandler for KernelKeryxHandler {
         let verdict = self.verdict(&peer, &set, &envelope, now);
         if let Err(reason) = verdict {
             self.record_refusal(peer, &envelope, reason, now).await;
+            if let Some(key) = set.capability_pubkey_of(&peer) {
+                self.asked.ended(peer, key, Outcome::ProofRefused(reason));
+            }
         }
         verdict
     }
@@ -218,18 +226,16 @@ impl KeryxHandler for KernelKeryxHandler {
     }
 
     async fn heard(&self, peer: MeshId, heard: Heard) {
-        match heard {
-            Heard::State(_) => {
-                tracing::debug!(target: "mesh", peer = %hex(&peer), "a seat said what it has");
-            }
-            Heard::Refused(reason) => {
-                let why = KeryxError::Refused(reason);
-                tracing::debug!(target: "mesh", peer = %hex(&peer), %why, "keryx exchange refused");
-            }
+        let how = match heard {
+            Heard::State(state) => answered(&state),
+            Heard::Refused(reason) => Outcome::OwnProofRefused(reason),
+        };
+        if let Some(key) = self.plane.membership().capability_pubkey_of(&peer) {
+            self.asked.ended(peer, key, how);
         }
     }
 }
 
 #[cfg(test)]
 #[path = "keryx_tests.rs"]
-mod tests;
+pub(crate) mod tests;

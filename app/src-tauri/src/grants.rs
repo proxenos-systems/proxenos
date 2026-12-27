@@ -492,6 +492,7 @@ mod tests {
             local_device_uuid: SEAT.into(),
             latched_subject_user: USER.into(),
             installed_set: set,
+            members: vec![],
         }
     }
 

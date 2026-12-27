@@ -719,6 +719,37 @@ pub enum GrantError {
 }
 
 impl GrantError {
+    /// Every variant.
+    const ALL: [Self; 19] = [
+        Self::UnsupportedVersion,
+        Self::UnsupportedProfile,
+        Self::Malformed,
+        Self::UnknownClass,
+        Self::ProfileMismatch,
+        Self::ProfileNotMintCurrent,
+        Self::BadAuthorityKey,
+        Self::AuthorityMismatch,
+        Self::ScopeMismatch,
+        Self::BadSignatureEncoding,
+        Self::BadSignature,
+        Self::ZeroUseCount,
+        Self::ValidityWindowExceedsMax,
+        Self::TooManyRecords,
+        Self::DuplicateGrantId,
+        Self::SigningBytesLabelMismatch,
+        Self::SeqExceedsMax,
+        Self::ZeroRefreshInterval,
+        Self::NonCanonicalWire,
+    ];
+
+    /// `word` if it is one of [`Self::reason`]'s: for a word that came from another seat.
+    pub fn known_reason(word: &str) -> Option<&'static str> {
+        Self::ALL
+            .iter()
+            .map(Self::reason)
+            .find(|known| *known == word)
+    }
+
     /// The append-only reason string. Frozen from birth; a new failure mode is
     /// a NEW variant + string, never a rename.
     pub fn reason(&self) -> &'static str {
@@ -2441,27 +2472,7 @@ mod tests {
                 GrantError::NonCanonicalWire => "non_canonical_wire",
             }
         };
-        for err in [
-            GrantError::UnsupportedVersion,
-            GrantError::UnsupportedProfile,
-            GrantError::Malformed,
-            GrantError::UnknownClass,
-            GrantError::ProfileMismatch,
-            GrantError::ProfileNotMintCurrent,
-            GrantError::BadAuthorityKey,
-            GrantError::AuthorityMismatch,
-            GrantError::ScopeMismatch,
-            GrantError::BadSignatureEncoding,
-            GrantError::BadSignature,
-            GrantError::ZeroUseCount,
-            GrantError::ValidityWindowExceedsMax,
-            GrantError::TooManyRecords,
-            GrantError::DuplicateGrantId,
-            GrantError::SigningBytesLabelMismatch,
-            GrantError::SeqExceedsMax,
-            GrantError::ZeroRefreshInterval,
-            GrantError::NonCanonicalWire,
-        ] {
+        for err in GrantError::ALL {
             assert_eq!(err.reason(), pinned(&err));
         }
     }

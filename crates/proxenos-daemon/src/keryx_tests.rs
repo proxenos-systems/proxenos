@@ -14,8 +14,8 @@ use proxenos_audit::{
 use proxenos_capabilities::codec::encode_grant;
 use proxenos_grants::{DEFAULT_MAX_SET_STALENESS_SECS, GrantLedger, LedgerError};
 use proxenos_mesh::{
-    KeepaliveConfig, KeryxClient, MeshConfig, MeshSupervisor, StaticPeer, VerifierPolicy,
-    load_or_create_transport_key,
+    KeepaliveConfig, KeryxClient, KeryxError, MeshConfig, MeshSupervisor, StaticPeer,
+    VerifierPolicy, load_or_create_transport_key,
 };
 use proxenos_mesh_cert::{
     CapabilityKey, CertPayload, DeviceCert, GRANT_SET_PROFILE_V1, GrantSet, MeshRoot,
@@ -34,22 +34,22 @@ const STRANGER: &str = "00000000-0000-4000-8000-0000000000de";
 
 /// The fixed clock of the tests that have no real seat, on a boundary of the budget's
 /// window.
-const NOW: u64 = 1_800_000_000;
+pub(crate) const NOW: u64 = 1_800_000_000;
 const _: () = assert!(NOW.is_multiple_of(REFUSAL_WINDOW_SECS));
 const HOUR: u64 = 3600;
-const DAY: u64 = 24 * HOUR;
+pub(crate) const DAY: u64 = 24 * HOUR;
 
 fn at_now() -> u64 {
     NOW
 }
 
-fn endpoint(n: u8) -> MeshId {
+pub(crate) fn endpoint(n: u8) -> MeshId {
     let mut id = [0; 32];
     id[0] = n;
     id
 }
 
-struct NeverSpends;
+pub(crate) struct NeverSpends;
 
 #[async_trait::async_trait]
 impl GrantLedger for NeverSpends {
@@ -70,7 +70,19 @@ fn plane(at: MeshId, posture: EnforcePosture, max_staleness: u64) -> Arc<GrantPl
     ))
 }
 
-fn authorized(list: &[u8], root: &MeshRoot, now: u64) -> AuthorizedSet {
+/// A plane at `at` with this member list and no grant set.
+pub(crate) fn plane_of(at: MeshId, list: AuthorizedSet) -> Arc<GrantPlane> {
+    Arc::new(GrantPlane::new(
+        Arc::new(NeverSpends),
+        Arc::new(RwLock::new(list)),
+        at,
+        None,
+        DEFAULT_MAX_SET_STALENESS_SECS,
+        EnforcePosture::Off,
+    ))
+}
+
+pub(crate) fn authorized(list: &[u8], root: &MeshRoot, now: u64) -> AuthorizedSet {
     let list = SignedSnapshot::decode(list).unwrap();
     let policy = VerifierPolicy::AllowDevSoftware;
     AuthorizedSet::from_snapshot(&list, &root.root_public_sec1(), now, policy).unwrap()
@@ -83,7 +95,7 @@ fn saved(list: &AuthorizedSet) -> SavedList {
     saved
 }
 
-fn cert(root: &MeshRoot, id: MeshId, uuid: &str, key: Vec<u8>, now: u64) -> DeviceCert {
+pub(crate) fn cert(root: &MeshRoot, id: MeshId, uuid: &str, key: Vec<u8>, now: u64) -> DeviceCert {
     root.mint(CertPayload {
         endpoint_id: id.to_vec(),
         device_uuid: uuid.to_owned(),
@@ -148,6 +160,7 @@ impl Rig {
             ),
             SetRecord::default(),
             saved(&list),
+            Arc::new(Asked::new(Arc::default())),
             audit.clone(),
             endpoint(1),
             Serves {
@@ -210,7 +223,7 @@ impl Rig {
     }
 }
 
-async fn audit_log(dir: &Path) -> Arc<dyn AuditLog> {
+pub(crate) async fn audit_log(dir: &Path) -> Arc<dyn AuditLog> {
     let store = Store::open(&dir.join("store")).await.unwrap();
     Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap())
 }
@@ -228,7 +241,7 @@ async fn refusals(audit: &dyn AuditLog) -> Vec<audit_proto::MeshEnvelopeDeniedPa
 
 /// What this thread logs, DEBUG included, while the guard lives. Never global: other
 /// tests of the same process would log into it.
-fn logged() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
+pub(crate) fn logged() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
     let log = tempfile::NamedTempFile::new().unwrap();
     let guard = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
@@ -574,7 +587,8 @@ async fn a_changed_wrapper_is_the_same_set_and_the_same_list() {
 #[tokio::test]
 async fn nothing_that_a_peer_says_of_itself_is_logged() {
     let (log, _guard) = logged();
-    let rig = Rig::new().await;
+    let mut rig = Rig::new().await;
+    rig.handler.plane = plane_of(endpoint(1), rig.list.clone());
     let said = Artifact {
         standing: Standing::Refused.into(),
         seq: Some(1),
@@ -742,7 +756,9 @@ async fn seat(
         root,
         crate::grants::now_unix(),
     ));
-    let mut handler = KernelKeryxHandler::new(plane, sets, lists, audit.clone(), id, setup.serves);
+    let asked = Arc::new(Asked::new(Arc::default()));
+    let mut handler =
+        KernelKeryxHandler::new(plane, sets, lists, asked, audit.clone(), id, setup.serves);
     handler.clock = setup.clock;
     let watched = Arc::new(Watched {
         handler,
@@ -968,4 +984,77 @@ async fn a_proof_passes_a_clock_that_is_off_by_less_than_a_day() {
         ended += 1;
     }
     assert_eq!(ended, 8);
+}
+
+/// A peer's own text in the reason it closes with: this seat keeps none of it, neither in
+/// its log nor in what it shows of that member.
+#[tokio::test]
+async fn a_close_reason_of_the_peers_goes_nowhere() {
+    const MARKER: &[u8] = b"peer\nMARKER";
+    let root = MeshRoot::generate();
+    let now = crate::grants::now_unix();
+    let dir = tempfile::tempdir().unwrap();
+    crate::custody_dir(dir.path());
+    let mesh = dir.path().join("mesh");
+    let id = load_or_create_transport_key(&mesh.join("transport.key"))
+        .unwrap()
+        .endpoint_id();
+    let key = proxenos_mesh::load_or_create_capability_key(&mesh.join("capability.key"));
+    let key = key.unwrap().public_bytes().to_vec();
+    let secret = iroh::SecretKey::from_bytes(&[0x51; 32]);
+    let peer = *secret.public().as_bytes();
+    let peer_key = CapabilityKey::generate().public_bytes().to_vec();
+    let certs = [
+        cert(&root, id, SEAT, key, now),
+        cert(&root, peer, PEER, peer_key.clone(), now),
+    ];
+    let list = root.sign_snapshot(7, &certs, &[]).unwrap();
+    let installed = authorized(&list.encode_to_vec(), &root, now);
+    let hook = proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(installed.clone())));
+    let (transport, registrar) = proxenos_ipc::IrohTransport::bind_local(
+        secret,
+        vec![proxenos_mesh::KERYX_ALPN.to_vec()],
+        hook,
+    )
+    .await
+    .unwrap();
+    let hints = transport.bound_sockets();
+    let closes = tokio::spawn(async move {
+        use proxenos_ipc::MeshTransport as _;
+        let candidate = transport.accept().await.unwrap();
+        let conn = registrar.promote(&candidate).unwrap();
+        // The dialer's proof is on its way: the reason meets it in the exchange.
+        let _stream = conn.accept_stream().await.unwrap();
+        conn.close(7, MARKER);
+        // Its end would cut the close off.
+        transport
+    });
+
+    let (log, _guard) = logged();
+    let known = StaticPeer {
+        id: peer,
+        relay_url: None,
+        hints,
+    };
+    let (seat, _) = seat(&root, &list, id, Setup::plain(), dir, vec![known]).await;
+    let error = seat.ask(PEER).await.unwrap_err();
+    let _peer = closes.await.unwrap();
+    let states = Arc::<proxenos_kernel::seat_states::SeatStates>::default();
+    let plane = plane_of(id, installed);
+    Asked::new(states.clone()).ended(peer, &peer_key, crate::keryx_task::outcome(Err(error)));
+    let [entry] = &states.members(&plane)[..] else {
+        panic!("one member");
+    };
+    assert_eq!(entry.list.as_ref().unwrap().state, "not_confirmed");
+    assert!(!format!("{entry:?}").contains("MARKER"), "{entry:?}");
+    let lines = std::fs::read_to_string(log.path()).unwrap();
+    assert!(lines.contains("keryx exchange ended"), "{lines}");
+    // iroh logs the reason at DEBUG, under its own name and with the line break escaped.
+    assert!(lines.contains("MARKER"), "INSTRUMENT: it arrived: {lines}");
+    let ours: Vec<_> = lines
+        .lines()
+        .filter(|line| line.contains(" mesh: ") && line.contains("MARKER"))
+        .collect();
+    assert!(ours.is_empty(), "{ours:?}");
+    seat.stop().await;
 }

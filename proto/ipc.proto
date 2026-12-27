@@ -585,6 +585,63 @@ message QueryInstalledGrantsResponse {
   // Absent = nothing installed. Message presence rather than a bool, so "not
   // installed" cannot coexist with a sequence or a record list.
   InstalledGrantSetProto installed_set = 6;
+  // future/0102: what the other members of the installed member list have, one
+  // entry for each, by device UUID. From memory: this read asks nobody. Empty on
+  // a seat without mesh.
+  repeated MemberSignedStateProto members = 7;
+}
+
+// What another seat of the mesh has, by its own answer in the last exchange that
+// both proofs held in, compared with what decides on THIS seat now. A seat that
+// was taken over can lie about itself.
+message MemberSignedStateProto {
+  string device_uuid = 1;
+  // Whether it has a live presence connection with this seat.
+  bool connected = 2;
+  // When it last answered, by this seat's clock. Absent = never since proxd
+  // started here.
+  optional uint64 last_exchange_at_unix = 3;
+  // Whether it gives its member list and its grant set to other seats. Absent =
+  // not known.
+  optional bool serves_signed_state = 4;
+  // It is connected and does not offer the exchange. A guess: somebody on the
+  // way can forge that answer.
+  bool older_build_suspected = 5;
+  // off | audit | on (append-only), as it says. "" = not known.
+  string posture = 6;
+  // Whether it serves mesh SSH, and whether it signs for other seats. Absent =
+  // not known.
+  optional bool serves_ssh = 7;
+  optional bool serves_ssh_agent = 8;
+  // Its member list and its grant set. Absent = neither it nor this seat has one.
+  SignedArtifactStateProto list = 9;
+  SignedArtifactStateProto set = 10;
+}
+
+message SignedArtifactStateProto {
+  // Append-only:
+  //   in_force      it has the one that decides here, and it decides there
+  //   stale         it has that one, and refuses everything by it
+  //   not_saved     it has that one, and a restart may lose it
+  //   older, newer  it has one with a lower or a higher number
+  //   conflict      it has another one with the same number
+  //   none          it has none, and this seat has one
+  //   refused       it refused the newest one it knows, and has none in force
+  //   waiting       it has not judged the newest one it knows, and has none
+  //                 in force
+  //   other_root    it belongs to another mesh root
+  //   proof_refused this seat refused its proof, so its word does not count
+  //   not_confirmed no answer that this seat can go by now
+  string state = 1;
+  // The number of the one it has; a member list's is its epoch.
+  optional uint64 seq = 2;
+  // A word of this build, never the other seat's text; "" = none, or one this
+  // build does not know.
+  //   refused        why it refused the set
+  //   proof_refused  why this seat refused its proof
+  //   not_confirmed  why it refused THIS seat's proof, or why this seat cannot
+  //                  make one
+  string reason = 3;
 }
 
 // The installed set's own facts. Everything here exists only BECAUSE a set is

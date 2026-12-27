@@ -4363,6 +4363,7 @@ mod tests {
             plane.clone(),
             record.clone(),
             proxenos_mesh::SavedList::default(),
+            Arc::new(crate::keryx_task::Asked::new(Arc::default())),
             audit,
             endpoint(1),
             serves,

@@ -386,6 +386,19 @@ impl GrantPlane {
             .map(str::to_owned)
     }
 
+    /// This seat's endpoint id.
+    pub fn local_endpoint_id(&self) -> [u8; 32] {
+        self.local_endpoint_id
+    }
+
+    /// The installed member list, as it is now.
+    pub fn membership(&self) -> AuthorizedSet {
+        self.authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// This seat's own cert expiry, when the installed snapshot binds it —
     /// [`Self::aging_check`]'s second deadline, resolved here so the poller
     /// needs no second handle on the membership set.

@@ -191,7 +191,7 @@ pub enum Standing {
     NotSaved = 3,
     /// The seat refused it.
     Refused = 4,
-    /// It waits for a member list that names the seat.
+    /// The seat has not judged it yet.
     Waiting = 5,
 }
 
