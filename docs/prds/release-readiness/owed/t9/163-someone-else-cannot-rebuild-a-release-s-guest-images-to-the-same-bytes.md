@@ -32,15 +32,15 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
 - Not covered: the signed macOS app, `proxd` and every other binary.
-- The release text needs no line on a differing Mac build: no release is made before this is done. Its two sentences on a
-  rebuild stand until this item's PR changes them with the operator's words (rr-release-guest-hashes-1 stays in force).
+- The release text names the command below and no longer podman (`rr-t9-163-snapshot-2`). Its paragraph on the old
+  container image stands only as long as a release carries that image, and goes with it.
 
 ## Candidate fix
 
 Plan approved by the operator on 2026-12-22, for the macOS, Firecracker and Windows guests since 2026-12-26
 (`rr-operator-guest-rebuild-three-1`).
-**Shipped so far:** the switch and the command, with their refusals under test (`docs/build/base-image.md`, "Rebuilding
-a guest image"). No release uses them yet. Left: the release's jobs, its list of hashes, and what keeps it true.
+**Shipped so far:** all of the below (`docs/build/base-image.md`, "Rebuilding a guest image"; `docs/build/release.md`).
+**Left:** no tag has run it, so this stays open until a rehearsal tag has made a draft with the list.
 
 - **One switch** for the three build scripts, `PROXENOS_GUEST_RELEASE=1`: the guest's program is compiled and the image
   packed in one container that we define, with packages from snapshot.debian.org at one committed date. Without the
