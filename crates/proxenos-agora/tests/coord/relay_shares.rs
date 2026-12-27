@@ -488,3 +488,35 @@ async fn the_journal_says_that_relayed_dials_were_left_unanswered() {
     crate::assert_names_none(&said, &[&id(MEMBER_SEED), &id(COORD_SEED), &mesh]);
     rig.stop().await;
 }
+
+/// The relay box's journal says when every handshake slot is held, with the
+/// counts by where the dials came from, and names no endpoint. Direct dials fill
+/// them: over the relay, one mesh cannot.
+#[tokio::test]
+async fn the_journal_says_that_every_handshake_slot_is_held() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let mut rig = Rig::start().await;
+    let coordinator = rig.coordinator(RELAYED).await;
+    let at = coordinator
+        .bound_sockets()
+        .into_iter()
+        .find(|addr| addr.is_ipv4())
+        .expect("a loopback v4 socket");
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    for datagram in first_flights(SLOTS).await.into_iter().flatten() {
+        socket.send_to(&datagram, at).await.unwrap();
+    }
+    let said = || journal_lines(&captured, "every inbound mesh handshake slot is held");
+    until("the line is in the journal", || !said().is_empty()).await;
+    // A second line would follow soon.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("unproven=64 proven=0 relayed=0"),
+        "{said:?}"
+    );
+    crate::assert_names_none(&said, &[&id(COORD_SEED)]);
+    rig.stop().await;
+}

@@ -1328,6 +1328,20 @@ pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 /// fills the slots must not choose how fast the log grows.
 const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
 
+/// Writes such a line where the endpoint's operator reads it: a seat's (one that
+/// has `HandshakeShares`) under `mesh`, a relay box's under `agora`, the only
+/// target of ours that its journal shows. That journal prints only the fields in
+/// agora's `JOURNAL_FIELDS`, so a field new to such a line goes there too.
+macro_rules! warn_on_slots {
+    ($seat:expr, $($line:tt)+) => {
+        if $seat {
+            tracing::warn!(target: "mesh", $($line)+);
+        } else {
+            tracing::warn!(target: "agora", $($line)+);
+        }
+    };
+}
+
 /// Whether such a line is due at `now`, the previous one written at `last`.
 fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.duration_since(last) >= FULL_SLOTS_LINE_EVERY)
@@ -2288,8 +2302,8 @@ impl MeshTransport for IrohTransport {
                                                 )
                                             };
                                             // Counts only: no address and no peer id.
-                                            tracing::warn!(
-                                                target: "mesh",
+                                            warn_on_slots!(
+                                                self.recipe.handshake_shares.is_some(),
                                                 unproven,
                                                 proven,
                                                 relayed,
@@ -2315,11 +2329,11 @@ impl MeshTransport for IrohTransport {
                                         let now = Instant::now();
                                         if full_slots_line_due(*unanswered_line_at, now) {
                                             *unanswered_line_at = Some(now);
-                                            // A count only: no peer id. The target is
-                                            // the one a relay box's journal shows.
-                                            tracing::warn!(
-                                                target: "agora",
-                                                count = std::mem::take(unanswered),
+                                            // A count only: no peer id.
+                                            let count = std::mem::take(unanswered);
+                                            warn_on_slots!(
+                                                self.recipe.handshake_shares.is_some(),
+                                                count,
                                                 "relayed dials left unanswered: their endpoint or their mesh already holds its share of the handshake slots"
                                             );
                                         }
@@ -5356,8 +5370,9 @@ mod tests {
     /// it again when they fill again within the minute. Twice as many stalled
     /// dials as slots wait before the first accept; a shortened deadline then
     /// ends the first ones, so the rest fill the slots a second time. The
-    /// endpoint shares out no slots by source, so that one address can hold them
-    /// all. The proven and relayed counts are not exercised here.
+    /// endpoint is a seat's, its shares as wide as the slots, so that one address
+    /// can hold them all; a relay box's line is pinned in agora's `relay_shares`.
+    /// The proven and relayed counts are not exercised here.
     #[tokio::test]
     async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
         #[derive(Clone, Default)]
@@ -5399,7 +5414,10 @@ mod tests {
             BindAddr::LoopbackOnly,
             None,
             SourceCap::off(),
-            None,
+            Some(HandshakeShares {
+                unproven: MAX_INFLIGHT_HANDSHAKES,
+                per_source: MAX_INFLIGHT_HANDSHAKES,
+            }),
         )
         .await
         .unwrap();
@@ -5428,7 +5446,7 @@ mod tests {
         .await;
         let said = said();
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
-        assert!(said[0].contains(" WARN "), "{said:?}");
+        assert!(said[0].contains(" WARN mesh: "), "{said:?}");
         assert!(
             said[0].contains("unproven=64 proven=0 relayed=0"),
             "{said:?}"
