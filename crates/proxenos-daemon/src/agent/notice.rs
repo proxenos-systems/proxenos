@@ -5,9 +5,10 @@
 //!
 //! The ssh-agent protocol's `SSH_AGENT_FAILURE` carries no text, so the
 //! local door tells a sandboxed agent WHY it was refused through a file,
-//! `/run/proxenos/agent-refusal`, that holds its latest refusal of any
-//! reason (decision 6). This module owns the line's grammar; where the line
-//! goes is the sandbox's [`proxenos_sandbox::agent::RefusalNotice`], built by
+//! `/run/proxenos/agent-refusal`, that holds its refusals, the newest first:
+//! one line per (key, reason) (decision 6, widened by `future/0214`). This
+//! module owns the line's grammar; which lines the file keeps, and where it
+//! goes, is the sandbox's [`proxenos_sandbox::agent::RefusalNotice`], built by
 //! its backend (the container tier's control directory, or a VM tier's
 //! tag-18 slot).
 //!
@@ -18,16 +19,12 @@
 //! chain records, so the notice never says anything the row does not.
 
 use proxenos_proto::audit::AgentRequestPayload;
+use proxenos_sandbox::agent::{AGENT_NOTICE_VERSION, RefusalLine};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-/// The first token of every notice line. It versions the GRAMMAR (decision
-/// 6, "Reversibility"); a gloss is UI copy and is re-worded without it.
-pub(crate) const NOTICE_VERSION: &str = "proxenos-agent-refusal/1";
-
-/// The notice file's whole content for one refusal, trailing newline
-/// included:
+/// The notice's line for one refusal, trailing newline included:
 ///
 /// `proxenos-agent-refusal/1 at=<RFC 3339 Z, whole seconds> reason=<registered>
 /// key=<SHA256:… or -> timeout_secs=<n or -> meaning="<gloss>"`
@@ -54,7 +51,7 @@ pub(crate) fn notice_line(
     let key = key.map_or("-", Fingerprint::as_str);
     let timeout = timeout_secs.map_or_else(|| "-".to_owned(), |secs| secs.to_string());
     Some(format!(
-        "{NOTICE_VERSION} at={at} reason={reason} key={key} timeout_secs={timeout} \
+        "{AGENT_NOTICE_VERSION} at={at} reason={reason} key={key} timeout_secs={timeout} \
          meaning=\"{gloss}\"\n"
     ))
 }
@@ -68,17 +65,19 @@ pub(crate) fn notice_line(
 /// can ever reach the file (`-` otherwise). `timeout_secs` is the effective
 /// timeout an ASK ran under — the value the request's grant row records
 /// (gortyn/6.4c) — and `None` (`-`) for every refusal that was not an ask.
+/// `covered` says whether a grant covers a key for this sandbox: only such a
+/// key gets lines of its own (`future/0214`).
 pub(crate) fn notice_for_row(
     at: OffsetDateTime,
     row: &AgentRequestPayload,
     timeout_secs: Option<u32>,
-) -> Option<String> {
+    covered: impl Fn(&Fingerprint) -> bool,
+) -> Option<RefusalLine> {
     if row.outcome != "refused" {
         return None;
     }
     let key = Fingerprint::parse(&row.key_fingerprint).ok();
-    let line = notice_line(at, &row.reason, key.as_ref(), timeout_secs);
-    if line.is_none() {
+    let Some(line) = notice_line(at, &row.reason, key.as_ref(), timeout_secs) else {
         // Unreachable past the compile-time bijection; if it ever fires, the
         // reason is off the registry, which is its own defect — say so loudly
         // rather than write a notice with no meaning.
@@ -87,6 +86,10 @@ pub(crate) fn notice_for_row(
             reason = %row.reason.escape_debug(),
             "agent refusal reason has no registered gloss; no notice written"
         );
-    }
-    line
+        return None;
+    };
+    Some(match key.filter(|key| covered(key)) {
+        Some(key) => RefusalLine::for_covered_key(key.as_str(), &row.reason, line),
+        None => RefusalLine::shared(&row.reason, line),
+    })
 }

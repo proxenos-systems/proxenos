@@ -161,28 +161,140 @@ pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 /// Every clone is the same sandbox's notice; no two sandboxes share one.
 ///
 /// The door calls [`Self::publish`] on every refusal BEFORE answering it (the
-/// PRD's flow, step 9; Q07). The latest refusal wins, and a line byte-identical
-/// to the one already published — `at=` included — is coalesced, not
+/// PRD's flow, step 9; Q07). The file keeps one line per (key, reason), the
+/// newest first (`RefusalHistory`; `future/0214`), and content byte-identical
+/// to what is already published — `at=` included — is coalesced, not
 /// rewritten (P6-8).
 #[derive(Clone)]
 pub struct RefusalNotice(Arc<NoticeTarget>);
+
+/// The first token of every line of the SSH refusal notice. It versions the
+/// GRAMMAR of a line; a gloss is UI copy and is re-worded without it.
+pub const AGENT_NOTICE_VERSION: &str = "proxenos-agent-refusal/1";
+
+/// How many of the keys a grant covers get lines of their own in one sandbox's
+/// notice. A later one uses the shared lines, so no key's line is ever pushed
+/// out to make room.
+pub const AGENT_NOTICE_KEYS: usize = 16;
+
+/// A key fingerprint's length: `SHA256:` and 43 characters of base64.
+const KEY_FINGERPRINT_LEN: usize = "SHA256:".len() + 43;
+
+/// The longest line the grammar can produce, newline included
+/// (`proxenos-daemon`'s `agent/notice.rs` builds it).
+pub const AGENT_NOTICE_LINE_MAX_BYTES: usize = AGENT_NOTICE_VERSION.len()
+    + " at=".len()
+    + crate::egress::notice::RFC3339_SECONDS_LEN
+    + " reason=".len()
+    + crate::egress::notice::longest(proxenos_audit::AGENT_REQUEST_REASONS)
+    + " key=".len()
+    + KEY_FINGERPRINT_LEN
+    + " timeout_secs=".len()
+    + "4294967295".len()
+    + " meaning=\"".len()
+    + proxenos_audit::AGENT_REFUSAL_GLOSS_MAX_BYTES
+    + "\"\n".len();
+
+/// The largest the notice file can ever be: a line for every reason, for each
+/// key that has lines of its own and once for all others together. It sizes the
+/// VM guest's run-dir tmpfs ([`crate::backend`]'s `GUEST_RUN_DIR_TMPFS_BYTES`).
+pub const AGENT_NOTICE_MAX_BYTES: usize = (AGENT_NOTICE_KEYS + 1)
+    * proxenos_audit::AGENT_REQUEST_REASONS.len()
+    * AGENT_NOTICE_LINE_MAX_BYTES;
+
+/// One refusal's line and the place it takes in the notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusalLine {
+    /// The refused key, if a grant covers it for this sandbox. `None` shares
+    /// one line per reason with every other such refusal, so a sandbox that
+    /// names keys of its own choice cannot grow the file.
+    covered_key: Option<String>,
+    reason: String,
+    /// The whole line, newline included.
+    line: String,
+}
+
+impl RefusalLine {
+    /// A refusal for a key that a grant covers for this sandbox.
+    pub fn for_covered_key(key: &str, reason: &str, line: String) -> Self {
+        Self {
+            covered_key: Some(key.to_owned()),
+            reason: reason.to_owned(),
+            line,
+        }
+    }
+
+    /// Any other refusal: no key, or one that no grant covers.
+    pub fn shared(reason: &str, line: String) -> Self {
+        Self {
+            covered_key: None,
+            reason: reason.to_owned(),
+            line,
+        }
+    }
+
+    /// The line itself, newline included.
+    pub fn as_str(&self) -> &str {
+        &self.line
+    }
+}
+
+/// What one sandbox's notice holds, newest first. A reader that takes only the
+/// first line gets the latest refusal. Nothing removes a line but a newer one
+/// for the same (key, reason): a served request changes nothing here.
+#[derive(Debug, Default)]
+struct RefusalHistory(Vec<RefusalLine>);
+
+impl RefusalHistory {
+    /// Put `new` first, in place of the older line for its (key, reason), and
+    /// return the file's whole content.
+    fn record(&mut self, mut new: RefusalLine) -> String {
+        if let Some(key) = &new.covered_key {
+            let own: std::collections::BTreeSet<&str> = self
+                .0
+                .iter()
+                .filter_map(|line| line.covered_key.as_deref())
+                .collect();
+            if !own.contains(key.as_str()) && own.len() >= AGENT_NOTICE_KEYS {
+                new.covered_key = None;
+            }
+        }
+        self.0
+            .retain(|old| old.covered_key != new.covered_key || old.reason != new.reason);
+        self.0.insert(0, new);
+        self.0.iter().map(|line| line.line.as_str()).collect()
+    }
+}
 
 enum NoticeTarget {
     /// The container tier (P6-9; the kickoff's Q4: the file, no frame): the
     /// sandbox's control directory on the host,
     /// `<state_dir>/sandbox-sockets/<id>`, which the guest sees read-only at
     /// `/run/proxenos` — so the guest can read the notice and never write
-    /// it. `last` is what the file holds, and its lock serializes the
-    /// compare, the write and the rename of every publish to this sandbox.
+    /// it. The lock serializes the record, the compare, the write and the
+    /// rename of every publish to this sandbox.
     #[cfg(unix)]
     ControlDir {
         dir: std::path::PathBuf,
-        last: std::sync::Mutex<Option<String>>,
+        file: std::sync::Mutex<NoticeFile>,
     },
     /// The VM tiers (P6-10; Q07): the per-sandbox latest-value slot the
     /// control channel's owner task drains as tag 18. Setting it takes no
-    /// exec or PTY capacity, and repeated notices collapse to the newest.
-    Slot(tokio::sync::watch::Sender<Option<Arc<str>>>),
+    /// exec or PTY capacity, and repeated notices collapse to the newest
+    /// content. The lock covers the record and the send.
+    Slot {
+        history: std::sync::Mutex<RefusalHistory>,
+        sender: tokio::sync::watch::Sender<Option<Arc<str>>>,
+    },
+}
+
+/// The container tier's file, as its writer knows it.
+#[cfg(unix)]
+#[derive(Debug, Default)]
+struct NoticeFile {
+    history: RefusalHistory,
+    /// What the file holds, once a publish has written it.
+    last: Option<String>,
 }
 
 /// The VM tiers' receiving end of a notice slot: the control channel's owner
@@ -193,7 +305,7 @@ pub type NoticeSlot = tokio::sync::watch::Receiver<Option<Arc<str>>>;
 /// What one [`RefusalNotice::publish`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Published {
-    /// The notice now holds the new line.
+    /// The notice now holds the new content.
     Replaced,
     /// It already held exactly these bytes, so nothing was rewritten (P6-8).
     Coalesced,
@@ -207,17 +319,21 @@ impl RefusalNotice {
     pub fn control_dir(dir: std::path::PathBuf) -> Self {
         Self(Arc::new(NoticeTarget::ControlDir {
             dir,
-            last: std::sync::Mutex::new(None),
+            file: std::sync::Mutex::default(),
         }))
     }
 
     /// A VM tier's notice and the slot its control channel drains.
     pub fn slot() -> (Self, NoticeSlot) {
         let (sender, receiver) = tokio::sync::watch::channel(None);
-        (Self(Arc::new(NoticeTarget::Slot(sender))), receiver)
+        let target = NoticeTarget::Slot {
+            history: std::sync::Mutex::default(),
+            sender,
+        };
+        (Self(Arc::new(target)), receiver)
     }
 
-    /// Publish `line` — the notice file's whole content — returning once it
+    /// Record `line` and publish the notice file's whole content, returning once it
     /// is where the guest reads it: renamed into the control directory
     /// (container), or set in the slot (VM; the frame follows as soon as the
     /// channel's shared connection is free — a slot is not a promise of zero
@@ -225,15 +341,18 @@ impl RefusalNotice {
     /// previous notice in place, and it is the door's to log: the notice is
     /// legibility, never a control, so a failed write never changes an
     /// answer.
-    pub async fn publish(&self, line: String) -> std::io::Result<Published> {
+    pub async fn publish(&self, line: RefusalLine) -> std::io::Result<Published> {
         match &*self.0 {
-            NoticeTarget::Slot(slot) => {
-                let line: Arc<str> = line.into();
-                let replaced = slot.send_if_modified(|current| {
-                    if current.as_deref() == Some(&*line) {
+            NoticeTarget::Slot { history, sender } => {
+                let mut history = history
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let content: Arc<str> = history.record(line).into();
+                let replaced = sender.send_if_modified(|current| {
+                    if current.as_deref() == Some(&*content) {
                         false
                     } else {
-                        *current = Some(line.clone());
+                        *current = Some(content.clone());
                         true
                     }
                 });
@@ -250,7 +369,7 @@ impl RefusalNotice {
                 // connection torn down) cannot leave a half-published line or
                 // interleave with the next writer.
                 let target = Arc::clone(&self.0);
-                tokio::task::spawn_blocking(move || target.write_control_dir(&line))
+                tokio::task::spawn_blocking(move || target.write_control_dir(line))
                     .await
                     .map_err(std::io::Error::other)?
             }
@@ -267,11 +386,11 @@ impl RefusalNotice {
     #[cfg(all(unix, any(test, feature = "test-seams")))]
     pub fn hold_writer(&self) -> Option<NoticeWriterHold<'_>> {
         match &*self.0 {
-            NoticeTarget::ControlDir { last, .. } => Some(NoticeWriterHold(
-                last.lock()
+            NoticeTarget::ControlDir { file, .. } => Some(NoticeWriterHold(
+                file.lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
             )),
-            NoticeTarget::Slot(_) => None,
+            NoticeTarget::Slot { .. } => None,
         }
     }
 }
@@ -280,7 +399,7 @@ impl RefusalNotice {
 #[cfg(all(unix, any(test, feature = "test-seams")))]
 pub struct NoticeWriterHold<'a>(
     #[allow(dead_code, reason = "held for its Drop, never read")]
-    std::sync::MutexGuard<'a, Option<String>>,
+    std::sync::MutexGuard<'a, NoticeFile>,
 );
 
 #[cfg(all(unix, any(test, feature = "test-seams")))]
@@ -298,7 +417,7 @@ impl std::fmt::Debug for RefusalNotice {
                 .debug_struct("RefusalNotice::ControlDir")
                 .field("dir", dir)
                 .finish_non_exhaustive(),
-            NoticeTarget::Slot(_) => f
+            NoticeTarget::Slot { .. } => f
                 .debug_struct("RefusalNotice::Slot")
                 .finish_non_exhaustive(),
         }
@@ -306,22 +425,24 @@ impl std::fmt::Debug for RefusalNotice {
 }
 
 impl NoticeTarget {
-    /// The container tier's write: coalesce a byte-identical line, else
-    /// publish `line` as `agent-refusal`'s whole content through
-    /// [`write_control_dir_file`], all under `last`'s lock.
+    /// The container tier's write: record `line`, coalesce byte-identical
+    /// content, else publish it as `agent-refusal`'s whole content through
+    /// [`write_control_dir_file`], all under the one lock. A line whose write
+    /// failed stays recorded, so the next publish carries it.
     #[cfg(unix)]
-    fn write_control_dir(&self, line: &str) -> std::io::Result<Published> {
-        let Self::ControlDir { dir, last } = self else {
+    fn write_control_dir(&self, line: RefusalLine) -> std::io::Result<Published> {
+        let Self::ControlDir { dir, file } = self else {
             unreachable!("only a ControlDir notice is written to a directory");
         };
-        let mut last = last
+        let mut file = file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if last.as_deref() == Some(line) {
+        let content = file.history.record(line);
+        if file.last.as_deref() == Some(content.as_str()) {
             return Ok(Published::Coalesced);
         }
-        write_control_dir_file(dir, AGENT_REFUSAL_FILENAME, line)?;
-        *last = Some(line.to_owned());
+        write_control_dir_file(dir, AGENT_REFUSAL_FILENAME, &content)?;
+        file.last = Some(content);
         Ok(Published::Replaced)
     }
 }
@@ -817,6 +938,148 @@ mod tests {
     // gortyn/6.2: the refusal notice's two targets.
     // ============================================================
 
+    /// A refusal under the shared line of one reason: each one replaces the
+    /// last, so the file's content is `line` alone.
+    fn shared(line: &str) -> RefusalLine {
+        RefusalLine::shared("forbidden_type", line.to_owned())
+    }
+
+    /// A refusal of `reason` for `key`, whose line names both and `n`.
+    fn covered(key: &str, reason: &str, n: usize) -> RefusalLine {
+        RefusalLine::for_covered_key(key, reason, format!("{n} {key} {reason}\n"))
+    }
+
+    /// `future/0214`: a decline stays readable after a later refusal of
+    /// another key, of another reason for the same key, and of a key that no
+    /// grant covers; the newest line is first. The same content reaches the
+    /// container tier's file and the VM tiers' slot.
+    #[tokio::test]
+    async fn a_decline_stays_readable_after_later_refusals_on_both_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
+        let (slot, receiver) = RefusalNotice::slot();
+        let steps = [
+            (
+                covered("K1", "approval_declined", 1),
+                "1 K1 approval_declined\n",
+            ),
+            (
+                covered("K2", "key_not_covered", 2),
+                "2 K2 key_not_covered\n1 K1 approval_declined\n",
+            ),
+            (
+                covered("K1", "approval_timeout", 3),
+                "3 K1 approval_timeout\n2 K2 key_not_covered\n1 K1 approval_declined\n",
+            ),
+            (
+                RefusalLine::shared("key_not_covered", "4 other\n".into()),
+                "4 other\n3 K1 approval_timeout\n2 K2 key_not_covered\n\
+                 1 K1 approval_declined\n",
+            ),
+            // The same (key, reason) again: its line moves to the front.
+            (
+                covered("K1", "approval_declined", 5),
+                "5 K1 approval_declined\n4 other\n3 K1 approval_timeout\n\
+                 2 K2 key_not_covered\n",
+            ),
+        ];
+        for (line, want) in steps {
+            assert_eq!(
+                file.publish(line.clone()).await.unwrap(),
+                Published::Replaced
+            );
+            assert_eq!(slot.publish(line).await.unwrap(), Published::Replaced);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
+                want
+            );
+            assert_eq!(receiver.borrow().as_deref(), Some(want));
+        }
+    }
+
+    /// `future/0214`: the first [`AGENT_NOTICE_KEYS`] covered keys have lines of
+    /// their own for the sandbox's life. A later one uses the shared line of
+    /// its reason and pushes nothing out, however often it is refused, and an
+    /// earlier key still updates its own line.
+    #[test]
+    fn a_key_past_the_limit_uses_the_shared_line_and_removes_nothing() {
+        let mut history = RefusalHistory::default();
+        let mut own = String::new();
+        for n in 0..AGENT_NOTICE_KEYS {
+            own = history.record(covered(&format!("K{n}"), "key_not_covered", n));
+        }
+        assert_eq!(history.0.len(), AGENT_NOTICE_KEYS);
+        for (key, n) in [("LATE1", 100), ("LATE2", 101), ("LATE1", 102)] {
+            assert_eq!(
+                history.record(covered(key, "key_not_covered", n)),
+                format!("{n} {key} key_not_covered\n{own}")
+            );
+        }
+        let again = history.record(covered("K0", "key_not_covered", 103));
+        assert!(
+            again.starts_with("103 K0 key_not_covered\n102 LATE1 key_not_covered\n"),
+            "{again}"
+        );
+        assert_eq!(history.0.len(), AGENT_NOTICE_KEYS + 1);
+        // An own key's NEW reason is a line of its own even at the limit.
+        history.record(covered("K0", "approval_declined", 104));
+        assert_eq!(history.0[0].covered_key.as_deref(), Some("K0"));
+        assert_eq!(history.0.len(), AGENT_NOTICE_KEYS + 2);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 256,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// The property twin of the two tables above, over any sequence of
+        /// refusals of 20 covered keys (more than have lines of their own) and
+        /// of other ones, for every registered reason. After each one:
+        /// - the newest refusal's line is first;
+        /// - no other line changed, but the older one for the same place left;
+        /// - a refusal of a key no grant covers changes no covered key's line;
+        /// - at most [`AGENT_NOTICE_KEYS`] keys have lines of their own, and
+        ///   the file stays within [`AGENT_NOTICE_MAX_BYTES`] at the longest
+        ///   line.
+        #[test]
+        fn a_refusal_replaces_only_its_own_older_line(
+            refusals in proptest::collection::vec(
+                (
+                    proptest::option::of(0usize..20),
+                    0usize..proxenos_audit::AGENT_REQUEST_REASONS.len(),
+                ),
+                1..200,
+            ),
+        ) {
+            let mut history = RefusalHistory::default();
+            for (n, (key, reason)) in refusals.into_iter().enumerate() {
+                let reason = proxenos_audit::AGENT_REQUEST_REASONS[reason];
+                let line = format!("{n:0>width$}\n", width = AGENT_NOTICE_LINE_MAX_BYTES - 1);
+                let new = match key {
+                    Some(key) => RefusalLine::for_covered_key(&format!("K{key}"), reason, line.clone()),
+                    None => RefusalLine::shared(reason, line.clone()),
+                };
+                let before = history.0.clone();
+                let content = history.record(new);
+                proptest::prop_assert!(content.starts_with(&line));
+                proptest::prop_assert!(content.len() <= AGENT_NOTICE_MAX_BYTES);
+                let first = history.0[0].clone();
+                if key.is_none() {
+                    proptest::prop_assert_eq!(&first.covered_key, &None);
+                }
+                let kept: Vec<_> = before
+                    .into_iter()
+                    .filter(|old| (&old.covered_key, &old.reason) != (&first.covered_key, &first.reason))
+                    .collect();
+                proptest::prop_assert_eq!(&history.0[1..], &kept[..]);
+                let own: std::collections::BTreeSet<_> =
+                    history.0.iter().filter_map(|line| line.covered_key.as_ref()).collect();
+                proptest::prop_assert!(own.len() <= AGENT_NOTICE_KEYS);
+            }
+        }
+    }
+
     fn inode(path: &std::path::Path) -> u64 {
         use std::os::unix::fs::MetadataExt as _;
         std::fs::symlink_metadata(path).unwrap().ino()
@@ -848,14 +1111,17 @@ mod tests {
 
         let a = "proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=a\n";
         let b = "proxenos-agent-refusal/1 at=2026-09-29T17:04:32Z reason=a\n";
-        assert_eq!(notice.publish(a.into()).await.unwrap(), Published::Replaced);
+        assert_eq!(
+            notice.publish(shared(a)).await.unwrap(),
+            Published::Replaced
+        );
         let first = inode(&file);
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o644);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
 
         assert_eq!(
-            notice.publish(a.into()).await.unwrap(),
+            notice.publish(shared(a)).await.unwrap(),
             Published::Coalesced
         );
         assert_eq!(
@@ -864,11 +1130,17 @@ mod tests {
             "a byte-identical line is not rewritten"
         );
 
-        assert_eq!(notice.publish(b.into()).await.unwrap(), Published::Replaced);
+        assert_eq!(
+            notice.publish(shared(b)).await.unwrap(),
+            Published::Replaced
+        );
         assert_ne!(inode(&file), first, "a changed `at=` is a new line");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), b);
 
-        assert_eq!(notice.publish(a.into()).await.unwrap(), Published::Replaced);
+        assert_eq!(
+            notice.publish(shared(a)).await.unwrap(),
+            Published::Replaced
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
         assert!(
             dot_names(dir.path()).is_empty(),
@@ -892,14 +1164,14 @@ mod tests {
         std::os::unix::fs::symlink(&victim, dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
 
         let notice = RefusalNotice::control_dir(dir.clone());
-        notice.publish("line\n".into()).await.unwrap();
+        notice.publish(shared("line\n")).await.unwrap();
         let meta = std::fs::symlink_metadata(dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
         assert!(meta.file_type().is_file(), "{:?}", meta.file_type());
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
 
         let gone = parent.path().join("gone");
         let orphan = RefusalNotice::control_dir(gone.clone());
-        assert!(orphan.publish("line\n".into()).await.is_err());
+        assert!(orphan.publish(shared("line\n")).await.is_err());
         assert!(!gone.exists(), "the notice must never create the directory");
     }
 
@@ -914,7 +1186,7 @@ mod tests {
             .expect("a container notice has a writer");
         let publishing = tokio::spawn({
             let notice = notice.clone();
-            async move { notice.publish("line\n".into()).await }
+            async move { notice.publish(shared("line\n")).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(
@@ -944,14 +1216,17 @@ mod tests {
         assert!(slot.borrow().is_none());
         for n in 0..100 {
             assert_eq!(
-                notice.publish(format!("line {n}\n")).await.unwrap(),
+                notice
+                    .publish(shared(&format!("line {n}\n")))
+                    .await
+                    .unwrap(),
                 Published::Replaced
             );
         }
         assert!(slot.has_changed().unwrap());
         assert_eq!(slot.borrow_and_update().as_deref(), Some("line 99\n"));
         assert_eq!(
-            notice.publish("line 99\n".into()).await.unwrap(),
+            notice.publish(shared("line 99\n")).await.unwrap(),
             Published::Coalesced
         );
         assert!(!slot.has_changed().unwrap(), "a repeat raises no change");

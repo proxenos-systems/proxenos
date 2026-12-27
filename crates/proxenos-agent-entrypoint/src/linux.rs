@@ -1746,10 +1746,10 @@ fn control_loop(
                 }
             }
             Some(ScfBody::AgentRefusalNotice(notice)) => {
-                // gortyn/6.2 (P6-10): the latest agent refusal, as the whole
+                // gortyn/6.2 (P6-10): the agent refusal notice, as the whole
                 // content of /run/proxenos/agent-refusal. The daemon sends the
-                // newest line whenever it changes; each replaces the file. An
-                // empty line is a fault, not a delivery: nothing is written.
+                // newest content whenever it changes; each replaces the file.
+                // An empty one is a fault, not a delivery: nothing is written.
                 // A failure leaves the previous notice in place — the file is
                 // legibility, never a control.
                 if notice.line.is_empty() {

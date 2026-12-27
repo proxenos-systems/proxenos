@@ -823,8 +823,8 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
 
 /// The fixed gloss each [`AGENT_REQUEST_REASONS`] member carries into a
 /// sandbox's refusal notice (gortyn/6.2, P6-8): the `meaning="…"` field of
-/// `/run/proxenos/agent-refusal`, the one line an agent inside the sandbox
-/// reads to learn why the brokered agent refused it (the ssh-agent protocol's
+/// each line in `/run/proxenos/agent-refusal`, the file an agent inside the
+/// sandbox reads to learn why the brokered agent refused it (the ssh-agent protocol's
 /// FAILURE carries no text). Each gloss says what happened and what to do,
 /// and never invites a blind retry where retrying cannot help.
 ///

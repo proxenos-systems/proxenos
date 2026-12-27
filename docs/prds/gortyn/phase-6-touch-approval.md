@@ -2359,6 +2359,13 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     FIRST `at=`, which the flagship's stale-`at=` check would flag. An agent alternating
     keys defeats coalescing — on the VM tiers Q07's latest-value slot then
     collapses the frames — and the general rate is `future/0169`.)*
+  - *Superseded in part 2026-12-27 (`future/0214`, after an attended run in
+    which a second refusal replaced the operator's decline 9 s later):* the
+    file holds one line per (key, reason), the newest first, instead of the
+    latest refusal alone, and the gloss of `approval_declined` is re-worded.
+    A line's grammar, the content rule and the coalescing are unchanged. The
+    run folder grows with it: 17,408,000 bytes. Text: invariants.md, "The
+    refusal notice says why, and nothing else".
   - A gloss for EVERY `AGENT_REQUEST_REASONS` member.
   - *Pin:* a completeness test (a registered reason with no gloss fails the
     build); a proptest that no request byte reaches the file; a coalescing

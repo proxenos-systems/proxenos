@@ -116,6 +116,9 @@ No harness knowledge is involved.
    several model-catalogue hosts. In a shared latest-value file, one of
    those can replace `approval_declined` seconds after it is written. The
    agent would then read the wrong reason and may retry the declined push.
+   *(2026-12-27: a second SSH refusal could do the same within the file, and
+   did in an attended run. `agent-refusal` now keeps one line per key and
+   reason, the newest first; it still shares nothing with egress.)*
 3. **An egress notice file is its own file, keyed by a closed vocabulary,**
    not a latest value, and it is the default.
    - Within egress the same overwrite holds: the agent's own refusal can be

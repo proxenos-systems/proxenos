@@ -2580,8 +2580,13 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     let line_b = "proxenos-agent-refusal/1 at=2026-09-30T01:00:01Z reason=forbidden_type key=- \
                   timeout_secs=- meaning=\"this agent never adds, removes or locks keys; only \
                   listing keys and signing are available\"\n";
-    notice_of(a).publish(line_a.into()).await.unwrap();
-    notice_of(b).publish(line_b.into()).await.unwrap();
+    let publish = |id, reason: &str, line: &str| {
+        let line = proxenos_sandbox::agent::RefusalLine::shared(reason, line.into());
+        let notice = notice_of(id);
+        async move { notice.publish(line).await }
+    };
+    publish(a, "key_not_covered", line_a).await.unwrap();
+    publish(b, "forbidden_type", line_b).await.unwrap();
     assert_eq!(
         sh_in(&harness, a, &format!("cat {path}")).await,
         (Some(0), line_a.into())

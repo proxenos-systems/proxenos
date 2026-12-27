@@ -40,7 +40,7 @@ message SandboxControlFrame {
     // entrypoint. The container tier gets the same two files by a
     // read-only bind of its control directory; a VM has no such bind.
     SshClientFiles ssh_client_files = 17;
-    // gortyn/6.2: the brokered agent's latest refusal notice for the VM
+    // gortyn/6.2: the brokered agent's refusal notice for the VM
     // tiers, daemon -> entrypoint. The container tier gets the same file
     // through its read-only control-directory bind.
     AgentRefusalNotice agent_refusal_notice = 18;
@@ -266,15 +266,17 @@ message SshClientFiles {
 }
 
 // Daemon -> entrypoint (gortyn/6.2): the sandbox's refusal notice for the VM
-// tiers — the latest refusal the local agent door answered, of any reason,
-// which the entrypoint installs as `/run/proxenos/agent-refusal` (a sibling
+// tiers — what the local agent door refused, of any reason, which the
+// entrypoint installs as `/run/proxenos/agent-refusal` (a sibling
 // temp name opened O_EXCL | O_NOFOLLOW, renamed into place, mode 0644). The
 // file is absent until the first refusal. The ssh-agent protocol's FAILURE
 // carries no text, so this file (and the pointer in a human-in-loop key's
 // comment) is how an agent in the sandbox learns why it was refused.
 //
 // `line` is the file's exact content, its trailing newline included —
-// byte-identical to the container tier's file: one line,
+// byte-identical to the container tier's file: since future/0214 one line for
+// each (key, reason) refused, the newest first (the field keeps the name it
+// had when the file held one line),
 // `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
 // fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every
 // field is a registered string or a fixed gloss; no guest byte but the

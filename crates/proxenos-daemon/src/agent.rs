@@ -67,7 +67,7 @@ use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::AgentRequestPayload;
 use proxenos_sandbox::agent::{
     AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentForwardScope, AgentScope,
-    BoxedAgentStream, RefusalNotice,
+    BoxedAgentStream, RefusalLine, RefusalNotice,
 };
 use proxenos_ssh_agent_broker::connection::{Outcome, Record, Step};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -494,6 +494,7 @@ impl AgentBroker {
                             time::OffsetDateTime::now_utc(),
                             &denied.row,
                             None,
+                            |key| coverage.covers(key),
                         );
                         self.record_request(denied.actor, denied.row, started).await;
                         publish_notice(notice, sandbox, line).await;
@@ -646,8 +647,12 @@ impl AgentBroker {
                 // tier's slot set. `None` for a served request (an `audit`
                 // advisory collapse included), so nothing is written. An ask's
                 // refusal carries the timeout its row records (gortyn/6.4c).
-                let line =
-                    notice::notice_for_row(time::OffsetDateTime::now_utc(), &row, timeout_secs);
+                let line = notice::notice_for_row(
+                    time::OffsetDateTime::now_utc(),
+                    &row,
+                    timeout_secs,
+                    |key| coverage.covers(key),
+                );
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
                 publish_notice(notice, sandbox, line).await;
@@ -1094,7 +1099,7 @@ where
 /// failed write is a WARN, the previous notice stays, and the refusal is
 /// answered regardless.
 #[cfg_attr(windows, allow(dead_code))]
-async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<String>) {
+async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<RefusalLine>) {
     let Some(line) = line else {
         return;
     };
@@ -1182,6 +1187,13 @@ struct DoorCoverage {
 }
 
 impl DoorCoverage {
+    /// Whether a standing record or an allowance covers `key`: the keys that
+    /// get lines of their own in the sandbox's refusal notice. None at `off`.
+    #[cfg_attr(windows, allow(dead_code))]
+    fn covers(&self, key: &Fingerprint) -> bool {
+        self.standing.contains(key) || self.allowance.contains(key)
+    }
+
     /// The broker's view, with the pointer a human-in-loop key's comment
     /// carries for this sandbox. The hook is ALWAYS filled — that is how the
     /// broker tells the local door from the tenant and the forwarding door

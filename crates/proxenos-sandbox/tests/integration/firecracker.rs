@@ -2331,15 +2331,15 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
         .await
         .unwrap();
     let capture = capture_of(&fx, brokered.id);
-    // The frame cap plus four pages: tag 17's two files and the refusal
-    // notice with its staging sibling (the gortyn/phase-6 security review's
-    // S8), plus the egress refusal notice at its bound with its staging
-    // sibling (`future/0214`; `GUEST_RUN_DIR_TMPFS_BYTES` is crate-private,
-    // so spelled here).
+    // The frame cap plus two pages, tag 17's two files, plus each refusal
+    // notice at its bound with its staging sibling (the gortyn/phase-6
+    // security review's S8; `future/0214`; `GUEST_RUN_DIR_TMPFS_BYTES` is
+    // crate-private, so spelled here).
     let run_dir_token = format!(
         "proxenos.tmpfs.1=/run/proxenos:{}",
         proxenos_ipc::MAX_FRAME_BYTES
-            + 4 * 4096
+            + 2 * 4096
+            + 2 * proxenos_sandbox::agent::AGENT_NOTICE_MAX_BYTES.div_ceil(4096) * 4096
             + 2 * proxenos_sandbox::egress::notice::EGRESS_NOTICE_MAX_BYTES.div_ceil(4096) * 4096
     );
     assert_eq!(
@@ -5057,7 +5057,8 @@ async fn guest_notice_reads(fx: &Fixture, id: SandboxId, want: &str) -> String {
 /// - One line arrives byte-identical, mode 0644.
 /// - A burst of distinct lines, published while an exec streams output over
 ///   the same channel (the slot takes no FIFO capacity and collapses to the
-///   newest), ends with the guest holding the NEWEST.
+///   newest), ends with the guest holding the NEWEST content: one line for
+///   each reason, the newest first.
 /// - The writer leaves no staging file behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
@@ -5095,7 +5096,11 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
 
     let base = OffsetDateTime::now_utc();
     let first = notice_line(base, "key_not_covered");
-    notice.publish(first.clone()).await.expect("set the slot");
+    let shared = proxenos_sandbox::agent::RefusalLine::shared;
+    notice
+        .publish(shared("key_not_covered", first.clone()))
+        .await
+        .expect("set the slot");
     assert_eq!(
         guest_notice_reads(&fx, sandbox.id, &first).await,
         first,
@@ -5107,25 +5112,35 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
     // The burst: 64 distinct lines (a second apart, cycling through the
     // registered reasons), one every 5 ms while an exec streams about 2 MB
     // of output in 40 chunks over the same control channel, so notice frames
-    // and exec output frames really interleave.
-    let lines: Vec<String> = (0..64)
+    // and exec output frames really interleave. The burst covers every reason,
+    // so what the file holds after it is the newest line of each reason, the
+    // newest first (`future/0214`).
+    let reasons = proxenos_audit::AGENT_REQUEST_REASONS;
+    let lines: Vec<(&str, String)> = (0..64)
         .map(|i| {
-            notice_line(
-                base + time::Duration::seconds(i64::from(i) + 1),
-                proxenos_audit::AGENT_REQUEST_REASONS
-                    [i as usize % proxenos_audit::AGENT_REQUEST_REASONS.len()],
-            )
+            let reason = reasons[i % reasons.len()];
+            let at = base + time::Duration::seconds(i as i64 + 1);
+            (reason, notice_line(at, reason))
         })
         .collect();
-    let newest = lines.last().expect("a burst").clone();
+    assert!(lines.len() > reasons.len(), "the burst covers every reason");
+    let newest: String = lines
+        .iter()
+        .rev()
+        .take(reasons.len())
+        .map(|(_, line)| line.as_str())
+        .collect();
     let streaming = exec_sh(
         &fx,
         sandbox.id,
         "for i in $(seq 40); do head -c 16384 /dev/zero | od -v; sleep 0.01; done",
     );
     let publishing = async {
-        for line in &lines {
-            notice.publish(line.clone()).await.expect("set the slot");
+        for (reason, line) in &lines {
+            notice
+                .publish(shared(reason, line.clone()))
+                .await
+                .expect("set the slot");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };

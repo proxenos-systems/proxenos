@@ -5,13 +5,14 @@
 //! twin. In-module rather than `tests/*_proptest.rs` because proxd is a
 //! BINARY crate (the P4-30 precedent in `forward_tests.rs`).
 
-use super::notice::{NOTICE_VERSION, notice_for_row, notice_line};
+use super::notice::{notice_for_row, notice_line};
 use super::{CoverageCheck, request_row};
 use proptest::prelude::*;
 use proxenos_audit::{AGENT_REQUEST_REASONS, agent_refusal_gloss};
 use proxenos_grants::DenyReason;
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::AgentRequestPayload;
+use proxenos_sandbox::agent::{AGENT_NOTICE_LINE_MAX_BYTES, AGENT_NOTICE_VERSION, RefusalLine};
 use proxenos_ssh_agent_broker::connection::{Connection, Step};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::framing::encode_frame;
@@ -68,7 +69,33 @@ fn the_notice_line_is_the_prds_grammar_byte_for_byte() {
             "{reason}"
         );
     }
-    assert_eq!(NOTICE_VERSION, "proxenos-agent-refusal/1");
+    assert_eq!(AGENT_NOTICE_VERSION, "proxenos-agent-refusal/1");
+}
+
+/// The bound that sizes the VM guest's run folder is the grammar's own: the
+/// longest line this module can build is exactly as long as the sandbox crate
+/// says, less what the longest gloss leaves of the gloss limit.
+#[test]
+fn no_line_is_longer_than_the_bound_the_run_folder_is_sized_by() {
+    let key = fp();
+    let gloss = |reason: &str| agent_refusal_gloss(reason).unwrap().len();
+    let longest_reason = AGENT_REQUEST_REASONS.iter().map(|r| r.len()).max().unwrap();
+    for reason in AGENT_REQUEST_REASONS {
+        let line = notice_line(
+            at("2026-09-29T17:04:31Z"),
+            reason,
+            Some(&key),
+            Some(u32::MAX),
+        )
+        .unwrap();
+        assert_eq!(
+            line.len(),
+            AGENT_NOTICE_LINE_MAX_BYTES
+                - (longest_reason - reason.len())
+                - (proxenos_audit::AGENT_REFUSAL_GLOSS_MAX_BYTES - gloss(reason)),
+            "{reason}"
+        );
+    }
 }
 
 /// No gloss, no line — never a blank `meaning`. Unreachable for a reason the
@@ -104,8 +131,13 @@ fn only_a_refused_row_writes_and_its_key_must_parse() {
         },
         ..Default::default()
     };
+    let uncovered = |_: &Fingerprint| false;
+    let shared = |reason: &str, timeout| {
+        let line = notice_line(at, reason, Some(&key), timeout).unwrap();
+        Some(RefusalLine::shared(reason, line))
+    };
     assert_eq!(
-        notice_for_row(at, &row("served", "", key.as_str()), None),
+        notice_for_row(at, &row("served", "", key.as_str()), None, uncovered),
         None
     );
     // The predicate is the OUTCOME, never the reason field: a served row
@@ -113,12 +145,22 @@ fn only_a_refused_row_writes_and_its_key_must_parse() {
     // today — `request_row` blanks it — which is why this row is built by
     // hand; it pins the trigger itself).
     assert_eq!(
-        notice_for_row(at, &row("served", "no_matching_grant", key.as_str()), None),
+        notice_for_row(
+            at,
+            &row("served", "no_matching_grant", key.as_str()),
+            None,
+            uncovered
+        ),
         None
     );
     assert_eq!(
-        notice_for_row(at, &row("refused", "no_matching_grant", key.as_str()), None),
-        notice_line(at, "no_matching_grant", Some(&key), None)
+        notice_for_row(
+            at,
+            &row("refused", "no_matching_grant", key.as_str()),
+            None,
+            uncovered
+        ),
+        shared("no_matching_grant", None)
     );
     // gortyn/6.4c: an ASK's refusal carries the timeout its grant row
     // records; the line takes it as given, and a refusal that was no ask
@@ -127,24 +169,41 @@ fn only_a_refused_row_writes_and_its_key_must_parse() {
         notice_for_row(
             at,
             &row("refused", "approval_timeout", key.as_str()),
-            Some(30)
+            Some(30),
+            uncovered
         ),
-        notice_line(at, "approval_timeout", Some(&key), Some(30))
+        shared("approval_timeout", Some(30))
     );
-    assert!(
+    // `future/0214`: a key a grant covers gets lines of its own; the line's
+    // bytes are the same.
+    assert_eq!(
         notice_for_row(
             at,
             &row("refused", "approval_declined", key.as_str()),
-            Some(90)
-        )
-        .unwrap()
-        .contains(" timeout_secs=90 ")
+            Some(90),
+            |asked| *asked == key
+        ),
+        Some(RefusalLine::for_covered_key(
+            key.as_str(),
+            "approval_declined",
+            notice_line(at, "approval_declined", Some(&key), Some(90)).unwrap()
+        ))
     );
     for hostile in ["SHA256:bad", "git; rm -rf /", "SHA256:\"quoted\"", "x\ny"] {
-        let line = notice_for_row(at, &row("refused", "key_not_covered", hostile), None).unwrap();
-        assert!(line.contains(" key=- "), "{hostile:?} → {line}");
-        assert!(!line.contains(hostile), "{hostile:?} leaked into {line}");
-        assert_eq!(line.matches('\n').count(), 1, "one line: {line:?}");
+        // Even with a grant that would cover anything: no key, no own line.
+        assert_eq!(
+            notice_for_row(
+                at,
+                &row("refused", "key_not_covered", hostile),
+                None,
+                |_| true
+            ),
+            Some(RefusalLine::shared(
+                "key_not_covered",
+                notice_line(at, "key_not_covered", None, None).unwrap()
+            )),
+            "{hostile:?}"
+        );
     }
 }
 
@@ -173,7 +232,7 @@ fn parse_notice(line: &str) -> Option<(String, String)> {
     let (head, meaning) = body.split_once(" meaning=\"")?;
     let meaning = meaning.strip_suffix('"')?;
     let mut fields = head.split(' ');
-    (fields.next()? == NOTICE_VERSION).then_some(())?;
+    (fields.next()? == AGENT_NOTICE_VERSION).then_some(())?;
     let at = fields.next()?.strip_prefix("at=")?;
     let shape = "0000-00-00T00:00:00Z";
     (at.len() == shape.len()
@@ -221,6 +280,7 @@ proptest! {
         covered in any::<bool>(),
         advisory in any::<bool>(),
         denial in 0usize..DENIALS.len(),
+        key_covered in any::<bool>(),
     ) {
         let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [7; 32]).public_blob();
         let (blob, payload) = match shape {
@@ -252,10 +312,11 @@ proptest! {
             "sandbox", "connection", record, posture, CoverageCheck::at(posture), None, None, 0,
         );
         let refused = row.outcome == "refused";
-        let line = notice_for_row(at("2026-09-29T17:04:31Z"), &row, None);
+        let line = notice_for_row(at("2026-09-29T17:04:31Z"), &row, None, |_| key_covered);
         prop_assert_eq!(line.is_some(), refused);
         if let Some(line) = line {
-            let parsed = parse_notice(&line);
+            let line = line.as_str();
+            let parsed = parse_notice(line);
             prop_assert!(parsed.is_some(), "off-grammar notice: {:?}", line);
             let (reason, key_field) = parsed.unwrap();
             prop_assert_eq!(&reason, &row.reason);
