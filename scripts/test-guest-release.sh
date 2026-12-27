@@ -3,12 +3,12 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # Hermetic table for the release mode of the guest images (assets/guest-release.sh,
-# assets/guest-apt-snapshot.sh, scripts/rebuild-guest-image.sh, owed
-# release-readiness t9/163). A real build takes
+# assets/guest-apt-snapshot.sh, scripts/rebuild-guest-image.sh,
+# scripts/check-guest-snapshot-age.sh, owed release-readiness t9/163). A real build takes
 # minutes and is whole, so the refusals fire only here. It runs the real build.sh
 # and build-kernel.sh of the macOS, Firecracker and Windows guests from a copy of
-# the tree, with the container engines, `cargo`, `apt-get` and the packing tools
-# replaced by fakes first on PATH.
+# the tree, with the container engines, `cargo`, `apt-get`, `curl` and the packing
+# tools replaced by fakes first on PATH.
 #
 # It does not show what a real container does with these scripts: only a real build
 # does.
@@ -96,6 +96,13 @@ export REAL_SUM
 cat >"$tmp/bin/sha256sum" <<'FAKE'
 #!/usr/bin/env bash
 case ${1:-} in --strict) exec $REAL_SUM "$@" ;; */vmlinux | */bzImage) echo "${KERNEL_SUM:-0000}  $1" ;; *) printf '%064d  %s\n' 1 "${1:--}" ;; esac
+FAKE
+# A release's list, or no such release.
+cat >"$tmp/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+echo "curl $*" >>"$CALLS"
+[ -n "${FAKE_SUMS:-}" ] || exit 22
+printf '%b' "$FAKE_SUMS"
 FAKE
 chmod +x "$tmp"/bin/* || instrument "no fakes"
 # With all but an engine, for the row without one.
@@ -348,6 +355,34 @@ git -C "$tmp/tree" config status.showUntrackedFiles no || instrument "no git set
 row a-file-that-git-is-told-to-hide 2 'the checkout has changes' rebuild macos
 checkout; echo "# changed" >>"$tmp/tree/rust-toolchain.toml"
 row a-changed-file 2 'the checkout has changes' rebuild macos
+
+# At a release's tag the hash comes from the release.
+checkout; git -C "$tmp/tree" -c tag.gpgsign=false tag v9.9.9 || instrument "no tag"
+listed="$same  proxenos-macos-guest.tar.zst\n$same  proxenos-firecracker-guest.tar.zst\n"
+FAKE_SUMS=$listed row the-releases-hash 0 MATCHES rebuild macos
+called the-list-of-this-tag "^curl .*/releases/download/v9\.9\.9/guest-images\.sha256$"
+FAKE_SUMS="$other  proxenos-macos-guest.tar.zst\n$same  proxenos-firecracker-guest.tar.zst\n" \
+    row another-hash-than-the-releases 1 'DOES NOT MATCH' rebuild macos
+FAKE_SUMS=$listed KERNEL_SUM="$(expected windows)" row a-release-without-a-windows-guest 0 'NOTHING COMPARED' rebuild windows
+: >"$CALLS"; row a-release-without-a-list 2 'guest-images.sha256; give the expected sha256 with --expect' rebuild macos
+uncalled a-release-without-a-list-builds-nothing '^docker build'
+: >"$CALLS"; FAKE_SUMS="Not Found\n" row a-list-without-the-guest 2 'does not name proxenos-macos-guest.tar.zst' rebuild macos
+uncalled a-list-without-the-guest-builds-nothing '^docker build'
+: >"$CALLS"; row a-given-hash-at-a-tag 0 MATCHES rebuild macos --expect "$same"
+uncalled a-given-hash-asks-no-release '^curl '
+
+# --- A release's package day: scripts/check-guest-snapshot-age.sh ---
+ago() { date -u -d "$1 days ago" +%Y%m%d 2>/dev/null || date -u -v"-$1d" +%Y%m%d; }
+tomorrow="$(date -u -d tomorrow +%Y%m%d 2>/dev/null || date -u -v+1d +%Y%m%d)"
+age() { echo "$1T000000Z" >"$tmp/tree/assets/guest-snapshot"; bash "$tmp/tree/scripts/check-guest-snapshot-age.sh"; }
+cp "$here/check-guest-snapshot-age.sh" "$tmp/tree/scripts/" || instrument "no age script"
+row a-package-day-of-today 0 'not older than 14 days' age "$(ago 0)"
+row a-package-day-14-days-ago 0 'not older than 14 days' age "$(ago 14)"
+row a-package-day-15-days-ago 1 'more than 14 days ago' age "$(ago 15)"
+row a-package-day-of-tomorrow 1 'still to come' age "$tomorrow"
+row a-package-day-that-is-no-date 1 'holds no date like' age 2026-12-26
+rm "$tmp/tree/assets/guest-snapshot"
+row no-package-day 1 'no assets/guest-snapshot' bash "$tmp/tree/scripts/check-guest-snapshot-age.sh"
 
 if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
     printf '{"run": %d, "failed": %d}\n' "$run" "$failed" >"$PANOPTEST_COUNTS_FILE" || instrument "counts not written"
