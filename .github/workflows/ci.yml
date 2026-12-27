@@ -322,8 +322,8 @@ jobs:
     # 2026-12-09; PRs only from 2026-10-08). The guest pool serves both: each
     # queued PR adds a run, up to three at once, beside open PRs' runs. #910's
     # PR run did this job in 12 min on guest eir-1; its hosted queue run took
-    # 36 min. The tree that lands now gets the Firecracker live tier (KVM,
-    # self-hosted only below). Main-push runs stay hosted: a push
+    # 36 min. The tree that lands now gets the Firecracker live tier (its
+    # verdict is self-hosted only, below). Main-push runs stay hosted: a push
     # that fast-forwards a green queue run skips this lane anyway.
     # linux-hosted-cache.yml keeps main's hosted rust-cache warm for the
     # failover: with LINUX_RUNNER unset, queue runs queued after it are hosted
@@ -541,7 +541,7 @@ jobs:
       - name: Embed this commit's Firecracker guest (self-hosted only)
         # The guests have /dev/kvm, so their proxd embeds this commit's guest
         # and the daemon's Firecracker-tier tests run instead of skipping on
-        # an absent tier. Hosted runners have no KVM and embed nothing. Four
+        # an absent tier. A hosted job embeds nothing. Four
         # exports for every later step:
         #
         # - PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE, before the first cargo
@@ -690,7 +690,8 @@ jobs:
         # Their bare "skipping" exits let a hosted run whose creates all
         # failed pass everything but the two probe tests. On the guests the
         # embed step above adds PROXENOS_REQUIRE_FIRECRACKER_TIER for the
-        # micro-VM tier's give-ups; hosted has no KVM, so it is not set here.
+        # micro-VM tier's give-ups; a hosted proxd embeds no guest, so it is
+        # not set here.
         # PROXENOS_REQUIRE_SSH_TOOLS does the same for every test that stands
         # up real OpenSSH (ssh, sshd, ssh-keygen, ssh-agent, ssh-add) and
         # skips where the host cannot: the ssh_e2e rig, the G5 rig and
@@ -760,10 +761,9 @@ jobs:
           fi
           echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
       - name: test (firecracker live tier, self-hosted only)
-        # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
-        # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
-        # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
-        # a first-class CI lane: measured 5 tests in 11.3s on frigg.
+        # A COVERAGE GAIN, not a speedup: the lane whose verdict counts for
+        # byzantion/8.x's micro-VM tier. Where this job is hosted, the
+        # informational steps below run the same tests.
         #
         # The GUEST is this commit's: a step above built it and the embed step
         # cached the archive. These tests boot two plain files, so
@@ -808,6 +808,93 @@ jobs:
           export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
           sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'
+      # GitHub's runners have /dev/kvm, closed to the job's own user until a
+      # chmod (measured 2026-12-26 on six machines: the live tests passed on
+      # each). So the live micro-VM tests run here too where this job is hosted:
+      # a fork's pull request, a push to main that runs this lane, and the
+      # failover. A first look, never a verdict:
+      # `continue-on-error` keeps a red one out of this job's result, and so out
+      # of ci-gate's. The steps come last, because no check above may see an
+      # open /dev/kvm. The restore, the guest's build and the tests each have a time
+      # limit of their own inside the job's.
+      - name: Open /dev/kvm (hosted only, informational)
+        id: hosted-kvm
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        env:
+          # As in guest-image-firecracker, whose comment names every copy.
+          FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
+        run: |
+          echo "vmlinux=$FCGUEST_VMLINUX_SHA256" >>"$GITHUB_OUTPUT"
+          # The machine is thrown away after this job.
+          if [ -e /dev/kvm ] && sudo chmod 0666 /dev/kvm && (exec 3<>/dev/kvm); then
+            echo "usable=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Restore the guest kernel's cache (hosted only, informational)
+        # The entry that guest-image-firecracker saves on main: the same paths,
+        # in its order, and the same key. Restored, never saved.
+        id: hosted-kernel
+        if: steps.hosted-kvm.outputs.usable == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/guest/vmlinux
+            ${{ runner.temp }}/guest/vmlinux.config
+          key: fcguest-kernel-${{ runner.os }}-${{ steps.hosted-kvm.outputs.vmlinux }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Build this commit's Firecracker guest (hosted only, informational)
+        # Built here and not taken from guest-image-firecracker: that would need
+        # an artifact, which anyone can download, with its sources beside it.
+        # Only with main's kernel: compiling one makes the image step take 20
+        # minutes (1203 s in run 49951761422), too long beside this job's 75.
+        # So a change of the kernel or of build.sh gets no live test here.
+        id: hosted-guest
+        if: steps.hosted-kernel.outputs.cache-hit == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          FCGUEST_VMLINUX_SHA256: ${{ steps.hosted-kvm.outputs.vmlinux }}
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c
+          assets/firecracker-guest/build.sh
+      - name: test (firecracker live tier, hosted only, informational)
+        # The self-hosted step above with the guest built here. The proxd tests
+        # of the micro-VM tier stay off: no proxd of this job embeds a guest.
+        id: hosted-live
+        if: steps.hosted-guest.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+          PROXENOS_FIRECRACKER_BINARY: ${{ runner.temp }}/fc-vmm/firecracker
+          PROXENOS_FIRECRACKER_GUEST_KERNEL: ${{ runner.temp }}/guest/vmlinux
+          PROXENOS_FIRECRACKER_GUEST_ROOTDISK: ${{ runner.temp }}/guest/rootdisk.ext4
+        run: |
+          set -euo pipefail
+          # The hosted hard limit leaves no room for shared folders: the
+          # workspace test step says why.
+          sudo prlimit --pid $$ --nofile=262144:262144
+          assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'
+      - name: Say how the hosted live tests went (hosted only, informational)
+        # A red step under `continue-on-error` looks green on the pull request.
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        env:
+          USABLE: ${{ steps.hosted-kvm.outputs.usable }}
+          KERNEL: ${{ steps.hosted-kernel.outputs.cache-hit }}
+          GUEST: ${{ steps.hosted-guest.outcome }}
+          LIVE: ${{ steps.hosted-live.outcome }}
+        run: |
+          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; main's kernel restored: ${KERNEL:-false}; guest built: ${GUEST:-skipped})"
+          echo "$line" >>"$GITHUB_STEP_SUMMARY"
+          [ "$LIVE" = success ] || echo "::warning::$line. This blocks nothing."
       - name: Report build-cache disk usage
         # Report only, never delete: eviction is a host concern (a daily
         # cargo-sweep timer), because a cleanup step here would add latency to
@@ -2256,7 +2343,7 @@ jobs:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
       # guest kernel"). The kernel cache below is keyed on it, verifies every
       # restore against it, and gates every save on it. A kernel repin updates
-      # this constant, the `linux` job's copy, branch-bundles.yml's and
+      # this constant, the `linux` job's two copies, branch-bundles.yml's and
       # release.yml's copies, and the doc baseline in the same commit.
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
