@@ -268,18 +268,26 @@ this sandbox; why: /run/proxenos/agent-refusal` instead. Every other key the
 sandbox is shown, and every key at `off` and `audit`, carries that second
 pointer too, because some requests are refused at every posture.
 
-**The notice, for harness authors.** Every refusal leaves one line in
-`/run/proxenos/agent-refusal` inside the sandbox:
+**The notice, for harness authors.** Every refusal leaves a line in
+`/run/proxenos/agent-refusal` inside the sandbox, the newest first:
 
 ```
 proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="the operator did not approve within the timeout; ask your user before retrying"
 ```
 
-- **It holds the latest refusal for this sandbox,** of any reason. `at=` is
-  when it was written, in UTC, to the second.
+- **It holds this sandbox's refusals,** one line for each key and reason, each
+  with the latest time it happened. `at=` is that time, in UTC, to the second.
+- **Read every line, not only the first.** After a decline, a second try with
+  another key puts its own refusal on top; the decline is still below it.
+- **A line is never removed.** A decline can still stand there after you have
+  said yes to a later request, so compare the times.
+- **Keys that no grant covers for this sandbox share one line per reason,**
+  which names the latest of them. So do all keys at `off`, and any past the
+  first 16.
 - **Match it to your request by time.** The refusal and the notice travel
-  separately, so to read the line for YOUR request, poll briefly until `at=` is
-  no earlier than the moment you sent the request, floored to the second.
+  separately, so to read the line for YOUR request, poll briefly until the
+  first line's `at=` is no earlier than the moment you sent the request,
+  floored to the second.
 - **Every value comes from a fixed list.** Nothing in the line is a byte from
   the guest, except the fingerprint of the key the request named. `key=` and
   `timeout_secs=` are `-` when they do not apply.

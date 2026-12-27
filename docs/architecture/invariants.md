@@ -1198,7 +1198,19 @@ See also `docs/architecture/sandboxing.md`,
   (`the_refusal_notice_has_one_file_name_on_every_tier`); the egress plane's is
   its own (the egress-notice bullet below), and neither ever replaces the other
   (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
-  LATEST refusal of ANY reason, per sandbox, as one line:
+  refusals of ANY reason, per sandbox: one line per (key, reason), each with its
+  latest time, the NEWEST FIRST, so a reader of the first line gets the latest
+  refusal and a later one never hides that the operator declined (`future/0214`;
+  `a_decline_stays_readable_after_later_refusals_on_both_targets`; the egress
+  file keeps a fixed order because no line there matters more for being new).
+  Only a key that a grant COVERS for the sandbox, standing or allowance (none at
+  `off`, where no coverage is read), gets lines of its own, and at most 16 such
+  keys (`AGENT_NOTICE_KEYS`); every other refusal goes to one shared line per
+  reason, which names the latest key. So no key the sandbox chooses grows the
+  file or pushes a line out (`a_key_past_the_limit_uses_the_shared_line_and_removes_nothing`,
+  `a_decline_stays_in_the_notice_through_a_flood_and_a_served_request`). A line
+  stays for the sandbox's life: a served request changes none, so a decline can
+  still stand there after a later approval. Each line is
   `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
   fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
   is a registered string or a fixed per-reason gloss
@@ -1216,12 +1228,12 @@ See also `docs/architecture/sandboxing.md`,
   at 0644 and renames it into place, and logs and skips an empty line
   (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
   The guest `/run/proxenos` tmpfs (AVF and Firecracker; HCS has none) is
-  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 4 * 4096 + 2 *
-  EGRESS_NOTICE_PAGE_BYTES`, the last the egress notice's largest file,
-  `EGRESS_NOTICE_MAX_BYTES`, rounded up to 4 KiB pages; that bound is derived
-  from the line grammar, the reason and group registries and the gloss bound,
-  never a literal), so tag 17's largest files AND a rewrite of EACH notice fit
-  and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
+  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 2 * 4096 + 2 *
+  AGENT_NOTICE_PAGE_BYTES + 2 * EGRESS_NOTICE_PAGE_BYTES`, the last two each
+  notice's largest file, `AGENT_NOTICE_MAX_BYTES` and `EGRESS_NOTICE_MAX_BYTES`,
+  rounded up to 4 KiB pages; both bounds are derived from the line grammar, the
+  registries, the key limit and the gloss bound, never a literal), so tag 17's
+  largest files AND a rewrite of EACH notice fit and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
   `future/0214`;
   `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
