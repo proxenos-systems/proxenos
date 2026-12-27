@@ -332,14 +332,14 @@ jobs:
     # the hosted default whatever the lever says.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
-    # default. Only the jobs that can land on hardware we own carry a timeout
-    # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
-    # gets 105. 75 of it is the linux-app-build budget: hosted was ~26 min warm
+    # default. This job, linux-app-check and linux-app-build take their limit
+    # from the runner they land on. The guests get 45. Hosted gets 105. 75 of it is the linux-app-build budget: hosted was ~26 min warm
     # (1585 s) and a cold run, after a toolchain bump, is longer. The other 30
     # are for the hosted Firecracker steps at the end, whose own limits add up
     # to that: `continue-on-error` does not cover this limit, so without them a
     # step that hangs could cancel the job after every check had passed. The
-    # queue's check timeout (120) bounds it from above.
+    # queue's check timeout (120) bounds it from above: a hosted queue run that
+    # uses all 105 leaves 15 for preflight, the wait for a runner and ci-gate.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 105 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
