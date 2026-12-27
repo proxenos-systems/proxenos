@@ -148,4 +148,5 @@ What each step printed:
 
 With only the iOS check red, the remediation step names only that lock. With both red it answers for each on its own.
 
-The root and `ee/` configurations do not report every unsound crate yet: `owed/release-readiness/t9/175`.
+The root and `ee/` configurations did not report every unsound crate then; they do since 2026-12-27:
+`owed/release-readiness/t9/175`.

@@ -1,11 +1,12 @@
 # owed/release-readiness/t9/175 — The advisory scan does not report every unsound advisory in the root and ee/ locks
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** Before 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the lane that built `future/0240`
+> **Fixed:** fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none the verdict comes from an advisory feed outside the repository that changes daily, so no test here can hold it; run none; applies when always
 
 ## The gap
 
@@ -30,6 +31,11 @@ What it hides today, measured 2026-12-23 with cargo-deny 0.20.2 and `unsound = "
 - *(Note, 2026-12-27: #1114 moved Tauri to 2.13.1 and with it `glib` to 0.22.11, so RUSTSEC-2024-0429 is fixed and
   there is no risk to accept. Measured on `main` at 5dcf30ac with cargo-deny 0.20.2, advisory-db 3efcfee5 and
   `unsound = "all"`: the root check fails on RUSTSEC-2026-0221 alone.)*
+- *(Shown, 2026-12-27, cargo-deny 0.20.2 and 0.22.3, advisory-db 3efcfee5.)* With the new settings all four checks pass
+  on the updated locks. On `main`'s locks at 5dcf30ac the root check fails on RUSTSEC-2026-0221, and `ee/` on that and
+  RUSTSEC-2026-0486; with the `unsound` line taken out both pass. Without `unmaintained`, 0.22.3 no longer sees two
+  accepted entries, RUSTSEC-2024-0436 and RUSTSEC-2026-0543. With a yanked release put into the `ee/` lock, that check
+  passes without its `yanked` line and fails with it.
 
 ## Candidate fix
 

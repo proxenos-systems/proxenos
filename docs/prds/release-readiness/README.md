@@ -2117,6 +2117,10 @@ items above keep their own shape.)*
   resolved. The root and `ee/` results above leave out an unsound crate that
   comes in through another crate, because neither `deny.toml` asks for it: two
   such advisories in each lock on that day, `owed/release-readiness/t9/175`.)
+  (Reading note, 2026-12-27: both files now ask for it, outside this record,
+  and `t9/175` is fixed: ruling rr-operator-advisory-scan-1. With the settings
+  and locks of that fix both checks read `advisories ok`, by cargo-deny 0.20.2
+  and advisory-db 3efcfee5.)
   REL-4 itself stays open:
   its CLA clause is not closed here.
 
