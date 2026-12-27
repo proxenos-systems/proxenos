@@ -865,8 +865,7 @@ fn image_spec(image: &std::path::Path) -> SandboxSpec {
     spec
 }
 
-/// Create a VM over `image` and wait for its handshake. `None` = the binary
-/// lacks the entitlement (a parity skip, printed here).
+/// [`create_and_wait`] over `image`.
 async fn create_with_image(
     harness: &Harness,
     user: proxenos_types::UserId,
@@ -874,11 +873,23 @@ async fn create_with_image(
     pass: &proxenos_capabilities::CapabilityCheckPass,
     image: &std::path::Path,
 ) -> Option<proxenos_types::SandboxId> {
+    create_and_wait(harness, user, session, pass, image_spec(image)).await
+}
+
+/// Create a VM and wait for its handshake. `None` = the binary lacks the
+/// entitlement (a parity skip, printed here).
+async fn create_and_wait(
+    harness: &Harness,
+    user: proxenos_types::UserId,
+    session: proxenos_types::SessionId,
+    pass: &proxenos_capabilities::CapabilityCheckPass,
+    spec: SandboxSpec,
+) -> Option<proxenos_types::SandboxId> {
     let sandbox = match harness
         .backend
         .create(
             pass.clone(),
-            image_spec(image),
+            spec,
             user,
             None,
             session,
@@ -896,7 +907,7 @@ async fn create_with_image(
             );
             return None;
         }
-        Err(error) => panic!("create with a harness image failed: {error}"),
+        Err(error) => panic!("create failed: {error}"),
     };
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !harness.backend.has_live_control_channel(sandbox.id).await {
@@ -1080,6 +1091,67 @@ async fn vm_harness_image_persists_unsynced_writes_and_holds_its_lock() {
         .destroy(pass, second, "W6 B".into())
         .await
         .unwrap();
+}
+
+/// A Unix socket of the host's in a folder that a micro-VM shares answers nobody in
+/// the guest (`crate::shared_folder_socket`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_a_host_socket_in_a_shared_folder_answers_no_guest() {
+    use crate::shared_folder_socket::HostSocket;
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+        return;
+    }
+    let Some(harness) = build_harness(None).await else {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
+        return;
+    };
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let folder = TempDir::new().unwrap();
+    let socket = HostSocket::listen(folder.path());
+    let mut spec = minimal_spec();
+    spec.name_hint = "avf-shared-socket".into();
+    spec.mounts = vec![
+        Mount::Tmpfs {
+            guest: "/tmp".into(),
+            size_bytes: 16 * 1024 * 1024,
+        },
+        Mount::Bind {
+            host: std::fs::canonicalize(folder.path()).unwrap(),
+            guest: "/workspace".into(),
+            readonly: false,
+        },
+    ];
+    let Some(id) = create_and_wait(&harness, user, session, &pass, spec).await else {
+        return;
+    };
+    socket.answers_the_host().await.unwrap();
+    let r = harness
+        .backend
+        .exec_in(
+            pass.clone(),
+            id,
+            proxenos_sandbox::ExecCommand {
+                argv: HostSocket::guest_probe("/workspace").to_vec(),
+                env: vec![],
+                cwd: None,
+                stdin: None,
+                capture_stdout: true,
+                capture_stderr: true,
+                wall_time: Duration::from_secs(30),
+            },
+        )
+        .await
+        .expect("the guest's probe");
+    eprintln!("the guest: {:?} {}{}", r.exit_code, out(&r), err(&r));
+    socket.answers_the_host().await.unwrap();
+    // The share does not even look a socket up.
+    socket.judge(&out(&r), "ENOTSUP, ENOTSUP").unwrap();
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
 }
 
 /// D9 child: set by [`vm_harness_image_is_flushed_before_the_daemon_exits`]
