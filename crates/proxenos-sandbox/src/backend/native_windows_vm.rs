@@ -114,7 +114,8 @@ pub(super) struct ActiveUvm {
     /// counterpart of the AVF twin's `cid: u32`.
     ///
     /// M12.5b: the `Arc<ComputeSystem>` handle is gone — the privileged helper
-    /// holds it (process-bound; last-handle-close terminates the UVM). The backend
+    /// holds it (process-bound; last-handle-close terminates the UVM, but not after a
+    /// restart of Windows' VM service: owed release-readiness/t6/08). The backend
     /// owns only the `vm_id` and asks the helper to shut down by it.
     vm_id: Guid,
     /// Coordinates the wall-clock supervisor vs. `destroy()`'s cleanup path — same
@@ -782,8 +783,9 @@ impl NativeWindowsVmBackend {
 
         // 1. Ask the privileged helper to create the compute system. The helper
         //    holds the HCS handle (process-bound; last-handle-close terminates the
-        //    UVM) so the per-user daemon never holds the elevated token. The
-        //    compute-system GUID IS the HvSocket `VmId` the host listener binds
+        //    UVM, but not after a restart of Windows' VM service: owed
+        //    release-readiness/t6/08) so the per-user daemon never holds the elevated
+        //    token. The compute-system GUID IS the HvSocket `VmId` the host listener binds
         //    below, so create MUST precede bind (binding a not-yet-created `VmId`
         //    fails `WSAEADDRNOTAVAIL` (WSA 10049), the M12.4 finding); same
         //    create -> bind -> start order as the M12.2 smoke. Because the handle

@@ -6692,6 +6692,8 @@ comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.r
     refused with code 1 after the dialer's handshake and none during it; 260 counted 3 ADD_ADDRESS
     frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
     a dial that counted frames. The cause of the dials that counted none was not measured.
+    (Note 2026-12-27, #1117: on 2026-12-26 P3 failed once in a local fast gate, where none of its
+    ten dials counted a frame; ten runs of it alone then passed. Cause open: owed t8/13.)
   - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
     `loopback_only`, advertised one loopback and two public addresses at every dial of 29
     runs, and one loopback and three public at every dial of run 17; the cause of the third was

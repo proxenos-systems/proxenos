@@ -359,7 +359,8 @@ impl ComputeSystem {
     }
 
     /// Close the compute-system handle (terminates the UVM via
-    /// `ShouldTerminateOnLastHandleClosed`). Idempotent with `Drop`.
+    /// `ShouldTerminateOnLastHandleClosed`, but not after a restart of Windows' VM
+    /// service: owed release-readiness/t6/08). Idempotent with `Drop`.
     pub fn close(mut self) {
         self.close_handle();
     }

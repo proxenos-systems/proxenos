@@ -293,12 +293,12 @@ firmware virtualization, **not** Windows edition.
 > proxd no longer runs as an elevated admin doing HCS: a **dedicated narrow
 > `proxenos-hcs-helper` binary** owns the full HCS lifecycle bracket per UVM (it
 > holds the `Arc<ComputeSystem>` handle — process-bound, last-handle-close
-> terminates the UVM — and exposes only `CreateUvm`/`StartUvm`/`ShutdownUvm`), and
+> terminates the UVM (corrected 2026-12-27, #1117: not after a restart of Windows' VM
+> service, measured 2026-12-23; owed/release-readiness/t6/08) — and exposes only
+> `CreateUvm`/`StartUvm`/`ShutdownUvm`), and
 > the **per-user daemon** (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds the
 > compute-system document, delegates those three calls to the helper, and **binds
-> the HvSocket data-planes itself**. (Corrected 2026-12-27, #1117: after a restart of
-> Windows' VM service, closing the last handle did not end the VM, measured 2026-12-23;
-> owed/release-readiness/t6/08.) Slices:
+> the HvSocket data-planes itself**. Slices:
 > - **A** (`7bb3878`) — the front-loaded empirical gate (E1): a throwaway spike on
 >   Mjolnir proved HvSocket bind is gated by the per-service **SDDL principal, not
 >   process elevation** (an elevated admin is DENIED when its SID is absent; the
