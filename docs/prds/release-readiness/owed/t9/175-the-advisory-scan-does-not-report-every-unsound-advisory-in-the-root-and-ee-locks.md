@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Before 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the lane that built `future/0240`
-> **Fixed:** fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none a test is possible, with made-up advisories in a local database as `future/0240` shows, but none is built, so a later edit could take a setting out unseen; run none; applies when always
+> **Fixed:** fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none a test is possible, with made-up advisories in a local database as `future/0240` shows, but none is built, so a later edit could take a setting out unseen (rr-operator-advisory-close-1); run none; applies when always
 
 ## The gap
 
