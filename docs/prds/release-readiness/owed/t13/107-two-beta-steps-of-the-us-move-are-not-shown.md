@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Gate BETA, outside distribution: before the first distribution outside the PBC (the operator's pick of 2026-11-27)
 > **Filed:** 2026-11-27 — docs-lane-j, from the operator's pick of that date; number assigned by the orchestrator
-> **Accepted:** rr-operator-177-180, and the note of 2026-12-26 below — the first step is dropped by the operator, since the app has no built-in set of managed relays; the second is a relay's live setting, shown by reads on the hosts
+> **Accepted:** rr-operator-177-180, and this item's notes of 2026-12-26 — the first step is dropped by the operator, since the app has no built-in set of managed relays; the second is a relay's live setting, shown by reads on the hosts
 
 ## The gap
 

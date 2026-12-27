@@ -1917,8 +1917,9 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   pin and the app's default managed-relay set, are not shown (its 2026-11-27
   note; `owed/release-readiness/t13/107`); that item stays Owed. No pin: a
   fact about hosts.
-  *(Note, 2026-12-26: settled. The default managed-relay set is dropped, and the
-  issuer pin is shown; `owed/release-readiness/t13/107` says how.)*
+  *(Note, 2026-12-26: these two bullets are settled. The default managed-relay
+  set is dropped, and the issuer pin is shown; `owed/release-readiness/t13/107`
+  says how. t13/64 stays Owed for its production part.)*
 
 - **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
   Fixed (its header holds the close text and the sweep). No pin: text only.

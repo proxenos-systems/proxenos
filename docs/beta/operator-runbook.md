@@ -775,7 +775,9 @@ values: the name `usw1-1`, the address
 `https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Do not
 restart agora-beta from an hour before the session until its end, and hold no
 other session in that time: step 6 could not tell whether the relay has taken
-the tester's list. Build the two tools that step 5 runs:
+the tester's list. Just before the tester signs (step 4), look when it last
+started, with step 6's `systemctl show`. If that is less than half an hour
+ago, wait until it is more. Build the two tools that step 5 runs:
 
 ```
 ! cd ~/workspace/proxenos/spikes/iroh-mesh && cargo build --examples
