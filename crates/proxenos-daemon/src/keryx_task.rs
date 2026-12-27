@@ -27,10 +27,14 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use crate::mesh::hex;
+use crate::seat_warnings::Warnings;
 
 /// How often the task looks at the list, at what this seat has and at who is connected.
 /// All of it is in memory. An install here is asked about within this time.
 const LOOK: Duration = Duration::from_secs(2);
+
+/// How often it looks whom to warn about.
+const WARN_LOOK: Duration = Duration::from_secs(60);
 
 /// From an answer to the next question. The seat with the higher endpoint id waits
 /// longer, so that normally one exchange serves both.
@@ -56,7 +60,8 @@ const OWN_REFUSAL_WARN_EVERY: Duration = Duration::from_secs(3600);
 pub(crate) struct Asked {
     states: Arc<SeatStates>,
     warned: Mutex<HashMap<&'static str, Instant>>,
-    /// When a member is to be asked again that has a file this seat could not take.
+    /// When a member is to be asked again: it has a file that this seat could not take, or
+    /// one that it had not saved yet.
     again: Mutex<HashMap<MeshId, Instant>>,
     /// The payload hashes of the last list and the last set that members handed over.
     handed_over: Mutex<[Option<[u8; 32]>; 2]>,
@@ -117,8 +122,25 @@ impl Asked {
             Outcome::Failed => ("failed", ""),
         };
         tracing::debug!(target: "mesh", peer = %hex(&peer), word, reason, "keryx exchange ended");
+        if let Outcome::Answered(answer) = &how {
+            self.ask_again_if_not_saved(peer, answer);
+        }
         self.states
             .record(peer, key, how, crate::grants::now_unix());
+    }
+
+    /// A new file is in force a moment before it is saved, and an answer from that moment
+    /// would stand until the next one. Once for each regular question.
+    fn ask_again_if_not_saved(&self, peer: MeshId, answer: &Answer) {
+        let not_saved = |held: Held| held.standing == Standing::NotSaved;
+        if !answer.list.is_some_and(not_saved) && !answer.set.is_some_and(not_saved) {
+            return;
+        }
+        let now = Instant::now();
+        let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+        if again.get(&peer).is_none_or(|at| now >= *at + AGAIN) {
+            again.insert(peer, now + PAUSE);
+        }
     }
 
     /// Bounded by the reason, not by the member: a wrong clock makes every member refuse,
@@ -413,6 +435,8 @@ pub(crate) async fn ask_members<C, X>(
 {
     let this = plane.local_endpoint_id();
     let mut due = Due::new(this);
+    let mut warnings = Warnings::default();
+    let mut warned_at: Option<Instant> = None;
     let mut tries = JoinSet::new();
     // Whom each running task asks, and the key in its certificate then.
     let mut asking: HashMap<tokio::task::Id, (MeshId, Vec<u8>)> = HashMap::new();
@@ -448,6 +472,18 @@ pub(crate) async fn ask_members<C, X>(
             None
         };
         asked.states.look(&list, &connected, own_fault, too_large());
+        let now = Instant::now();
+        if warned_at.is_none_or(|at| now.duration_since(at) >= WARN_LOOK) {
+            warned_at = Some(now);
+            let own = [
+                list.hashes().map(|_| list.epoch()),
+                plane.installed().map(|set| set.seq()),
+            ];
+            let members = asked.states.members(&plane);
+            for warning in warnings.look(now, own, &members, own_fault.is_some()) {
+                warning.say();
+            }
+        }
         if own_fault.is_some() {
             continue;
         }

@@ -89,6 +89,9 @@ mod ssh;
     expect(dead_code, reason = "only Windows has the service to ask")
 )]
 mod ssh_listener;
+// future/0102: when to warn that another machine has not confirmed the list or the set.
+#[cfg(feature = "mesh")]
+mod seat_warnings;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
 mod wildcard_egress;
 

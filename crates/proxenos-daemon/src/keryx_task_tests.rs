@@ -1047,6 +1047,94 @@ async fn a_keyless_member_is_shown_and_not_asked() {
     task.await.unwrap();
 }
 
+/// A member that had not saved its new list or set when it answered is asked again after
+/// 30 s, once for each regular question; whichever side dialed.
+#[tokio::test(start_paused = true)]
+async fn a_member_that_had_not_saved_is_asked_again_once() {
+    for of_list in [true, false] {
+        let fleet = Fleet::new(2);
+        let all = fleet.plane.membership();
+        let mut state = fleet.state();
+        fleet.ended(2, answered(&state));
+        assert_eq!(fleet.asked.again(&all), HashMap::new(), "it has saved both");
+
+        let file = if of_list {
+            &mut state.list
+        } else {
+            &mut state.set
+        };
+        file.as_mut()
+            .unwrap()
+            .set_standing(keryx::Standing::NotSaved);
+        fleet.ended(2, answered(&state));
+        let first = HashMap::from([(endpoint(2), Instant::now() + PAUSE)]);
+        assert_eq!(fleet.asked.again(&all), first, "list {of_list}");
+        for _ in 0..2 {
+            tokio::time::advance(PAUSE).await;
+            fleet.ended(2, answered(&state));
+            assert_eq!(fleet.asked.again(&all), first, "it lasts: list {of_list}");
+        }
+        tokio::time::advance(AGAIN).await;
+        fleet.ended(2, answered(&state));
+        let next = HashMap::from([(endpoint(2), Instant::now() + PAUSE)]);
+        assert_eq!(fleet.asked.again(&all), next, "list {of_list}");
+    }
+}
+
+/// The asking task gives the warnings: about machines that have not confirmed, or, on a
+/// seat that can prove nothing itself, the one about this seat.
+#[tokio::test(start_paused = true)]
+async fn the_task_warns_about_who_has_not_confirmed() {
+    for has_key in [true, false] {
+        let fleet = Fleet::new(4);
+        let (log, _guard) = logged();
+        let answer = fleet.state();
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(ask_members(
+            fleet.plane.clone(),
+            fleet.asked.clone(),
+            has_key,
+            || async { HashSet::from([endpoint(2), endpoint(4)]) },
+            || [false; 2],
+            move |peer| {
+                let answer = answer.clone();
+                async move {
+                    if peer == uuid(4) {
+                        return Ok(answer);
+                    }
+                    Err(MeshCallError::Unreachable(MARKER.into()).into())
+                }
+            },
+            stop.clone(),
+        ));
+        let warned = || {
+            let lines = std::fs::read_to_string(log.path()).unwrap();
+            let warned: Vec<_> = (2..=4)
+                .map(|n| {
+                    let peer = format!("peer=\"{}\"", uuid(n));
+                    let of = |line: &&str| line.contains(" WARN ") && line.contains(&peer);
+                    lines.lines().filter(of).count()
+                })
+                .collect();
+            let own = "WARN mesh: this machine cannot ask";
+            (warned, lines.matches(own).count())
+        };
+        let expected = |members: [usize; 3]| match has_key {
+            true => (members.to_vec(), 0),
+            false => (vec![0, 0, 0], 1),
+        };
+        tokio::time::sleep(Duration::from_secs(3600 - 60)).await;
+        assert_eq!(warned(), (vec![0, 0, 0], 0), "key {has_key}");
+        tokio::time::sleep(Duration::from_secs(180)).await;
+        // The fourth machine confirmed and is quiet.
+        assert_eq!(warned(), expected([2, 0, 0]), "key {has_key}");
+        tokio::time::sleep(Duration::from_secs(DAY)).await;
+        assert_eq!(warned(), expected([2, 2, 0]), "key {has_key}");
+        stop.cancel();
+        task.await.unwrap();
+    }
+}
+
 /// Test 11. An old build is suspected only of a member that is connected.
 #[test]
 fn an_older_build_is_suspected_only_while_connected() {
