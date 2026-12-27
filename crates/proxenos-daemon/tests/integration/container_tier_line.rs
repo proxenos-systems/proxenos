@@ -4,17 +4,17 @@
 //! What proxd's startup log says about the Linux sandbox tiers, through the
 //! real binary: the container-tier line follows `[sandbox] allow_container`,
 //! so an operator with the key off never reads the tier as on
-//! (owed/release-readiness/t7/10), and a state directory too long for a
-//! sandbox's sockets is named on both tiers (t7/07). Linux-only: no other
-//! proxd has these tiers.
+//! (owed/release-readiness/t7/10); a state directory too long for a sandbox's
+//! sockets is named on both tiers (t7/07); and a proxd that runs as root says
+//! that this is not supported. Linux-only: no other proxd has these tiers.
 
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::common::{link_shared_images, write_container_opt_in};
+use crate::common::{link_shared_images, require_live_sandbox, write_container_opt_in};
 use crate::isolated::{isolated_proxd, state_tempdir};
 
 /// A running proxd, killed and reaped on drop.
@@ -27,15 +27,33 @@ impl Drop for Proxd {
     }
 }
 
-/// Start proxd at `info` on `state_dir`, with no session bus to reach, and
-/// return the first log line that holds each of `needles`, in their order, once
-/// all have appeared.
+/// The first line of [`startup_log`] that holds each of `needles`, in their order.
 fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
+    let text = startup_log(state_dir, needles, |proxd| proxd)?;
+    let first = |needle: &&str| {
+        text.lines()
+            .find(|l| l.contains(*needle))
+            .map(str::to_owned)
+    };
+    needles
+        .iter()
+        .map(|needle| first(needle).with_context(|| format!("no line holds {needle:?}")))
+        .collect()
+}
+
+/// Start proxd at `info` on `state_dir`, with no session bus to reach, as the
+/// command that `how` makes of it, and return its log so far once each of
+/// `needles` has appeared.
+fn startup_log(
+    state_dir: &Path,
+    needles: &[&str],
+    how: impl FnOnce(Command) -> Command,
+) -> Result<String> {
     link_shared_images(state_dir)?;
     let scratch = tempfile::TempDir::new()?;
     let log = scratch.path().join("proxd.log");
     let mut proxd = Proxd(
-        isolated_proxd(state_dir, scratch.path())
+        how(isolated_proxd(state_dir, scratch.path()))
             .args(["--log-level", "info", "--backend", "memory"])
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .stdin(Stdio::null())
@@ -49,16 +67,9 @@ fn startup_lines(state_dir: &Path, needles: &[&str]) -> Result<Vec<String>> {
         let exited = proxd.0.try_wait()?;
         let text = std::fs::read_to_string(&log)?;
         // Whole lines only: the last one may still be being written.
-        let found: Option<Vec<String>> = needles
-            .iter()
-            .map(|needle| {
-                text.split_inclusive('\n')
-                    .find(|l| l.ends_with('\n') && l.contains(needle))
-                    .map(str::to_owned)
-            })
-            .collect();
-        if let Some(lines) = found {
-            return Ok(lines);
+        let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+        if needles.iter().all(|needle| whole.contains(needle)) {
+            return Ok(whole.to_owned());
         }
         ensure!(
             exited.is_none() && Instant::now() < deadline,
@@ -118,5 +129,62 @@ fn a_state_dir_too_long_for_sandbox_sockets_is_named_at_startup() -> Result<()> 
             "{line}"
         );
     }
+    Ok(())
+}
+
+/// `command` as root of a user namespace of its own, which maps this user to root.
+fn as_root(command: Command) -> Command {
+    let mut root = Command::new("unshare");
+    root.args(["--user", "--map-root-user"])
+        .arg(command.get_program())
+        .args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => root.env(name, value),
+            None => root.env_remove(name),
+        };
+    }
+    root
+}
+
+/// Root is not supported, and the start says so in a line of its own. A
+/// start as an ordinary user does not.
+#[test]
+fn a_start_as_root_says_that_this_is_not_supported() -> Result<()> {
+    let test_name = "a_start_as_root_says_that_this_is_not_supported";
+    // The host itself is asked: `kernel_skip_reason` lets pass one on which
+    // AppArmor may refuse a user root in a namespace of their own.
+    let tried = as_root(Command::new("true")).output().context("unshare")?;
+    let cannot = if rustix::process::geteuid().is_root() {
+        Some("this test needs a user who is not root".to_owned())
+    } else if !tried.status.success() {
+        Some(format!("{tried:?}"))
+    } else {
+        None
+    };
+    if let Some(why) = cannot {
+        require_live_sandbox(test_name, &why);
+        eprintln!("skipping {test_name}: {why}");
+        return Ok(());
+    }
+    const WARNING: &str = "proxd runs as root, which is not supported: only root could use it, \
+                           and its micro-VMs would run without a memory limit on the host. Run \
+                           it as your own user (the systemd --user unit that ships with it).";
+    // The tier's line comes after the warning.
+    let tier = ["firecracker (micro-VM) tier "];
+    let warns = |text: String| {
+        text.lines()
+            .any(|l| l.contains(" WARN ") && l.contains(WARNING))
+    };
+    let (_parent, state_dir) = state_tempdir()?;
+    ensure!(
+        warns(startup_log(state_dir.path(), &tier, as_root)?),
+        "root"
+    );
+    let (_parent, state_dir) = state_tempdir()?;
+    ensure!(
+        !warns(startup_log(state_dir.path(), &tier, |proxd| proxd)?),
+        "an ordinary user"
+    );
     Ok(())
 }

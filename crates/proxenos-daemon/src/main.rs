@@ -1280,6 +1280,14 @@ async fn daemon_main() -> anyhow::Result<()> {
                     );
                 }
             }
+            // What the placement of a VMM asks too (`fc_cgroup::no_placement`).
+            if rustix::process::geteuid().is_root() {
+                tracing::warn!(
+                    "proxd runs as root, which is not supported: only root could use it, and \
+                     its micro-VMs would run without a memory limit on the host. Run it as your \
+                     own user (the systemd --user unit that ships with it)."
+                );
+            }
             // The tier is OFFERED iff the probe passes AND the image unpacked;
             // every check runs, so an ABSENT reason names each missing
             // prerequisite (`future/0185`).
