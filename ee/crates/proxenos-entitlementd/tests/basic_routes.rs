@@ -17,6 +17,7 @@ use axum::http::{Request, StatusCode};
 use proxenos_entitlementd::basic::{ACTIONS_PER_SOURCE, REQUESTS_PER_ACTION};
 use proxenos_entitlementd::basic_routes::MAX_BODY_BYTES;
 use proxenos_entitlementd::basic_store::{MAX_REGISTRATIONS, registration_end};
+use proxenos_entitlementd::basic_totals::metrics_router;
 use proxenos_entitlementd::routes::{AppState, RateLimitConfig, VOUCHER_VALIDITY_SECS, router};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
 use proxenos_mesh_cert::{
@@ -367,6 +368,21 @@ async fn a_full_table_refuses_new_meshes_and_still_renews() {
     assert_eq!(held(&service, &outside).await, None);
     let renewed = service.act(&inside, RENEW).await;
     assert_eq!(renewed.status, StatusCode::OK, "{renewed:?}");
+    assert_eq!(totals(&service), (0, 1), "the refusal, not the renewal");
+}
+
+/// Without the routes there is nothing to count.
+#[test]
+fn the_totals_need_a_basic_issuer_key() {
+    let output = entitlementd(&["serve", "--db", "unused", "--issuer-key-file", "unused"])
+        .args(["--metrics-listen", "127.0.0.1:0"])
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("--basic-issuer-key-file"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
@@ -405,6 +421,90 @@ async fn malformed_requests_are_refused_by_name() {
     // None of them spent the nonce.
     let answer = service.post(REGISTER.0, good.to_string()).await;
     assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+}
+
+/// Both totals as they will read once today has finished.
+fn totals(service: &Service) -> (u64, u64) {
+    let tomorrow = u64::try_from(now()).expect("positive") + 86_400;
+    let page = service.basic.daily_totals(tomorrow);
+    let sample = |name: &str| {
+        let line = page.lines().find_map(|line| line.strip_prefix(name));
+        let value = line.unwrap_or_else(|| panic!("{name} in {page}"));
+        value.trim().parse().expect("a number")
+    };
+    (
+        sample("proxenos_basic_registrations_last_day"),
+        sample("proxenos_basic_failures_last_day"),
+    )
+}
+
+#[tokio::test]
+async fn new_registrations_are_counted_and_nothing_else_is() {
+    let service = Service::start().await;
+    let (root, expired, paid) = (Root::new(0x21), Root::new(0x22), Root::new(0x23));
+    stored(&service, &expired, now() - 10).await;
+    let comp = service.repo.insert_comp(&paid.hash(), None, now()).await;
+    comp.expect("comp");
+    service.act(&root, REGISTER).await;
+    service.act(&expired, REGISTER).await;
+    assert_eq!(totals(&service), (2, 0));
+}
+
+#[tokio::test]
+async fn a_repeat_a_renewal_and_a_paid_mesh_are_no_new_registration() {
+    let service = Service::start().await;
+    let (root, paid) = (Root::new(0x21), Root::new(0x23));
+    stored(&service, &root, now() + 1_000).await;
+    let comp = service.repo.insert_comp(&paid.hash(), None, now()).await;
+    comp.expect("comp");
+    for (root, action) in [(&root, REGISTER), (&root, RENEW), (&paid, REGISTER)] {
+        assert_eq!(service.act(root, action).await.status, StatusCode::OK);
+    }
+    assert_eq!(
+        service.act(&paid, RENEW).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(totals(&service), (0, 0));
+}
+
+/// The routes log nothing, so this number is the only trace of a fault.
+#[tokio::test]
+async fn every_internal_error_is_counted() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    sqlx::query("DROP TABLE basic_registrations")
+        .execute(service.repo.pool())
+        .await
+        .expect("drop");
+    for action in ACTIONS {
+        let answer = service.act(&root, action).await;
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(answer.error(), "internal");
+    }
+    let answer = service.voucher("/v1/basic/voucher", &root).await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(totals(&service), (0, 4));
+}
+
+/// The page is on its own listener only, and today's count is not on it.
+#[tokio::test]
+async fn the_totals_page_is_apart_and_holds_back_the_running_day() {
+    let mut service = Service::start().await;
+    service.act(&Root::new(0x21), REGISTER).await;
+    let get = || {
+        Request::get("/metrics")
+            .body(Body::empty())
+            .expect("request")
+    };
+    assert_eq!(service.send(get()).await.status, StatusCode::NOT_FOUND);
+
+    service.router = metrics_router(service.basic.clone());
+    let page = service.send(get()).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains('{'), "a label: {}", page.body);
+    // Red only if midnight UTC falls between the two requests.
+    let samples = page.body.lines().filter(|line| !line.starts_with('#'));
+    assert_eq!(samples.count(), 0, "{}", page.body);
 }
 
 fn entitlementd(args: &[&str]) -> std::process::Command {

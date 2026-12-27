@@ -40,6 +40,7 @@ pub mod appstore;
 pub mod basic;
 pub mod basic_routes;
 pub mod basic_store;
+pub mod basic_totals;
 pub mod comp;
 pub mod notifications;
 pub mod pop;

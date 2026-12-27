@@ -11,7 +11,8 @@
 //! nothing either. [`crate::store::open`] switches off the database driver's
 //! line per statement. Two warnings of the shared pool stay, and neither says
 //! which route it was: a wait of more than two seconds for a connection, and a
-//! connection closed because it came back inside a transaction.
+//! connection closed because it came back inside a transaction. What a fault
+//! here leaves is one more in a daily total ([`crate::basic_totals`]).
 //!
 //! [`NonceStore::issue_silently`]: crate::subscribe::NonceStore::issue_silently
 

@@ -259,6 +259,21 @@ connections stay, for both sides: the driver's, when a request waited more than
 two seconds for one, and ours, when one came back inside a transaction and was
 closed, as a dropped request can cause. Neither says which request.
 
+Two daily totals show part of what the silence hides.
+`serve --metrics-listen <address>` answers `GET /metrics` there, in Prometheus'
+text form and without a label; it is off unless given. It asks nobody who they
+are, so give it a private address, never the one that the front proxy serves.
+- `proxenos_basic_registrations_last_day`: new registrations.
+- `proxenos_basic_failures_last_day`: internal errors, and registrations refused
+  because 100,000 are stored. Count the rows on the host to tell the two apart.
+
+In neither: a request refused for load (`busy`, `nonce_capacity`), and possibly a
+registration whose caller left while it was being stored.
+
+Both are the last FINISHED UTC day, so no single registration gets a time. They
+are in memory only: after a restart there is no sample until a day has finished,
+and the day of the restart is counted from then on.
+
 **Deleting a root's rows on request.** `root delete <hash>` lists the rows the
 request reaches and deletes nothing: the root's rows on both rails, its free
 relay registration, and every row under another root that holds the same Apple

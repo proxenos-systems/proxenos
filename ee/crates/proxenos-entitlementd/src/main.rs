@@ -9,6 +9,7 @@
 //! All logic lives in the library ([`proxenos_entitlementd`]); this shell
 //! parses, wires, and prints.
 
+use std::future::IntoFuture as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use proxenos_entitlementd::signer::{
 use proxenos_entitlementd::store::{
     LiveRows, RootDelete, SqliteSubscriptionRepo, SubscriptionStatus,
 };
-use proxenos_entitlementd::{basic_store, comp, encode_hex, store};
+use proxenos_entitlementd::{basic_store, basic_totals, comp, encode_hex, store};
 
 /// The Proxenos entitlement service (the ee/ commercial tier,
 /// byzantion/10.3): mints relay vouchers for subscribed mesh roots.
@@ -65,6 +66,15 @@ enum Cmd {
         /// `serve` refuses to start on the same key twice.
         #[arg(long, env = "PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE")]
         basic_issuer_key_file: Option<PathBuf>,
+        /// Serve two daily totals of the free relay registration at
+        /// `GET /metrics` on this address, for Prometheus; without it they are
+        /// not served. It asks nobody who they are: give it a private address.
+        #[arg(
+            long,
+            env = "PROXENOS_ENTITLEMENT_METRICS_LISTEN",
+            requires = "basic_issuer_key_file"
+        )]
+        metrics_listen: Option<SocketAddr>,
         /// Max `POST /v1/voucher` requests per source IP per window (0 disables).
         #[arg(long, env = "PROXENOS_ENTITLEMENT_RATE_LIMIT", default_value_t = 60)]
         rate_limit: u32,
@@ -293,6 +303,7 @@ async fn main() -> anyhow::Result<()> {
             db,
             issuer_key_file,
             basic_issuer_key_file,
+            metrics_listen,
             rate_limit,
             rate_window_secs,
             trust_forwarded_for,
@@ -308,6 +319,7 @@ async fn main() -> anyhow::Result<()> {
                 db,
                 issuer_key_file,
                 basic_issuer_key_file,
+                metrics_listen,
                 rate_limit,
                 rate_window_secs,
                 trust_forwarded_for,
@@ -381,6 +393,7 @@ struct ServeArgs {
     db: PathBuf,
     issuer_key_file: PathBuf,
     basic_issuer_key_file: Option<PathBuf>,
+    metrics_listen: Option<SocketAddr>,
     rate_limit: u32,
     rate_window_secs: u64,
     trust_forwarded_for: bool,
@@ -398,6 +411,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         db,
         issuer_key_file,
         basic_issuer_key_file,
+        metrics_listen,
         rate_limit,
         rate_window_secs,
         trust_forwarded_for,
@@ -467,6 +481,17 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     .trusting_forwarded_for(trust_forwarded_for);
 
     if let Some(basic) = basic {
+        if let Some(address) = metrics_listen {
+            let listener = tokio::net::TcpListener::bind(address)
+                .await
+                .with_context(|| format!("bind --metrics-listen {address}"))?;
+            tracing::info!(%address, "daily totals served at /metrics");
+            // Beside the service and never part of its shutdown: a scrape
+            // under way holds nothing worth waiting for.
+            tokio::spawn(
+                axum::serve(listener, basic_totals::metrics_router(basic.clone())).into_future(),
+            );
+        }
         state = state.with_basic_relays(basic);
     }
 

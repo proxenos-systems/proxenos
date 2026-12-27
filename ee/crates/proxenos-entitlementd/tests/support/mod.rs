@@ -55,6 +55,7 @@ pub struct Service {
     pub repo: SqliteSubscriptionRepo,
     pub paid_pub: Vec<u8>,
     pub basic_pub: Vec<u8>,
+    pub basic: Arc<BasicRelays>,
     next_peer: AtomicU32,
 }
 
@@ -71,6 +72,9 @@ impl Service {
         let repo = SqliteSubscriptionRepo::new(pool);
         let (paid, basic) = (VoucherIssuerKey::generate(), VoucherIssuerKey::generate());
         let (paid_pub, basic_pub) = (paid.public_sec1(), basic.public_sec1());
+        let relays = Arc::new(BasicRelays::new(Arc::new(SoftwareVoucherSigner::new(
+            basic,
+        ))));
         let state = AppState::new(
             repo.clone(),
             Arc::new(SoftwareVoucherSigner::new(paid)),
@@ -79,15 +83,14 @@ impl Service {
                 window_secs: 3_600,
             },
         )
-        .with_basic_relays(Arc::new(BasicRelays::new(Arc::new(
-            SoftwareVoucherSigner::new(basic),
-        ))));
+        .with_basic_relays(relays.clone());
         Self {
             _dir: dir,
             router: router(configure(state)),
             repo,
             paid_pub,
             basic_pub,
+            basic: relays,
             next_peer: AtomicU32::new(0x0a00_0001),
         }
     }

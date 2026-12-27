@@ -36,6 +36,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::basic::{BasicLimiter, NONCE_TTL_SECS};
 use crate::basic_store::BasicRegister;
+use crate::basic_totals::DailyTotals;
 use crate::routes::{AppState, VOUCHER_VALIDITY_SECS, client_ip, refusal, refusal_retry_after};
 use crate::signer::VoucherSigner;
 use crate::store::RedemptionPolicy;
@@ -58,6 +59,7 @@ pub struct BasicRelays {
     /// many arrive, they hold one connection and leave the others to the paid
     /// routes.
     turn: Mutex<()>,
+    totals: DailyTotals,
 }
 
 impl BasicRelays {
@@ -68,6 +70,7 @@ impl BasicRelays {
             limiter: BasicLimiter::new(),
             nonces: NonceStore::with_ttl(NONCE_TTL_SECS),
             turn: Mutex::new(()),
+            totals: DailyTotals::new(crate::routes::now_unix()),
         }
     }
 
@@ -75,6 +78,18 @@ impl BasicRelays {
     pub(crate) fn forget_elapsed(&self, now_unix: u64) {
         self.limiter.forget_elapsed(now_unix);
         self.nonces.forget_elapsed(now_unix);
+    }
+
+    /// The last finished day's totals as of `now_unix`, in Prometheus' text form.
+    pub fn daily_totals(&self, now_unix: u64) -> String {
+        self.totals.render(now_unix)
+    }
+
+    /// A fault in here. The caller learns no more, and no line is logged: the
+    /// daily total is what shows it.
+    fn internal(&self, now: u64) -> Refusal {
+        self.totals.count_failure(now);
+        refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     }
 
     /// The guard is the turn: dropping it, a dropped request included, passes
@@ -177,10 +192,6 @@ fn done(outcome: &'static str, expires_at: Option<i64>) -> Response {
         expires_at,
     };
     (StatusCode::OK, Json(answer)).into_response()
-}
-
-fn internal() -> Refusal {
-    refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal")
 }
 
 /// Mounted only when configured, so no request gets here; refusing beats
@@ -293,17 +304,23 @@ async fn register(
     };
     let _turn = basic.take_turn().await?;
     match state.repo.register_basic(&root, policy, signed(now)).await {
-        Ok(BasicRegister::Registered { expires_at, .. }) => {
+        Ok(BasicRegister::Registered { expires_at, new }) => {
+            if new {
+                basic.totals.count_registration(now);
+            }
             Ok(done("registered", Some(expires_at)))
         }
         Ok(BasicRegister::AlreadyPaid) => Ok(done("already_paid", None)),
         // No `Retry-After`: room comes with other registrations' ends or with
         // an update, and no wait can be named for either.
-        Ok(BasicRegister::Full) => Err(refuse(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "registrations_full",
-        )),
-        Err(_) => Err(internal()),
+        Ok(BasicRegister::Full) => {
+            basic.totals.count_failure(now);
+            Err(refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "registrations_full",
+            ))
+        }
+        Err(_) => Err(basic.internal(now)),
     }
 }
 
@@ -323,7 +340,7 @@ async fn renew(
     match state.repo.renew_basic(&root, signed(now)).await {
         Ok(Some(expires_at)) => Ok(done("renewed", Some(expires_at))),
         Ok(None) => Err(refuse(StatusCode::NOT_FOUND, "not_registered")),
-        Err(_) => Err(internal()),
+        Err(_) => Err(basic.internal(now)),
     }
 }
 
@@ -341,7 +358,7 @@ async fn delete(
     let _turn = basic.take_turn().await?;
     match state.repo.delete_basic(&root).await {
         Ok(()) => Ok(done("deleted", None)),
-        Err(_) => Err(internal()),
+        Err(_) => Err(basic.internal(now)),
     }
 }
 
@@ -369,7 +386,7 @@ async fn voucher(
         .repo
         .basic_registration(&hash_of(&root_pub_sec1))
         .await
-        .map_err(|_| internal())?
+        .map_err(|_| basic.internal(now))?
         .and_then(|end| u64::try_from(end).ok())
         .filter(|end| *end > now)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "unknown_root"))?;
@@ -381,7 +398,7 @@ async fn voucher(
             now,
             end.min(now + VOUCHER_VALIDITY_SECS),
         )
-        .map_err(|_| internal())?;
+        .map_err(|_| basic.internal(now))?;
     let token = proxenos_mesh_cert::encode_token(&voucher);
     Ok((StatusCode::OK, Json(VoucherResponse { token })).into_response())
 }
