@@ -514,8 +514,10 @@ The runtime is part of every AppImage we ship. So each build first runs
 `scripts/fetch-appimage-tooling.sh`: it downloads the four files from fixed
 release URLs into a fresh directory and refuses unless each matches its sha256
 in `scripts/appimage-tooling.sha256`. tauri is pointed at that directory, and
-its GitHub release downloads, the only kind tauri-cli 2.12.3 uses for these
-tools, at a host that does not exist.
+its GitHub release downloads, the only kind tauri-cli 2.13.1 uses for these
+tools, at a host that does not exist. If tauri-cli does not find the plugin it
+goes on with an older one inside linuxdeploy, so the build also stops unless
+the plugin it used is the checked file.
 
 What the sums rest on: for AppRun, linuxdeploy and the runtime, the sum equals
 the one GitHub shows for the release asset. GitHub shows none for the plugin, so

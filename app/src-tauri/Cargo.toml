@@ -46,8 +46,8 @@ tauri = { workspace = true, optional = true }
 # capabilities/default.json. Declared PER-TARGET below (the `[target.…]`
 # tables): Linux selects rfd's `xdg-portal` backend so the picker is the
 # host-native KDE/GNOME portal dialog, not the GTK chooser (v1.0/0.10.5 Item 5,
-# future/0029); macOS keeps the default (its native dialog — the GTK/portal
-# backends are Linux-only in rfd).
+# future/0029); macOS gets its native dialog with no feature set (the
+# GTK/portal backends are Linux-only in rfd).
 # v1.0/8.6: in-app software updates. tauri-plugin-updater downloads +
 # verifies a signed update (in the Rust core, not the WebView — the CSP
 # stays no-remote-content) against a pinned public key; tauri-plugin-process

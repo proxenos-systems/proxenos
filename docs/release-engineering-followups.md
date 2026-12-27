@@ -1266,12 +1266,13 @@ links here rather than carrying the detail inline.
   `tempfile` to `getrandom` 0.3.4. The last two are build inputs of the guest
   program: with `heck` 0.5 and `getrandom` 0.4 its bytes change, though the
   generated proto code does not. The next `cargo update` can re-roll them again.
-  Three of 2026-10-30's binds are gone: `tauri-utils` takes `toml` 1.1.2 by
-  itself since 2.11, and the old targets of `num_enum_derive`
-  (`proc-macro-crate`) and `data-encoding-macro-internal` (`syn` 1) left the
-  lock with Tauri 2.13. `generator`, `iana-time-zone` and `wmi`, hand-rebound
-  on 2026-10-12, moved to 0.62 with #791 because their old targets left the
-  lock. That tripwire
+  A fourth to look at each time is `tauri-utils` to `toml` 1.1.2 (Tauri's config
+  and ACL files): cargo picked it itself on 2026-12-26, but 0.9.12 is in the
+  lock too and fits as well. Two of 2026-10-30's binds are gone: the old targets
+  of `num_enum_derive` (`proc-macro-crate`) and `data-encoding-macro-internal`
+  (`syn` 1) left the lock with Tauri 2.13. `generator`, `iana-time-zone` and
+  `wmi`, hand-rebound on 2026-10-12, moved to 0.62 with #791 because their old
+  targets left the lock. That tripwire
   reads the root `Cargo.lock` only. `ee/`'s lock has none of the
   `windows` / `windows-core` / `wmi` crates behind #187; it does carry
   `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for
