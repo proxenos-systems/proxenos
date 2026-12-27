@@ -20,6 +20,9 @@ log level.
   connection to it, and their stoa, inference and SSH dials have no relay address for it, unless their own config names
   that seat.
 
+Since 2026-12-26 a client seat logs the first refusal of an entry as a warning and tries again after waits that grow
+to about a minute. A serving seat's refusal of its own entry, and the missing limit on the address, are as described.
+
 ## Bounds
 
 - Only a relay address with a very long path. A seat's entry takes about 110 bytes today, and under 350 with a relay
@@ -34,7 +37,6 @@ Unverified, and both parts in one change:
 - Limit the address's length where a new relay entry is accepted (`relay_entry_input_error`,
   `crates/proxenos-mesh-cert/src/lib.rs`). The rule that verification shares (`relay_url_canonical`) is never
   tightened, so an address already signed keeps its length.
-- Log both refusals at a level that shows by default. The client's line then shows one more case. `poll_once` logs a
-  refused fetch and returns `Ok`, so the seat still publishes, and a hosted coordinator answers `directory before fetch`.
-  `docs/prds/byzantion/results/transcripts/M10.6-paid-voucher-admitted.log` shows that reason on this line, from a seat
-  build that published before its first fetch.
+- Log a serving seat's refusal of its own entry at a level that shows by default too. A client seat now publishes only
+  after a fetch that was taken, so a hosted coordinator's `directory before fetch` no longer comes on the client's line.
+  `docs/prds/byzantion/results/transcripts/M10.6-paid-voucher-admitted.log` shows it there, from an older build.

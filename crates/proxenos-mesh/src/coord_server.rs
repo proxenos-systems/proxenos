@@ -63,9 +63,9 @@ use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 /// A timer is the right bound precisely because it is peer- and
 /// registry-state-independent: it fires identically for a member and a stranger,
 /// so it carries no signal. 30 s is enormous headroom against the real client:
-/// `coordinator.rs::session` sends a `DirPublish` self-publish first and then
-/// starts a poll interval whose first tick fires immediately, so the binding
-/// fetch is its SECOND frame, two round-trips after dial.
+/// `coordinator.rs::session` starts a poll interval whose first tick fires
+/// immediately, and a poll begins with the binding fetch, so that fetch is its
+/// first frame.
 const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long one wait on the peer may take before the session is dropped:

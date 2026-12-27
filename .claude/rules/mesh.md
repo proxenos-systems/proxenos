@@ -112,7 +112,10 @@ only cross-cutting rules.
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
   per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
-  a refused re-evaluate's row is bounded by its per-epoch latch instead).
+  a refused re-evaluate's row is bounded by its per-epoch latch instead). A
+  live listing counts before a kept one, a coordinator's own word first; a
+  member that the seat had a session with is dropped only on a live word, and
+  not within 72 h of its last session.
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
   AND verified-snapshot membership, NO exempt path (QUIC address discovery on
   UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
