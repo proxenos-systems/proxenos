@@ -86,7 +86,7 @@ mod user_token;
 mod virtual_disk;
 
 #[cfg(target_os = "windows")]
-pub use compute_system::{ComputeSystem, STOP_WAITS_MS};
+pub use compute_system::{ComputeSystem, LIST_AGAIN_AFTER_MS, STOP_WAITS_MS};
 #[cfg(target_os = "windows")]
 pub use hvsocket::{AcceptFault, HvSocketListener, OwnedHvSocket, classify_accept_error};
 #[cfg(target_os = "windows")]

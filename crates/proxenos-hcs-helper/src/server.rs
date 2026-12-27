@@ -8,10 +8,10 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use proxenos_hcs::ComputeSystem;
+use proxenos_hcs::{ComputeSystem, LIST_AGAIN_AFTER_MS};
 use proxenos_ipc::{Connection, Listener};
 use proxenos_proto::hcs_helper::{
     CreateUvm, HelperRequest, HelperResponse, ShutdownUvm, StartUvm, helper_request,
@@ -23,7 +23,8 @@ use crate::shares::Client;
 use crate::stop_policy::Stop;
 
 /// One UVM. The `ComputeSystem` handle is process-bound and last-handle-close
-/// terminates the UVM, so the helper holds it for the UVM's lifetime.
+/// terminates the UVM (not after a restart of Windows' VM service, owed
+/// release-readiness/t6/08), so the helper holds it for the UVM's lifetime.
 struct Vm {
     system: ComputeSystem,
     /// The kernel and the boot disk, held open from the check at the create until
@@ -32,9 +33,9 @@ struct Vm {
 }
 
 /// The helper's per-VM table; `Arc` so a lifecycle op can clone the entry out and drop
-/// the lock before the (blocking, up-to-60s) HCS call. Nothing opens a path of the
-/// client's under this lock either: one on a share that does not answer blocks for as
-/// long as Windows waits.
+/// the lock before the HCS calls, which block (a stop's up to `STOP_WAITS_MS`). Nothing
+/// opens a path of the client's under this lock either: one on a share that does not
+/// answer blocks for as long as Windows waits.
 type VmMap = Arc<Mutex<HashMap<Guid, Arc<Vm>>>>;
 
 /// Run the helper server until `shutdown` is cancelled: bind the scoped pipe
@@ -228,6 +229,7 @@ async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
             |vm: &Vm| vm.system.shutdown(),
             |vm: &Vm| vm.system.terminate(),
             || ComputeSystem::look_up(vm_id),
+            || std::thread::sleep(Duration::from_millis(LIST_AGAIN_AFTER_MS.into())),
             || ComputeSystem::open(vm_id)?.terminate(),
         )
     })
@@ -417,7 +419,8 @@ mod tests {
     /// by `BUILTIN\Administrators` and the client refuses. Not elevated, the
     /// token's default owner is already the user, so the test passes either way.
     /// The answer to a stop of an unknown VM is Windows' own: "gone" with admin rights,
-    /// a refusal of the list without them. Either came through the pipe.
+    /// a refusal of the list without them. Either came through the pipe; a list that came
+    /// but cannot be read is neither.
     #[tokio::test]
     async fn the_helper_pipe_is_owned_by_the_helpers_own_sid_and_admitted() {
         use std::os::windows::io::AsHandle as _;
@@ -465,8 +468,9 @@ mod tests {
         {
             let e = format!("{e:#}");
             assert!(
-                e.contains("helper returned error"),
-                "the daemon's client admits the helper's pipe and gets an answer: {e}"
+                e.contains("helper returned error")
+                    && e.contains("HcsEnumerateComputeSystems failed"),
+                "the daemon's client admits the helper's pipe and gets Windows' answer: {e}"
             );
         }
 

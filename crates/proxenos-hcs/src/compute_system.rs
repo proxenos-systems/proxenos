@@ -35,11 +35,25 @@ const SHUTDOWN_TIMEOUT_MS: u32 = 30_000;
 const TERMINATE_TIMEOUT_MS: u32 = SHUTDOWN_TIMEOUT_MS;
 // Not measured. A list that takes longer is an error, and the stop is asked for again.
 const LIST_TIMEOUT_MS: u32 = 10_000;
-/// The longest that a stop waits on HCS: [`ComputeSystem::shutdown`], then
+/// The longest that a stop waits for HCS's operations: [`ComputeSystem::shutdown`], then
 /// [`ComputeSystem::terminate`], and when both fail [`ComputeSystem::look_up`] and
-/// [`ComputeSystem::terminate`] on a new handle. A caller's own deadline has to be longer.
+/// [`ComputeSystem::terminate`] on a new handle. The calls that start an operation and
+/// [`ComputeSystem::open`] have no bound and are not in it, so a caller's own deadline has to
+/// be longer.
 pub const STOP_WAITS_MS: u32 =
     SHUTDOWN_TIMEOUT_MS + TERMINATE_TIMEOUT_MS + LIST_TIMEOUT_MS + TERMINATE_TIMEOUT_MS;
+/// How long a stop waits before it asks for the list again, when the first one lacks a VM
+/// whose handle is held. Chosen, not measured.
+pub const LIST_AGAIN_AFTER_MS: u32 = 3_000;
+// The second list comes in place of the last terminate, so STOP_WAITS_MS holds for it too.
+const _: () = assert!(
+    SHUTDOWN_TIMEOUT_MS
+        + TERMINATE_TIMEOUT_MS
+        + LIST_TIMEOUT_MS
+        + LIST_AGAIN_AFTER_MS
+        + LIST_TIMEOUT_MS
+        <= STOP_WAITS_MS
+);
 
 /// UTF-16, NUL-terminated, for the HCS wide-string params.
 fn wide(s: &str) -> Vec<u16> {

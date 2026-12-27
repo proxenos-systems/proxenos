@@ -48,13 +48,19 @@ pub enum Stop {
 /// and is an error too. Nor is a held VM opened by its id once its entry is gone or
 /// another's: another stop ended first, and a new VM may have the id.
 ///
+/// A VM that this helper holds is gone only when a second list, after `pause`, lacks it
+/// too; if that one has it, it is an error and the handle is kept. A service that has just
+/// started might not list all of its VMs yet: never seen, and not measured after a crash.
+/// A helper that holds no handle believes one list.
+///
 /// Blocks for as long as these calls do.
 pub fn stop_uvm<H>(
     vms: &Mutex<HashMap<Guid, Arc<H>>>,
     vm_id: Guid,
     shutdown: impl FnOnce(&H) -> Result<(), HcsError>,
     terminate: impl FnOnce(&H) -> Result<(), HcsError>,
-    look_up: impl FnOnce() -> Result<Listed, HcsError>,
+    look_up: impl Fn() -> Result<Listed, HcsError>,
+    pause: impl FnOnce(),
     terminate_by_id: impl FnOnce() -> Result<(), HcsError>,
 ) -> Result<Stop, HcsError> {
     let holds = |vm: &Arc<H>| {
@@ -63,6 +69,17 @@ pub fn stop_uvm<H>(
             .is_some_and(|current| Arc::ptr_eq(current, vm))
     };
     let stop_by_id = |held: Option<&Arc<H>>| match look_up()? {
+        Listed::No if held.is_some() => {
+            pause();
+            match look_up()? {
+                Listed::No => Ok(Stop::Unknown),
+                Listed::Ours | Listed::Unowned | Listed::Anothers => Err(HcsError::Handle {
+                    context: "stop by id",
+                    detail: "Windows' list lacked this VM, and the next one did not; nothing \
+                             was ended",
+                }),
+            }
+        }
         Listed::No => Ok(Stop::Unknown),
         Listed::Unowned if held.is_none() => Err(HcsError::Handle {
             context: "stop by id",
@@ -152,6 +169,7 @@ mod tests {
             shutdown,
             terminate,
             || unreachable!("looked up"),
+            || unreachable!("waited"),
             || unreachable!("stopped by its id"),
         )
     }
@@ -171,6 +189,7 @@ mod tests {
                 |_| failed(0x8007_0032),
                 |_| failed(hr),
                 || Ok(Listed::Ours),
+                || unreachable!("waited"),
                 || failed(hr),
             )
             .unwrap_err();
@@ -227,6 +246,7 @@ mod tests {
                         map.extend(new.clone().map(|new| (VM, new)));
                         Ok(listed)
                     },
+                    || unreachable!("waited"),
                     || unreachable!("{listed:?}: opened"),
                 )
                 .unwrap_err();
@@ -292,12 +312,17 @@ mod tests {
                     Guid::from_bytes([0x5b; 16])
                 };
                 let terminated = std::cell::Cell::new(false);
+                let (lists, pauses) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
                 let stop = stop_uvm(
                     &vms,
                     id,
                     |_| failed(handle.expect("not held").0),
                     |_| failed(handle.expect("not held").1),
-                    || listed.map_err(|hr| failed(hr).unwrap_err()),
+                    || {
+                        lists.set(lists.get() + 1);
+                        listed.map_err(|hr| failed(hr).unwrap_err())
+                    },
+                    || pauses.set(pauses.get() + 1),
                     || {
                         terminated.set(true);
                         match terminate.unwrap_or_else(|| panic!("{row}: opened")) {
@@ -307,6 +332,9 @@ mod tests {
                     },
                 );
                 assert_eq!(terminated.get(), terminate.is_some(), "{row}");
+                // Only "gone" of a VM that is held takes a second list, after a pause.
+                let again = usize::from(holds && matches!(listed, Ok(Listed::No)));
+                assert_eq!((lists.get(), pauses.get()), (1 + again, again), "{row}");
                 match (stop, wanted) {
                     (Ok(stop), Ok(wanted)) => {
                         assert_eq!(stop, wanted, "{row}");
@@ -319,6 +347,38 @@ mod tests {
                     (stop, _) => panic!("{row}: {stop:?}"),
                 }
             }
+        }
+    }
+
+    /// A held VM that one list lacks is not gone when the next list has it, or cannot be
+    /// read: an error, nothing opened, and the handle kept, for without it an unowned VM is
+    /// not ended any more.
+    #[test]
+    fn a_held_vm_that_only_one_list_lacks_is_not_gone() {
+        const DENIED: u32 = 0x8037_011b;
+        for (second, wanted) in [
+            (Ok(Listed::Ours), "the next one did not"),
+            (Ok(Listed::Unowned), "the next one did not"),
+            (Ok(Listed::Anothers), "the next one did not"),
+            (Err(DENIED), "0x8037011b"),
+        ] {
+            let vms = one_vm();
+            let paused = std::cell::Cell::new(false);
+            let error = stop_uvm(
+                &vms,
+                VM,
+                |_| failed(0x8007_06bf),
+                |_| failed(0x8007_06bf),
+                || match paused.get() {
+                    false => Ok(Listed::No),
+                    true => second.map_err(|hr| failed(hr).unwrap_err()),
+                },
+                || paused.set(true),
+                || unreachable!("{second:?}: opened"),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains(wanted), "{second:?}: {error}");
+            assert!(held(&vms), "{second:?}: the handle is kept");
         }
     }
 }
