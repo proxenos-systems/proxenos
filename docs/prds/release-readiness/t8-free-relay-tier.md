@@ -9,9 +9,10 @@
 > **Scope:** the free relay tier for the **test period** (ADR 0028 decision
 > 17: from the first free relay to the public release), and the named
 > decisions the public release needs (§Named decisions). Gate RELEASE item
-> REL-6 closes on T8.1–T8.10, plus T8.11 (invite codes) and T8.12 (the
-> one-time purchase) only if the operator rules them in (D3's stages are a
-> TENTATIVE direction).
+> REL-6 closes on T8.1–T8.10, plus T8.11 (invite codes) only if the operator
+> rules it in. T8.12 (the one-time purchase) does not gate the first public
+> release and is built only when the operator decides to offer it (ADR 0028
+> decision 21).
 > **Not in scope:** a device gate (decision 10 is the recorded fallback,
 > D3); the Android Root app; any change to paid relays beyond binding rule
 > 1 and RT2-03 (D4's paid-box cap waits for T8.2's measurement, and nothing
@@ -85,6 +86,7 @@ Three goals, each answered once in §Warrant:
 - **Rulings are test-period rulings.** Every ruling of 2026-10-15 is scoped
   to the test period. The public release's gate is decision 17's open
   ruling, taken before REL-6 on this PRD's evidence (§Named decisions D3).
+  *(Settled 2026-12-27: no gate, ADR 0028 decision 21.)*
 - **Normative text changes only in the operator's words:** ADR 0028, ADR
   0012's note, `invariants.md` and `.claude/rules/mesh.md` (T8.9).
 - **Dependencies.** One possible new dev-dependency: `cargo-fuzz`'s
@@ -327,7 +329,9 @@ entry and its expiry, never automatic.
 - **BYO relay as a first-class path** in the docs and on the fair-use page
   (D3).
 - **The test period's terms** in the release note: free relays may change
-  or end, and the public release may add a gate (decision 17).
+  or end, and the public release may add a gate (decision 17). *(2026-12-27:
+  no gate at the public release, and an end only with a notice period; ADR
+  0028 decision 21.)*
 
 ### Evidence
 
@@ -546,7 +550,9 @@ Stop-and-ask, a signed format (binding rule 14).
 
 **The names (ruled 2026-10-15, D3 Q-c and with it).**
 - The new tier's identity is BASIC, not FREE: "free" names the test
-  period's price, not a tier.
+  period's price, not a tier. *(2026-12-27: the free offer keeps the BASIC
+  identifier, but it is an offer of its own with the lowest limits; ADR 0028
+  decision 21.)*
 - The existing paid tier's identifier PAID becomes PREMIUM. It is a name
   change only: value 1 and its frozen golden vectors stay byte-identical.
   Once BASIC is purchased too, "PAID" no longer separates the tiers.
@@ -561,6 +567,12 @@ Stop-and-ask, a signed format (binding rule 14).
   PREMIUM. Code names follow the BASIC/PREMIUM identity from B3 on.
 
 ### D3. The gate, staged (needed before broad testing and before REL-6)
+
+**Settled 2026-12-27 (ADR 0028 decision 21), in place of stages 2b and 3:** no
+purchase and no gate is required at the public beta or the first public
+release. A paid tier can be added at any time if there is demand. T8.10's
+counts answer whether the free relays can be sustained. Stage 2a (invite codes)
+stays open.
 
 Decision 17's open ruling. As ratified, the test period has no gate, and
 bad-faith usage triggers one earlier. On 2026-10-15 the operator set out a
@@ -666,7 +678,9 @@ direction.**
     feedback and debug payloads) is recorded as a possible LATER option,
     separate from BASIC. Nothing is built for it.
   - **Q-c. The tier's identity is BASIC,** in the signed format and the
-    copy. "Free" names the test period's price, not a tier.
+    copy. "Free" names the test period's price, not a tier. *(2026-12-27: the
+    free offer keeps the BASIC identifier, but it is an offer of its own with
+    the lowest limits; ADR 0028 decision 21.)*
   - **Q-b. One active root per Apple Account.** The binding rules are
     below.
 

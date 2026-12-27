@@ -519,7 +519,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   (`docs/beta/operator-runbook.md`, "As run in W2"; `future/0325`: the
   operator's 2026-11-04 ruling expects each ring on new hosts).
 - **The production entitlement hostname is comp-only** through the beta. Its
-  production App Store rail switches on at RELEASE (T12).
+  production App Store rail switches on at RELEASE (T12). *(2026-12-27: only
+  when relay access is sold; the first public release does not wait for it, ADR
+  0028 decision 21.)*
 - **Desktop builds to testers:** the local build scripts (a `release.yml`
   dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
   unpublished draft, `docs/build/release.md`); updates are
@@ -1425,7 +1427,9 @@ whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 ## T12 — store-release (Gate RELEASE)
 
 Mostly operator work. Switch the production rail on (the production ASC key,
-`APPSTORE_ENV=production`, the production notification URL); App Review
+`APPSTORE_ENV=production`, the production notification URL) *(2026-12-27:
+only when relay access is sold; the first public release does not wait for it,
+ADR 0028 decision 21)*; App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
 purchase path); privacy nutrition labels; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
