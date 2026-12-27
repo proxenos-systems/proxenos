@@ -634,8 +634,8 @@ async fn exec_in_on_unknown_sandbox_is_not_found() {
 #[tokio::test]
 async fn get_and_list_project_records_and_honor_terminated_filter() {
     let fx = build_fixture().await;
-    let live = fx.record(SandboxKind::NativeLinux, false);
-    let dead = fx.record(SandboxKind::NativeLinux, true);
+    let live = fx.record(SandboxKind::NativeLinuxVm, false);
+    let dead = fx.record(SandboxKind::NativeLinuxVm, true);
     let live_id = live.sandbox.id;
     fx.sandbox_store.insert_sandbox(&live).await.unwrap();
     fx.sandbox_store.insert_sandbox(&dead).await.unwrap();
@@ -643,7 +643,7 @@ async fn get_and_list_project_records_and_honor_terminated_filter() {
     // get projects the stored Sandbox; unknown ids are None.
     let got = fx.registry.get(live_id).await.unwrap().unwrap();
     assert_eq!(got.id, live_id);
-    assert_eq!(got.kind, SandboxKind::NativeLinux);
+    assert_eq!(got.kind, SandboxKind::NativeLinuxVm);
     assert!(
         fx.registry
             .get(SandboxId(Uuid::new_v4()))
@@ -660,6 +660,30 @@ async fn get_and_list_project_records_and_honor_terminated_filter() {
     // list(include_terminated = true) returns both.
     let all = fx.registry.list(fx.user, true).await.unwrap();
     assert_eq!(all.len(), 2);
+}
+
+/// Without the micro-VM tier a destroy cannot reach a VMM, so a row that is
+/// still ACTIVE is an error that says what to do; a closed row keeps the
+/// idempotent success (owed/release-readiness/t11/16).
+#[tokio::test]
+async fn a_destroy_without_the_vm_tier_errs_on_an_active_row_only() {
+    for closed in [false, true] {
+        let fx = build_fixture().await;
+        let rec = fx.record(SandboxKind::NativeLinuxVm, closed);
+        fx.sandbox_store.insert_sandbox(&rec).await.unwrap();
+        let pass = fx.mint_pass().await;
+        let registry = fx.registry.with_vm_tier_absent_reason("no /dev/kvm".into());
+        let outcome = registry.destroy(pass, rec.sandbox.id, "test".into()).await;
+        if closed {
+            assert!(outcome.is_ok(), "a closed row: {outcome:?}");
+        } else {
+            assert!(
+                matches!(&outcome, Err(SandboxError::TierUnavailable(m))
+                    if m.contains("no /dev/kvm") && m.contains("restart proxd")),
+                "an active row: {outcome:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -49,6 +49,9 @@ The first 32 are not checked, because of a measurement on one Mac: when every di
 the proof, a member that dialed by relay and directly at once, the direct copy first, left a slot
 held until the 30 s deadline in 40 of 40 dials.
 
+Since 2026-12-26 a relayed dial counts by its endpoint id, at most 32 on a seat, and a relay's
+coordinator has shares for relayed dials (owed t9/43, "The relayed part").
+
 A seat whose slots are all held says so: one warning, at most once a minute for each endpoint, with
 counts and no address.
 

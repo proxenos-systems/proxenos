@@ -6,7 +6,7 @@
 > **Owed-because:** later-phase
 > **Blocking:** After 1.0 (operator, 2026-12-24).
 > **Filed:** 2026-12-24 — a reading of the Firecracker backend, corrected by the arbiter
-> **Fixed:** PR #1076 (2026-12-24) — shipped crates/proxenos-daemon/src/main.rs::reconcile_at_startup; deviation a start that fails before the pass, for example while it unpacks a guest image, ends no micro-VM; pin proxenos-daemon::a_start_without_the_vm_tier_ends_the_vms_of_the_run_before; run 20261225-070426Z-4097002-000000 MET 0/1; applies when proxd runs on Linux
+> **Fixed:** PR #1076 (2026-12-24) — shipped crates/proxenos-daemon/src/main.rs::reconcile_at_startup; deviation a start that fails before the pass, for example while it unpacks a guest image, ends no micro-VM (since 2026-12-26 the micro-VMs' own image is unpacked after the pass); pin proxenos-daemon::a_start_without_the_vm_tier_ends_the_vms_of_the_run_before; run 20261225-070426Z-4097002-000000 MET 0/1; applies when proxd runs on Linux
 
 ## The gap
 

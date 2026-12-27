@@ -7,7 +7,8 @@
 # process-global guards only serialize WITHIN one binary; this group serializes
 # ACROSS the whole run.
 #
-# The daemon live suites (sandbox_live_e2e, recipes_live_e2e, attach_live_e2e)
+# The daemon live suites (sandbox_live_e2e, sandbox_live_e2e_firecracker,
+# recipes_live_e2e, attach_live_e2e)
 # are now MODULES in the single `proxenos-daemon` `integration` binary (their
 # files moved under tests/integration/; see that binary's main.rs and
 # docs/future/0024), so the group is keyed by TEST NAME — the module path —
@@ -95,7 +96,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|sandbox_live_e2e_firecracker|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
@@ -158,7 +159,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|sandbox_live_e2e_firecracker|recipes_live_e2e|attach_live_e2e|ssh_e2e)::/)) |
     (package(proxenos-sandbox) & test(/^native_windows_vm::/)) |
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
