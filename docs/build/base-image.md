@@ -233,6 +233,8 @@ The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
 from the same commit and points the hatch at it for the whole job. The daemon's
 Firecracker-tier tests then run against this commit's guest, and the lane's
 Firecracker live step unpacks it once into `RUNNER_TEMP` and boots its two files.
+Where the `linux` job is hosted and main's kernel is in the cache, its last steps
+build a copy too, for `proxenos-sandbox`'s live tests alone; they block nothing.
 
 In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
 configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
@@ -935,7 +937,7 @@ change):
 #     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
 #     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
 #     kernel cache on this sha and refuses to cache a kernel that does not
-#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (two copies),
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml (three copies),
 #     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on

@@ -199,8 +199,8 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
   re-running `proxenos-sandbox`'s build script. Test daemons share one unpack
   per guest hash by symlink, kept on the runner's disk
   (`$RUNNER_TOOL_CACHE/proxenos-fc-guest-unpacked`) because the guests' `/tmp`
-  is a ~6 GB tmpfs with a per-user quota. Hosted embeds nothing (no
-  `/dev/kvm`) and those tests skip. Design: `self-hosted-ci-runner.md`, "The
+  is a ~6 GB tmpfs with a per-user quota. Hosted embeds nothing,
+  so those tests skip. Design: `self-hosted-ci-runner.md`, "The
   daemon's Firecracker tests".
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
   the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
