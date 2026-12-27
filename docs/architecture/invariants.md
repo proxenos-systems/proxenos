@@ -335,7 +335,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   gate; at an equal number, the kept one. If the gate refuses it, no older list
   is used: the seat starts with no members. That number is a floor for the
   whole run: a list below it is refused as a rollback, whatever source it comes
-  from.
+  from. The rule does not hold across a state folder restored as a whole, a
+  proxd that ends before an installed list is written, a kept list removed by
+  hand or one that the root did not sign, a leave followed by a new join, a
+  root switched away and back, or a downgrade to a build before it: the start
+  then knows only of the lists that it finds, and these can be older.
 - **A start never goes back behind the newest grant set the seat had
   installed.** The seat keeps the newest set it installed, byte for byte, in
   `<state_dir>/mesh/grant-set.kept.bin`, and a start reads it and the
@@ -5152,7 +5156,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     rather than asserted, apart from an exact, commit-cited transition listed
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
-    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+    `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7),
+    `SignedFiles` (the tenth, joined 2026-12-26).
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
@@ -6414,14 +6419,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   listed or removed cannot be. An epoch is refused when the list holds a
   folder of it, or of a later one, that this root signed, that does not
   say which root did, or that cannot be read; an empty folder does not
-  count. Nothing is signed while the list itself cannot be read. Another
-  root's folder of the same epoch is kept beside the list's folders as
-  `earlier-epoch-<N>-<time>`, not listed. The tests are in
+  count. Nothing is signed while the list itself cannot be read. A list
+  that cannot be read, and files that cannot be settled, are told at a
+  start and at an import. Another root's folder of the same epoch is kept
+  beside the list's folders as `earlier-epoch-<N>-<time>`, not listed.
+  The tests are in
   `SigningStateTests.swift`: `aReviewOfOtherRecordsIsNotSigned`,
   `aSigningNeverMakesARoot`,
   `theNextStartHasEveryRecordedFileAndNoOther`,
   `aSaveErrorAfterTheRecordListsTheFiles`,
   `nothingIsSignedWhileEarlierFilesCannotBeRemoved`,
+  `nothingIsSignedWhileEarlierFilesCannotBeListed`,
   `anEpochWithThisRootsFilesIsNotSignedAgain`,
   `laterFilesBarAnEarlierEpoch`, `aFolderThatCannotBeReadBarsItsEpoch`,
   `anEmptyFolderBarsNothing`, `nothingIsSignedWhileTheListCannotBeRead`,

@@ -109,6 +109,8 @@ SIGNING_FILES=(
   # row strings the approver reads, so a quiet edit here changes what a
   # human believes they are signing.
   "$APP_DIR/GrantDiff.swift"
+  # CeremonyEngine.sign rests on its signers() to refuse an epoch signed before.
+  "$APP_DIR/SignedFiles.swift"
 )
 
 # The approved exceptions to check 3, one per signing-file change a human
@@ -177,6 +179,8 @@ APPROVED_CHANGES=(
   "$APP_DIR/CeremonyEngine.swift 694ccf8b0f7b5f4c7efbd4c977b9960b923e1622 78f97506339b224697e7716698cebad39eed76d7 ba99ae6fb673fd2b06961a2cc3604893707597db"
   "$APP_DIR/SecureEnclaveSigner.swift 2176960b17cf459c107fc65e9c6fc9b8618ba720 959a72d47a4fe709baf572dd367bfe94888a0f65 ba99ae6fb673fd2b06961a2cc3604893707597db"
   "$APP_DIR/Baseline.swift 472cdff447b1de75e231fb77f062058af2e5dcd0 06e92c305fe7a108607c9719bd9a6759670930a2 ba99ae6fb673fd2b06961a2cc3604893707597db"
+  # Two of its messages say "now" (approved by name, rr-operator-settle-error-words-1).
+  "$APP_DIR/SignedFiles.swift fb7058dc4eeeb06cef4e2511c25e00ff0bf5f7c4 464f3d4c5751394683061929508d7ce405295825 c600b849b59382a1e1221350a11e603a08706586"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
