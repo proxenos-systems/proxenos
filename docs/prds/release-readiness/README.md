@@ -2474,6 +2474,13 @@ registered in `results/evidence-registry.json`.)*
     `--tier container` no longer restores the managed folder on Windows,
     and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
     container recipe, with or without the key.
+    Superseded by ADR 0039, 2026-12-27: the container tier is gone, and with
+    it the key, the refusal that names it, `--tier`, the startup line and
+    `proxenos-doctor sandbox`. A container request is refused `bad_request`
+    (`a_container_create_is_refused_before_the_backend_runs`,
+    `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint`), and proxd
+    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). Of
+    the pins below, those that no longer exist went with what they pinned.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,

@@ -45,8 +45,8 @@ struct Fixture {
     _tmp: TempDir,
     state_dir: std::path::PathBuf,
     registry: SandboxRegistryImpl,
-    /// The container backend the registry dispatches `Native` to, held so
-    /// a test can knock on the backend's own door as well.
+    /// The container backend, held so a test can knock on its own door: the
+    /// registry creates nothing through it (ADR 0039).
     native: Arc<NativeLinuxBackend>,
     sandbox_store: Arc<SandboxStore>,
     attribution: Arc<Attribution>,
@@ -57,12 +57,6 @@ struct Fixture {
 }
 
 async fn build_fixture() -> Fixture {
-    build_fixture_with(None).await
-}
-
-/// The fixture with the container-tier opt-in stated (release-readiness T7f);
-/// `None` is the registry the daemon never configured, which refuses `Native`.
-async fn build_fixture_with(container: Option<proxenos_sandbox::ContainerOptIn>) -> Fixture {
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
     let store = Store::open(&state_dir).await.unwrap();
@@ -135,14 +129,11 @@ async fn build_fixture_with(container: Option<proxenos_sandbox::ContainerOptIn>)
         seat_pins: None,
     }));
 
-    let mut registry = SandboxRegistryImpl::new(
+    let registry = SandboxRegistryImpl::new(
         backend.clone(),
         SandboxStore::new(pool.clone()),
         attribution.clone(),
     );
-    if let Some(opt_in) = container {
-        registry = registry.with_container_tier(opt_in);
-    }
 
     Fixture {
         _tmp: tmp,
@@ -307,89 +298,75 @@ async fn create_native_vm_request_refuses_tier_unavailable() {
     );
 }
 
-/// release-readiness T7f (ADR 0038) at the real registry door: without the
-/// opt-in a `Native` create refuses `TierUnavailable` naming the key and the
-/// file, before the container backend runs (nothing allocated); with it, the
-/// same spec reaches the backend, whose own first refusal answers instead.
-/// The spec carries an agent directive without the control directory, a
-/// refusal ONLY the container backend issues, so the second leg proves the
-/// backend ran rather than merely that the gate stayed quiet.
+/// A create whose kind does not exist, the removed container's number (ADR
+/// 0039) or any other, refuses at the registry's door, before the container
+/// backend runs. The spec carries an agent directive without the
+/// control directory, which that backend would refuse in words of its own.
+/// `registry_off_linux.rs` has the twin of this name.
 #[tokio::test]
-async fn the_registry_gates_native_create_on_the_opt_in() {
-    use proxenos_sandbox::{ContainerOptIn, Mount};
-
-    let spec = || SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
-        mounts: vec![Mount::AgentSocket {
+async fn a_container_create_is_refused_before_the_backend_runs() {
+    let fx = build_fixture().await;
+    let spec = SandboxSpec {
+        kind_requested: SandboxKindRequest::Unknown(1),
+        mounts: vec![proxenos_sandbox::Mount::AgentSocket {
             capability_id: None,
             forward_target_device_uuid: None,
             forward_capability_id: None,
         }],
         ..wasm_spec()
     };
-    for (allowed, label) in [(None, "never stated"), (Some(false), "key unset")] {
-        let fx = build_fixture_with(allowed.map(|allowed| ContainerOptIn {
-            allowed,
-            config_path: "/state/config.toml".into(),
-        }))
-        .await;
+    let egress = proxenos_sandbox::EgressCapabilities::default;
+    for number in [1, 99] {
         let err = fx
             .registry
             .create(
                 fx.mint_pass().await,
-                spec(),
+                SandboxSpec {
+                    kind_requested: SandboxKindRequest::Unknown(number),
+                    ..spec.clone()
+                },
                 fx.user,
                 None,
                 fx.session,
-                proxenos_sandbox::EgressCapabilities::default(),
+                egress(),
             )
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, SandboxError::TierUnavailable(m)
-                if m.contains("`allow_container = true` under `[sandbox]`")),
-            "{label}: expected the opt-in refusal, got {err:?}"
+            matches!(&err, SandboxError::InvalidSpec(m) if m == "unknown sandbox kind"),
+            "{number}: {err:?}"
         );
-        assert!(!fx.state_dir.join("sandboxes").exists(), "{label}");
-        assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
     }
+    assert!(!fx.state_dir.join("sandboxes").exists());
+    assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
 
-    let fx = build_fixture_with(Some(ContainerOptIn {
-        allowed: true,
-        config_path: "/state/config.toml".into(),
-    }))
-    .await;
     let err = fx
-        .registry
+        .native
         .create(
             fx.mint_pass().await,
-            spec(),
+            spec,
             fx.user,
             None,
             fx.session,
-            proxenos_sandbox::EgressCapabilities::default(),
+            egress(),
         )
         .await
         .unwrap_err();
     assert!(
         matches!(&err, SandboxError::FeatureUnsupported(m)
             if m == "agent socket requires the sandbox control directory"),
-        "with the opt-in the container backend answers, got {err:?}"
+        "instrument: the backend itself answers something else, got {err:?}"
     );
 }
 
-/// No tier gives a sandbox the host's network, and the answer is the same for
-/// all of them: the opted-in container backend, the VM tier that is absent here
-/// and the WASM tier would each answer something else.
+/// No sandbox gets the host's network, and the answer is the same for every
+/// kind: the unknown kind, the VM tier that is absent here and the WASM
+/// tier would each answer something else.
 #[tokio::test]
 async fn host_networking_is_refused_at_the_door() {
-    let fx = build_fixture_with(Some(proxenos_sandbox::ContainerOptIn {
-        allowed: true,
-        config_path: "/state/config.toml".into(),
-    }))
-    .await;
+    let fx = build_fixture().await;
     for kind_requested in [
-        SandboxKindRequest::Native,
+        SandboxKindRequest::Unknown(1),
         SandboxKindRequest::NativeVm,
         SandboxKindRequest::Wasm,
     ] {
@@ -429,8 +406,8 @@ async fn host_networking_is_refused_at_the_door() {
 /// `build_spec` joins the Landlock RW list on `:` and the entrypoint splits it
 /// on `:`, so a tmpfs at `/x:/` grants landlock RW on `/` — on a rootless
 /// daemon the shared `${state_dir}/base-image` rootfs, whose only RO barrier
-/// is landlock. Then every row must be refused typed at the door: for `Native`
-/// before the container backend runs, and for `NativeVm` before the tier
+/// is landlock. Then every row must be refused typed at the door: for an unknown kind
+/// before that refusal, and for `NativeVm` before the tier
 /// lookup answers `TierUnavailable` (no Firecracker backend is wired here), so
 /// the refusal is the spec's, never the host's. Nothing is allocated: no
 /// bundle directory, no row.
@@ -447,7 +424,7 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
     };
 
     let colon = spec(
-        SandboxKindRequest::Native,
+        SandboxKindRequest::Unknown(1),
         vec![Mount::Tmpfs {
             guest: "/x:/".into(),
             size_bytes: 1 << 20,
@@ -491,7 +468,7 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
         ("/a\u{85}b", "whitespace"),
         ("/a\0b", "control"),
     ];
-    for kind in [SandboxKindRequest::Native, SandboxKindRequest::NativeVm] {
+    for kind in [SandboxKindRequest::Unknown(1), SandboxKindRequest::NativeVm] {
         for (guest, rule) in rows {
             for mount in [
                 Mount::Tmpfs {
@@ -526,7 +503,7 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
                     matches!(&err, SandboxError::InvalidSpec(m) if m.contains(rule)),
                     "registry door, {label}: expected the typed refusal naming {rule}, got {err:?}"
                 );
-                if kind == SandboxKindRequest::Native {
+                if kind == SandboxKindRequest::Unknown(1) {
                     let err = fx
                         .native
                         .create(

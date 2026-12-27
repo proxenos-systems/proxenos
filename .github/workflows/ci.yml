@@ -681,13 +681,13 @@ jobs:
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
         # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
-        # tests (native_linux's and sandbox_live_e2e's `defer_probe`): every
+        # tests (native_linux's `defer_probe`): every
         # way they give up without running the probe (its build, the kernel
         # checks, create, exec) fails instead. They are what proves the
         # seccomp and landlock denials, and they run in full here today.
         # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
-        # give-up in proxd's integration suites (`require_live_sandbox`: the
-        # kernel prerequisites, a failed create, a refused recipe launch), and
+        # give-up in proxd's integration suites that is no missing tier
+        # (`require_live_sandbox`: a failed create, a failed recipe launch), and
         # to a host-posture refusal in proxenos-sandbox's native_linux suite
         # (`should_skip`).
         # Their bare "skipping" exits let a hosted run whose creates all

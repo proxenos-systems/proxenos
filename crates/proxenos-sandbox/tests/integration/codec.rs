@@ -204,34 +204,29 @@ fn kind_str_known_strings() {
 fn kind_request_str_known_strings() {
     // Append-only: the `spec_kind` audit-payload discriminant
     // (byzantion/8.1); reviewers must reject any rename.
-    assert_eq!(kind_request_str(SandboxKindRequest::Native), "native");
+    assert_eq!(kind_request_str(SandboxKindRequest::Unknown(1)), "native");
     assert_eq!(kind_request_str(SandboxKindRequest::Wasm), "wasm");
     assert_eq!(kind_request_str(SandboxKindRequest::NativeVm), "native_vm");
 }
 
 #[test]
 fn kind_request_proto_round_trips_and_pins_tags() {
-    // The wire tags are append-only (proto/sandbox.proto): NATIVE=1,
-    // WASM=2, NATIVE_VM=3 (byzantion/8.1). A re-tag would corrupt
+    // The wire tags are append-only (proto/sandbox.proto): WASM=2,
+    // NATIVE_VM=3 (byzantion/8.1), 1 retired. A re-tag would corrupt
     // every persisted spec/recipe blob.
     let cases = [
-        (SandboxKindRequest::Native, 1),
+        (SandboxKindRequest::Unknown(1), 1),
         (SandboxKindRequest::Wasm, 2),
         (SandboxKindRequest::NativeVm, 3),
     ];
     for (k, tag) in cases {
-        assert_eq!(kind_request_to_proto(k) as i32, tag, "tag pin {k:?}");
+        assert_eq!(kind_request_to_proto(k), tag, "tag pin {k:?}");
         assert_eq!(proto_to_kind_request(tag), k, "round-trip {k:?}");
     }
-    // UNSPECIFIED is this host's own sandbox per the proto comment; an
-    // unknown future value is Native, never a VM nobody named.
-    let own = if cfg!(target_os = "linux") {
-        SandboxKindRequest::Native
-    } else {
-        SandboxKindRequest::NativeVm
-    };
-    assert_eq!(proto_to_kind_request(0), own);
-    assert_eq!(proto_to_kind_request(99), SandboxKindRequest::Native);
+    // UNSPECIFIED is the VM per the proto comment; an unknown future value
+    // stays what it is, never a VM nobody named.
+    assert_eq!(proto_to_kind_request(0), SandboxKindRequest::NativeVm);
+    assert_eq!(proto_to_kind_request(99), SandboxKindRequest::Unknown(99));
 }
 
 #[test]

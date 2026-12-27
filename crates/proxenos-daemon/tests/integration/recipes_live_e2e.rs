@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! v1.0/phase-4 milestone 4.7 LIVE end-to-end test (native-Linux half): drive
-//! `recipe_launch` (tag 84) against a real `proxd` running the libcontainer
-//! backend, proving the whole integration the phase exists for — register →
+//! v1.0/phase-4 milestone 4.7 LIVE end-to-end test (Linux half): drive
+//! `recipe_launch` (tag 84) against a real `proxd` on the Firecracker micro-VM
+//! tier, proving the whole integration the phase exists for — register →
 //! launch (capability pre-issuance + create + setup exec) → in-guest asserts
 //! via the RETURNED capabilities → tag-60 → destroy → the audit trail linking
 //! recipe → sandbox → capabilities. The drive itself is backend-neutral and
 //! lives in `common::drive_live_recipe_launch`; this file contributes the
-//! kernel-feature gate and the expected backend kind. The macOS twin is
-//! `recipes_live_e2e_macos.rs`.
+//! expected backend kind. The macOS twin is `recipes_live_e2e_macos.rs`.
 //!
 //! The no-internet variant's `node --version` setup doubles as the in-sandbox
-//! proof of the 4.4 Node base-image payload. The opt-in real-internet test
+//! proof of the 4.4 Node guest payload. The opt-in real-internet test
 //! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED brokered `claude-code`
 //! recipe, running its real `npm install -g @anthropic-ai/claude-code` through
 //! the egress proxy and then `claude --version` in-sandbox.
 //!
-//! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
-//! cgroup v2 + unprivileged user namespaces (the rootless youki path) and a
-//! `proxd` with a non-empty embedded base image. To run for real:
+//! Prerequisites: KVM, the pinned firecracker binary
+//! (`PROXENOS_FIRECRACKER_BINARY` or PATH) and a `proxd` with an embedded guest.
+//! A host without them answers the launch `unavailable`, which skips; the
+//! self-hosted guests set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, so there it fails
+//! (`common::defer_firecracker_tier`). To run for real:
 //!   cargo test -p proxenos-daemon --test integration recipes_live_e2e -- --nocapture
 
 #![cfg(target_os = "linux")]
@@ -36,11 +37,7 @@ use tempfile::TempDir;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_recipe_launch_provisions_sandbox: {reason}");
-        return Ok(());
-    }
-    drive_live_recipe_launch("native_linux", "live_recipe_launch_provisions_sandbox").await
+    drive_live_recipe_launch("native_linux_vm", "live_recipe_launch_provisions_sandbox").await
 }
 
 /// gortyn/3.4: `recipe launch --exec … --exec …` runs every step over ONE
@@ -50,28 +47,13 @@ async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
 /// carries each step's argv, exit and output, and the process status folds
 /// `all_steps_ok` (step two exits 3 on purpose).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
-    let test_name = "live_recipe_launch_exec_driver_keeps_one_session";
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let recipe = no_internet_launch_recipe_proto("claude-code-exec-driver");
-    drive_launch_exec_steps(&mut d, recipe, "native_linux", test_name).await
-}
-
-/// The same on the Firecracker micro-VM tier.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     let _serial = serial_guard().await;
-    let mut d = LiveDaemon::spawn_for_kind("native_linux_vm", 86_400).await?;
-    let recipe = no_internet_vm_launch_recipe_proto("claude-code-fc-exec-driver");
+    let mut d = LiveDaemon::spawn().await?;
+    let recipe = no_internet_launch_recipe_proto("claude-code-fc-exec-driver");
     let outcome = drive_launch_exec_steps(
         &mut d,
         recipe,
-        "native_linux_vm",
         "live_fc_recipe_launch_exec_driver_keeps_one_session",
     )
     .await;
@@ -86,7 +68,6 @@ async fn live_fc_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
 async fn drive_launch_exec_steps(
     d: &mut LiveDaemon,
     recipe: proxenos_proto::recipes::HarnessRecipeProto,
-    expected_kind: &str,
     test_name: &str,
 ) -> Result<()> {
     if locate_test_client_bin().is_none() {
@@ -97,7 +78,6 @@ async fn drive_launch_exec_steps(
         return Ok(());
     }
     let project = TempDir::new().context("project tempdir")?;
-    let work = TempDir::new().context("work tempdir")?;
     std::fs::write(project.path().join("marker.txt"), b"m34 driver marker\n")?;
 
     open_session(d).await?;
@@ -105,24 +85,18 @@ async fn drive_launch_exec_steps(
     let cap = find_cap(&caps, "recipe_manage")?;
     let recipe_id = recipe_register(d, &cap, recipe).await?;
 
-    let mut args = vec![
+    // No harness path: a micro-VM keeps that role to itself and refuses one.
+    let args = [
         "recipe",
         "launch",
         &recipe_id,
         "--workspace",
         project.path().to_str().unwrap(),
-    ];
-    // A micro-VM keeps the harness role to itself and refuses a path for it.
-    let micro_vm = expected_kind == "native_linux_vm";
-    if !micro_vm {
-        args.extend(["--harness", work.path().to_str().unwrap()]);
-    }
-    args.extend([
         "--exec",
         "cat /workspace/marker.txt",
         "--exec",
         "printf two; exit 3",
-    ]);
+    ];
     let out = run_cli(d.state_dir.path(), &args);
     let stderr = String::from_utf8_lossy(&out.stderr);
     // The launch's own skip contract: only backend-prerequisite trouble
@@ -132,10 +106,8 @@ async fn drive_launch_exec_steps(
     {
         let why = format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}");
         // Before the give-up, which can panic.
-        if micro_vm {
-            destroy_live_vms(d).await;
-        }
-        if micro_vm && stderr.contains("code=unavailable") {
+        destroy_live_vms(d).await;
+        if stderr.contains("code=unavailable") {
             defer_firecracker_tier(test_name, &why);
         } else {
             defer_live_sandbox(test_name, &why);
@@ -182,8 +154,8 @@ async fn drive_launch_exec_steps(
         .context("launch.sandbox_id")?;
     let summary = sandbox_get(d, sandbox_id).await?;
     anyhow::ensure!(
-        summary.kind == expected_kind,
-        "expected {expected_kind}: {summary:?}"
+        summary.kind == "native_linux_vm",
+        "expected native_linux_vm: {summary:?}"
     );
     anyhow::ensure!(
         !summary.terminated_at.is_empty(),
@@ -195,12 +167,8 @@ async fn drive_launch_exec_steps(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_seeded_claude_code_install() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_recipe_launch_seeded_claude_code_install: {reason}");
-        return Ok(());
-    }
     drive_live_seeded_claude_code_install(
-        "native_linux",
+        "native_linux_vm",
         "live_recipe_launch_seeded_claude_code_install",
     )
     .await
@@ -220,18 +188,13 @@ async fn live_recipe_launch_seeded_claude_code_install() -> Result<()> {
 async fn live_recipe_launch_claude_code_api_flagship() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_claude_code_api_flagship";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_api_flagship("native_linux", test_name).await
+    drive_live_claude_code_api_flagship("native_linux_vm", test_name).await
 }
 
 /// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, Linux half):
-/// in-sandbox Claude Code → the daemon's brokered endpoint (the per-sandbox
-/// `inference.sock` UDS + the in-guest pump) → local oMLX, launched from
-/// the daemon-seeded `claude-code` recipe (as its container-tier copy —
-/// the seed requests the VM floor as of byzantion/8.3), with the alias default
+/// in-sandbox Claude Code → the daemon's brokered endpoint (the per-VM
+/// inference mux + the in-guest pump) → local oMLX, launched from
+/// the daemon-seeded `claude-code` recipe with a shared workspace, with the alias default
 /// and the structural `sandbox:<id>` attribution asserted via
 /// `route.decided`. The drive is backend-neutral
 /// (`common::drive_live_claude_code_broker_flagship`); the macOS twin is in
@@ -241,55 +204,7 @@ async fn live_recipe_launch_claude_code_api_flagship() -> Result<()> {
 async fn live_recipe_launch_claude_code_broker_flagship() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_claude_code_broker_flagship";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_broker_flagship("native_linux", test_name).await
-}
-
-/// The v1.0/phase-10 milestone 10.1 FLAGSHIP live validation (Linux half) —
-/// the **inherited phase-9 hard gate**, discharged here: the SAME in-sandbox
-/// brokered loop as the oMLX flagship, but routed to a local **LM Studio**
-/// backend through the rootless youki sandbox → daemon → LM Studio
-/// `/v1/messages`. This is the "UI + backends e2e on Linux" goal LM Studio was
-/// added to enable — Claude Code reaches a dual-flavor local peer on Linux with
-/// no translation, launched from the daemon-seeded `claude-code` recipe
-/// (as its container-tier copy — byzantion/8.3), with the alias default and the structural `sandbox:<id>`
-/// attribution asserted via `route.decided`. The drive is backend-neutral
-/// (`common::drive_live_claude_code_broker_lmstudio`); the macOS twin is in
-/// `recipes_live_e2e_macos.rs`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
-/// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
-    let _serial = serial_guard().await;
-    let test_name = "live_recipe_launch_claude_code_broker_lmstudio";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_broker_lmstudio("native_linux", test_name).await
-}
-
-/// The byzantion-arc vLLM patch item's FLAGSHIP live validation (`vllm/M3`,
-/// the centerpiece): the same in-sandbox brokered loop, routed to a local
-/// **vLLM** backend through the rootless youki sandbox → daemon → vLLM
-/// `/v1/messages` — Claude Code reaching the first CUDA-class GPU server
-/// engine with no translation, the seeded `claude-code` recipe (as its
-/// container-tier copy — byzantion/8.3), the
-/// alias default and the structural `sandbox:<id>` attribution asserted via
-/// `route.decided`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
-/// `PROXENOS_LIVE_VLLM_TESTS` + `PROXENOS_LIVE_VLLM_MODEL`
-/// (`PROXENOS_LIVE_VLLM_BASE_URL` overrides `http://127.0.0.1:8000/v1`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_recipe_launch_claude_code_broker_vllm() -> Result<()> {
-    let _serial = serial_guard().await;
-    let test_name = "live_recipe_launch_claude_code_broker_vllm";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_broker_vllm("native_linux", test_name).await
+    drive_live_claude_code_broker_flagship("native_linux_vm", test_name).await
 }
 
 /// The vLLM OpenAI-flavor arm (`vllm/M3`): the **Pi** brokered in-sandbox
@@ -300,44 +215,31 @@ async fn live_recipe_launch_claude_code_broker_vllm() -> Result<()> {
 async fn live_recipe_launch_pi_broker_vllm() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_pi_broker_vllm";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_pi_broker_vllm("native_linux", test_name).await
+    drive_live_pi_broker_vllm("native_linux_vm", test_name).await
 }
 
-/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship (youki half) — the
-/// Linux twin of the AVF-recorded Pi flagship. The shared drive is
+/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship (Linux half) — the
+/// twin of the AVF-recorded Pi flagship. The shared drive is
 /// backend-neutral (`common::drive_live_pi_broker_flagship`); the macOS twin
-/// (recorded 2026-06-25) is in `recipes_live_e2e_macos.rs`. This Linux run is
-/// the youki-devbox milestone (the phase-10 platform-milestone precedent).
+/// (recorded 2026-06-25) is in `recipes_live_e2e_macos.rs`.
 /// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_OMLX_TESTS` +
 /// `PROXENOS_LIVE_OMLX_MODEL`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_pi_broker_flagship() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_pi_broker_flagship";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_pi_broker_flagship("native_linux", test_name).await
+    drive_live_pi_broker_flagship("native_linux_vm", test_name).await
 }
 
-/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship (youki half) —
-/// the Linux twin of the AVF-recorded OpenCode flagship (the in-sandbox AI-SDK
+/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship (Linux half) —
+/// the twin of the AVF-recorded OpenCode flagship (the in-sandbox AI-SDK
 /// tool-calling gate). Shared drive `common::drive_live_opencode_broker_flagship`.
-/// Same gates as the Pi twin; the youki-devbox milestone.
+/// Same gates as the Pi twin.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_recipe_launch_opencode_broker_flagship() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_opencode_broker_flagship";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_opencode_broker_flagship("native_linux", test_name).await
+    drive_live_opencode_broker_flagship("native_linux_vm", test_name).await
 }
 
 /// The v1.0/7.4 hosted-bound brokered variant (Linux half): the same
@@ -348,11 +250,7 @@ async fn live_recipe_launch_opencode_broker_flagship() -> Result<()> {
 async fn live_recipe_launch_claude_code_broker_hosted() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_claude_code_broker_hosted";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_broker_hosted("native_linux", test_name).await
+    drive_live_claude_code_broker_hosted("native_linux_vm", test_name).await
 }
 
 /// The v1.0/0.10.5 Item 1 live VERIFICATION (`docs/future/0030`, Linux half):
@@ -369,26 +267,11 @@ async fn live_recipe_launch_claude_code_broker_hosted() -> Result<()> {
 async fn live_recipe_launch_claude_code_interactive_broker() -> Result<()> {
     let _serial = serial_guard().await;
     let test_name = "live_recipe_launch_claude_code_interactive_broker";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    drive_live_claude_code_interactive_broker("native_linux", test_name).await
+    drive_live_claude_code_interactive_broker("native_linux_vm", test_name).await
 }
 
-// =============================================================================
-// byzantion/8.5 — the Firecracker (micro-VM tier) lane. No kernel-feature
-// pre-gate: the tier needs KVM + the pinned firecracker binary + the
-// embedded FC guest, not cgroup-v2/userns. A tier-less host (hosted: no KVM)
-// skips through the launch's `unavailable`
-// (`recipe_launch_no_host_paths_or_skip`); the self-hosted guests embed the
-// guest and set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, so there a give-up fails
-// (`defer_firecracker_tier`).
-// =============================================================================
-
 /// The byzantion/8.5 m85 FLAGSHIP (arm a, vLLM form): the same in-sandbox
-/// brokered loop as the youki vLLM flagship, on the **Firecracker micro-VM
-/// tier** — the daemon-seeded VM-floor `claude-code` recipe launched
+/// brokered loop as the oMLX flagship above, routed to a local vLLM — the daemon-seeded VM-floor `claude-code` recipe launched
 /// UNEDITED with no host paths (GuestTmpfs realization), its real
 /// `npm install -g @anthropic-ai/claude-code` through the CONNECT egress,
 /// then `claude -p` through the per-sandbox inference mux (`_52002`) →
@@ -444,145 +327,82 @@ async fn live_fc_recipe_launch_claude_code_workspace_rw() -> Result<()> {
     .await
 }
 
-/// byzantion/8.5 arm (b): COEXISTENCE — a Firecracker micro-VM sandbox and
-/// a youki container sandbox alive under ONE daemon, concurrency proven by
-/// serving an exec in EACH while both run (the runtime two-backend registry
-/// composition, live). The container half launches the plain variant with
-/// the two host dirs; the VM half then launches the no-internet variant at
-/// the NativeVm floor with no host paths. Either half's missing
-/// prerequisites give up through its tier's gate.
-///
-/// The container goes first because a give-up can panic under the REQUIRE
-/// gates, and a Firecracker VMM can outlive a killed daemon while a youki
-/// container's entrypoint exits with it. So nothing that can panic runs while
-/// the VM is up, and every exit after the VM launch destroys it.
+/// Two micro-VMs alive under ONE daemon, each serving an exec while both run:
+/// separate sockets, share servers, slices and capabilities. Every exit after the
+/// first launch destroys what runs, since a VMM can outlive a killed daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
+async fn live_fc_two_micro_vms_serve_side_by_side() -> Result<()> {
     let _serial = serial_guard().await;
-    let test_name = "live_fc_coexists_with_youki_sandbox";
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let open = open_session(&mut d).await?;
-    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let test_name = "live_fc_two_micro_vms_serve_side_by_side";
+    let mut d = LiveDaemon::spawn().await?;
+    open_session(&mut d).await?;
     let caps = list_capabilities(&mut d, "session").await?;
     let recipe_cap = find_cap(&caps, "recipe_manage")?;
-
-    // The container half.
-    let project = TempDir::new().context("project tempdir")?;
-    let work = TempDir::new().context("work tempdir")?;
-    let container_recipe = recipe_register(
-        &mut d,
-        &recipe_cap,
-        no_internet_launch_recipe_proto("claude-code-coexist-container"),
-    )
-    .await?;
-    let Some(container) = recipe_launch_or_skip(
-        &mut d,
-        &recipe_cap,
-        &container_recipe,
-        project.path(),
-        work.path(),
-        test_name,
-    )
-    .await?
+    // Two recipes: a recipe's harness image has one writer at a time.
+    let mut recipes = Vec::new();
+    for name in ["claude-code-fc-first", "claude-code-fc-second"] {
+        let recipe = no_internet_launch_recipe_proto(name);
+        recipes.push(recipe_register(&mut d, &recipe_cap, recipe).await?);
+    }
+    let Some(first) =
+        recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &recipes[0], test_name).await?
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        container.kind == "native_linux",
-        "the container half should be native_linux: {}",
-        container.kind
-    );
-
-    // The micro-VM half, launched while the container is alive.
-    let vm_recipe = recipe_register(
-        &mut d,
-        &recipe_cap,
-        no_internet_vm_launch_recipe_proto("claude-code-fc-coexist"),
-    )
-    .await?;
-    let Some(vm) =
-        recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &vm_recipe, test_name).await?
-    else {
-        // The container half is up but the Firecracker tier is not: tear the
-        // container down and let the give-up above name the missing half.
-        sandbox_destroy(
-            &mut d,
-            &container.sandbox_id,
-            &container.lifecycle_capability_id,
-        )
-        .await?;
-        return Ok(());
-    };
-
-    // BOTH alive: prove concurrency by serving an exec in each, not by rows.
-    let outcome: Result<()> = async {
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        let second = recipe_launch_no_host_paths_or_skip(d, &recipe_cap, &recipes[1], test_name)
+            .await?
+            .context("the tier made one micro-VM and refuses a second")?;
         anyhow::ensure!(
-            vm.kind == "native_linux_vm",
-            "the VM half should be native_linux_vm: {}",
-            vm.kind
+            first.sandbox_id != second.sandbox_id,
+            "two launches, two sandboxes"
         );
-        for (label, s) in [("micro-VM", &vm), ("container", &container)] {
+        for (vm, word) in [(&first, "first"), (&second, "second"), (&first, "again")] {
+            anyhow::ensure!(vm.kind == "native_linux_vm", "{}", vm.kind);
+            // `/workspace` is each guest's own tmpfs: a guest sees its own words only.
             let report = sandbox_exec_when_ready(
-                &mut d,
-                &s.sandbox_id,
-                &recipe_sh("node --version", 30_000),
-                &s.exec_capability_id,
+                d,
+                &vm.sandbox_id,
+                &recipe_sh(
+                    &format!("echo {word} >> /workspace/words && cat /workspace/words"),
+                    15_000,
+                ),
+                &vm.exec_capability_id,
             )
             .await?;
+            let want = match word {
+                "again" => "first\nagain\n".to_owned(),
+                word => format!("{word}\n"),
+            };
             anyhow::ensure!(
-                report.has_exit_code && report.exit_code == 0,
-                "{label} exec failed while coexisting (exit {}): {}",
-                report.exit_code,
-                String::from_utf8_lossy(&report.stderr)
+                report.has_exit_code && report.exit_code == 0 && report.stdout == want.as_bytes(),
+                "the {word} exec beside the other micro-VM: {report:?}"
             );
         }
+        for vm in [&first, &second] {
+            sandbox_destroy(d, &vm.sandbox_id, &vm.lifecycle_capability_id).await?;
+        }
         Ok(())
-    }
-    .await;
-    // Destroy on EVERY exit, a failed assertion included.
-    let vm_destroyed = sandbox_destroy(&mut d, &vm.sandbox_id, &vm.lifecycle_capability_id).await;
-    let container_destroyed = sandbox_destroy(
-        &mut d,
-        &container.sandbox_id,
-        &container.lifecycle_capability_id,
-    )
-    .await;
-    outcome?;
-    vm_destroyed?;
-    container_destroyed?;
-    eprintln!(
-        "{test_name}: COEXISTENCE {} (native_linux_vm) + {} (native_linux) both served \
-         execs concurrently",
-        vm.sandbox_id, container.sandbox_id
-    );
+    })
+    .await?;
 
-    let (_store, audit) = d.shutdown_and_open_audit().await?;
-    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    let (store, audit) = d.shutdown_and_open_audit().await?;
     anyhow::ensure!(
-        chain.valid,
-        "audit chain invalid at {:?}",
-        chain.first_invalid_sequence
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
     );
     let entries = audit.query(AuditQuery::default()).await?;
     let launched = entries
         .iter()
         .filter(|e| e.event_kind == "recipe.launched")
         .count();
-    anyhow::ensure!(
-        launched == 2,
-        "expected 2 recipe.launched audits, got {launched}"
-    );
+    anyhow::ensure!(launched == 2, "two recipe.launched rows, got {launched}");
+    store.close().await;
     Ok(())
 }
 
-/// byzantion/8.5 arm (d): ORPHAN-KILL under a real daemon crash. Unlike the
-/// youki container (whose entrypoint self-exits on control-channel loss →
-/// reconcile reason `pid_dead`), the firecracker VMM is still there when its
-/// proxd is gone: the test looks at the VMM's identity between the kill and
+/// byzantion/8.5 arm (d): ORPHAN-KILL under a real daemon crash. The
+/// firecracker VMM is still there when its proxd is gone: the test looks at the VMM's identity between the kill and
 /// the next start. After that start the VMM is gone and its row is orphaned.
 /// The guest here is idle, and such a VM ends itself about a second after its
 /// proxd (owed/release-readiness/t11/16), so this does not show which of the
@@ -601,7 +421,7 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     let recipe = recipe_register(
         &mut d,
         &recipe_cap,
-        no_internet_vm_launch_recipe_proto("claude-code-fc-orphan"),
+        no_internet_launch_recipe_proto("claude-code-fc-orphan"),
     )
     .await?;
     let Some(vm) =
@@ -936,7 +756,7 @@ async fn live_fc_workspace_bench_9p_tmpfs_native() -> Result<()> {
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
-        no_internet_vm_launch_recipe_proto("claude-code-fc-bench"),
+        no_internet_launch_recipe_proto("claude-code-fc-bench"),
     )
     .await?;
 
@@ -945,10 +765,12 @@ async fn live_fc_workspace_bench_9p_tmpfs_native() -> Result<()> {
     // ---- arm 9p: workspace-only launch → /workspace is a 9p share ----------
     // The ONLY self-skip point (a tier-less host surfaces `unavailable`).
     let ws = TempDir::new().context("9p workspace tempdir")?;
-    let Some(vm9p) = recipe_launch_workspace_share_or_skip(
+    // Linux takes the workspace alone: the harness folder is not sent.
+    let Some(vm9p) = recipe_launch_or_skip(
         &mut d,
         &recipe_cap,
         &recipe_id,
+        ws.path(),
         ws.path(),
         test_name,
     )

@@ -374,13 +374,10 @@ pub enum SandboxCommand {
         /// create.
         #[arg(long)]
         lifecycle_cap: String,
-        /// Requested kind: "native-vm" (the default) | "native" | "wasm".
+        /// Requested kind: "native-vm" (the default) | "wasm".
         /// `native-vm` requests the virtualized floor (byzantion/8.3 —
         /// Linux: Firecracker, or `unavailable` on a KVM-less host;
-        /// macOS/Windows: resolves to the platform VM). `native` is the Linux
-        /// container tier, which is opt-in (`[sandbox] allow_container` in the
-        /// daemon's config.toml) and refused `unavailable` without it; macOS
-        /// and Windows have no container tier and always refuse it. (wasm is
+        /// macOS/Windows: resolves to the platform VM). (wasm is
         /// rejected until milestone 4.6 — useful for exercising the
         /// FeatureUnsupported path.)
         #[arg(long, default_value = "native-vm")]
@@ -465,9 +462,9 @@ pub enum SandboxCommand {
         /// Run (or rejoin) a tmux session instead: `--tmux` for session
         /// "main", `--tmux=NAME` for another (1-32 of [A-Za-z0-9_-]).
         /// Closing the terminal then only detaches, and the next `--tmux`
-        /// attach rejoins it. tmux ships in the macOS, Linux container and
-        /// Linux micro-VM guests; a Windows (HCS) sandbox refuses --tmux
-        /// before anything is minted. Note what it changes:
+        /// attach rejoins it. tmux ships in the macOS and Linux guests; a
+        /// Windows (HCS) sandbox refuses --tmux before anything is minted.
+        /// Note what it changes:
         /// closing the terminal no longer stops what runs inside — Destroy
         /// or the wall clock does — and any process in the sandbox can
         /// drive the session. Copy-mode copies reach your clipboard only
@@ -773,21 +770,8 @@ pub enum RecipeCommand {
         /// runbook in `harness-recipes.md`.
         #[arg(long, default_value_t = false)]
         interactive: bool,
-        /// Isolation tier the registered recipe requests (byzantion/8.3).
-        /// `virtualized` (the default, release-readiness T7f) requests the VM
-        /// floor, the seeded defaults' posture: on Linux it requires the
-        /// Firecracker micro-VM tier (the workspace is guest tmpfs scratch
-        /// unless `--workspace` supplies a host path at launch, and the
-        /// harness always is — byzantion/9.5, so an `--interactive`
-        /// subscription login lasts one launch). `container` is the
-        /// Linux container tier: opt-in there (`[sandbox] allow_container` in
-        /// the daemon's config.toml), and refused `unavailable` at launch
-        /// without it. macOS and Windows have no container tier, so a launch
-        /// there always refuses it.
-        #[arg(long, value_enum, default_value = "virtualized")]
-        tier: TierArg,
-        /// Broker the operator's SSH agent into this recipe's sandbox (every
-        /// Unix tier since gortyn/3.3: container, Firecracker, AVF).
+        /// Broker the operator's SSH agent into this recipe's sandbox
+        /// (Firecracker and AVF).
         #[arg(long, default_value_t = false)]
         agent_brokering: bool,
         /// Forward this recipe's agent socket to ANOTHER seat's keys
@@ -857,11 +841,11 @@ pub enum RecipeCommand {
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     ///
-    /// On a Linux or Windows VM-floor (`virtualized`) recipe, `--workspace`
+    /// On Linux and Windows, `--workspace`
     /// is OPTIONAL (omit it for VM-private tmpfs scratch, supply it to share
     /// the directory in) and `--harness` is REFUSED: that role is always
-    /// VM-private there (byzantion/9.5, 9.10). Everywhere else — the Linux
-    /// container tier, macOS — `--workspace` is required when the recipe
+    /// VM-private there (byzantion/9.5, 9.10). On macOS
+    /// `--workspace` is required when the recipe
     /// declares it, and an omitted `--harness` uses the recipe's harness
     /// folder, which proxd creates on first launch and keeps:
     /// `~/.proxenos/recipes/<recipe id>/harness`, kept across edits of the
@@ -910,25 +894,6 @@ pub enum RecipeCommand {
         #[arg(long, requires = "exec")]
         keep: bool,
     },
-}
-
-/// Isolation tier a registered recipe requests (byzantion/8.3). Clap renders
-/// `container` / `virtualized`; the `main.rs` mapper sets the built
-/// descriptor's `kind_requested`. `virtualized` is the user-facing name of
-/// the spec's separate-kernel tier, whose identifiers stay
-/// (`IsolationTier::SeparateKernel`, proto `ISOLATION_TIER_SEPARATE_KERNEL`).
-/// It replaced the value `separate-kernel` in 2026-09 with no alias: the old
-/// value is refused (see the CHANGELOG).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum TierArg {
-    /// The Linux container tier (youki), opt-in via `[sandbox]
-    /// allow_container`. Refused on macOS and Windows, which have none.
-    Container,
-    /// The VM floor ("at least a separate kernel"; Linux: a Firecracker
-    /// micro-VM — refused `unavailable` on a KVM-less host) — the register
-    /// default (release-readiness T7f).
-    #[value(name = "virtualized")]
-    SeparateKernel,
 }
 
 /// The approval rung `recipe register --agent-approval` declares
@@ -1704,8 +1669,6 @@ mod tests {
             "--agent-brokering",
             "--ssh",
             "localhost:2222",
-            "--tier",
-            "virtualized",
         ])
         .unwrap();
         match args.command {
@@ -1714,69 +1677,29 @@ mod tests {
                 model,
                 agent_brokering,
                 ssh,
-                tier,
                 ..
             }) => {
                 assert!(matches!(harness, HarnessArg::Hermes), "{harness:?}");
                 assert_eq!(model.as_deref(), Some("qwen3.8-27b-vllm"));
                 assert!(agent_brokering);
                 assert_eq!(ssh, ["localhost:2222"]);
-                assert_eq!(tier, TierArg::SeparateKernel);
             }
             other => panic!("unexpected: {other:?}"),
         }
     }
 
-    /// `--tier virtualized` selects the VM floor and is the default
-    /// (release-readiness T7f), `container` still parses, and the pre-rename value `separate-kernel` is REFUSED —
-    /// the rename took no alias. The refusal's KIND is pinned: `is_err()`
-    /// alone would also pass on a typo in the argv.
+    /// `--tier` went with the container tier (ADR 0039). The refusal's KIND is
+    /// pinned: `is_err()` alone would also pass on a typo in the argv.
     #[test]
-    fn tier_virtualized_parses_and_separate_kernel_is_refused() {
-        let register = |tier: Option<&str>| {
-            let mut argv = vec!["proxenos-test-client", "recipe", "register", "--name", "x"];
-            if let Some(t) = tier {
-                argv.extend(["--tier", t]);
-            }
-            Args::try_parse_from(argv)
-        };
-        let tier_of = |args: Args| match args.command {
-            Command::Recipe(RecipeCommand::Register { tier, .. }) => tier,
-            other => panic!("unexpected: {other:?}"),
-        };
+    fn recipe_register_takes_no_tier() {
+        let argv = ["proxenos-test-client", "recipe", "register", "--name", "x"];
+        Args::try_parse_from(argv).expect("the same line without the flag");
         assert_eq!(
-            tier_of(register(Some("virtualized")).unwrap()),
-            TierArg::SeparateKernel
-        );
-        assert_eq!(
-            tier_of(register(Some("container")).unwrap()),
-            TierArg::Container
-        );
-        assert_eq!(tier_of(register(None).unwrap()), TierArg::SeparateKernel);
-        assert_eq!(
-            register(Some("separate-kernel"))
-                .expect_err("the old value must not parse")
+            Args::try_parse_from(argv.into_iter().chain(["--tier", "virtualized"]))
+                .expect_err("the old flag must not parse")
                 .kind(),
-            clap::error::ErrorKind::InvalidValue
+            clap::error::ErrorKind::UnknownArgument
         );
-    }
-
-    /// The `--tier` values are exactly the user-facing names — no alias
-    /// left behind for `separate-kernel`.
-    #[test]
-    fn tier_values_are_container_and_virtualized() {
-        use clap::ValueEnum as _;
-        let names: Vec<String> = TierArg::value_variants()
-            .iter()
-            .flat_map(|v| {
-                let value = v.to_possible_value().expect("no variant is skipped");
-                value
-                    .get_name_and_aliases()
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        assert_eq!(names, ["container", "virtualized"]);
     }
 
     /// The `--harness` values are the names operators type and the runbooks

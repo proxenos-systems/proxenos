@@ -1152,6 +1152,11 @@ mod tests {
     /// ≥ 2.34 test host (CI's Linux lane and odin; no lane runs these tests on a
     /// musl target, whose `pthread_create` calls `clone` directly and never
     /// tries `clone3`).
+    ///
+    /// `keyctl` shows that the call installs the allow-list and not only the two
+    /// filters beside it: it is on no list and no other filter answers it, and a
+    /// kernel without the filter knows no such operation (`EOPNOTSUPP`, or
+    /// `ENOSYS` without keyrings).
     #[test]
     fn a_thread_and_a_spawn_work_under_the_armed_in_guest_stack() {
         const CHILD: &str = "PROXENOS_TEST_IN_GUEST_ARMED_CHILD";
@@ -1178,8 +1183,9 @@ mod tests {
             .expect("re-exec the test binary");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("armed-in-guest: thread and spawn ok"),
-            "the armed child did not report a working thread and spawn (status {:?}); stderr:\n{stderr}",
+            stderr.contains("armed-in-guest: thread, spawn and keyctl ok"),
+            "the armed child did not report a working thread and spawn and a refused keyctl \
+             (status {:?}); stderr:\n{stderr}",
             out.status
         );
     }
@@ -1193,9 +1199,16 @@ mod tests {
         eprintln!("armed-in-guest: thread: {thread:?}");
         let spawn = std::process::Command::new("/bin/true").status();
         eprintln!("armed-in-guest: spawn /bin/true: {spawn:?}");
-        let ok = matches!(thread, Ok(7)) && matches!(spawn, Ok(status) if status.success());
+        // SAFETY: scalar arguments; no such operation, so nothing is read or
+        // written.
+        let rc = unsafe { libc::syscall(libc::SYS_keyctl, i32::MAX, 0, 0, 0, 0) };
+        let keyctl = (rc == -1).then(|| std::io::Error::last_os_error().raw_os_error());
+        eprintln!("armed-in-guest: keyctl errno: {keyctl:?}");
+        let ok = matches!(thread, Ok(7))
+            && matches!(spawn, Ok(status) if status.success())
+            && keyctl == Some(Some(libc::EPERM));
         if ok {
-            eprintln!("armed-in-guest: thread and spawn ok");
+            eprintln!("armed-in-guest: thread, spawn and keyctl ok");
         }
         std::process::exit(if ok { 0 } else { 1 });
     }

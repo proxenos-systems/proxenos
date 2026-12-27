@@ -117,8 +117,7 @@ async fn live_macos_recipe_launch_claude_code_broker_flagship() -> Result<()> {
 /// brokered loop as the oMLX flagship, but routed to a local **LM Studio**
 /// backend — proving LM Studio is a dual-flavor local peer Claude Code reaches
 /// with no translation, and that oMLX + LM Studio coexist in one fleet on macOS.
-/// The Linux youki→LM Studio live flagship is the next phase's hard gate
-/// (decision 9); in-phase Linux coverage is structural + wiremock + routing. The
+/// The Linux twin is `live_fc_recipe_launch_claude_code_broker_lmstudio`. The
 /// drive is backend-neutral (`common::drive_live_claude_code_broker_lmstudio`).
 /// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_LMSTUDIO_TESTS` +
 /// `PROXENOS_LIVE_LMSTUDIO_MODEL`.

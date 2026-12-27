@@ -44,11 +44,9 @@ setup_command: Array<string> | null,
  */
 entrypoint: Array<string>, 
 /**
- * `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
- * the request enum). `"native_vm"` is the virtualized floor
- * (byzantion/8.3) — the seeded defaults' posture; the editor's Require
- * virtualized switch writes `native_vm`/`native` and never rewrites a
- * stored `wasm`.
+ * `"native_vm"` | `"wasm"` (pane-local projection of the request enum), or
+ * a placeholder for a stored kind that does not exist. `"native_vm"` is the
+ * virtualized floor (byzantion/8.3), which every new recipe asks for.
  */
 kind_requested: string, limits: RecipeLimitsView, mount_spec: Array<RecipeMountView>, 
 /**

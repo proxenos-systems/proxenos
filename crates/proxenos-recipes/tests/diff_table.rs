@@ -85,7 +85,7 @@ fn each_value_recorded_scalar_records_old_and_new() {
     scalar(&d, "name", "claude-code", "cc");
     let d = diff(
         &base(),
-        &edited(|r| r.kind_requested = SandboxKindRequest::Native),
+        &edited(|r| r.kind_requested = SandboxKindRequest::Unknown(1)),
     );
     scalar(&d, "kind_requested", "native_vm", "native");
     let d = diff(
@@ -382,7 +382,7 @@ fn several_changes_are_sorted_by_field() {
         &edited(|r| {
             r.name = "z".into();
             r.enabled = false;
-            r.kind_requested = SandboxKindRequest::Native;
+            r.kind_requested = SandboxKindRequest::Wasm;
         }),
     );
     assert_eq!(d.changed_fields, vec!["enabled", "kind_requested", "name"]);
@@ -498,7 +498,7 @@ fn a_changed_field_carries_a_change_entry_iff_value_recorded() {
         r.recipe_version = "9".into();
         r.setup_command = None;
         r.entrypoint = vec!["x".into()];
-        r.kind_requested = SandboxKindRequest::Native;
+        r.kind_requested = SandboxKindRequest::Wasm;
         r.limits.memory_bytes = 1;
         r.mount_spec.pop();
         r.network_policy.allowed_destinations.pop();

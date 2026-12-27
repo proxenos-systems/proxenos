@@ -2482,7 +2482,7 @@ mod tests {
             .unwrap();
 
         let spec = SandboxSpec {
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 128 * 1024 * 1024,
                 cpu_millicores: 1000,
@@ -2587,7 +2587,7 @@ mod tests {
                     .await
                     .unwrap();
                 let spec = SandboxSpec {
-                    kind_requested: SandboxKindRequest::Native,
+                    kind_requested: SandboxKindRequest::NativeVm,
                     limits: ResourceLimits {
                         memory_bytes: 128 * 1024 * 1024,
                         cpu_millicores: 1000,

@@ -189,12 +189,6 @@
    * cannot change under a running app). */
   let hostPlatform = $state("");
   void hostOs().then((os) => (hostPlatform = os));
-  /** macOS and Windows have no container tier: proxd refuses a recipe that
-   * asks for one there, so the editor never turns a recipe into one. A stored
-   * one stays as it is until the operator turns the box on (t7/13). */
-  const noContainerTier = $derived(
-    hostPlatform === "macos" || hostPlatform === "windows",
-  );
 
   const sandboxRecipeName = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_name])),
@@ -308,8 +302,6 @@
       recipe_version: "0.1.0",
       setup_command: null,
       entrypoint: [],
-      // Require virtualized starts ON (release-readiness T7f): on Linux the
-      // container tier is a seat-side opt-in the app cannot set.
       kind_requested: "native_vm",
       limits: {
         memory_bytes: 4 * 1024 ** 3,
@@ -901,14 +893,6 @@
       : r.endpoint_config.base_url;
   }
 
-  /** The one isolation fact the sandboxes table shows (PRD ux.md D4: the
-   * Kind column is removed everywhere). Only a Linux container sandbox
-   * (`native_linux`, a kind no other host produces) carries it; it states
-   * what the row knows — a container-pinned recipe on a KVM host is a
-   * choice, not a missing /dev/kvm. Wording ruled 2026-10-13. */
-  const CONTAINER_NOTE =
-    "Runs as a container on this seat: it shares the seat's kernel rather than running virtualized.";
-
   /** The port a protocol admits when a destination declares NO explicit
    * ports — the daemon's `default_port` (`capabilities/src/policy.rs`).
    * `tcp` is deliberately absent: it has no scheme default, so a `tcp` row
@@ -995,22 +979,9 @@
       (hostPlatform === "windows"
         ? "Not available on Windows: a recipe with this on will not launch there."
         : hostPlatform === "linux"
-          ? "Works on every Unix tier (container and VM) and needs a configured upstream agent."
+          ? "Works on every Unix tier and needs a configured upstream agent."
           : "Needs a configured upstream agent."),
   );
-
-  /** The (i) of Require virtualized: what the stored request means here. */
-  function virtualizedHelp(kind: string): string {
-    if (kind === "wasm") {
-      return "This recipe requests the WASM host, which was set outside this editor and is kept as stored.";
-    }
-    if (!noContainerTier) {
-      return "Requests a virtualized sandbox, the default for new recipes. When off, the recipe asks for a container, which this seat refuses unless its operator has enabled containers. This is a request; it does not name the backend.";
-    }
-    return kind === "native_vm"
-      ? "Every sandbox on this computer runs virtualized, so this is always on."
-      : "This recipe asks for a container, which this computer does not have, so it will not launch. It may have been saved without a choice. Turn this on and save to fix it.";
-  }
 
   /** Dropdown options for a numeric field: the realistic ladder plus
    * the current value (so an off-ladder recipe renders honestly). */
@@ -1157,7 +1128,6 @@
         <tr>
           <th>Recipe</th>
           <th>Sandbox</th>
-          <th class="note-col"></th>
           <th>Created</th>
           <th>Memory</th>
           <th>CPU</th>
@@ -1168,7 +1138,7 @@
         {#each runningLaunches as l (l.jobId)}
           <tr>
             <td class="mono">{l.name}</td>
-            <td class="muted" colspan="5">
+            <td class="muted" colspan="4">
               launching — creating the sandbox and running setup (a VM
               boot plus npm install can take a minute)…
             </td>
@@ -1179,12 +1149,6 @@
           <tr>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
             <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
-            <!-- Reserved slot (no-CLS): the same width on every row. -->
-            <td class="note-col">
-              {#if s.kind === "native_linux"}
-                <Info text={CONTAINER_NOTE} glyph="warning" />
-              {/if}
-            </td>
             <td>{relTime(s.created_at, now)}</td>
             <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
             <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
@@ -1487,30 +1451,9 @@
       />
     </label>
 
-    <!-- PRD ux.md W-A (0142, the CLI-only controls). Both ALWAYS mounted;
-         an unavailable combination is disabled and explained in its (i),
-         never silently rewritten: with no container tier here, the box locks
-         once on, and a stored container recipe shows it off, with a warning,
-         until the operator turns it on. -->
+    <!-- PRD ux.md W-A (0142, the CLI-only controls). ALWAYS mounted; an
+         unavailable combination is disabled and explained in its (i). -->
     <div class="grid2 request-row">
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={editing.kind_requested === "native_vm"}
-          disabled={editing.kind_requested === "wasm" ||
-            (noContainerTier && editing.kind_requested === "native_vm")}
-          onchange={(e) => {
-            if (editing && editing.kind_requested !== "wasm")
-              editing.kind_requested = e.currentTarget.checked ? "native_vm" : "native";
-          }}
-        />
-        Require virtualized<Info
-          text={virtualizedHelp(editing.kind_requested)}
-          glyph={noContainerTier && editing.kind_requested === "native"
-            ? "warning"
-            : "info"}
-        />
-      </label>
       <label>
         <span>
           Signing approval<Info
@@ -1905,11 +1848,6 @@
   .hint.tight {
     margin: 0 0 8px;
     font-size: 12px;
-  }
-
-  .note-col {
-    width: 22px;
-    padding-right: 6px;
   }
 
   .recipes,

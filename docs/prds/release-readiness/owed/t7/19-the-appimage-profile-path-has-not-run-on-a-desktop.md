@@ -10,6 +10,10 @@
 > `docs/prds/release-readiness/results/` (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278 (the operator's ruling of 2026-10-21, paraphrased: check the extracted CI AppImage now, and owe one desktop run before release)
 
+**2026-12-27 (ADR 0039):** proxd starts no container any more, so the run below can no longer be
+made, and no user meets this path. The AppImage still carries the profile; it goes with the rest
+of the container's code, and this item closes with it.
+
 ## The gap
 
 T7h measured the profile on an Ubuntu 26.04.1 Server VM, which has no desktop, so no AppImage was

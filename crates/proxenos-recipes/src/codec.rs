@@ -63,7 +63,7 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
             .as_ref()
             .map(|argv| proto::SetupCommandProto { argv: argv.clone() }),
         entrypoint: r.entrypoint.clone(),
-        kind_requested: proxenos_sandbox::codec::kind_request_to_proto(r.kind_requested) as i32,
+        kind_requested: proxenos_sandbox::codec::kind_request_to_proto(r.kind_requested),
         limits: Some(proxenos_sandbox::codec::limits_to_proto(&r.limits)),
         mount_spec: r.mount_spec.iter().map(mount_to_proto).collect(),
         network_policy: Some(proxenos_capabilities::network_policy_to_proto(
@@ -339,7 +339,7 @@ mod tests {
                 "@anthropic-ai/claude-code".into(),
             ]),
             entrypoint: vec!["claude".into()],
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::Unknown(1),
             limits: limits(),
             mount_spec: vec![
                 RecipeMount {
@@ -386,29 +386,23 @@ mod tests {
         assert_eq!(roundtrip(&r), r);
     }
 
-    /// owed/release-readiness/t7/13: a descriptor with no kind is the
-    /// platform's own sandbox and is stored as that; one stored as NATIVE
-    /// stays the container request it says it is.
+    /// A descriptor with no kind asks for the VM and is stored as that; a number
+    /// that names no kind is kept as it is.
     #[test]
     fn a_recipe_with_no_kind_is_stored_as_the_platforms_own() {
         use proxenos_proto::sandbox::SandboxKindRequestProto as P;
-        let own = if cfg!(target_os = "linux") {
-            P::SandboxKindRequestNative
-        } else {
-            P::SandboxKindRequestNativeVm
-        };
         for (sent, stored) in [
-            (P::SandboxKindRequestUnspecified, own),
-            (P::SandboxKindRequestNative, P::SandboxKindRequestNative),
+            (
+                P::SandboxKindRequestUnspecified as i32,
+                P::SandboxKindRequestNativeVm as i32,
+            ),
+            (1, 1),
+            (99, 99),
         ] {
             let mut wire = recipe_to_proto(&sample());
-            wire.kind_requested = sent as i32;
+            wire.kind_requested = sent;
             let decoded = proto_to_recipe(wire).unwrap();
-            assert_eq!(
-                recipe_to_proto(&decoded).kind_requested,
-                stored as i32,
-                "{sent:?}"
-            );
+            assert_eq!(recipe_to_proto(&decoded).kind_requested, stored, "{sent}");
         }
     }
 

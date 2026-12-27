@@ -3,10 +3,14 @@
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (T7; REL-9): A Linux user or recipe asking for a read-only bind on the
-> micro-VM tier (the default Linux tier) is refused, typed and documented, and must make the bind
-> writable or opt into the container tier; the seeded recipes use read-write mounts only. A
+> micro-VM (the only Linux sandbox) is refused, typed and documented, and must make the bind
+> writable; the seeded recipes use read-write mounts only. A
 > condition of the first public release since 2026-12-26 (rr-t7-06-readonly-gate-1).
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: document it in the container opt-in work; owe read-only serving, no gate)
+
+**2026-12-27 (ADR 0039):** the container is no longer a way around the refusal: proxd starts none
+any more. What is left is to make the bind writable. Where the text below names the container, it
+describes the state as filed.
 
 ## The gap
 

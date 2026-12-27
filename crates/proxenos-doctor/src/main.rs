@@ -26,7 +26,13 @@ use proxenos_credentials::backend::{
 use proxenos_credentials::{BackendError, Secret};
 use uuid::Uuid;
 
-mod sandbox;
+// The daemon's own host checks and their wording, compiled in via `#[path]`
+// so the two binaries cannot drift; this one stays backend-crate-free. Not a doc
+// comment: rustdoc would then look for the file's own links in this module.
+#[cfg(target_os = "linux")]
+#[path = "../../proxenos-sandbox/src/backend/host_posture.rs"]
+#[allow(dead_code)] // the create gate's half is unused here
+mod host_posture;
 
 /// Account-name suffixes the `keyring_smoke` `#[ignore]`-gated tests
 /// touch. Kept in lockstep with `proxenos-credentials/tests/
@@ -89,17 +95,6 @@ enum Command {
         #[arg(long)]
         state_dir: Option<std::path::PathBuf>,
     },
-    /// Report the Linux container sandbox tier's mode (root or rootless)
-    /// and what it guarantees on this host, the same report proxd logs at
-    /// startup (ADR 0008). Exits 1 when proxd in that mode would refuse
-    /// container sandbox creates here. Not applicable off Linux.
-    Sandbox {
-        /// Classify for this mode instead of the one the current user's real
-        /// uid selects. `--mode root` is for diagnosis only: root mode is
-        /// unsupported in this release and no root unit ships.
-        #[arg(long, value_enum)]
-        mode: Option<sandbox::ModeArg>,
-    },
 }
 
 /// Not `#[tokio::main]` itself: that builds the runtime before `main`'s first line.
@@ -126,7 +121,6 @@ async fn run() -> Result<()> {
         Command::CleanTest => clean_test().await,
         // Synchronous, read-only shell-outs — no need for the async runtime.
         Command::Virtualization { state_dir } => virtualization(state_dir),
-        Command::Sandbox { mode } => sandbox::sandbox(mode),
     }
 }
 
@@ -342,7 +336,7 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 /// The Firecracker version rule (the pinned line, its patch floor and the
 /// pure check), compiled in from the daemon's own source via `#[path]` so
 /// the doctor and the startup probe run ONE function (rr-fc-version-floor-6,
-/// the `sandbox.rs` / `host_posture.rs` precedent; this binary stays
+/// the `host_posture.rs` precedent; this binary stays
 /// backend-crate-free).
 #[cfg(target_os = "linux")]
 #[path = "../../proxenos-sandbox/src/backend/firecracker_version.rs"]
@@ -389,8 +383,15 @@ const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinned V
 #[cfg(target_os = "linux")]
 const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kernel \
      exposes no hardware virtualization: the kvm module is not loaded, virtualization is \
-     off in firmware, or this is a VM without nested virtualization); the container tier \
-     is unaffected";
+     off in firmware, or this is a VM without nested virtualization); on Linux every \
+     sandbox needs it. proxd itself starts and runs without it";
+
+/// Why there is no tier on a processor that is not x86-64, whatever else the
+/// host has. A LOCKSTEP COPY of
+/// `proxenos_sandbox::backend::firecracker::ARCH_REASON`.
+#[cfg(target_os = "linux")]
+const ARCH_REASON: &str = "Proxenos has no sandbox for Linux on ARM yet: its virtual machine \
+     is built for x86-64.";
 
 /// The VMM the daemon would spawn, in the daemon's precedence order: env
 /// `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ a
@@ -468,7 +469,7 @@ fn pidfd_report(probe: Result<(), String>) -> (String, Option<String>) {
             format!("  pidfd: NOT usable ({detail})"),
             Some(format!(
                 "pidfd unavailable: {detail} ({})",
-                sandbox::host_posture::VMM_PIDFD_REQUIREMENT
+                host_posture::VMM_PIDFD_REQUIREMENT
             )),
         ),
     }
@@ -488,6 +489,10 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
 
     println!("Linux micro-VM (Firecracker) sandbox-tier capability probe (byzantion/8.1):");
+    // As in the daemon's `tier_decision`: nothing below could help.
+    if !cfg!(target_arch = "x86_64") {
+        anyhow::bail!("{ARCH_REASON}");
+    }
     let mut failures: Vec<String> = Vec::new();
 
     // (1) /dev/kvm read-write — the load-bearing capability.
@@ -568,15 +573,15 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     }
 
     // (3) the pidfd calls, through the daemon's own probe.
-    let (line, failure) = pidfd_report(sandbox::host_posture::probe::vmm_pidfd());
+    let (line, failure) = pidfd_report(host_posture::probe::vmm_pidfd());
     println!("{line}");
     failures.extend(failure);
 
     // (4) the state directory's length, through the daemon's own check. With no
     // directory known there is nothing to measure, and proxd would not start.
-    let refusal = state_dir.as_deref().map(|dir| {
-        sandbox::host_posture::micro_vm_socket_refusal(dir, &uuid::Uuid::nil().to_string())
-    });
+    let refusal = state_dir
+        .as_deref()
+        .map(|dir| host_posture::micro_vm_socket_refusal(dir, &uuid::Uuid::nil().to_string()));
     println!(
         "  state directory: {}",
         match &refusal {
@@ -634,7 +639,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 ///
 /// The SAME build `proxenos_sandbox::backend::kernel_features::
 /// probe_landlock_support` runs: `host_posture::probe::landlock_v1_armed`,
-/// compiled into this binary via `sandbox.rs`'s `#[path]` include (this binary
+/// compiled into this binary via a `#[path]` include (this binary
 /// stays backend-crate-free, the Windows-arm precedent), so the two answers
 /// cannot drift.
 ///
@@ -652,7 +657,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 /// exists to surface (repo-correctness M1/R1).
 #[cfg(target_os = "linux")]
 fn landlock_can_be_armed() -> bool {
-    sandbox::host_posture::probe::landlock_v1_armed()
+    host_posture::probe::landlock_v1_armed()
 }
 
 /// The operator-facing advisory for a host that cannot arm Landlock.
@@ -672,8 +677,7 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
          serving a share here would give a guest daemon-euid filesystem \
          reach. It is refused rather than served unconfined.\n  \
          Scope: per writable Bind, NOT per sandbox. Everything else on the \
-         micro-VM tier still works, and read-only recipes and the container tier \
-         are unaffected.\n  \
+         micro-VM tier still works.\n  \
          Causes: the Landlock LSM is compiled out of the running kernel \
          (CONFIG_SECURITY_LANDLOCK), absent from the boot `lsm=` list, or \
          blocked by an outer sandbox's seccomp filter (running proxd inside a \
@@ -998,6 +1002,7 @@ mod tests {
         for (name, text) in [
             ("FIRECRACKER_BINARY_REMEDY", FIRECRACKER_BINARY_REMEDY),
             ("KVM_MISSING_REASON", KVM_MISSING_REASON),
+            ("ARCH_REASON", ARCH_REASON),
         ] {
             let decl = format!("pub const {name}: &str = \"{text}\";");
             assert!(

@@ -43,6 +43,10 @@
 > `20261222-195243Z-67949-000000`, `20261222-195246Z-68147-000000`,
 > `20261222-195250Z-68364-000000`
 
+**2026-12-27 (ADR 0039):** the container is a kind that does not exist now, on every platform. A
+recipe stored with it can be listed and removed; it can no longer be corrected in the app, as the
+text above says, nor saved or launched. Register it again.
+
 ## The gap
 
 Neither Windows nor macOS has a container backend: on both, a `--tier container` (`--kind native`)

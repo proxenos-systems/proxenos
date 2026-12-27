@@ -1085,13 +1085,6 @@ async fn daemon_main() -> anyhow::Result<()> {
     // sandbox-management RPCs. Its control-channel handshake is served
     // by a per-sandbox, control-channel-only listener the backend owns
     // (ADR 0007), not via the shared host socket.
-    // release-readiness T7f (ADR 0038): the container-tier opt-in, built
-    // once so the registry's create gate and the launch's pre-mint refusal
-    // read one value.
-    let container_opt_in = proxenos_sandbox::ContainerOptIn {
-        allowed: launch.allow_container,
-        config_path: state_dir.join("config.toml"),
-    };
     #[cfg(target_os = "linux")]
     let native_linux_registry = {
         use proxenos_sandbox::backend::NativeLinuxBackend;
@@ -1185,19 +1178,14 @@ async fn daemon_main() -> anyhow::Result<()> {
             backend.clone(),
             SandboxStore::new(store.pool().clone()),
             attribution.clone(),
-        )
-        // release-readiness T7f (ADR 0038): the container tier shares the
-        // host kernel and is opt-in; without the key a `Native` create
-        // refuses `unavailable` naming it and this file.
-        .with_container_tier(container_opt_in.clone());
-        backend.log_posture(launch.allow_container);
+        );
 
         // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
         // first runtime two-backend composition. The startup probe
         // decides whether the tier is OFFERED; either way the daemon
         // logs its availability (the ADR-0008 observability contract).
         // A `NativeVm` request on a tier-less host refuses `unavailable`
-        // naming the probe finding — never a silent container downgrade.
+        // naming the probe finding.
         {
             use proxenos_sandbox::backend::firecracker::{
                 FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
@@ -1293,6 +1281,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             // prerequisite (`future/0185`).
             let image_ready = !matches!(unpack, proxenos_sandbox::UnpackOutcome::NotApplicable);
             match tier_decision(
+                cfg!(target_arch = "x86_64"),
                 probe_kvm(),
                 probe_binary_version(&fc_binary),
                 probe_pidfd(),
@@ -1711,9 +1700,6 @@ async fn daemon_main() -> anyhow::Result<()> {
     // launch's collection refusal catches a collection-side alias (`/home` ->
     // `/var/home`) — the runtime-dir precedent below.
     proxenos_kernel::harness_folder::record_collection(&kernel, collection);
-    // release-readiness T7f: the launch's pre-mint copy of the registry's
-    // container-tier gate, the same value.
-    let _ = kernel.container_opt_in.set(container_opt_in);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`proxenos_ipc::host_pipe_name()`, the fixed

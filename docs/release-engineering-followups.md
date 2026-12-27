@@ -104,6 +104,10 @@ links here rather than carrying the detail inline.
   release, so the gap covers no supported mode; `future/0276`. (5) **Accepted
   risk (operator, 2026-10-15):** the hosted-CI in-container PTY substrate gap stays
   a documented limitation; `future/0052`.
+  **Status (ADR 0039, 2026-12-27):** the Linux container tier is removed. The
+  startup posture line and `proxenos-doctor sandbox` of (1) are gone with it, and
+  (5) ends with `future/0052`; `proxenos-doctor virtualization` reports on the
+  micro-VM.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
   M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):
   `keyring`'s `windows-native` feature is on, the Windows daemon boots
