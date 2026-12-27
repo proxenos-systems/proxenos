@@ -772,8 +772,10 @@ the list "Before outside distribution" in
 except what only this session can show (owed t13/85, point 4). Send the tester
 `first-request.example.json`, `seat-config.toml` and the relay's three
 values: the name `usw1-1`, the address
-`https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Build
-the two tools that step 5 runs:
+`https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Do not
+restart agora-beta from an hour before the session until its end, and hold no
+other session in that time: step 6 could not tell whether the relay has taken
+the tester's list. Build the two tools that step 5 runs:
 
 ```
 ! cd ~/workspace/proxenos/spikes/iroh-mesh && cargo build --examples
@@ -866,25 +868,30 @@ off before step 2, and on again at the end of step 6.
    member list. So look on the relay too, for the first machine that joins:
 
    ```
-   ! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p ActiveEnterTimestamp; journalctl -u proxenos-agora-beta --since "-30 min" --no-pager -o cat | grep snapshot_installed'
+   ! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p ActiveEnterTimestamp; journalctl -u proxenos-agora-beta --since "-60 min" --no-pager -o cat | grep snapshot_installed'
    ```
 
-   Expect first the time of the relay's last start, more than half an hour
-   ago. Then a line with `source=publish epoch=1` and `members=` the
-   tester's machines plus one, and a time (UTC, at the start of the line)
-   after the tester first turned the switch on with this list. The line
-   names no machine and no mesh, and another mesh that is still on its first
-   list gives the same one when it hands that list in, also again after a
-   relay restart. So hold no second session in that half hour, and if the
-   relay restarted in it, or more than one line fits, count that as no line.
-   The relay writes the line once for a list: if the switch goes off and on
-   again, or a machine joins again with the same list, the first line still
-   counts as long as the relay has not restarted since. If that was more
-   than half an hour ago, look back further than `-30 min`. No such line
-   after two minutes: do not take the list as handed in, whatever the pane
-   shows. If the pane does not show "yes", or this line does not come, the
-   session ends there: undo the joins (below), then step 7, and remove the
-   comp grant (A9).
+   The time that counts begins half an hour before the tester first turned the
+   switch on with this list, and ends now. If that is longer than an hour, put
+   a longer time in place of `-60 min`. For all of it, three things must hold:
+
+   - the relay's last start (the first line printed) is before it;
+   - exactly one line has `source=publish epoch=1` and `members=` the tester's
+     machines plus one, and its time (UTC, at the start of the line) is after
+     the tester first turned the switch on with this list;
+   - you have held no other session in it.
+
+   The line names no machine and no mesh, and another mesh that is still on
+   its first list gives the same one when it hands that list in, also again
+   after a relay restart. The three together make that unlikely; they do not
+   rule it out. The relay writes the line once for a list: if the switch goes
+   off and on again, or a machine joins again with the same list, no new line
+   comes, and the first one counts.
+
+   If one of the three does not hold after two minutes, do not take the list
+   as handed in, whatever the pane shows. Then, or if the pane does not show
+   "yes", the session ends there: undo the joins (below), then step 7, and
+   remove the comp grant (A9).
 
 **Undoing the joins.** If the session ends after `proxd join` has been run on
 any machine, whatever the reason (a join that stopped part-way, a daemon that
