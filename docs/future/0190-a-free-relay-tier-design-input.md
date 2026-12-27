@@ -838,6 +838,11 @@ The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
   Proxenos sees when your mesh is online."
 - **Limits:** "Free relays cap each connection's speed and each mesh's
   connections."
+- **Speed (approved by the operator, 2026-12-27; letter for letter):** "Free
+  relays limit each device's speed. While a device sends something large
+  through one, such as a file copy, SSH and other live use to or from that
+  device can freeze for 10 seconds or more, and new connections can fail until
+  it is done. Direct connections don't have this limit."
 - **The tier oracle:** "Anyone with your mesh's public key (a current or former
   device, or a relay) can learn whether it's registered free."
 - **Liveness:** "Anyone who knows a device's address, including anyone who

@@ -71,5 +71,20 @@ that at 50 kB/s an ssh dial fails outright.
   - or interactive traffic prioritised over bulk on the relay path.
 
   Either is an iroh-level change, a security review like every re-vendor.
+
+  > Dated note (2026-12-27): an iroh-level change is not the only way. iroh lets a connection set
+  > its own receive window (`Connection::set_receive_window`, in 1.2.0 and in the 1.7.0 we ship),
+  > and since a3b2ffd3 the mesh's stream and connection windows are our own constants
+  > (`MESH_STREAM_WINDOW` and `MESH_CONNECTION_WINDOW`, `crates/proxenos-ipc/src/transport.rs`).
+  > A smaller window on relayed connections might shorten the queue. Untested; the expected cost
+  > is slower bulk on every relayed path with a long round trip.
 - **Accept it as the BASIC tier's documented limit:** "bulk transfers make interactive sessions
   unusable on the basic tier". In that case the 50 kB/s row is out.
+
+## The ruling (2026-12-27)
+
+The operator chose the documented limit (rr-operator-3058). N2 is at least 125 kB/s, so the 50 kB/s
+row is out, and T8.2 gains two cases: ssh with one bulk transfer running, and with three. The
+words for users are `future/0190` §10's "Speed" line; T8 carries the rest (§The cost bound,
+§Disclosure and T8.2 in `t8-free-relay-tier.md`). No place that shows those words to a user exists
+yet: T8.8 and T8.9 build them.

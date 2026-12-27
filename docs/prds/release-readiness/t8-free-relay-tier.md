@@ -315,6 +315,11 @@ entry and its expiry, never automatic.
   Fleet pane, the pricing page and the release note (T8.8, T8.9).
 - **The fair-use page** (T8.9): testing-grade, the per-connection and
   per-mesh limits in plain words, blocks and their expiry, "box full".
+- **The speed limit's words** (operator ruling, 2026-12-27,
+  rr-operator-3058): `future/0190` §10's "Speed" line, letter for letter, on
+  the fair-use page and in each place of rule 12's list. A user meets it
+  first in Root's ceremony that adds a free relay (T8.8), before any traffic
+  uses one.
 - **Changelog fragments** per user-visible change: the RT2-03 clamp (if
   kept), the member-cert ceiling, the lifetime choice, the free relays.
 - **Public dashboards,** if published: what they show (daily totals,
@@ -966,6 +971,16 @@ The rate (N2) is set between two bounds (operator ruling, 2026-10-15):
   not account for new-connection credit; it cannot reserve N24 for a mesh
   under arbitrary reconnect churn.
 
+**The lowest N2 is 125 kB/s (operator ruling, 2026-12-27,
+rr-operator-3058).** The table's 50 kB/s row is out. While a device sends
+bulk through a capped relay, ssh to or from it waits in the same queue
+(`owed/release-readiness/t13/20`): up to 9.9 s at 125 kB/s and 46 s at
+50 kB/s, measured on a loopback rig with iroh 1.2.0. A higher rate shortens
+the wait and does not end it, so the limit is documented instead, in the
+words of `future/0190` §10 ("Speed"). D3's "usable at low latency for
+inference, ssh and signing" holds while the device sends no bulk. The final
+N2 and N3 still come from T8.2, whose readings may raise the 125 kB/s.
+
 **Steady-connection estimate per mesh.** A relay forwards only what a
 sender pushed, and every sender's connection has a `client_rx` bucket
 (H7). For a fixed set of at most N4 connections over T seconds, relayed
@@ -1143,7 +1158,7 @@ is saturated.
 | # | Number | Source |
 |---|---|---|
 | N1 | member-cert ceiling: 90 days of remaining life | ruled (decision 20, as reworded 2026-10-15) |
-| N2 | `client_rx` bytes/s per connection | derived from T8.2 (ssh interactive, signing, inference token streams) |
+| N2 | `client_rx` bytes/s per connection | derived from T8.2 (ssh interactive, signing, inference token streams); at least 125 kB/s (ruled 2026-12-27, §The cost bound) |
 | N3 | `client_rx` burst | derived from T8.2 |
 | N4 | per-root live-connection cap | the operator's (devices per free mesh is a product number) × rule 7's one active + one inactive; QUESTION FOR OPERATOR |
 | N5 | per-endpoint cap: 1 active + 1 inactive | ruled (rule 7) |
@@ -1222,6 +1237,10 @@ file. B-numbers are build sessions (§Session plan).
   while an ssh session runs; a large-prompt inference upload; signing
   (agent-forward bursts); mesh control traffic (keepalives, the embedded
   coordinator's exchange). Peak and sustained, per direction.
+- Added 2026-12-27 (operator ruling, rr-operator-3058): two more cases, an
+  ssh session through a rate-limited relay while one bulk transfer runs, and
+  while three run at once, on the iroh version we ship. If 125 kB/s cuts
+  running sessions there, the lowest N2 goes up.
 - D6's desk check (no code): can a phone + laptop free mesh coordinate?
 - fsn1's real monthly egress (the provider graph).
 - A rig box's RAM per connection and its throughput (the byzantion H3c
