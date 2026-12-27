@@ -9,12 +9,13 @@
 #
 # Usage:  scripts/fetch-appimage-tooling.sh <empty-dir>
 # Output: <empty-dir>/<file> for each file below, mode 0755; tauri's three under
-#         the names tauri-cli looks for in its cache. Nothing is written on a
-#         refusal.
+#         the names tauri-cli looks for in its cache (two of them in a folder of
+#         their own there: build-app-appimage-linux.sh moves them). Nothing is
+#         written on a refusal.
 #
 # The linuxdeploy file carries the commit tauri-cli names
 # (LINUXDEPLOY_COMMIT_HASH in tauri-bundler's linuxdeploy.rs, read at
-# tauri-cli 2.12.3), so a tauri-cli bump may need a new row here.
+# tauri-cli 2.13.1), so a tauri-cli bump may need a new row here.
 #
 # To bump a file: change its URL here and its line in appimage-tooling.sha256
 # in one reviewed change, comparing the sum with the one GitHub shows for the

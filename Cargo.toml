@@ -36,7 +36,7 @@ exclude = [
 # version at first seed.
 version = "0.31.1"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.92"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 # Guardrail: no workspace crate is published to crates.io (the core ships as the
@@ -364,8 +364,10 @@ windows-service = "0.8"
 # macOS-gated in proxenos-app's manifest — the v1.0 app ships macOS-only
 # (phase-8 PRD), and gating keeps the Linux CI/dev-container builds free
 # of the webkit2gtk system-dep tree. MIT/Apache-2.0. The Linux fast-follow
-# flips the cfg gates, not the dependency declarations.
-tauri = { version = "2", features = [] }
+# flips the cfg gates, not the dependency declarations. 2.13.1 is a floor: with
+# "2" cargo may stay on 2.12, whose GTK crates take the unsound glib 0.18
+# (RUSTSEC-2024-0429).
+tauri = { version = "2.13.1", features = [] }
 tauri-build = { version = "2", features = [] }
 # v1.0/8.3: single-source-of-truth TS types for the app frontend —
 # `#[derive(TS)]` on the command DTOs generates app/src/lib/bindings/*.ts
