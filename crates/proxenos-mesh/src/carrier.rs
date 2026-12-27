@@ -46,6 +46,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use proxenos_ipc::MeshId;
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope};
@@ -275,6 +276,17 @@ impl Gated<dyn KeryxHandler> {
 
     pub(crate) async fn state(&self, by: Admission) -> State {
         self.handler.state(by.peer, by.set).await
+    }
+
+    /// The connection's peer.
+    pub(crate) fn peer(&self) -> MeshId {
+        self.gate.peer
+    }
+
+    /// When the peer is to be asked again: this seat's own plan, so it needs no
+    /// admission.
+    pub(crate) fn ask_again(&self, after: Duration) {
+        self.handler.ask_again(self.gate.peer, after);
     }
 
     /// The grant of this seat's own proof: about no peer, so it needs no admission.

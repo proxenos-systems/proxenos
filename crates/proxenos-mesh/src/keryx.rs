@@ -10,7 +10,14 @@
 //! | 1 | `Hello`: its proof | |
 //! | 2 | | judges it: `Hello` with its own proof, or `Refused` and the end |
 //! | 3 | judges that: `State`, or `Refused` and the end | |
-//! | 4 | | `State`, and the end |
+//! | 4 | | `State` |
+//! | 5 | the seat with the lower list: `Want`, or `Pass` and the end | |
+//! | 6 | the other one: `Give`, or `Pass` and the end | |
+//! | 7 | the first: its `State` as it is now, and the end | |
+//!
+//! Steps 5 to 7 hand the member list over. Which seat has which part follows from the
+//! two states (the module `taking`); if the lists have the same number, or the seat with the
+//! higher one does not give it, step 4 is the last.
 //!
 //! So neither side says anything about itself before it has judged the other's
 //! proof. The compiler holds the order: a `State` goes out only with a
@@ -19,6 +26,10 @@
 //! **A proof counts for the key that made it.** Once it is accepted, each send, and
 //! the use of the peer's own state, asks the installed set, on a dialed connection
 //! too, whether the peer is still a member with that key (`crate::carrier`).
+//!
+//! **The seat that takes asks first.** It has its one place for a file before a byte of
+//! it is on the way, and only the frame that follows its own `Want` may be long. The
+//! file goes through the seat's one install gate, as a list from every other source.
 //!
 //! This crate carries the wire and stays grant-blind and audit-free, as with
 //! stoa: the injected [`KeryxHandler`] judges a proof and writes the row.
@@ -45,8 +56,13 @@ use crate::outbound::{self, RequestConn};
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, KERYX_ALPN, MeshCallError};
 
-/// The most that one frame carries. The codec refuses a longer one by its length,
-/// before it makes room.
+mod taking;
+
+pub(crate) use taking::{File, Seat, Shares, Transfer, Verdict};
+use taking::{MAX_GIFT_FRAME_LEN, Side};
+
+/// The most that one frame carries, but for a [`Give`]. The codec refuses a longer one
+/// by its length, before it makes room.
 const MAX_FRAME_LEN: usize = 4 * 1024;
 
 /// The accepting side's limit on the dialer's first frame, from the moment the
@@ -57,6 +73,9 @@ const FIRST_FRAME_DEADLINE: Duration = Duration::from_secs(5);
 /// dialing side from the opening of its stream. The dialer's runs while its
 /// exchange is queued at the other seat.
 const EXCHANGE_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The limit on one file, from the `Want` to the end of the `Give`.
+const TRANSFER_DEADLINE: Duration = Duration::from_secs(20);
 
 /// How long a member's exchange waits here for the one before it.
 const QUEUE_DEADLINE: Duration = Duration::from_secs(60);
@@ -101,7 +120,7 @@ const REFUSAL_REASONS: [&str; 12] = [
 /// One frame. Tags append-only.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct Frame {
-    #[prost(oneof = "Body", tags = "1, 2, 3")]
+    #[prost(oneof = "Body", tags = "1, 2, 3, 4, 5, 6")]
     pub(crate) body: Option<Body>,
 }
 
@@ -114,6 +133,12 @@ pub(crate) enum Body {
     Refused(Refused),
     #[prost(message, tag = "3")]
     State(State),
+    #[prost(message, tag = "4")]
+    Want(Want),
+    #[prost(message, tag = "5")]
+    Give(Give),
+    #[prost(message, tag = "6")]
+    Pass(Pass),
 }
 
 /// A seat's proof.
@@ -131,6 +156,25 @@ pub(crate) struct Refused {
     #[prost(string, tag = "1")]
     pub(crate) reason: String,
 }
+
+/// The seat has made room for a file and asks for it.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Want {
+    #[prost(enumeration = "File", tag = "1")]
+    pub(crate) file: i32,
+}
+
+/// The file that was asked for.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Give {
+    /// Byte for byte as the root signed it, with its wrapper.
+    #[prost(bytes = "vec", tag = "1")]
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// No file now. It gives no reason: what a person must know is in the states.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Pass {}
 
 /// What a seat says it has. Tags append-only.
 #[derive(Clone, PartialEq, Message)]
@@ -239,9 +283,15 @@ pub trait KeryxHandler: Send + Sync {
     /// What this seat tells `peer` about itself, now.
     async fn state(&self, peer: MeshId, set: AuthorizedSet) -> State;
 
-    /// What `peer` said on a connection that it dialed. What it says on one that this
-    /// seat dialed is [`KeryxClient::exchange`]'s answer.
+    /// What `peer` said on a connection that it dialed: once more after it was given a
+    /// file. What it says on one that this seat dialed is [`KeryxClient::exchange`]'s
+    /// answer.
     async fn heard(&self, peer: MeshId, heard: Heard);
+
+    /// `peer` has a file that this seat could not take: another exchange is due after
+    /// this time, on whichever side this one was dialed. It is said before the exchange
+    /// ends, and an exchange after it decides anew.
+    fn ask_again(&self, peer: MeshId, after: Duration);
 }
 
 /// Why an exchange that this seat dialed brought no state.
@@ -298,6 +348,9 @@ enum Fault {
     /// seat has just left the set.
     #[error("no proof of this seat's own")]
     NoProof,
+    /// The loop ended before it judged a file.
+    #[error("this seat stops")]
+    Stopping,
 }
 
 async fn hear(wire: &mut Wire) -> Result<Body, Fault> {
@@ -367,14 +420,156 @@ async fn say_state(
     wire: &mut Wire,
     handler: &Gated<dyn KeryxHandler>,
     key: &ProvedKey,
-) -> Result<(), Fault> {
+) -> Result<State, Fault> {
     let by = handler
         .gate()
         .admit("keryx state")
         .ok_or(Fault::NotAdmitted)?;
     let state = handler.state(by).await;
     let by = handler.gate().admit_send_to("keryx state", key);
-    say(wire, Body::State(state), by).await
+    say(wire, Body::State(state.clone()), by).await?;
+    Ok(state)
+}
+
+impl Seat {
+    /// The seat's one gate judges the file, in the loop. An exchange that ends meanwhile
+    /// changes nothing there.
+    async fn judged(&self, bytes: Vec<u8>, transfer: Transfer) -> Result<(), Fault> {
+        let (reply, judged) = oneshot::channel();
+        let list = Event::KeryxList {
+            bytes,
+            transfer,
+            reply,
+        };
+        let sent = self.loop_tx.send(list).await;
+        sent.map_err(|_| Fault::Stopping)?;
+        tokio::select! {
+            judged = judged => judged.map_err(|_| Fault::Stopping),
+            _ = self.loop_tx.closed() => Err(Fault::Stopping),
+        }
+    }
+}
+
+/// An exchange once both states are said.
+struct HandOver<'a> {
+    wire: &'a mut Wire,
+    handler: &'a Gated<dyn KeryxHandler>,
+    key: &'a ProvedKey,
+    seat: &'a Seat,
+    /// The peer dialed, so the handler hears from here what it says.
+    accepted: bool,
+    /// What each side said last about itself.
+    here: State,
+    there: &'a mut State,
+    /// Who spoke last.
+    last: Side,
+}
+
+impl HandOver<'_> {
+    /// Hand the member list over if one side's is newer. The side that spoke last is
+    /// the one that waits for the other's close.
+    async fn run(mut self) -> Result<Side, Fault> {
+        match taking::taker(File::List, &self.here, self.there) {
+            Some(Side::Here) => self.take().await?,
+            Some(Side::There) => self.give().await?,
+            None => {}
+        }
+        Ok(self.last)
+    }
+
+    async fn send(&mut self, body: Body) -> Result<(), Fault> {
+        let by = self
+            .handler
+            .gate()
+            .admit_send_to("keryx hand-over", self.key);
+        say(self.wire, body, by).await?;
+        self.last = Side::Here;
+        Ok(())
+    }
+
+    async fn hear(&mut self) -> Result<Body, Fault> {
+        let body = hear(self.wire).await?;
+        self.last = Side::There;
+        Ok(body)
+    }
+
+    async fn take(&mut self) -> Result<(), Fault> {
+        let place = match self.seat.shares.place(&self.handler.peer()) {
+            Ok(place) => place,
+            Err(wait) => {
+                self.handler.ask_again(wait);
+                return self.send(Body::Pass(Pass {})).await;
+            }
+        };
+        let file = File::List.into();
+        self.send(Body::Want(Want { file })).await?;
+        let said = self.there.list.as_ref().and_then(|list| list.seq);
+        let transfer = Transfer::new(
+            place,
+            self.handler.clone(),
+            self.seat.shares.clone(),
+            said.unwrap_or_default(),
+        );
+        self.wire
+            .codec_mut()
+            .set_max_frame_length(MAX_GIFT_FRAME_LEN);
+        let answer = timeout(TRANSFER_DEADLINE, self.hear()).await;
+        self.wire.codec_mut().set_max_frame_length(MAX_FRAME_LEN);
+        let bytes = match answer.map_err(|_| Fault::Deadline)?? {
+            Body::Give(give) => give.bytes,
+            Body::Pass(_) => {
+                transfer.passed();
+                return Ok(());
+            }
+            _ => return Err(Fault::BadFrame),
+        };
+        if let Err(fault) = still_proved(self.handler, self.key) {
+            transfer.left();
+            return Err(fault);
+        }
+        self.seat.judged(bytes, transfer).await?;
+        self.here = say_state(self.wire, self.handler, self.key).await?;
+        self.last = Side::Here;
+        Ok(())
+    }
+
+    async fn give(&mut self) -> Result<(), Fault> {
+        match self.hear().await? {
+            Body::Want(want) if want.file() == File::List => {}
+            Body::Pass(_) => return Ok(()),
+            _ => return Err(Fault::BadFrame),
+        }
+        let peer = self.handler.peer();
+        let Some(gift) = self.seat.gift(&peer, taking::list_hash(self.there)) else {
+            return self.send(Body::Pass(Pass {})).await;
+        };
+        // The codec holds what is sent to the same limit.
+        self.wire
+            .codec_mut()
+            .set_max_frame_length(MAX_GIFT_FRAME_LEN);
+        let give = Body::Give(Give { bytes: gift.bytes });
+        let given = timeout(TRANSFER_DEADLINE, self.send(give)).await;
+        self.wire.codec_mut().set_max_frame_length(MAX_FRAME_LEN);
+        drop(gift.place);
+        given.map_err(|_| Fault::Deadline)??;
+        let Body::State(state) = self.hear().await? else {
+            return Err(Fault::BadFrame);
+        };
+        still_proved(self.handler, self.key)?;
+        *self.there = state;
+        let its_list = taking::list_hash(self.there);
+        if its_list != gift.payload_sha256 {
+            let its_list = its_list.to_vec();
+            self.seat
+                .shares
+                .not_taken(peer, gift.payload_sha256, its_list);
+        }
+        if self.accepted {
+            let state = Heard::State(self.there.clone());
+            self.handler.heard(state).await;
+        }
+        Ok(())
+    }
 }
 
 // =============================================================================
@@ -440,7 +635,7 @@ pub(crate) async fn serve_conn(
     conn: Arc<dyn MeshConn>,
     handler: Gated<dyn KeryxHandler>,
     places: MemberPlaces,
-    loop_tx: mpsc::Sender<Event>,
+    seat: Seat,
 ) {
     let peer = conn.peer_id();
     let _places = tokio::select! {
@@ -457,14 +652,16 @@ pub(crate) async fn serve_conn(
     };
     // Not raced against the connection's end: a judgement under way writes its row
     // even if the peer has gone, and every read and write fails by itself then.
-    let ended = timeout(EXCHANGE_DEADLINE, answer(&*conn, &handler, &loop_tx))
+    let ended = timeout(EXCHANGE_DEADLINE, answer(&*conn, &handler, &seat))
         .await
         .unwrap_or(Err(Fault::Deadline));
     if let Err(fault) = &ended {
         tracing::debug!(target: "mesh", peer = %hex(&peer), %fault, "keryx exchange ended early");
     }
     let (code, reason): (u32, &[u8]) = match ended {
-        Ok(()) | Err(Fault::Gone | Fault::NotAdmitted | Fault::NoProof) => (CLOSE_SHUTDOWN, DONE),
+        Ok(()) | Err(Fault::Gone | Fault::NotAdmitted | Fault::NoProof | Fault::Stopping) => {
+            (CLOSE_SHUTDOWN, DONE)
+        }
         Err(Fault::BadFrame) => (CLOSE_PROTOCOL_ERROR, b"bad-frame"),
         Err(Fault::Deadline) => (CLOSE_PROTOCOL_ERROR, b"request-deadline"),
         Err(Fault::NotSent) => (CLOSE_PROTOCOL_ERROR, b"answer-failed"),
@@ -475,7 +672,7 @@ pub(crate) async fn serve_conn(
 async fn answer(
     conn: &dyn MeshConn,
     handler: &Gated<dyn KeryxHandler>,
-    loop_tx: &mpsc::Sender<Event>,
+    seat: &Seat,
 ) -> Result<(), Fault> {
     let peer = conn.peer_id();
     let first = timeout(FIRST_FRAME_DEADLINE, async {
@@ -496,23 +693,36 @@ async fn answer(
             return Ok(());
         }
     };
-    let envelope = Some(own_proof(peer, handler.grant(), loop_tx).await?);
+    let envelope = Some(own_proof(peer, handler.grant(), &seat.loop_tx).await?);
     let by = handler.gate().admit_send_to("keryx proof", &key);
     say(&mut wire, Body::Hello(Hello { envelope }), by).await?;
-    match hear(&mut wire).await? {
+    let mut there = match hear(&mut wire).await? {
         Body::State(state) => {
             still_proved(handler, &key)?;
-            handler.heard(Heard::State(state)).await;
+            handler.heard(Heard::State(state.clone())).await;
+            state
         }
         Body::Refused(refused) => {
             let reason = known_reason(&refused.reason);
             handler.heard(Heard::Refused(reason)).await;
             return Ok(());
         }
-        Body::Hello(_) => return Err(Fault::BadFrame),
+        _ => return Err(Fault::BadFrame),
+    };
+    let here = say_state(&mut wire, handler, &key).await?;
+    let hand_over = HandOver {
+        wire: &mut wire,
+        handler,
+        key: &key,
+        seat,
+        accepted: true,
+        here,
+        there: &mut there,
+        last: Side::Here,
+    };
+    if hand_over.run().await? == Side::Here {
+        linger(&mut wire, conn.closed()).await;
     }
-    say_state(&mut wire, handler, &key).await?;
-    linger(&mut wire, conn.closed()).await;
     Ok(())
 }
 
@@ -546,7 +756,7 @@ pub struct KeryxClient {
 
 impl KeryxClient {
     /// One exchange with `peer_device_uuid`: what that seat has, after each has judged
-    /// the other's proof.
+    /// the other's proof, and after a file that was handed over.
     pub async fn exchange(&self, peer_device_uuid: String) -> Result<State, KeryxError> {
         let (reply, answer) = oneshot::channel();
         let call = Event::KeryxCall {
@@ -572,10 +782,10 @@ pub(crate) async fn call(
     target: Target,
     proof: CapabilityEnvelope,
     handler: Gated<dyn KeryxHandler>,
-    loop_tx: mpsc::Sender<Event>,
+    seat: Seat,
     reply: oneshot::Sender<Result<State, KeryxError>>,
 ) {
-    let _ = reply.send(call_inner(&transport, target, proof, &handler, &loop_tx).await);
+    let _ = reply.send(call_inner(&transport, target, proof, &handler, &seat).await);
 }
 
 async fn call_inner(
@@ -583,7 +793,7 @@ async fn call_inner(
     target: Target,
     proof: CapabilityEnvelope,
     handler: &Gated<dyn KeryxHandler>,
-    loop_tx: &mpsc::Sender<Event>,
+    seat: &Seat,
 ) -> Result<State, KeryxError> {
     let Target {
         peer,
@@ -607,18 +817,27 @@ async fn call_inner(
         Err(_) => return Err(MeshCallError::Unreachable("dial timed out".into()).into()),
     };
     // Closes the connection when it drops, on every way out.
-    let conn = outbound::register(conn, DONE, loop_tx).await?;
-    exchange(&conn, proof, handler).await
+    let conn = outbound::register(conn, DONE, &seat.loop_tx).await?;
+    exchange(&conn, proof, handler, seat).await
 }
 
 async fn exchange(
     conn: &RequestConn,
     proof: CapabilityEnvelope,
     handler: &Gated<dyn KeryxHandler>,
+    seat: &Seat,
 ) -> Result<State, KeryxError> {
-    timeout(EXCHANGE_DEADLINE, ask(conn, proof, handler))
-        .await
-        .map_err(|_| MeshCallError::Unreachable("the exchange timed out".into()))?
+    let mut there = None;
+    let asked = ask(conn, proof, handler, seat, &mut there);
+    let ended = timeout(EXCHANGE_DEADLINE, asked).await.unwrap_or_else(|_| {
+        Err(MeshCallError::Unreachable("the exchange timed out".into()).into())
+    });
+    match (ended, there) {
+        // The peer has said what it has; only the file after it did not come through.
+        (Ok(()) | Err(KeryxError::Call(MeshCallError::Unreachable(_))), Some(state)) => Ok(state),
+        (Ok(()), None) => Err(Fault::Gone.into()),
+        (Err(e), _) => Err(e),
+    }
 }
 
 impl From<Fault> for KeryxError {
@@ -635,7 +854,9 @@ async fn ask(
     conn: &RequestConn,
     proof: CapabilityEnvelope,
     handler: &Gated<dyn KeryxHandler>,
-) -> Result<State, KeryxError> {
+    seat: &Seat,
+    there: &mut Option<State>,
+) -> Result<(), KeryxError> {
     let mut wire = wire(conn.open_stream().await?);
     let envelope = Some(proof);
     let by = handler.gate().admit_send("keryx proof");
@@ -643,7 +864,7 @@ async fn ask(
     let hello = match hear(&mut wire).await? {
         Body::Hello(hello) => hello,
         Body::Refused(refused) => return Err(KeryxError::Refused(known_reason(&refused.reason))),
-        Body::State(_) => return Err(Fault::BadFrame.into()),
+        _ => return Err(Fault::BadFrame.into()),
     };
     let key = match judge(handler, hello).await? {
         Ok(key) => key,
@@ -653,30 +874,78 @@ async fn ask(
             return Err(KeryxError::ProofRefused(reason));
         }
     };
-    say_state(&mut wire, handler, &key).await?;
-    match hear(&mut wire).await? {
-        Body::State(state) => {
-            still_proved(handler, &key)?;
-            Ok(state)
-        }
-        Body::Hello(_) | Body::Refused(_) => Err(Fault::BadFrame.into()),
+    let here = say_state(&mut wire, handler, &key).await?;
+    let Body::State(state) = hear(&mut wire).await? else {
+        return Err(Fault::BadFrame.into());
+    };
+    still_proved(handler, &key)?;
+    let hand_over = HandOver {
+        wire: &mut wire,
+        handler,
+        key: &key,
+        seat,
+        accepted: false,
+        here,
+        there: there.insert(state),
+        last: Side::There,
+    };
+    if hand_over.run().await? == Side::Here {
+        linger(&mut wire, conn.closed()).await;
     }
+    Ok(())
 }
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use proxenos_ipc::{CloseCause, PathMetrics};
+    use proxenos_ipc::{CloseCause, PathMetrics, PlainMeshStream};
     use tokio_util::sync::CancellationToken;
 
+    pub(crate) use super::taking::testing::padded;
     use super::*;
 
-    /// A connection on which the peer opens no stream. A close ends it, as it ends a
-    /// real one.
-    pub(crate) struct Idle(MeshId, CancellationToken);
+    /// A connection on which the peer opens no stream, or one. A close ends it, as it
+    /// ends a real one.
+    pub(crate) struct Idle(
+        MeshId,
+        CancellationToken,
+        std::sync::Mutex<Option<Box<dyn MeshStream>>>,
+    );
+
+    /// The peer's end of [`Idle`]'s one stream.
+    pub(crate) struct Far(Wire);
+
+    impl Far {
+        pub(crate) async fn send(&mut self, body: Body) {
+            let frame = Frame { body: Some(body) }.encode_to_vec();
+            self.0.send(frame.into()).await.unwrap();
+        }
+
+        /// The next frame, or `None` when the stream has ended.
+        pub(crate) async fn next(&mut self) -> Option<Body> {
+            hear(&mut self.0).await.ok()
+        }
+    }
 
     impl Idle {
         pub(crate) fn new(peer: MeshId) -> Arc<Self> {
-            Arc::new(Self(peer, CancellationToken::new()))
+            Arc::new(Self(peer, CancellationToken::new(), Default::default()))
+        }
+
+        pub(crate) fn with_stream(peer: MeshId) -> (Arc<Self>, Far) {
+            let conn = Self::new(peer);
+            let (far, mut from_far) = tokio::io::duplex(64 * 1024);
+            let (mut to_near, near) = tokio::io::duplex(64 * 1024);
+            let over = conn.1.clone();
+            tokio::spawn(async move {
+                // Dropping both ends when the connection is over ends the stream.
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut from_far, &mut to_near) => {}
+                    () = over.cancelled() => {}
+                }
+            });
+            let boxed = |end| -> Box<dyn MeshStream> { Box::new(PlainMeshStream::new(end)) };
+            *conn.2.lock().unwrap() = Some(boxed(near));
+            (conn, Far(wire(boxed(far))))
         }
 
         pub(crate) fn ended(&self) -> bool {
@@ -702,6 +971,10 @@ pub(crate) mod testing {
             self.accept_stream().await
         }
         async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+            let stream = self.2.lock().unwrap().take();
+            if let Some(stream) = stream {
+                return Ok(stream);
+            }
             self.1.cancelled().await;
             Err(MeshError::Stream("over".into()))
         }
@@ -731,6 +1004,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::{Mutex, RwLock};
 
     use proxenos_ipc::PlainMeshStream;
@@ -746,6 +1020,7 @@ mod tests {
     const PEER: MeshId = [9; 32];
 
     type Hook = Box<dyn Fn() + Send + Sync>;
+    type GateHook = Box<dyn Fn(&[u8]) -> Verdict + Send + Sync>;
 
     /// A handler that a test scripts, and the order in which it was asked.
     #[derive(Default)]
@@ -757,6 +1032,10 @@ mod tests {
         on_judge: Option<Hook>,
         on_state: Option<Hook>,
         on_heard: Option<Hook>,
+        /// What it says of itself, one after the other, and then always the last.
+        says: Mutex<VecDeque<State>>,
+        /// The gate for a list; without one every list is good.
+        gate: Option<GateHook>,
     }
 
     impl Script {
@@ -784,7 +1063,12 @@ mod tests {
         }
         async fn state(&self, _: MeshId, _: AuthorizedSet) -> State {
             self.note("state", &self.on_state);
-            state(1)
+            let mut says = self.says.lock().unwrap();
+            let next = match says.len() {
+                0 | 1 => says.front().cloned(),
+                _ => says.pop_front(),
+            };
+            next.unwrap_or_else(|| state(1))
         }
         async fn heard(&self, _: MeshId, heard: Heard) {
             let what = match heard {
@@ -792,6 +1076,9 @@ mod tests {
                 Heard::Refused(reason) => format!("heard refused {reason:?}"),
             };
             self.note(what, &self.on_heard);
+        }
+        fn ask_again(&self, _: MeshId, after: Duration) {
+            self.note(format!("again {}", after.as_secs()), &None);
         }
     }
 
@@ -885,29 +1172,61 @@ mod tests {
         Served::new(handler).behind(testing::gate(PEER, set.clone()))
     }
 
-    /// A loop that gives every proof it is asked for, and notes it.
-    fn giving_loop(asked: Arc<Mutex<Vec<String>>>) -> mpsc::Sender<Event> {
-        let (tx, mut rx) = mpsc::channel(8);
+    /// A seat with `set`, whose loop gives every proof it is asked for, has the script's
+    /// gate judge each list, and notes both.
+    fn seat(script: &mut Script, set: &Installed) -> Seat {
+        let (loop_tx, mut rx) = mpsc::channel(8);
+        let (asked, gate) = (script.asked.clone(), script.gate.take());
         tokio::spawn(async move {
             while let Some(event) = rx.recv().await {
-                if let Event::KeryxProof { reply, .. } = event {
-                    asked.lock().unwrap().push("proof".into());
-                    let _ = reply.send(Some(proof()));
+                match event {
+                    Event::KeryxProof { reply, .. } => {
+                        asked.lock().unwrap().push("proof".into());
+                        let _ = reply.send(Some(proof()));
+                    }
+                    Event::KeryxList {
+                        bytes,
+                        transfer,
+                        reply,
+                    } => {
+                        asked.lock().unwrap().push(format!("gate {}", bytes.len()));
+                        let verdict = gate.as_ref().map(|gate| gate(&bytes));
+                        transfer.judged(verdict.unwrap_or(Verdict::Good));
+                        let _ = reply.send(());
+                    }
+                    _ => {}
                 }
             }
         });
-        tx
+        Seat {
+            loop_tx,
+            authorized: set.clone(),
+            installed: Arc::default(),
+            shares: Arc::default(),
+            refused_list: Arc::default(),
+        }
     }
 
-    fn accepting(script: Script, set: &Installed, places: MemberPlaces) -> Side<()> {
+    /// The test's end takes and sends a file at every step.
+    fn far_wire(far: Box<dyn MeshStream>) -> Wire {
+        let mut far = wire(far);
+        far.codec_mut().set_max_frame_length(MAX_GIFT_FRAME_LEN);
+        far
+    }
+
+    fn accepting(mut script: Script, set: &Installed, places: MemberPlaces) -> Side<()> {
+        let seat = seat(&mut script, set);
+        accepting_on(seat, script, places)
+    }
+
+    fn accepting_on(seat: Seat, script: Script, places: MemberPlaces) -> Side<()> {
         let (far, near) = ends();
         let conn = Stalling::after(vec![near]);
         let asked = script.asked.clone();
-        let handler = gated(script, set);
-        let loop_tx = giving_loop(asked.clone());
+        let handler = gated(script, &seat.authorized);
         Side {
-            far: wire(far),
-            task: tokio::spawn(serve_conn(conn.clone(), handler, places, loop_tx)),
+            far: far_wire(far),
+            task: tokio::spawn(serve_conn(conn.clone(), handler, places, seat)),
             conn,
             asked,
         }
@@ -917,15 +1236,20 @@ mod tests {
         accepting(script, &installed(), Places::default().of(PEER))
     }
 
-    fn dialing(script: Script, set: &Installed) -> Side<Result<State, KeryxError>> {
+    fn dialing(mut script: Script, set: &Installed) -> Side<Result<State, KeryxError>> {
+        let seat = seat(&mut script, set);
+        dialing_on(seat, script)
+    }
+
+    fn dialing_on(seat: Seat, script: Script) -> Side<Result<State, KeryxError>> {
         let (far, near) = ends();
         let conn = Stalling::after(vec![near]);
         let asked = script.asked.clone();
-        let handler = gated(script, set);
+        let handler = gated(script, &seat.authorized);
         let dialed = registered(conn.clone(), DONE);
         Side {
-            far: wire(far),
-            task: tokio::spawn(async move { exchange(&dialed, proof(), &handler).await }),
+            far: far_wire(far),
+            task: tokio::spawn(async move { exchange(&dialed, proof(), &handler, &seat).await }),
             conn,
             asked,
         }
@@ -1083,12 +1407,13 @@ mod tests {
             } else {
                 let (far, _) = ends();
                 let conn = Stalling::after(vec![]);
-                let handler = gated(Script::default(), &installed());
+                let set = installed();
+                let handler = gated(Script::default(), &set);
                 let places = Places::default().of(PEER);
-                let loop_tx = giving_loop(Arc::default());
+                let seat = seat(&mut Script::default(), &set);
                 Side {
                     far: wire(far),
-                    task: tokio::spawn(serve_conn(conn.clone(), handler, places, loop_tx)),
+                    task: tokio::spawn(serve_conn(conn.clone(), handler, places, seat)),
                     conn,
                     asked: Arc::default(),
                 }
@@ -1111,8 +1436,11 @@ mod tests {
             if !stream {
                 let conn = Stalling::after(vec![]);
                 let dialed = registered(conn.clone(), DONE);
-                let handler = gated(Script::default(), &installed());
-                side.task = tokio::spawn(async move { exchange(&dialed, proof(), &handler).await });
+                let set = installed();
+                let handler = gated(Script::default(), &set);
+                let seat = seat(&mut Script::default(), &set);
+                side.task =
+                    tokio::spawn(async move { exchange(&dialed, proof(), &handler, &seat).await });
                 side.conn = conn;
             }
             if sent == 1 {
@@ -1325,6 +1653,9 @@ mod tests {
             (1u8, hello()),
             (2, refused("expired")),
             (3, Body::State(state(u64::MAX))),
+            (4, want(File::Set)),
+            (5, give(b"a file")),
+            (6, Body::Pass(Pass {})),
         ] {
             let frame = Frame {
                 body: Some(body.clone()),
@@ -1549,6 +1880,538 @@ mod tests {
             ValidityWindowExceedsMax,
         ] {
             assert_eq!(known_reason(error.reason()), Some(error.reason()));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // The hand-over (`future/0102`, commit 6)
+    // -------------------------------------------------------------------------
+
+    fn want(file: File) -> Body {
+        Body::Want(Want { file: file.into() })
+    }
+
+    fn give(bytes: &[u8]) -> Body {
+        let bytes = bytes.to_vec();
+        Body::Give(Give { bytes })
+    }
+
+    fn pass() -> Body {
+        Body::Pass(Pass {})
+    }
+
+    /// A seat that gives, with list `epoch`.
+    fn with_list(epoch: u64, payload_sha256: &[u8]) -> State {
+        let mut state = state(epoch);
+        let list = state.list.as_mut().unwrap();
+        list.payload_sha256 = payload_sha256.to_vec();
+        state.serves_signed_state = Some(true);
+        state
+    }
+
+    fn saying(states: impl IntoIterator<Item = State>) -> Script {
+        Script {
+            says: Mutex::new(states.into_iter().collect()),
+            ..Default::default()
+        }
+    }
+
+    /// How an exchange ended: `None` on the accepting side, which only closes.
+    type Ended = Option<Result<State, KeryxError>>;
+
+    /// `seat`'s side of an exchange in which both states are said, dialed or accepted.
+    async fn opened(dialed: bool, seat: &Seat, script: Script, theirs: State) -> Side<Ended> {
+        let mut side = if dialed {
+            let side = dialing_on(seat.clone(), script);
+            let task = side.task;
+            Side {
+                task: tokio::spawn(async move { Some(task.await.unwrap()) }),
+                far: side.far,
+                conn: side.conn,
+                asked: side.asked,
+            }
+        } else {
+            let side = accepting_on(seat.clone(), script, Places::default().of(PEER));
+            let task = side.task;
+            Side {
+                task: tokio::spawn(async move {
+                    task.await.unwrap();
+                    None
+                }),
+                far: side.far,
+                conn: side.conn,
+                asked: side.asked,
+            }
+        };
+        if dialed {
+            assert_eq!(side.next().await, Some(hello()));
+            side.send(hello()).await;
+            assert!(matches!(side.next().await, Some(Body::State(_))));
+            side.send(Body::State(theirs)).await;
+        } else {
+            side.send(hello()).await;
+            assert_eq!(side.next().await, Some(hello()));
+            side.send(Body::State(theirs)).await;
+            assert!(matches!(side.next().await, Some(Body::State(_))));
+        }
+        side
+    }
+
+    impl Side<Ended> {
+        /// The side called the peer's last frame a bad one, and said nothing more.
+        async fn ended_as_bad(&mut self, at: &str) {
+            assert_eq!(self.next().await, None, "{at}: something was said");
+            match self.ended().await {
+                None => assert_eq!(self.conn.closes(), fault(b"bad-frame"), "{at}"),
+                Some(ended) => assert!(
+                    matches!(&ended, Err(KeryxError::Call(MeshCallError::Protocol(_)))),
+                    "{at}: {ended:?}"
+                ),
+            }
+        }
+
+        /// The length of a frame whose body never comes. It is refused by that alone.
+        async fn refuses_a_head_of(&mut self, len: usize, at: &str) {
+            let started = Instant::now();
+            let head = (len as u32).to_be_bytes();
+            self.far.get_mut().write_all(&head).await.unwrap();
+            self.ended_as_bad(at).await;
+            assert_eq!(
+                started.elapsed(),
+                Duration::ZERO,
+                "{at}: a body was awaited"
+            );
+        }
+
+        fn count(&self, what: &str) -> usize {
+            let asked = self.asked();
+            asked.iter().filter(|a| a.starts_with(what)).count()
+        }
+    }
+
+    /// A seat in whose list `epoch` the peer is a member, with the list's bytes, and the
+    /// hash that it says.
+    fn giver(epoch: u64) -> (Seat, Vec<u8>, Vec<u8>) {
+        let (bytes, set) = taking::testing::list(epoch, &[PEER]);
+        let hash = set.hashes().unwrap().payload.to_vec();
+        let seat = seat(&mut Script::default(), &Arc::new(RwLock::new(set)));
+        *seat.installed.write().unwrap() = crate::supervisor::InstalledSnapshot {
+            bytes: Some(bytes.clone()),
+            epoch,
+        };
+        (seat, bytes, hash)
+    }
+
+    /// Test 1, the part of the exchange: the turn goes by what a seat said, not by what
+    /// it has a moment later.
+    #[tokio::test(start_paused = true)]
+    async fn the_turn_goes_by_what_was_said() {
+        for dialed in [false, true] {
+            let mut script = saying([with_list(6, b"6"), with_list(7, b"7")]);
+            let seat = seat(&mut script, &installed());
+            let mut side = opened(dialed, &seat, script, with_list(7, b"7")).await;
+            assert_eq!(side.next().await, Some(want(File::List)), "{dialed}");
+        }
+    }
+
+    /// The whole hand-over, on either side and in either direction: who speaks last ends
+    /// its stream, and what the peer says after it took the list is what counts.
+    #[tokio::test(start_paused = true)]
+    async fn the_newer_list_goes_over_and_the_taker_says_what_it_has_then() {
+        for dialed in [false, true] {
+            let mut script = saying([with_list(6, b"6"), with_list(7, b"7")]);
+            let taker = seat(&mut script, &installed());
+            let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+            assert_eq!(side.next().await, Some(want(File::List)));
+            side.quiet().await;
+            assert_eq!(side.count("gate"), 0);
+            side.send(give(b"the list")).await;
+            let now = Some(Body::State(with_list(7, b"7")));
+            assert_eq!(side.next().await, now, "{dialed}");
+            assert_eq!(side.next().await, None, "{dialed}: the last word");
+            side.conn.over.cancel();
+            let said = side.ended().await.map(Result::unwrap);
+            assert_eq!(said, dialed.then(|| with_list(7, b"7")));
+            assert_eq!(side.count("gate 8"), 1);
+            assert_eq!(side.count("again"), 0);
+            assert!(taker.shares.is_free());
+
+            let (seat, bytes, hash) = giver(7);
+            let script = saying([with_list(7, &hash)]);
+            let mut side = opened(dialed, &seat, script, with_list(6, b"6")).await;
+            side.quiet().await;
+            side.send(want(File::List)).await;
+            assert_eq!(side.next().await, Some(give(&bytes)), "{dialed}");
+            side.send(Body::State(with_list(7, &hash))).await;
+            let said = side.ended().await.map(Result::unwrap);
+            assert_eq!(said, dialed.then(|| with_list(7, &hash)));
+            // On a dialed connection the answer is what the exchange returns.
+            assert_eq!(side.count("heard state"), if dialed { 0 } else { 2 });
+            assert_eq!(side.conn.closes(), done());
+        }
+    }
+
+    /// Test 3. A frame over 4 KiB is refused by its length at every step but the one
+    /// after this side's own `Want`; there 8 MiB is the limit. After a file it is 4 KiB
+    /// again, on both sides.
+    #[tokio::test(start_paused = true)]
+    async fn only_the_frame_after_an_own_want_may_be_long() {
+        const OVER: usize = MAX_FRAME_LEN + 1;
+        let mut side = accept(Script::default());
+        side.send(hello()).await;
+        side.next().await;
+        let head = (OVER as u32).to_be_bytes();
+        side.far.get_mut().write_all(&head).await.unwrap();
+        side.ended().await;
+        assert_eq!(side.conn.closes(), fault(b"bad-frame"), "for a state");
+        for frames in 0..2 {
+            let mut side = dialing(Script::default(), &installed());
+            side.next().await;
+            if frames == 1 {
+                side.send(hello()).await;
+                side.next().await;
+            }
+            side.far.get_mut().write_all(&head).await.unwrap();
+            let ended = side.ended().await;
+            assert!(
+                matches!(&ended, Err(KeryxError::Call(MeshCallError::Protocol(_)))),
+                "dialed, after {frames}: {ended:?}"
+            );
+        }
+
+        for dialed in [false, true] {
+            let (seat, _, hash) = giver(7);
+            let giving = || saying([with_list(7, &hash)]);
+            let mut side = opened(dialed, &seat, giving(), with_list(6, b"6")).await;
+            side.refuses_a_head_of(OVER, "for a want").await;
+            let mut side = opened(dialed, &seat, giving(), with_list(6, b"6")).await;
+            side.send(want(File::List)).await;
+            assert!(matches!(side.next().await, Some(Body::Give(_))));
+            side.refuses_a_head_of(OVER, "after the giver's file").await;
+
+            let mut script = saying([with_list(6, b"6")]);
+            let taker = self::seat(&mut script, &installed());
+            let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+            assert_eq!(side.next().await, Some(want(File::List)));
+            side.refuses_a_head_of(MAX_GIFT_FRAME_LEN + 1, "for a file")
+                .await;
+
+            // The largest file goes through; the frame's own fields take 10 bytes.
+            let mut script = saying([with_list(6, b"6")]);
+            let taker = self::seat(&mut script, &installed());
+            let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+            side.next().await;
+            let largest = MAX_GIFT_FRAME_LEN - 10;
+            side.send(give(&vec![1; largest])).await;
+            assert!(matches!(side.next().await, Some(Body::State(_))));
+            assert_eq!(side.count(&format!("gate {largest}")), 1);
+        }
+
+        // The taker has the last word, so no exchange shows what it would read next.
+        let mut script = saying([with_list(7, b"7")]);
+        let taker = seat(&mut script, &installed());
+        let handler = gated(script, &taker.authorized);
+        let by = handler.gate().admit("test").unwrap();
+        let key = handler.judge(by, proof()).await.unwrap();
+        let (far, near) = ends();
+        let (mut far, mut near) = (far_wire(far), wire(near));
+        let frame = Frame {
+            body: Some(give(b"the list")),
+        };
+        far.send(frame.encode_to_vec().into()).await.unwrap();
+        let hand_over = HandOver {
+            wire: &mut near,
+            handler: &handler,
+            key: &key,
+            seat: &taker,
+            accepted: true,
+            here: with_list(6, b"6"),
+            there: &mut with_list(7, b"7"),
+            last: super::Side::Here,
+        };
+        assert_eq!(hand_over.run().await.unwrap(), super::Side::Here);
+        far.get_mut().write_all(&head).await.unwrap();
+        let next = timeout(Duration::from_secs(1), hear(&mut near)).await;
+        assert!(matches!(next, Ok(Err(Fault::BadFrame))), "{next:?}");
+    }
+
+    /// Test 4. A frame of the hand-over that does not belong to its step ends the
+    /// exchange, and no gate sees anything.
+    #[tokio::test(start_paused = true)]
+    async fn a_hand_over_frame_out_of_its_step_reaches_no_gate() {
+        for dialed in [false, true] {
+            for (at, frame) in [
+                ("a file that nobody wanted", give(b"the list")),
+                ("the other file", want(File::Set)),
+                ("no file", want(File::Unspecified)),
+                ("a state", Body::State(with_list(6, b"6"))),
+                ("a hello", hello()),
+            ] {
+                let (seat, _, hash) = giver(7);
+                let script = saying([with_list(7, &hash)]);
+                let mut side = opened(dialed, &seat, script, with_list(6, b"6")).await;
+                side.send(frame).await;
+                side.ended_as_bad(at).await;
+                assert_eq!(side.count("gate"), 0, "{at}");
+            }
+
+            let (seat, _, hash) = giver(7);
+            let script = saying([with_list(7, &hash)]);
+            let mut side = opened(dialed, &seat, script, with_list(6, b"6")).await;
+            side.send(want(File::List)).await;
+            assert!(matches!(side.next().await, Some(Body::Give(_))));
+            side.send(want(File::List)).await;
+            side.ended_as_bad("a second want").await;
+
+            for (at, frame) in [
+                ("a want", want(File::List)),
+                ("a state", Body::State(with_list(7, b"7"))),
+                ("a hello", hello()),
+            ] {
+                let mut script = saying([with_list(6, b"6")]);
+                let taker = self::seat(&mut script, &installed());
+                let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+                assert_eq!(side.next().await, Some(want(File::List)));
+                side.send(frame).await;
+                side.ended_as_bad(at).await;
+                assert_eq!(side.count("gate"), 0, "{at}");
+                assert_eq!(side.count("again 30"), 1, "{at}");
+                assert!(taker.shares.is_free(), "{at}");
+            }
+        }
+    }
+
+    /// Test 6. The list in force no longer has the peer, or has another key for it: from
+    /// then on nothing is sent to it, and nothing of it is judged.
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_left_or_has_another_key_gets_no_file_and_no_state() {
+        for dialed in [false, true] {
+            for removed in [false, true] {
+                let at = format!("dialed={dialed} removed={removed}");
+                let change = move |seat: &Seat| {
+                    let members: &[MeshId] = if removed { &[[1; 32]] } else { &[PEER] };
+                    let (bytes, set) = taking::testing::list(8, members);
+                    *seat.authorized.write().unwrap() = set;
+                    seat.installed.write().unwrap().bytes = Some(bytes);
+                };
+                let not_admitted = |side: &Side<Ended>, ended: Ended| match ended {
+                    None => assert_eq!(side.conn.closes(), done(), "{at}"),
+                    Some(ended) => {
+                        assert!(matches!(ended, Err(KeryxError::NotAdmitted)), "{at}")
+                    }
+                };
+
+                // Before the file is given.
+                let (seat, _, hash) = giver(7);
+                let script = saying([with_list(7, &hash)]);
+                let mut side = opened(dialed, &seat, script, with_list(6, b"6")).await;
+                change(&seat);
+                side.send(want(File::List)).await;
+                assert_eq!(side.next().await, None, "{at}: something was sent");
+                let ended = side.ended().await;
+                not_admitted(&side, ended);
+
+                // While its file is awaited: no gate, and no pause for the member.
+                let mut script = saying([with_list(6, b"6")]);
+                let taker = self::seat(&mut script, &installed());
+                let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+                assert_eq!(side.next().await, Some(want(File::List)));
+                change(&taker);
+                side.send(give(b"the list")).await;
+                assert_eq!(side.next().await, None, "{at}: something was sent");
+                let ended = side.ended().await;
+                not_admitted(&side, ended);
+                assert_eq!(side.count("gate"), 0, "{at}");
+                assert_eq!(taker.shares.pause_of(&PEER), None, "{at}");
+
+                // By the very list that it handed over.
+                let set = installed();
+                let mut script = saying([with_list(6, b"6")]);
+                let installs = set.clone();
+                script.gate = Some(Box::new(move |_| {
+                    let members: &[MeshId] = if removed { &[[1; 32]] } else { &[PEER] };
+                    *installs.write().unwrap() = taking::testing::list(8, members).1;
+                    Verdict::Good
+                }));
+                let taker = self::seat(&mut script, &set);
+                let mut side = opened(dialed, &taker, script, with_list(7, b"7")).await;
+                assert_eq!(side.next().await, Some(want(File::List)));
+                side.send(give(b"the list")).await;
+                assert_eq!(side.next().await, None, "{at}: something was sent");
+                let ended = side.ended().await;
+                not_admitted(&side, ended);
+                assert_eq!(side.count("gate"), 1, "{at}");
+            }
+        }
+    }
+
+    /// Test 7. When this seat does not take a file, it says so and asks that member again
+    /// at the time that the cause sets.
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_brings_the_next_question_at_its_own_time() {
+        for dialed in [false, true] {
+            let taking = async |seat: &Seat| {
+                let script = saying([with_list(6, b"6")]);
+                opened(dialed, seat, script, with_list(7, b"7")).await
+            };
+            let passes = async |seat: &Seat, again: &str| {
+                let mut side = taking(seat).await;
+                assert_eq!(side.next().await, Some(pass()), "{again}");
+                assert_eq!(side.next().await, None, "{again}: the last word");
+                side.conn.over.cancel();
+                let ended = side.ended().await;
+                assert!(ended.is_none_or(|ended| ended.is_ok()), "{again}");
+                assert_eq!(side.count("again"), 1, "{again}");
+                assert_eq!(side.count(again), 1, "{again}: {:?}", side.asked());
+            };
+
+            let seat = seat(&mut Script::default(), &installed());
+            let place = seat.shares.place(&[8; 32]).unwrap();
+            passes(&seat, "again 5").await;
+            drop(place);
+
+            // In a pause: when it ends.
+            let handler = gated(Script::default(), &seat.authorized);
+            drop(seat.shares.transfer(handler, 7));
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            passes(&seat, "again 20").await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+
+            // The giver's own `Pass`: 30 s, doubling, until it gives something. Nothing is
+            // taken from it for the first 30 s, whichever side dials, and that leaves the
+            // time of this seat's own question as it is.
+            for (again, at_29) in [
+                ("again 30", "again 1"),
+                ("again 60", "again 31"),
+                ("again 120", "again 91"),
+                ("give", ""),
+                ("again 30", "again 1"),
+            ] {
+                let mut side = taking(&seat).await;
+                assert_eq!(side.next().await, Some(want(File::List)), "{again}");
+                if again == "give" {
+                    side.send(give(b"the list")).await;
+                    assert!(matches!(side.next().await, Some(Body::State(_))));
+                    side.conn.over.cancel();
+                } else {
+                    side.send(pass()).await;
+                }
+                let ended = side.ended().await;
+                assert!(ended.is_none_or(|ended| ended.is_ok()), "{again}");
+                assert_eq!(side.count(again), usize::from(again != "give"));
+                assert!(seat.shares.is_free(), "{again}");
+                assert_eq!(seat.shares.pause_of(&PEER).filter(|p| !p.is_zero()), None);
+                if again != "give" {
+                    tokio::time::sleep(Duration::from_secs(29)).await;
+                    passes(&seat, at_29).await;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    /// Test 7, the ways out that an exchange has; the sweep's and the stop's are in the
+    /// supervisor's tests. The seat's place is held through the gate and free after it,
+    /// and what the peer said of itself stands.
+    #[tokio::test(start_paused = true)]
+    async fn the_place_for_a_file_is_held_through_the_gate_and_comes_back() {
+        for dialed in [false, true] {
+            for (way, again) in [
+                ("done", None),
+                ("no use", None),
+                ("bad", Some("again 30")),
+                ("stalled", Some("again 30")),
+                ("peer gone", Some("again 30")),
+            ] {
+                let mut script = saying([with_list(6, b"6")]);
+                let shares: Arc<std::sync::OnceLock<Arc<Shares>>> = Arc::default();
+                let held = shares.clone();
+                script.gate = Some(Box::new(move |_| {
+                    assert!(!held.get().unwrap().is_free(), "free before the verdict");
+                    match way {
+                        "done" => Verdict::Good,
+                        "no use" => Verdict::NoUse,
+                        _ => Verdict::Bad,
+                    }
+                }));
+                let seat = seat(&mut script, &installed());
+                let _ = shares.set(seat.shares.clone());
+                let mut side = opened(dialed, &seat, script, with_list(7, b"7")).await;
+                assert_eq!(side.next().await, Some(want(File::List)), "{way}");
+                assert!(!seat.shares.is_free(), "{way}");
+                let started = Instant::now();
+                match way {
+                    "stalled" => {}
+                    "peer gone" => side.far = wire(ends().0),
+                    _ => {
+                        side.send(give(b"the list")).await;
+                        assert!(matches!(side.next().await, Some(Body::State(_))), "{way}");
+                        side.conn.over.cancel();
+                    }
+                }
+                let ended = side.ended().await;
+                assert!(ended.is_none_or(|ended| ended.is_ok()), "{dialed} {way}");
+                assert!(seat.shares.is_free(), "{way}");
+                assert_eq!(side.count("again"), again.iter().count(), "{way}");
+                assert_eq!(side.count("again 30"), again.iter().count(), "{way}");
+                if way == "stalled" {
+                    assert_eq!(started.elapsed(), TRANSFER_DEADLINE);
+                }
+            }
+        }
+    }
+
+    /// Test 10. Lists with one number and other content, and a seat with the newer list
+    /// that does not give it: nothing follows the states, whichever side has what.
+    #[tokio::test(start_paused = true)]
+    async fn a_conflict_and_a_seat_that_does_not_give_bring_no_turn() {
+        let off = |mut state: State| {
+            state.serves_signed_state = Some(false);
+            state
+        };
+        for dialed in [false, true] {
+            for (at, ours, theirs) in [
+                ("a conflict", with_list(7, b"a"), with_list(7, b"b")),
+                ("theirs is off", with_list(6, b"6"), off(with_list(7, b"7"))),
+                ("ours is off", off(with_list(7, b"7")), with_list(6, b"6")),
+            ] {
+                let mut script = saying([ours]);
+                let seat = seat(&mut script, &installed());
+                let mut side = opened(dialed, &seat, script, theirs).await;
+                assert_eq!(side.next().await, None, "{dialed} {at}");
+                side.conn.over.cancel();
+                let ended = side.ended().await;
+                assert!(ended.is_none_or(|ended| ended.is_ok()), "{at}");
+                assert_eq!(side.count("again"), 0, "{at}");
+            }
+        }
+    }
+
+    /// Test 11b, the part of the exchange: a member that still has its old list after it
+    /// was given this one gets a `Pass` the next time.
+    #[tokio::test(start_paused = true)]
+    async fn a_member_that_did_not_take_the_list_is_passed_the_next_time() {
+        for dialed in [false, true] {
+            let (seat, bytes, hash) = giver(7);
+            let asks = async |its_state: State| {
+                let script = saying([with_list(7, &hash)]);
+                let mut side = opened(dialed, &seat, script, its_state).await;
+                side.send(want(File::List)).await;
+                side
+            };
+            let mut side = asks(with_list(6, b"6")).await;
+            assert_eq!(side.next().await, Some(give(&bytes)));
+            side.send(Body::State(with_list(6, b"6"))).await;
+            side.ended().await;
+            let mut side = asks(with_list(6, b"6")).await;
+            assert_eq!(side.next().await, Some(pass()));
+            // One whose connection broke off before it said what it has is given it again.
+            let mut side = asks(with_list(5, b"5")).await;
+            assert_eq!(side.next().await, Some(give(&bytes)));
+            side.far = wire(ends().0);
+            side.ended().await;
+            let mut side = asks(with_list(5, b"5")).await;
+            assert_eq!(side.next().await, Some(give(&bytes)));
         }
     }
 }

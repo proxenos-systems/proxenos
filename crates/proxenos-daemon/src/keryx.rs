@@ -9,6 +9,7 @@
 //! What a peer says of itself is the peer's text: nothing here logs it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use prost::Message as _;
 use proxenos_audit::{AuditLog, build_event};
@@ -233,6 +234,10 @@ impl KeryxHandler for KernelKeryxHandler {
         if let Some(key) = self.plane.membership().capability_pubkey_of(&peer) {
             self.asked.ended(peer, key, how);
         }
+    }
+
+    fn ask_again(&self, peer: MeshId, after: Duration) {
+        self.asked.ask_again(peer, after);
     }
 }
 

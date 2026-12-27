@@ -30,6 +30,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -142,6 +143,8 @@ pub(crate) enum SnapshotSource {
     Publish,
     /// The seat's own kept list ([`KeptList`]), offered once, at start.
     Kept,
+    /// Another member handed it over on `proxenos/keryx/1` (`future/0102`).
+    Peer(MeshId),
 }
 
 /// The `snapshot_installed` source string of the ceiling heal
@@ -181,6 +184,15 @@ impl SnapshotSource {
             Self::Coordinator => "coordinator",
             Self::Publish => "publish",
             Self::Kept => "kept",
+            Self::Peer(_) => "peer",
+        }
+    }
+
+    /// The member that handed the list over.
+    fn peer(self) -> Option<MeshId> {
+        match self {
+            Self::Peer(peer) => Some(peer),
+            Self::File | Self::Coordinator | Self::Publish | Self::Kept => None,
         }
     }
 }
@@ -202,23 +214,29 @@ pub enum MeshEvent {
         members: usize,
         /// The pinned SEC1 anchor it verified against.
         authority_key_sec1: Vec<u8>,
-        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"`
-        /// (append-only; `"reevaluate"` = the same-epoch ceiling heal,
-        /// `"kept"` = the seat's own kept list, at start).
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"` |
+        /// `"peer"` (append-only; `"reevaluate"` = the same-epoch ceiling heal,
+        /// `"kept"` = the seat's own kept list, at start, `"peer"` = another
+        /// member handed it over).
         source: &'static str,
+        /// The member that handed it over; `""` for every other source.
+        peer_device_uuid: String,
     },
     /// A candidate was refused (verification failure or rollback).
     SnapshotRejected {
         /// Operational text ("decode: …", "verify: …", "rollback_refused: …").
         reason: String,
-        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"`
-        /// (append-only; `"reevaluate"` = a refused same-epoch ceiling heal,
-        /// at most one per epoch, with a `decode: …` / `verify: …` reason).
+        /// `"file"` | `"coordinator"` | `"publish"` | `"reevaluate"` | `"kept"` |
+        /// `"peer"` (append-only; `"reevaluate"` = a refused same-epoch ceiling
+        /// heal, at most one per epoch, with a `decode: …` / `verify: …` reason).
         source: &'static str,
+        /// The member that handed it over; `""` for every other source.
+        peer_device_uuid: String,
         /// Rejections on this source that were logged but NOT put on the
         /// chain since the previous row (M8/R27 — the emission bound). `0`
         /// is the steady state and encodes to nothing on the wire, so a
-        /// throttled deployment's rows are byte-identical to today's.
+        /// throttled deployment's rows are byte-identical to today's. For
+        /// `"peer"` it counts that member's alone.
         suppressed: u32,
     },
     /// A peer left the set. Emitted ONCE per departure: from the install-time
@@ -584,6 +602,14 @@ pub(crate) enum Event {
         peer: MeshId,
         grant: Vec<u8>,
         reply: oneshot::Sender<Option<CapabilityEnvelope>>,
+    },
+    /// A member list that another member handed over on keryx, for the ONE install gate.
+    /// The seat's place for a file comes with it and is free after the verdict; the
+    /// answer says that there is one.
+    KeryxList {
+        bytes: Vec<u8>,
+        transfer: keryx::Transfer,
+        reply: oneshot::Sender<()>,
     },
     /// A status-snapshot request (byzantion/4.2 — the daemon's
     /// [`crate::PeerStatusClient`] sends these): answered synchronously from
@@ -1559,6 +1585,10 @@ pub(crate) struct SupervisorCore {
     keryx_handler: Option<Served<dyn KeryxHandler>>,
     /// The places of the keryx exchanges this seat accepted.
     keryx_places: keryx::Places,
+    /// The places and the memory of what members hand each other on keryx.
+    keryx_shares: Arc<keryx::Shares>,
+    /// [`InstallGate::refused`].
+    refused_list: Arc<AtomicU64>,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -1769,6 +1799,9 @@ struct RejectionThrottle {
     coordinator: SourceBudget,
     publish: SourceBudget,
     kept: SourceBudget,
+    /// One for each member that handed a list over, so that no member can use up
+    /// another's rows.
+    peers: HashMap<MeshId, SourceBudget>,
 }
 
 impl RejectionThrottle {
@@ -1778,6 +1811,7 @@ impl RejectionThrottle {
             SnapshotSource::Coordinator => &mut self.coordinator,
             SnapshotSource::Publish => &mut self.publish,
             SnapshotSource::Kept => &mut self.kept,
+            SnapshotSource::Peer(peer) => self.peers.entry(peer).or_default(),
         }
     }
 
@@ -1816,7 +1850,10 @@ impl RejectionThrottle {
             &mut self.coordinator,
             &mut self.publish,
             &mut self.kept,
-        ] {
+        ]
+        .into_iter()
+        .chain(self.peers.values_mut())
+        {
             slot.remaining = REJECTION_ROWS_PER_SOURCE_PER_TICK;
         }
     }
@@ -1847,6 +1884,26 @@ struct InstallGate<'a> {
     floor: u64,
     /// Where an installed offer's bytes go to be kept ([`KeptList`]).
     keep: Option<&'a watch::Sender<Option<Vec<u8>>>>,
+    /// The highest epoch of a list that the root signed and the gate refused all the
+    /// same, from any source. While it is above the installed one, this seat knows that
+    /// it is behind (`future/0102`).
+    refused: &'a AtomicU64,
+}
+
+impl InstallGate<'_> {
+    /// The device UUID of the member that `source` names; `""` if it names none.
+    fn handed_over_by(&self, source: SnapshotSource) -> String {
+        let set = self
+            .authorized
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        device_uuid(&set, source.peer())
+    }
+}
+
+fn device_uuid(set: &AuthorizedSet, peer: Option<MeshId>) -> String {
+    let uuid = peer.and_then(|peer| set.device_uuid_of(&peer).map(str::to_owned));
+    uuid.unwrap_or_default()
 }
 
 /// What a start does with `snapshot_path`'s bytes and the kept list's.
@@ -1938,6 +1995,7 @@ fn emit_rejection(gate: &InstallGate<'_>, bytes: &[u8], source: SnapshotSource, 
         let _ = tx.send(MeshEvent::SnapshotRejected {
             reason,
             source: source.as_str(),
+            peer_device_uuid: gate.handed_over_by(source),
             suppressed,
         });
     }
@@ -2037,6 +2095,7 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
                     let _ = tx.send(MeshEvent::SnapshotRejected {
                         reason: reason.clone(),
                         source: REEVALUATE_SOURCE,
+                        peer_device_uuid: String::new(),
                         suppressed: 0,
                     });
                 }
@@ -2048,7 +2107,8 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
         Ok(s) => s,
         Err(e) => {
             if let Some(source) = source {
-                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
+                let peer = source.peer().map(|peer| hex(&peer));
+                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, peer, "snapshot_rejected");
             }
             return refuse(format!("decode: {e}"));
         }
@@ -2056,8 +2116,12 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
     let candidate = match AuthorizedSet::from_snapshot(&snapshot, gate.root_pub, now, gate.policy) {
         Ok(c) => c,
         Err(e) => {
+            if let Ok(signed) = verify_snapshot_root_signature(&snapshot, gate.root_pub) {
+                gate.refused.fetch_max(signed.epoch, Ordering::SeqCst);
+            }
             if let Some(source) = source {
-                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
+                let peer = source.peer().map(|peer| hex(&peer));
+                tracing::warn!(target: "mesh", error = %e, source = %source, peer, "snapshot_rejected");
             }
             return refuse(format!("verify: {e}"));
         }
@@ -2100,7 +2164,7 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
                 .unwrap_or_else(PoisonError::into_inner) = Some(heal_epoch);
             return InstallDisposition::Invalid { reason };
         }
-        let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE);
+        let epoch = commit_candidate(&gate, cur, candidate, &bytes, REEVALUATE_SOURCE, None);
         return InstallDisposition::Installed { epoch };
     };
     // Byte-identical to the installed snapshot: idempotent, silent (the
@@ -2128,7 +2192,8 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
             // dedups unchanged bytes, and a coordinator only sends when
             // it holds strictly newer than the client's claim — a
             // refusal here is a genuinely stale channel.
-            tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
+            let peer = source.peer().map(|peer| hex(&peer));
+            tracing::warn!(target: "mesh", current, candidate = cand, source = %source, peer, "snapshot_rollback_refused");
             emit_rejection(
                 &gate,
                 &bytes,
@@ -2140,7 +2205,14 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
                 candidate: cand,
             };
         }
-        commit_candidate(&gate, cur, candidate, &bytes, source.as_str())
+        commit_candidate(
+            &gate,
+            cur,
+            candidate,
+            &bytes,
+            source.as_str(),
+            source.peer(),
+        )
     };
     // Offers only: a re-evaluate installs bytes that were kept already.
     if let Some(keep) = gate.keep {
@@ -2162,7 +2234,10 @@ fn commit_candidate(
     candidate: AuthorizedSet,
     bytes: &[u8],
     source: &'static str,
+    peer: Option<MeshId>,
 ) -> u64 {
+    // By the list that it was a member of: the new one may have removed it.
+    let peer_device_uuid = device_uuid(&cur, peer);
     let removed: Vec<MeshId> = cur
         .member_ids()
         .filter(|id| !candidate.contains(id))
@@ -2194,6 +2269,7 @@ fn commit_candidate(
             members,
             authority_key_sec1: gate.root_pub.to_vec(),
             source,
+            peer_device_uuid,
         });
         for peer in removed {
             let _ = tx.send(MeshEvent::PeerRemoved { peer, epoch });
@@ -2268,6 +2344,7 @@ impl SupervisorCore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .refill();
+        self.forget_members_that_left();
         self.report_lapsed_members(now);
         self.follow_own_key();
         self.sweep(now);
@@ -2278,6 +2355,20 @@ impl SupervisorCore {
         // inject relay states without an endpoint.
         let samples = self.transport.home_relay_status();
         self.sample_relay_health(samples, now);
+    }
+
+    /// What this seat remembers of a member that hands lists over goes with the member.
+    fn forget_members_that_left(&self) {
+        let set = self
+            .authorized
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.keryx_shares.retain(&set);
+        self.rejection_throttle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .peers
+            .retain(|peer, _| set.contains(peer));
     }
 
     /// The snapshot file's bytes from a read that outlived its tick: installed,
@@ -2571,6 +2662,7 @@ impl SupervisorCore {
             reevaluate_refused: &self.reevaluate_refused,
             floor: self.snapshot_floor,
             keep: self.keep_installs.as_ref(),
+            refused: &self.refused_list,
         }
     }
 
@@ -3868,7 +3960,7 @@ impl SupervisorCore {
                     conn,
                     handler.behind(gate),
                     places,
-                    self.tx.clone(),
+                    self.keryx_seat(),
                 ));
             }
             Serving::Inference(handler) => {
@@ -4243,6 +4335,14 @@ impl SupervisorCore {
                     );
                 }
                 let _ = reply.send(proof.and_then(Result::ok).map(|(envelope, ..)| envelope));
+            }
+            Event::KeryxList {
+                bytes,
+                transfer,
+                reply,
+            } => {
+                self.judge_list_of_a_peer(bytes, transfer);
+                let _ = reply.send(());
             }
             Event::RequestOutbound { conn, registered } => {
                 // A failed send means the leg is gone. Its guard has closed
@@ -5180,6 +5280,64 @@ impl SupervisorCore {
         )
     }
 
+    /// A member's list into the ONE gate, swept at once like the coordinator's: a
+    /// revocation must not wait out a poll tick.
+    fn judge_list_of_a_peer(&mut self, bytes: Vec<u8>, transfer: keryx::Transfer) {
+        let peer = transfer.peer();
+        let set = self
+            .authorized
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let is_member = set.contains(&peer);
+        drop(set);
+        // A list that was judged while this one waited may have removed the member.
+        if !is_member {
+            return transfer.left();
+        }
+        // The root signs what is in the list, not what is around it: anything more that
+        // the member put there would be kept, and could make the file too large to give on.
+        let list = SignedSnapshot::decode(bytes.as_slice()).ok();
+        let bytes = list.as_ref().map_or(bytes, |list| list.encode_to_vec());
+
+        let now = now_unix();
+        let disposition = self.try_install(&bytes, SnapshotSource::Peer(peer), now);
+        if disposition.installed() {
+            self.sweep(now);
+        }
+        let (number, verdict) = match disposition {
+            InstallDisposition::Installed { epoch }
+            | InstallDisposition::AlreadyCurrent { epoch } => (Some(epoch), keryx::Verdict::Good),
+            InstallDisposition::RollbackRefused { candidate, .. } => {
+                (Some(candidate), keryx::Verdict::NoUse)
+            }
+            InstallDisposition::Invalid { .. } => {
+                let signed = list.map(|list| verify_snapshot_root_signature(&list, &self.root_pub));
+                let signed = signed.and_then(Result::ok);
+                (signed.map(|list| list.epoch), keryx::Verdict::NoUse)
+            }
+        };
+        // An honest member gives the list that it has in force, whose number never falls.
+        // One that gives less could otherwise keep this seat's one place busy for good.
+        let as_said = number.is_some_and(|number| number >= transfer.said());
+        let verdict = if as_said {
+            verdict
+        } else {
+            keryx::Verdict::Bad
+        };
+        transfer.judged(verdict);
+    }
+
+    /// What a keryx exchange needs of this seat, on either side.
+    fn keryx_seat(&self) -> keryx::Seat {
+        keryx::Seat {
+            loop_tx: self.tx.clone(),
+            authorized: self.authorized.clone(),
+            installed: self.installed.clone(),
+            shares: self.keryx_shares.clone(),
+            refused_list: self.refused_list.clone(),
+        }
+    }
+
     /// The loop's half of an outbound keryx exchange.
     fn handle_keryx_call(
         &mut self,
@@ -5210,7 +5368,7 @@ impl SupervisorCore {
             },
             proof,
             handler.behind(gate),
-            self.tx.clone(),
+            self.keryx_seat(),
             reply,
         ));
     }
@@ -6073,6 +6231,8 @@ impl MeshSupervisor {
         }
         let (kept_path, keep_installs) = kept_list.map(|kept| (kept.path, kept.installs)).unzip();
         let snapshot_floor = lists.newest.map_or(0, |(.., epoch)| epoch);
+        // The start's own newest list counts too, if the gate refuses it.
+        let refused_list = Arc::new(AtomicU64::new(0));
         let offer = |bytes: &[u8], source: SnapshotSource| {
             install_snapshot(
                 InstallGate {
@@ -6091,6 +6251,7 @@ impl MeshSupervisor {
                     keep: keep_installs
                         .as_ref()
                         .filter(|_| source == SnapshotSource::File && lists.keep_file_install),
+                    refused: &refused_list,
                 },
                 Intake::Offer { bytes, source },
                 now_unix(),
@@ -6278,6 +6439,8 @@ impl MeshSupervisor {
             ssh_agent_handler: cfg.ssh_agent_handler.map(Served::new),
             keryx_handler: cfg.keryx_handler.map(Served::new),
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -8509,6 +8672,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -8656,6 +8821,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -9952,6 +10119,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10111,6 +10280,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10375,6 +10546,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -11680,15 +11853,18 @@ mod tests {
                     members: 1,
                     authority_key_sec1: authority.clone(),
                     source: "coordinator",
+                    peer_device_uuid: String::new(),
                 },
                 MeshEvent::SnapshotRejected {
                     reason: "rollback_refused: current=3 candidate=2".into(),
                     source: "file",
+                    peer_device_uuid: String::new(),
                     suppressed: 0,
                 },
                 MeshEvent::SnapshotRejected {
                     reason: "rollback_refused: current=3 candidate=3".into(),
                     source: "coordinator",
+                    peer_device_uuid: String::new(),
                     suppressed: 0,
                 },
                 MeshEvent::SnapshotInstalled {
@@ -11696,12 +11872,14 @@ mod tests {
                     members: 1,
                     authority_key_sec1: authority.clone(),
                     source: "file",
+                    peer_device_uuid: String::new(),
                 },
                 MeshEvent::SnapshotInstalled {
                     epoch: 6,
                     members: 0,
                     authority_key_sec1: authority.clone(),
                     source: "coordinator",
+                    peer_device_uuid: String::new(),
                 },
                 MeshEvent::PeerRemoved {
                     peer: id_a,
@@ -11712,6 +11890,7 @@ mod tests {
                     members: 0,
                     authority_key_sec1: authority,
                     source: "coordinator",
+                    peer_device_uuid: String::new(),
                 },
             ],
             "exact feed incl. ONCE-per-departure peer_removed"
@@ -11736,6 +11915,7 @@ mod tests {
                 source: "coordinator",
                 ref reason,
                 suppressed: 0,
+                ..
             }) if reason.starts_with("decode: ")
         ));
     }
@@ -11945,6 +12125,8 @@ mod tests {
             ssh_agent_handler: None,
             keryx_handler: None,
             keryx_places: Default::default(),
+            keryx_shares: Default::default(),
+            refused_list: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -12077,6 +12259,7 @@ mod tests {
                 members: 2,
                 authority_key_sec1: root.root_public_sec1(),
                 source: "reevaluate",
+                peer_device_uuid: String::new(),
             }]
         );
 
@@ -12135,6 +12318,7 @@ mod tests {
                     members: 2,
                     authority_key_sec1: root.root_public_sec1(),
                     source: "reevaluate",
+                    peer_device_uuid: String::new(),
                 },
                 MeshEvent::PeerRemoved {
                     peer: id_a,
@@ -12224,6 +12408,7 @@ mod tests {
                     reason,
                     source: "reevaluate",
                     suppressed: 0,
+                    ..
                 },
             ] => assert!(reason.starts_with("verify: "), "{reason}"),
             other => panic!("expected one reevaluate rejection row, got {other:?}"),
@@ -20938,6 +21123,8 @@ mod tests {
                 ssh_agent_handler: None,
                 keryx_handler: None,
                 keryx_places: Default::default(),
+                keryx_shares: Default::default(),
+                refused_list: Default::default(),
                 agent_slots: HashMap::new(),
                 inference_rooms: Default::default(),
                 agent_dial_flights: DialFlights::default(),
@@ -25525,16 +25712,20 @@ mod tests {
     /// proof, the places when the seat itself ends a connection, and whole exchanges
     /// between two real seats.
     mod keryx_seats {
-        use proxenos_mesh_cert::verify_envelope;
+        use proxenos_mesh_cert::{
+            REVOCATION_DOMAIN_LABEL_V3, RevocationList, RevocationPayload,
+            SNAPSHOT_DOMAIN_LABEL_V3, verify_envelope,
+        };
         use tokio::sync::Barrier;
 
         use super::registration_order::{SELF_UUID, TARGET_UUID, serving_core};
         use super::*;
-        use crate::keryx::{Heard, KeryxClient, State};
+        use crate::keryx::{Artifact, Heard, KeryxClient, Standing, State};
         use crate::stoa::{StoaRefused, StoaRequest, StoaResponse, stoa_response::Body};
 
         const A: &str = "00000000-0000-4000-8000-00000000ca01";
         const B: &str = "00000000-0000-4000-8000-00000000ca02";
+        const C: &str = "00000000-0000-4000-8000-00000000ca03";
 
         /// `CapabilityGrant::Keryx` as the capabilities codec encodes it.
         const GRANT: [u8; 3] = [0xF2, 0x01, 0];
@@ -25565,6 +25756,7 @@ mod tests {
                 }
             }
             async fn heard(&self, _: MeshId, _: Heard) {}
+            fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
         /// Refuses every proof.
@@ -25587,6 +25779,7 @@ mod tests {
                 unreachable!("no proof was accepted")
             }
             async fn heard(&self, _: MeshId, _: Heard) {}
+            fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
         /// Judges like [`Judge`], and its first judgement waits for the other seat's.
@@ -25612,6 +25805,7 @@ mod tests {
                 self.0.state(peer, set).await
             }
             async fn heard(&self, _: MeshId, _: Heard) {}
+            fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
         /// Keeps when each envelope it gets was issued, and until when it is good.
@@ -25647,12 +25841,26 @@ mod tests {
 
         /// Two real seats on loopback, each a member with its own capability key and
         /// each knowing where the other is.
-        async fn two_seats(set_up: [Setup<'_>; 2]) -> ([Seat; 2], [tempfile::TempDir; 2]) {
+        async fn two_seats(set_up: [Setup<'_>; 2]) -> ([Seat; 2], Vec<tempfile::TempDir>) {
+            let set_up = |cfg: &mut MeshConfig, n: usize, id| set_up[n](cfg, id);
+            let (seats, dirs) = fleet(&[1, 1], &[(0, 1)], &set_up).await;
+            let seats = seats.try_into().unwrap_or_else(|_| unreachable!());
+            (seats, dirs)
+        }
+
+        /// Real seats on loopback, up to three: all are members with their own capability
+        /// keys, in the list of the epoch that each starts on. The pairs of `linked` know
+        /// where the other is.
+        async fn fleet(
+            epochs: &[u64],
+            linked: &[(usize, usize)],
+            set_up: &dyn Fn(&mut MeshConfig, usize, MeshId),
+        ) -> (Vec<Seat>, Vec<tempfile::TempDir>) {
             let root = MeshRoot::generate();
-            let dirs = [custody_tempdir(), custody_tempdir()];
+            let dirs: Vec<_> = epochs.iter().map(|_| custody_tempdir()).collect();
             let mut ids = Vec::new();
             let mut certs = Vec::new();
-            for (dir, uuid) in dirs.iter().zip([A, B]) {
+            for (dir, uuid) in dirs.iter().zip([A, B, C]) {
                 let mesh = dir.path().join("mesh");
                 let key = load_or_create_transport_key(&mesh.join("transport.key")).unwrap();
                 let capability =
@@ -25663,23 +25871,25 @@ mod tests {
                 certs.push(root.mint(payload).unwrap());
                 ids.push(id);
             }
-            let list = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
             let mut seats = Vec::new();
-            for ((dir, id), set_up) in dirs.iter().zip(&ids).zip(set_up) {
-                let paths = write_paths(dir.path(), &root, &list);
+            for (n, (dir, epoch)) in dirs.iter().zip(epochs).enumerate() {
+                let list = root.sign_snapshot(*epoch, &certs, &[]).unwrap();
+                let paths = write_paths(dir.path(), &root, &list.encode_to_vec());
                 let mut cfg = config(&paths, inert_keepalive(), vec![]);
-                set_up(&mut cfg, *id);
+                set_up(&mut cfg, n, ids[n]);
                 seats.push(MeshSupervisor::start(cfg).await.unwrap());
             }
             let at: Vec<_> = seats.iter().map(|seat| seat.bound_sockets()).collect();
-            for (seat, other) in seats.iter_mut().zip([1, 0]) {
-                seat.core.static_peers = vec![StaticPeer {
-                    id: ids[other],
-                    hints: at[other].clone(),
-                    relay_url: None,
-                }];
+            for (one, two) in linked {
+                for (seat, other) in [(*one, *two), (*two, *one)] {
+                    seats[seat].core.static_peers.push(StaticPeer {
+                        id: ids[other],
+                        hints: at[other].clone(),
+                        relay_url: None,
+                    });
+                }
             }
-            let mut running = seats.into_iter().zip(ids).map(|(seat, id)| {
+            let running = seats.into_iter().zip(ids).map(|(seat, id)| {
                 let stop = CancellationToken::new();
                 Seat {
                     id,
@@ -25689,7 +25899,7 @@ mod tests {
                     stop,
                 }
             });
-            ([running.next().unwrap(), running.next().unwrap()], dirs)
+            (running.collect(), dirs)
         }
 
         impl Seat {
@@ -25848,6 +26058,602 @@ mod tests {
                 }
                 assert!(conn.ended(), "stops={stops}: the seat closed it");
                 crate::keryx::testing::settled(&mut core.keryx_places, id_peer, 16).await;
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // The member list handed over (`future/0102`, commit 6)
+        // ---------------------------------------------------------------------
+
+        /// Judges every proof as good and says the list in force; keeps what peers say.
+        #[derive(Default)]
+        struct Sharing(std::sync::Mutex<Vec<State>>);
+
+        #[async_trait::async_trait]
+        impl KeryxHandler for Sharing {
+            fn grant(&self) -> Vec<u8> {
+                GRANT.to_vec()
+            }
+            async fn judge(
+                &self,
+                _: MeshId,
+                _: AuthorizedSet,
+                _: CapabilityEnvelope,
+            ) -> Result<(), &'static str> {
+                Ok(())
+            }
+            async fn state(&self, _: MeshId, set: AuthorizedSet) -> State {
+                let hashes = set.hashes().expect("a list is installed");
+                State {
+                    root_sha256: hashes.root.to_vec(),
+                    list: Some(Artifact {
+                        standing: Standing::InForce.into(),
+                        seq: Some(set.epoch()),
+                        payload_sha256: hashes.payload.to_vec(),
+                        reason: String::new(),
+                    }),
+                    serves_signed_state: Some(true),
+                    ..Default::default()
+                }
+            }
+            async fn heard(&self, _: MeshId, heard: Heard) {
+                if let Heard::State(state) = heard {
+                    self.0.lock().unwrap().push(state);
+                }
+            }
+            fn ask_again(&self, _: MeshId, _: Duration) {}
+        }
+
+        fn epoch(state: &State) -> Option<u64> {
+            state.list.as_ref()?.seq
+        }
+
+        /// The rows of lists that members handed over.
+        fn from_peers(rx: &mut mpsc::UnboundedReceiver<MeshEvent>) -> Vec<MeshEvent> {
+            let rows = drain_events(rx).into_iter();
+            rows.filter(|row| {
+                matches!(
+                    row,
+                    MeshEvent::SnapshotInstalled { source: "peer", .. }
+                        | MeshEvent::SnapshotRejected { source: "peer", .. }
+                )
+            })
+            .collect()
+        }
+
+        /// A running seat that shares its list.
+        struct Sharer {
+            seat: Seat,
+            handler: Arc<Sharing>,
+            rows: mpsc::UnboundedReceiver<MeshEvent>,
+        }
+
+        /// One seat for each of `epochs`, which is the list that it starts on; `linked`
+        /// names the pairs that know where the other is.
+        async fn sharers(
+            epochs: &[u64],
+            linked: &[(usize, usize)],
+        ) -> (Vec<Sharer>, Vec<tempfile::TempDir>) {
+            let handlers: Vec<_> = epochs.iter().map(|_| Arc::<Sharing>::default()).collect();
+            let (txs, rows): (Vec<_>, Vec<_>) =
+                epochs.iter().map(|_| mpsc::unbounded_channel()).unzip();
+            let set_up = |cfg: &mut MeshConfig, n: usize, _: MeshId| {
+                cfg.keryx_handler = Some(handlers[n].clone());
+                cfg.events = Some(txs[n].clone());
+            };
+            let (seats, dirs) = fleet(epochs, linked, &set_up).await;
+            let sharers = seats.into_iter().zip(&handlers).zip(rows);
+            let sharers = sharers.map(|((seat, handler), rows)| Sharer {
+                seat,
+                handler: handler.clone(),
+                rows,
+            });
+            (sharers.collect(), dirs)
+        }
+
+        /// The one row of a list that was handed over, installed as `epoch` by `uuid`.
+        fn assert_installed(rows: &mut mpsc::UnboundedReceiver<MeshEvent>, epoch: u64, uuid: &str) {
+            let rows = from_peers(rows);
+            assert!(
+                matches!(
+                    rows.as_slice(),
+                    [MeshEvent::SnapshotInstalled { epoch: e, peer_device_uuid, .. }]
+                        if *e == epoch && peer_device_uuid == uuid
+                ),
+                "{rows:?}"
+            );
+        }
+
+        /// Test 2. Two real seats with lists 7 and 8: after one exchange both have 8,
+        /// whichever dialed, and each knows it of the other.
+        #[tokio::test]
+        async fn one_exchange_brings_the_newer_list_whichever_side_dialed() {
+            let row = async |older_dials: bool| {
+                let (mut seats, _dirs) = sharers(&[8, 7], &[(0, 1)]).await;
+                let mut old = seats.pop().unwrap();
+                let mut new = seats.pop().unwrap();
+                if older_dials {
+                    let said = old.seat.ask(A).await.unwrap();
+                    assert_eq!(epoch(&said), Some(8));
+                    let heard = new.handler.0.lock().unwrap().clone();
+                    let epochs: Vec<_> = heard.iter().map(epoch).collect();
+                    assert_eq!(epochs, [Some(7), Some(8)]);
+                } else {
+                    let said = new.seat.ask(B).await.unwrap();
+                    assert_eq!(epoch(&said), Some(8), "what it says once it has it");
+                    let heard = old.handler.0.lock().unwrap().clone();
+                    assert_eq!(heard.iter().map(epoch).collect::<Vec<_>>(), [Some(8)]);
+                }
+                assert_installed(&mut old.rows, 8, A);
+                assert!(from_peers(&mut new.rows).is_empty());
+                old.seat.stop().await;
+                new.seat.stop().await;
+            };
+            tokio::join!(row(true), row(false));
+        }
+
+        /// Test 11. A, B and C, where A and C are never connected: C gets A's list from B.
+        #[tokio::test]
+        async fn a_list_reaches_a_seat_that_never_meets_its_first_holder() {
+            let (mut seats, _dirs) = sharers(&[8, 7, 7], &[(0, 1), (1, 2)]).await;
+            assert_eq!(epoch(&seats[0].seat.ask(B).await.unwrap()), Some(8));
+            assert_installed(&mut seats[1].rows, 8, A);
+            assert_eq!(epoch(&seats[2].seat.ask(B).await.unwrap()), Some(8));
+            assert_installed(&mut seats[2].rows, 8, B);
+            for sharer in seats {
+                sharer.seat.stop().await;
+            }
+        }
+
+        /// A core whose list 3 has this seat, [`A`], and the members B and C.
+        async fn three_members() -> (
+            SupervisorCore,
+            MeshRoot,
+            [MeshId; 3],
+            mpsc::UnboundedReceiver<MeshEvent>,
+        ) {
+            let (mut core, _, root, id_self, mut rows) = heal_rig().await;
+            let ids = [id_self, [0xb; 32], [0xc; 32]];
+            let list = members_of(&root, 3, &ids);
+            let installed = core.try_install(&list, SnapshotSource::File, now_unix());
+            assert!(installed.installed());
+            core.keryx_handler = serve(Arc::new(Sharing::default()));
+            core.capability_key = Some(CapabilityKey::generate());
+            drain_events(&mut rows);
+            (core, root, ids, rows)
+        }
+
+        /// List `epoch` with the seats `ids` as A, B and C.
+        fn members_of(root: &MeshRoot, epoch: u64, ids: &[MeshId]) -> Vec<u8> {
+            let members: Vec<_> = ids.iter().copied().zip([A, B, C]).collect();
+            snapshot_bytes(root, epoch, &members, &[])
+        }
+
+        /// The loop judges `bytes` that `peer` handed over, whose number it had said.
+        fn hand_over(core: &mut SupervisorCore, peer: MeshId, bytes: &[u8]) {
+            let list = SignedSnapshot::decode(bytes).ok();
+            let list = list.and_then(|l| SnapshotPayload::decode(l.payload.as_slice()).ok());
+            let said = list.map_or(9, |list| list.epoch);
+            hand_over_as(core, peer, said, bytes);
+        }
+
+        /// The same after `peer` said that its list has the number `said`.
+        fn hand_over_as(core: &mut SupervisorCore, peer: MeshId, said: u64, bytes: &[u8]) {
+            let gate = CarrierGate::new(peer, core.authorized.clone());
+            let handler = core.keryx_handler.as_ref().unwrap().behind(gate);
+            let (reply, mut judged) = oneshot::channel();
+            core.on_event(Event::KeryxList {
+                bytes: bytes.to_vec(),
+                transfer: core.keryx_shares.transfer(handler, said),
+                reply,
+            });
+            judged
+                .try_recv()
+                .expect("the exchange hears of the verdict");
+            assert!(core.keryx_shares.is_free());
+        }
+
+        fn epoch_in_force(core: &SupervisorCore) -> u64 {
+            core.authorized.read().unwrap().epoch()
+        }
+
+        /// Test 5. A member's list goes through the one gate: a genuine older one, one
+        /// that another key signed and a torn one leave the list in force, each with its
+        /// row. A newer one is installed and swept at once, and its row names the member
+        /// even if that list has removed it.
+        #[tokio::test]
+        async fn a_members_list_goes_through_the_one_gate() {
+            let (mut core, root, ids, mut rows) = three_members().await;
+            let newer = members_of(&root, 9, &ids);
+            let mut forged = SignedSnapshot::decode(newer.as_slice()).unwrap();
+            forged.root_sig = SignedSnapshot::decode(members_of(&root, 8, &ids).as_slice())
+                .unwrap()
+                .root_sig;
+            for (at, bytes, reason, is_bad) in [
+                (
+                    "older",
+                    members_of(&root, 2, &ids),
+                    "rollback_refused: ",
+                    false,
+                ),
+                (
+                    "other content",
+                    members_of(&root, 3, &ids),
+                    "rollback_refused: ",
+                    false,
+                ),
+                (
+                    "another root",
+                    members_of(&MeshRoot::generate(), 9, &ids),
+                    "verify: ",
+                    true,
+                ),
+                ("forged", forged.encode_to_vec(), "verify: ", true),
+                ("torn", newer[..newer.len() / 2].to_vec(), "decode: ", true),
+            ] {
+                hand_over(&mut core, ids[1], &bytes);
+                assert_eq!(epoch_in_force(&core), 3, "{at}");
+                let written = from_peers(&mut rows);
+                assert!(
+                    matches!(
+                        written.as_slice(),
+                        [MeshEvent::SnapshotRejected { reason: r, peer_device_uuid, .. }]
+                            if r.starts_with(reason) && peer_device_uuid == B
+                    ),
+                    "{at}: {written:?}"
+                );
+                let paused = core.keryx_shares.pause_of(&ids[1]).is_some();
+                assert_eq!(paused, is_bad, "{at}");
+                // The next tick gives the member its rows back.
+                core.on_tick(None, now_unix());
+            }
+
+            let conn = crate::keryx::testing::Idle::new(ids[1]);
+            assert!(core.register_stub(conn.clone(), Direction::TheyDialed));
+            hand_over(&mut core, ids[1], &members_of(&root, 4, &ids[..1]));
+            assert_eq!(epoch_in_force(&core), 4);
+            assert_installed(&mut rows, 4, B);
+            assert!(conn.ended(), "a removed member waits for no tick");
+        }
+
+        /// Test 5, the number that the member said. A list with a lower one is bad,
+        /// whatever the gate makes of it; one that is old only because this seat has got
+        /// a newer one meanwhile is not.
+        #[tokio::test]
+        async fn a_list_below_the_number_that_its_member_said_is_bad() {
+            let (mut core, root, ids, _rows) = three_members().await;
+            let [_, b, c] = ids;
+            let own = core.installed.read().unwrap().bytes.clone().unwrap();
+            let mut pause = Duration::ZERO;
+            for (at, bytes, in_force) in [
+                ("an old one", members_of(&root, 2, &ids), 3),
+                ("this seat's own", own, 3),
+                ("a newer one", members_of(&root, 5, &ids), 5),
+            ] {
+                hand_over_as(&mut core, b, 9, &bytes);
+                assert_eq!(epoch_in_force(&core), in_force, "{at}");
+                let longer = core.keryx_shares.pause_of(&b).expect(at);
+                assert!(longer > pause, "{at}: {longer:?} after {pause:?}");
+                pause = longer;
+            }
+            for epoch in [4, 5] {
+                hand_over_as(&mut core, c, epoch, &members_of(&root, epoch, &ids));
+                assert_eq!(core.keryx_shares.pause_of(&c), None, "{epoch}");
+            }
+            assert_eq!(epoch_in_force(&core), 5);
+        }
+
+        /// Test 6, the loop's own question. The list that was judged first has removed the
+        /// member whose list waits next: that one reaches no gate, leaves no row, and says
+        /// nothing about the member.
+        #[tokio::test]
+        async fn a_list_of_a_member_that_has_left_meanwhile_reaches_no_gate() {
+            let (mut core, root, ids, mut rows) = three_members().await;
+            hand_over(&mut core, ids[2], &members_of(&root, 4, &[ids[0]]));
+            assert_installed(&mut rows, 4, C);
+            for bytes in [members_of(&root, 5, &ids), b"no list".to_vec()] {
+                hand_over(&mut core, ids[1], &bytes);
+                assert_eq!(epoch_in_force(&core), 4);
+                assert_eq!(from_peers(&mut rows), []);
+                assert_eq!(core.keryx_shares.pause_of(&ids[1]), None);
+            }
+        }
+
+        /// Test 11c. What a member put around a genuine list goes no further: the list is
+        /// installed, kept and given on as the root signed it.
+        #[tokio::test]
+        async fn a_padded_list_is_installed_kept_and_given_on_clean() {
+            let (mut core, root, ids, _rows) = three_members().await;
+            let (keep, kept) = watch::channel(None);
+            core.keep_installs = Some(keep);
+            let clean = members_of(&root, 4, &ids);
+            // The frame's own fields take 10 bytes.
+            let largest = 8 * 1024 * 1024 - 10;
+            let padded = crate::keryx::testing::padded(&clean, largest);
+            hand_over(&mut core, ids[1], &padded);
+            assert_eq!(epoch_in_force(&core), 4);
+            assert_eq!(core.keryx_shares.pause_of(&ids[1]), None);
+            let is_clean = |bytes: Option<&Vec<u8>>, at: &str| {
+                let len = bytes.map(Vec::len);
+                assert!(bytes == Some(&clean), "{at}: {len:?} bytes");
+            };
+            is_clean(core.installed.read().unwrap().bytes.as_ref(), "installed");
+            is_clean(kept.borrow().as_ref(), "kept");
+            is_clean(core.keryx_seat().given_to(&ids[2]).as_ref(), "given on");
+        }
+
+        /// Test 8, the row on an install from elsewhere: it leaves a member's pause as it
+        /// is. That member's own good file ends it, and a member that left is forgotten.
+        #[tokio::test]
+        async fn only_the_members_own_good_file_ends_its_pause() {
+            let (mut core, root, ids, _rows) = three_members().await;
+            for peer in &ids[1..] {
+                hand_over(&mut core, *peer, b"no list");
+                assert!(core.keryx_shares.pause_of(peer).is_some());
+            }
+            for source in [SnapshotSource::File, SnapshotSource::Coordinator] {
+                let next = members_of(&root, epoch_in_force(&core) + 1, &ids);
+                assert!(core.try_install(&next, source, now_unix()).installed());
+                assert!(core.keryx_shares.pause_of(&ids[1]).is_some(), "{source}");
+            }
+            hand_over(&mut core, ids[1], &members_of(&root, 6, &ids));
+            assert_eq!(core.keryx_shares.pause_of(&ids[1]), None);
+            assert!(core.keryx_shares.pause_of(&ids[2]).is_some(), "not C's");
+
+            let without_c = members_of(&root, 7, &ids[..2]);
+            assert!(
+                core.try_install(&without_c, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            core.on_tick(None, now_unix());
+            assert!(!core.keryx_shares.remembers(&ids[2]));
+        }
+
+        /// Test 9. Two members with bad lists do not use up each other's rows, nor count
+        /// each other's; what a member that left had is dropped.
+        #[tokio::test]
+        async fn each_member_has_its_own_refusal_rows() {
+            let (mut core, root, ids, mut rows) = three_members().await;
+            let mut written =
+                |core: &mut SupervisorCore, peer: usize, files: std::ops::Range<u8>| {
+                    for n in files {
+                        // No list at all: such bytes reach the gate as they came.
+                        hand_over(core, ids[peer], &[0xff, n]);
+                    }
+                    let rows = from_peers(&mut rows).into_iter();
+                    rows.map(|row| match row {
+                        MeshEvent::SnapshotRejected {
+                            peer_device_uuid,
+                            suppressed,
+                            ..
+                        } => (peer_device_uuid, suppressed),
+                        other => panic!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>()
+                };
+            let row = |uuid: &str, suppressed| (uuid.to_owned(), suppressed);
+            assert_eq!(written(&mut core, 1, 0..6), vec![row(B, 0); 4]);
+            assert_eq!(written(&mut core, 2, 0..2), vec![row(C, 0); 2]);
+            core.on_tick(None, now_unix());
+            assert_eq!(written(&mut core, 2, 2..3), [row(C, 0)]);
+            assert_eq!(written(&mut core, 1, 6..7), [row(B, 2)]);
+
+            let without_c = members_of(&root, 4, &ids[..2]);
+            assert!(
+                core.try_install(&without_c, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            core.on_tick(None, now_unix());
+            let throttle = core.rejection_throttle.lock().unwrap();
+            assert_eq!(throttle.peers.keys().collect::<Vec<_>>(), [&ids[1]]);
+        }
+
+        /// Test 7, the ways out that are the seat's own: the sweep closes the connection
+        /// of a removed member while its file is awaited, proxd stops then, and the loop
+        /// ends with the file still in its queue.
+        #[tokio::test]
+        async fn the_place_for_a_file_comes_back_when_the_seat_ends_the_exchange() {
+            use crate::keryx::{Body as Said, Give, Hello, testing};
+            for way in ["swept", "stops", "still queued"] {
+                let (mut core, root, ids, _rows) = three_members().await;
+                let (tx, mut events) = mpsc::channel(8);
+                core.tx = tx;
+                let (conn, mut far) = testing::Idle::with_stream(ids[1]);
+                assert!(core.register_stub(conn.clone(), Direction::TheyDialed));
+                far.send(Said::Hello(Hello { envelope: None })).await;
+                let asked = events.recv().await.unwrap();
+                assert!(matches!(asked, Event::KeryxProof { .. }));
+                core.on_event(asked);
+                assert!(matches!(far.next().await, Some(Said::Hello(_))));
+                let newer = members_of(&root, 9, &ids);
+                let set = set_from(&newer, &root.root_public_sec1());
+                let state = Sharing::default().state(ids[1], set).await;
+                far.send(Said::State(state)).await;
+                assert!(matches!(far.next().await, Some(Said::State(_))));
+                assert!(matches!(far.next().await, Some(Said::Want(_))));
+                assert!(!core.keryx_shares.is_free(), "{way}");
+                match way {
+                    "swept" => {
+                        let without = members_of(&root, 4, &ids[..1]);
+                        let installed =
+                            core.try_install(&without, SnapshotSource::File, now_unix());
+                        assert!(installed.installed());
+                        core.sweep(now_unix());
+                        assert!(conn.ended());
+                    }
+                    "stops" => {
+                        core.shutdown();
+                        assert!(conn.ended());
+                    }
+                    _ => {
+                        far.send(Said::Give(Give { bytes: newer })).await;
+                        while events.is_empty() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        assert!(!core.keryx_shares.is_free(), "it goes with the file");
+                        drop(events);
+                    }
+                }
+                // Well under the 20 s after which the exchange itself gives up.
+                let free = tokio::time::timeout(Duration::from_secs(5), async {
+                    while !core.keryx_shares.is_free() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                free.await.unwrap_or_else(|_| panic!("{way}: still held"));
+            }
+        }
+
+        /// Signs what [`MeshRoot`] does not: lists with a fault behind a good signature.
+        struct RawRoot(p256::ecdsa::SigningKey);
+
+        impl RawRoot {
+            fn sign(&self, label: &[u8], payload: &[u8]) -> Vec<u8> {
+                use p256::ecdsa::signature::Signer as _;
+                let signature: p256::ecdsa::Signature = self.0.sign(&[label, payload].concat());
+                signature.to_bytes().to_vec()
+            }
+
+            fn public(&self) -> Vec<u8> {
+                self.0.verifying_key().to_sec1_bytes().to_vec()
+            }
+
+            fn revocation(&self, payload: Vec<u8>) -> RevocationList {
+                RevocationList {
+                    root_sig: self.sign(REVOCATION_DOMAIN_LABEL_V3, &payload),
+                    payload,
+                }
+            }
+
+            fn list(&self, epoch: u64, format: u32, revocation: Option<RevocationList>) -> Vec<u8> {
+                let payload = SnapshotPayload {
+                    format_version: format,
+                    epoch,
+                    authority_key_sec1: self.public(),
+                    revocation,
+                    ..Default::default()
+                }
+                .encode_to_vec();
+                SignedSnapshot {
+                    root_sig: self.sign(SNAPSHOT_DOMAIN_LABEL_V3, &payload),
+                    payload,
+                }
+                .encode_to_vec()
+            }
+        }
+
+        /// Test 11a. A seat is behind once its own gate has refused a newer list that the
+        /// root signed, from any source, until a list with that number is installed. A
+        /// list that nothing shows to be the root's does not count.
+        #[tokio::test]
+        async fn a_seat_is_behind_after_a_refused_list_that_the_root_signed() {
+            const V3: u32 = proxenos_mesh_cert::SNAPSHOT_FORMAT_VERSION;
+            let raw = RawRoot(p256::elliptic_curve::Generate::generate());
+            let (mut rig, ..) = heal_rig().await;
+            rig.root_pub = raw.public();
+            rig.keryx_handler = serve(Arc::new(Sharing::default()));
+            let revoking = |uuid: &str| {
+                let payload = RevocationPayload {
+                    seq: 1,
+                    revoked_device_uuids: vec![uuid.into()],
+                };
+                payload.encode_to_vec()
+            };
+            let unsigned = RevocationList {
+                payload: revoking(A),
+                root_sig: raw.sign(SNAPSHOT_DOMAIN_LABEL_V3, &revoking(A)),
+            };
+            let mut badly_signed =
+                SignedSnapshot::decode(raw.list(50, V3, None).as_slice()).unwrap();
+            badly_signed.root_sig = raw.sign(REVOCATION_DOMAIN_LABEL_V3, &badly_signed.payload);
+            let other = RawRoot(p256::elliptic_curve::Generate::generate());
+
+            let mut in_force = 3;
+            assert!(
+                rig.try_install(
+                    &raw.list(in_force, V3, None),
+                    SnapshotSource::File,
+                    now_unix()
+                )
+                .installed()
+            );
+            for source in [SnapshotSource::File, SnapshotSource::Peer([0xb; 32])] {
+                for (at, bytes) in [
+                    ("not decodable", b"no list".to_vec()),
+                    ("another root", other.list(50, V3, None)),
+                    ("a bad signature", badly_signed.encode_to_vec()),
+                    ("another version", raw.list(50, V3 + 1, None)),
+                ] {
+                    let refused = rig.try_install(&bytes, source, now_unix());
+                    assert!(
+                        matches!(refused, InstallDisposition::Invalid { .. }),
+                        "{at}"
+                    );
+                    assert!(!rig.keryx_seat().behind(), "{at} {source}");
+                }
+                for (at, revocation) in [
+                    ("revocation: signature", unsigned.clone()),
+                    ("revocation: not decodable", raw.revocation(vec![0xff; 3])),
+                    ("revocation: a UUID", raw.revocation(revoking("no-uuid"))),
+                ] {
+                    let refused = raw.list(in_force + 2, V3, Some(revocation));
+                    let refused = rig.try_install(&refused, source, now_unix());
+                    assert!(
+                        matches!(refused, InstallDisposition::Invalid { .. }),
+                        "{at}"
+                    );
+                    assert!(rig.keryx_seat().behind(), "{at} {source}");
+                    for (step, behind) in [(1, true), (2, false)] {
+                        let next = raw.list(in_force + step, V3, None);
+                        assert!(rig.try_install(&next, source, now_unix()).installed());
+                        assert_eq!(rig.keryx_seat().behind(), behind, "{at} {source} {step}");
+                    }
+                    in_force += 2;
+                }
+            }
+
+            // One endpoint, or one capability key, under two devices; and the newest list
+            // that a start finds, if its gate refuses it.
+            let id = [7; 32];
+            let mut twice = member_payload([8; 32], B);
+            twice.capability_pubkey = member_payload(id, A).capability_pubkey;
+            for (at, payloads) in [
+                ("endpoint", [member_payload(id, A), member_payload(id, B)]),
+                ("capability key", {
+                    let first = member_payload(id, A);
+                    twice.capability_pubkey = first.capability_pubkey.clone();
+                    [first, twice.clone()]
+                }),
+            ] {
+                let (mut core, root, ids, _rows) = three_members().await;
+                let certs = payloads.map(|payload| root.mint(payload).unwrap());
+                let colliding = root.sign_snapshot(5, &certs, &[]).unwrap().encode_to_vec();
+                for source in [SnapshotSource::File, SnapshotSource::Peer(ids[1])] {
+                    core.refused_list = Default::default();
+                    let refused = core.try_install(&colliding, source, now_unix());
+                    assert!(
+                        matches!(refused, InstallDisposition::Invalid { .. }),
+                        "{at}"
+                    );
+                    assert!(core.keryx_seat().behind(), "{at} {source}");
+                }
+
+                let dir = custody_tempdir();
+                let paths = write_paths(dir.path(), &root, &colliding);
+                let started = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]));
+                let mut core = started.await.unwrap().core;
+                assert!(core.keryx_seat().behind(), "{at}: at the start");
+                let older = members_of(&root, 4, &ids);
+                let refused = core.try_install(&older, SnapshotSource::File, now_unix());
+                assert!(
+                    matches!(refused, InstallDisposition::RollbackRefused { .. }),
+                    "below the run's floor"
+                );
+                assert!(core.keryx_seat().behind(), "{at}: at the start");
+                let next = members_of(&root, 5, &ids);
+                let next = core.try_install(&next, SnapshotSource::File, now_unix());
+                assert!(next.installed());
+                assert!(!core.keryx_seat().behind(), "{at}: a list with that number");
             }
         }
     }

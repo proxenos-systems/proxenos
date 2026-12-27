@@ -600,16 +600,19 @@ message RouteDecidedPayload {
 // Requestor::FleetPeer threads attribution (byzantion/phase-3); payload
 // growth is append-only so requestor enrichment is additive. The `source`
 // discriminant set is append-only: "file" | "coordinator" | "publish" |
-// "reevaluate" | "kept" ("publish" = byzantion/5.4's inbound coord publish;
+// "reevaluate" | "kept" | "peer" ("publish" = byzantion/5.4's inbound coord publish;
 // "reevaluate" = release-readiness T8.3's ceiling heal, installed rows only:
 // the seat re-verified its OWN installed bytes at the same epoch once its
 // clock admitted a cert it had dropped for the member-cert ceiling;
 // "kept" = release-readiness t13/215's kept member list, offered at start).
+// "peer" = future/0102's member list, handed over by another seat on
+// proxenos/keryx/1.
 message MeshSnapshotInstalledPayload {
   uint64 epoch = 1;              // the installed snapshot epoch
   uint32 members = 2;            // authorized endpoints in the new set
   string authority_key_hex = 3;  // the pinned SEC1 anchor it verified against (hex)
-  string source = 4;             // file | coordinator | publish | reevaluate | kept (append-only)
+  string source = 4;             // file | coordinator | publish | reevaluate | kept | peer (append-only)
+  string peer_device_uuid = 5;   // the seat that handed the list over; "" for every other source
 }
 
 // AUDITED: kind = "mesh.snapshot_rejected"
@@ -628,10 +631,13 @@ message MeshSnapshotInstalledPayload {
 // since the previous row. `0` is the steady state and, being the proto3
 // default, encodes to nothing — a throttled deployment's rows stay
 // byte-identical to a pre-0.24.1 writer's.
+// For source = "peer" (future/0102) the limit and the count are per handing
+// seat, so one seat cannot use up another's rows.
 message MeshSnapshotRejectedPayload {
   string reason = 1;
-  string source = 2;             // file | coordinator | publish | reevaluate | kept (append-only)
+  string source = 2;             // file | coordinator | publish | reevaluate | kept | peer (append-only)
   uint32 suppressed = 3;
+  string peer_device_uuid = 4;   // the seat that handed the refused list over; "" for every other source
 }
 
 // AUDITED: kind = "mesh.peer_removed"

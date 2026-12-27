@@ -605,6 +605,7 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                     "members": p.members,
                     "authority_key_hex": p.authority_key_hex,
                     "source": p.source,
+                    "peer_device_uuid": p.peer_device_uuid,
                 }),
                 Err(_) => unknown_payload(bytes),
             }
@@ -5983,13 +5984,15 @@ mod audit_payload_tests {
             epoch: 20,
             members: 9,
             authority_key_hex: "04ab".into(),
-            source: "coordinator".into(),
+            source: "peer".into(),
+            peer_device_uuid: "seat-b".into(),
         };
         let v = decode_payload("mesh.snapshot_installed", &snapshot.encode_to_vec());
         assert_eq!(v["epoch"], 20);
         assert_eq!(v["members"], 9);
         assert_eq!(v["authority_key_hex"], "04ab");
-        assert_eq!(v["source"], "coordinator");
+        assert_eq!(v["source"], "peer");
+        assert_eq!(v["peer_device_uuid"], "seat-b");
     }
 
     /// The stub is still the answer for a kind this binary does not know

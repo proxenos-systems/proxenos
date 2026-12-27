@@ -243,12 +243,14 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
             members,
             authority_key_sec1,
             source,
+            peer_device_uuid,
         } => build_event(
             audit_proto::MeshSnapshotInstalledPayload {
                 epoch,
                 members: u32::try_from(members).unwrap_or(u32::MAX),
                 authority_key_hex: hex(&authority_key_sec1),
                 source: source.to_string(),
+                peer_device_uuid,
             },
             None,
             None,
@@ -258,12 +260,14 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
         MeshEvent::SnapshotRejected {
             reason,
             source,
+            peer_device_uuid,
             suppressed,
         } => build_event(
             audit_proto::MeshSnapshotRejectedPayload {
                 reason,
                 source: source.to_string(),
                 suppressed,
+                peer_device_uuid,
             },
             None,
             None,
@@ -526,6 +530,7 @@ mod tests {
             members: 3,
             authority_key_sec1: vec![0xab, 0xcd],
             source: "coordinator",
+            peer_device_uuid: String::new(),
         });
         assert_eq!(ev.kind, "mesh.snapshot_installed");
         assert!(
@@ -554,14 +559,33 @@ mod tests {
             members: 2,
             authority_key_sec1: vec![0xab],
             source: "publish",
+            peer_device_uuid: String::new(),
         });
         assert_eq!(ev.kind, "mesh.snapshot_installed");
         let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
-        assert_eq!(p.source, "publish");
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("publish", "")
+        );
+
+        // `future/0102`: the row names the member that handed the list over.
+        let ev = audit_event_for(MeshEvent::SnapshotInstalled {
+            epoch: 10,
+            members: 2,
+            authority_key_sec1: vec![0xab],
+            source: "peer",
+            peer_device_uuid: "seat-b".into(),
+        });
+        let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("peer", "seat-b")
+        );
 
         let ev = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),
             source: "file",
+            peer_device_uuid: String::new(),
             suppressed: 0,
         });
         assert_eq!(ev.kind, "mesh.snapshot_rejected");
@@ -576,12 +600,17 @@ mod tests {
         assert_eq!(p.suppressed, 0);
         let ev_suppressed = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),
-            source: "file",
+            source: "peer",
+            peer_device_uuid: "seat-b".into(),
             suppressed: 17,
         });
         let p = audit_proto::MeshSnapshotRejectedPayload::decode(ev_suppressed.payload.as_slice())
             .unwrap();
         assert_eq!(p.suppressed, 17, "the rolled-up count reaches the chain");
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("peer", "seat-b")
+        );
 
         let ev = audit_event_for(MeshEvent::PeerRemoved {
             peer: [0x11; 32],

@@ -21,7 +21,7 @@ use proxenos_kernel::seat_states::{
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::keryx::{self, Artifact, State};
 use proxenos_mesh::{KeryxError, MeshCallError};
-use proxenos_mesh_cert::GrantError;
+use proxenos_mesh_cert::{AuthorizedSet, GrantError};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -53,6 +53,8 @@ const OWN_REFUSAL_WARN_EVERY: Duration = Duration::from_secs(3600);
 pub(crate) struct Asked {
     states: Arc<SeatStates>,
     warned: Mutex<HashMap<&'static str, Instant>>,
+    /// When a member is to be asked again that has a file this seat could not take.
+    again: Mutex<HashMap<MeshId, Instant>>,
 }
 
 impl Asked {
@@ -60,7 +62,22 @@ impl Asked {
         Self {
             states,
             warned: Mutex::default(),
+            again: Mutex::default(),
         }
+    }
+
+    /// `peer` has a file that this seat could not take now.
+    pub(crate) fn ask_again(&self, peer: MeshId, after: Duration) {
+        let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+        again.insert(peer, Instant::now() + after);
+    }
+
+    /// The word of [`Self::ask_again`] for each member of `list`; the others' is
+    /// forgotten.
+    fn again(&self, list: &AuthorizedSet) -> HashMap<MeshId, Instant> {
+        let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+        again.retain(|peer, _| list.contains(peer));
+        again.clone()
     }
 
     /// An exchange with `peer`, whose certificate has the capability key `key`, ended.
@@ -180,6 +197,8 @@ struct Member {
     connected: bool,
     /// [`SeatStates::answers`].
     answers: u64,
+    /// [`Asked::ask_again`].
+    again: Option<Instant>,
 }
 
 struct Ask {
@@ -196,6 +215,8 @@ struct Ask {
     /// It became connected and that has not moved `next` yet: a running try's end would
     /// overwrite it.
     woken: bool,
+    /// The member's [`Member::again`] that has moved `next` already.
+    again_seen: Option<Instant>,
 }
 
 /// Whose time has come. No clock, no network and no task of its own.
@@ -240,6 +261,7 @@ impl Due {
                 running: None,
                 again: false,
                 woken: false,
+                again_seen: None,
             });
             if ask.answers != member.answers {
                 ask.answers = member.answers;
@@ -252,6 +274,12 @@ impl Due {
                 let earliest = ask.began.map_or(now, |began| (began + PAUSE).max(now));
                 ask.next = ask.next.min(earliest);
                 ask.woken = false;
+            }
+            // After the answers: the exchange that brought one may have said this too. Not
+            // while a try runs, whose end would overwrite it.
+            if ask.again_seen != member.again && ask.running.is_none() {
+                ask.again_seen = member.again;
+                ask.next = member.again.map_or(ask.next, |at| ask.next.min(at));
             }
             ask.connected = member.connected;
             if changed || (ask.again && ask.running.is_none()) {
@@ -366,6 +394,7 @@ pub(crate) async fn ask_members<C, X>(
         if own_fault.is_some() {
             continue;
         }
+        let again = asked.again(&list);
         let members: Vec<_> = list
             .member_ids()
             .filter(|peer| **peer != this && !list.is_keyless(peer))
@@ -373,6 +402,7 @@ pub(crate) async fn ask_members<C, X>(
                 peer: *peer,
                 connected: connected.contains(peer),
                 answers: asked.states.answers(peer),
+                again: again.get(peer).copied(),
             })
             .collect();
         let own = [

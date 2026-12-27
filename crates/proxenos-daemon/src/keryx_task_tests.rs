@@ -351,6 +351,7 @@ struct Clock {
     own: Own,
     connected: Vec<u8>,
     answers: HashMap<u8, u64>,
+    again: HashMap<u8, Instant>,
     members: Vec<u8>,
 }
 
@@ -362,6 +363,7 @@ impl Clock {
             own: [Some([1; 32]), None],
             connected: vec![],
             answers: HashMap::new(),
+            again: HashMap::new(),
             members: members.to_vec(),
         }
     }
@@ -374,6 +376,7 @@ impl Clock {
                 peer: endpoint(*n),
                 connected: self.connected.contains(n),
                 answers: self.answers.get(n).copied().unwrap_or(0),
+                again: self.again.get(n).copied(),
             })
             .collect();
         let now = self.start + Duration::from_secs(secs);
@@ -454,6 +457,48 @@ async fn who_is_asked_when() {
     assert_eq!(clock.look(1), [0; 0]);
     clock.ended(1, 2, &Outcome::Failed);
     assert_eq!(clock.look(2), [4]);
+}
+
+/// Test 7 of commit 6, the part of this task. A member that has a file which this seat
+/// could not take is asked again at the time that the exchange named, once, whichever
+/// side dialed; the word of a member that left is forgotten.
+#[tokio::test(start_paused = true)]
+async fn a_member_whose_file_was_not_taken_is_asked_again_at_its_time() {
+    // This seat dialed: the word comes during the try, the answer with its end.
+    let mut clock = Clock::new(1, &[2]);
+    assert_eq!(clock.look(0), [2]);
+    clock.again.insert(2, clock.start + Duration::from_secs(6));
+    assert_eq!(clock.look(1), [0; 0]);
+    clock.answers.insert(2, 1);
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.next(2, 2), 6);
+    clock.answers.insert(2, 2);
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.next(7, 2), 7 + 600, "once");
+
+    // The member dialed: its answer and the word come between two looks.
+    let mut clock = Clock::new(1, &[2]);
+    assert_eq!(clock.look(0), [2]);
+    clock.answers.insert(2, 1);
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.look(1), [0; 0]);
+    clock.answers.insert(2, 2);
+    clock.again.insert(2, clock.start + Duration::from_secs(35));
+    assert_eq!(clock.next(5, 2), 35);
+
+    let fleet = Fleet::new(3);
+    for n in [2, 3] {
+        fleet.asked.ask_again(endpoint(n), Duration::from_secs(5));
+    }
+    let all = fleet.plane.membership();
+    let at = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        fleet.asked.again(&all),
+        HashMap::from([(endpoint(2), at), (endpoint(3), at)])
+    );
+    let two = list(&fleet.root, EPOCH + 1, &fleet.keys[..2]);
+    assert_eq!(fleet.asked.again(&two), HashMap::from([(endpoint(2), at)]));
+    assert_eq!(fleet.asked.again(&all).len(), 1, "forgotten");
 }
 
 /// Test 15. A member that becomes connected while a try with it runs: that try may have

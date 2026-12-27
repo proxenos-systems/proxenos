@@ -654,6 +654,9 @@ impl KeryxHandler for Watched {
         self.heard.lock().unwrap().push(heard.clone());
         self.handler.heard(peer, heard).await;
     }
+    fn ask_again(&self, peer: MeshId, after: std::time::Duration) {
+        self.handler.ask_again(peer, after);
+    }
 }
 
 /// One real seat of a [`pair`].
