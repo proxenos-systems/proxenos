@@ -94,4 +94,26 @@ struct StoredRecordFormat {
         encoder.outputFormatting = [.sortedKeys]
         #expect(try encoder.encode(loaded) == Data(Self.record.utf8))
     }
+
+    /// Two tombstones as a signing writes them since t9/51, keys sorted: a
+    /// member that held a key, and one that held none.
+    private static let tombstones = #"""
+        [{"capabilityPubkeyHex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","endpointIDHex":"3333333333333333333333333333333333333333333333333333333333333333","lastPetname":"old","uuid":"00000000-0000-4000-8000-676f6e652d31"},{"endpointIDHex":"4444444444444444444444444444444444444444444444444444444444444444","uuid":"00000000-0000-4000-8000-676f6e652d32"}]
+        """#
+
+    /// The names a tombstone's endpoint and key are stored under stay as
+    /// they are: a phone that updates must find them again.
+    @Test func aTombstonesEndpointAndKeyKeepTheirStoredNames() throws {
+        let expected: [Baseline.Tombstone] = [
+            .init(
+                uuid: fixtureUUID("gone-1"), lastPetname: "old", endpointIDHex: Self.hex("33"),
+                capabilityPubkeyHex: Self.hex("aa")),
+            .init(uuid: fixtureUUID("gone-2"), lastPetname: nil, endpointIDHex: Self.hex("44")),
+        ]
+        let bytes = Data(Self.tombstones.utf8)
+        #expect(try JSONDecoder().decode([Baseline.Tombstone].self, from: bytes) == expected)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        #expect(try encoder.encode(expected) == bytes)
+    }
 }

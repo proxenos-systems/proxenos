@@ -49,14 +49,16 @@ enum ApprovalShortCopy {
         "Re-enroll \(member) · same keys, new identity"
     }
 
-    static func readdLine(_ removedMember: String, _ change: ReaddKeyChange) -> String {
+    static func readdLine(_ removedMember: String, _ readd: MembershipDiff.Readd) -> String {
         let key: String
-        switch change {
+        switch readd.keyChange {
         case .dropped: key = "key dropped"
         case .replaced: key = "key replaced"
         case .added: key = "key added"
+        case .unchanged: key = "key unchanged"
         }
-        return "Same endpoint as \(removedMember), removed here · \(key)"
+        let removed = readd.removedEarlier ? "removed earlier" : "removed here"
+        return "Same endpoint as \(removedMember), \(removed) · \(key)"
     }
 
     static func capabilityKey(isAddition: Bool) -> String {
@@ -95,7 +97,8 @@ enum ApprovalShortCopy {
 }
 
 /// The warning beside a change a renewal would not carry: a relay, a
-/// removed member, an endpoint or a capability key. A file request only,
+/// removed member, one that comes back after an earlier removal, an
+/// endpoint or a capability key. A file request only,
 /// which is every request today.
 struct CheckWithSender: View {
     var body: some View {

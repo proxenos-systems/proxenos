@@ -187,79 +187,90 @@ struct KeylessMemberTests {
     /// A new entry on the endpoint of a member the same request removes,
     /// with a different key, is flagged on its row, by how the key changes:
     /// dropped, replaced or added (endpoints compared case-folded). The
-    /// same key, none on both sides, or another endpoint is not flagged:
-    /// the first two read as a re-enrollment. A row's "" key is no key.
-    @Test func aReaddWithADifferentKeyIsFlagged() {
+    /// same key, or none on both sides, reads as a re-enrollment, and
+    /// another endpoint as neither.
+    @Test func aReaddWithADifferentKeyIsFlagged() throws {
         let endpoint = String(repeating: "ab", count: 32)
         let otherKey = String(repeating: "c2", count: 32)
-        func row(_ endpointIDHex: String, _ key: String?) -> MembershipDiff.NewRow {
-            .init(
-                index: 0, proposedPetname: nil, endpointIDHex: endpointIDHex,
-                capabilityPubkeyHex: key, continuityOfUUID: nil, petnameCollision: nil)
-        }
-        func readd(_ newRow: MembershipDiff.NewRow, _ prior: CeremonyRequest.Member)
-            -> ReaddKeyChange?
-        {
-            let found = ApprovalRows.endpointReadd(newRow, removed: [prior])
-            #expect(found == nil || found?.member == prior)
-            return found?.change
+        /// The row of a request that removes `prior` and adds one entry.
+        func row(
+            _ endpointIDHex: String, _ key: String?, _ prior: CeremonyRequest.Member
+        ) throws -> MembershipDiff.NewRow {
+            let removing = Baseline(
+                lastSignedEpoch: 3, members: [prior], signedRequestDigests: [:])
+            let row = try #require(
+                Self.diff(
+                    removing, new: [.init(endpointIDHex: endpointIDHex, capabilityPubkeyHex: key)]
+                ).newMembers.first)
+            #expect(row.readd == nil || row.readd?.uuid == prior.name)
+            #expect(row.readd?.removedEarlier != true)
+            #expect(row.readd == nil || row.continuityOfUUID == nil)
+            return row
         }
         let keyed = CeremonyRequest.Member(
             name: Self.uuidA, endpointIDHex: endpoint, capabilityPubkeyHex: Self.keyA)
         let keyless = CeremonyRequest.Member(name: Self.uuidA, endpointIDHex: endpoint)
-        #expect(readd(row(endpoint.uppercased(), nil), keyed) == .dropped)
-        #expect(readd(row(endpoint.uppercased(), otherKey), keyed) == .replaced)
-        #expect(readd(row(endpoint.uppercased(), Self.keyA), keyless) == .added)
-        #expect(readd(row(endpoint, Self.keyA.uppercased()), keyed) == nil)
         // The removed member's side, given in upper case: its endpoint still
         // matches, and the same key in another case is still the same key.
-        let upperRemoved = CeremonyRequest.Member(
+        let upper = CeremonyRequest.Member(
             name: Self.uuidA, endpointIDHex: endpoint.uppercased(),
             capabilityPubkeyHex: Self.keyA.uppercased())
-        #expect(readd(row(endpoint, nil), upperRemoved) == .dropped)
-        #expect(readd(row(endpoint, Self.keyA), upperRemoved) == nil)
-        #expect(readd(row(endpoint, nil), keyless) == nil)
-        // A row built from plain values may spell no key as "": it reads as
-        // none, so it drops a removed member's key and adds nothing to a
-        // keyless one.
-        #expect(readd(row(endpoint, ""), keyed) == .dropped)
-        #expect(readd(row(endpoint, ""), keyless) == nil)
-        #expect(readd(row(String(repeating: "cd", count: 32), nil), keyed) == nil)
+        #expect(try row(endpoint.uppercased(), nil, keyed).readd?.keyChange == .dropped)
+        #expect(try row(endpoint.uppercased(), otherKey, keyed).readd?.keyChange == .replaced)
+        #expect(try row(endpoint.uppercased(), Self.keyA, keyless).readd?.keyChange == .added)
+        #expect(try row(endpoint, nil, upper).readd?.keyChange == .dropped)
+        // "" is no key: it drops a removed member's key and adds nothing to
+        // a keyless one.
+        #expect(try row(endpoint, "", keyed).readd?.keyChange == .dropped)
+        for same in [
+            try row(endpoint, Self.keyA.uppercased(), keyed), try row(endpoint, Self.keyA, upper),
+            try row(endpoint, nil, keyless), try row(endpoint, "", keyless),
+        ] {
+            #expect(same.readd == nil)
+            #expect(same.continuityOfUUID == Self.uuidA)
+        }
+        let elsewhere = try row(String(repeating: "cd", count: 32), nil, keyed)
+        #expect(elsewhere.readd == nil)
+        #expect(elsewhere.continuityOfUUID == nil)
+    }
+
+    /// What the row and the detail say of a re-added machine, written out.
+    @Test func theReaddWordsReadAsRuled() {
+        func readd(_ change: ReaddKeyChange, earlier: Bool = false) -> MembershipDiff.Readd {
+            .init(
+                uuid: Self.uuidA, lastPetname: nil, removedEarlier: earlier, keyChange: change)
+        }
         #expect(
             NewMemberCopy.newMachineHeading(isReadd: true)
                 == "Re-added machine — endpoint matches a removed member")
         #expect(
             NewMemberCopy.newMachineHeading(isReadd: false)
                 == "New machine — keys match no current member")
-        func summary(_ readd: (name: String, change: ReaddKeyChange)?) -> NewMemberSummary {
+        func summary(_ readd: (name: String, of: MembershipDiff.Readd)?) -> NewMemberSummary {
             NewMemberSummary(
-                reenrollmentOf: nil, enrollsAs: nil, endpointIDHex: endpoint,
+                reenrollmentOf: nil, enrollsAs: nil, endpointIDHex: Self.endpointA,
                 capabilityPubkeyHex: nil, readd: readd)
         }
-        for change in [ReaddKeyChange.dropped, .replaced, .added] {
-            #expect(
-                summary(("odin", change)).heading
-                    == "Re-add machine · endpoint matches odin")
-        }
+        #expect(
+            summary(("odin", readd(.dropped))).heading
+                == "Re-add machine · endpoint matches odin")
         #expect(summary(nil).heading == "Add machine")
-        // The review's short warning, each kind written out.
-        let short = "Same endpoint as odin, removed here · "
-        #expect(ApprovalShortCopy.readdLine("odin", .dropped) == short + "key dropped")
-        #expect(ApprovalShortCopy.readdLine("odin", .replaced) == short + "key replaced")
-        #expect(ApprovalShortCopy.readdLine("odin", .added) == short + "key added")
-        let opening = "Same endpoint as odin, which this request removes. "
-        #expect(
-            NewMemberCopy.readdLine("odin", .dropped)
-                == opening + "That member held a capability key; this one holds none, "
-                + "so the key is dropped.")
-        #expect(
-            NewMemberCopy.readdLine("odin", .replaced)
-                == opening + "That member held a different capability key, so the key "
-                + "is replaced.")
-        #expect(
-            NewMemberCopy.readdLine("odin", .added)
-                == opening + "That member held no capability key; this one holds one, "
-                + "so a key is added.")
+        let words: [(ReaddKeyChange, short: String, full: String)] = [
+            (.dropped, "key dropped",
+             "That member held a capability key; this one holds none, so the key is dropped."),
+            (.replaced, "key replaced",
+             "That member held a different capability key, so the key is replaced."),
+            (.added, "key added",
+             "That member held no capability key; this one holds one, so a key is added."),
+        ]
+        for (change, short, full) in words {
+            #expect(
+                ApprovalShortCopy.readdLine("odin", readd(change))
+                    == "Same endpoint as odin, removed here · \(short)")
+            #expect(
+                NewMemberCopy.readdLine("odin", readd(change))
+                    == "Same endpoint as odin, which this request removes. \(full)")
+        }
     }
 
     // MARK: - A key removal is refused

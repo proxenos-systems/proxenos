@@ -359,10 +359,8 @@ struct MonotonicGuard {
             request: request(existing: [existing("dev-a", "11")], installedEpoch: 4),
             signer: SoftwareSigner(), store: store)
         let tombstones = store.baseline?.tombstones ?? []
-        #expect(
-            tombstones.contains(
-                .init(uuid: fixtureUUID("dev-b"), lastPetname: "bravo")))
-        #expect(tombstones.contains(.init(uuid: "mac", lastPetname: "mac")))
+        #expect(tombstones.map(\.uuid) == [fixtureUUID("dev-b"), "mac"])
+        #expect(tombstones.map(\.lastPetname) == ["bravo", "mac"])
         #expect(store.baseline?.petnames == [fixtureUUID("dev-a"): "alpha"])
     }
 

@@ -21,22 +21,23 @@ enum NewMemberCopy {
         + "refuse its other connections and any request issued in its name."
 
     /// The new-member row's heading when its keys match no member: a new
-    /// machine, or, when it re-adds the endpoint of a member the request
-    /// removes with a different key (the line below names that member),
-    /// a re-added one.
+    /// machine, or, when it re-adds the endpoint of a removed member (the
+    /// line below names that member), a re-added one.
     static func newMachineHeading(isReadd: Bool) -> String {
         isReadd
             ? "Re-added machine — endpoint matches a removed member"
             : "New machine — keys match no current member"
     }
 
-    /// A new entry that re-adds the endpoint of a member the same request
-    /// removes, with a different capability key (or none, or one where
-    /// there was none): the key changes with no refusal and no continuity
-    /// marker, which matches endpoint and key together.
-    static func readdLine(_ removedMember: String, _ change: ReaddKeyChange) -> String {
-        let opening = "Same endpoint as \(removedMember), which this request removes. "
-        switch change {
+    /// A new entry that re-adds the endpoint of a member that this request
+    /// removes or an earlier one removed. The engine refuses neither, and
+    /// the continuity marker shows only a member removed here whose
+    /// endpoint and key both match.
+    static func readdLine(_ removedMember: String, _ readd: MembershipDiff.Readd) -> String {
+        let removal = readd.removedEarlier
+            ? "which an earlier request removed" : "which this request removes"
+        let opening = "Same endpoint as \(removedMember), \(removal). "
+        switch readd.keyChange {
         case .dropped:
             return opening
                 + "That member held a capability key; this one holds none, so the "
@@ -47,6 +48,8 @@ enum NewMemberCopy {
             return opening
                 + "That member held no capability key; this one holds one, so a key "
                 + "is added."
+        case .unchanged:
+            return opening + "Its capability key has not changed."
         }
     }
 
@@ -74,9 +77,10 @@ enum NewMemberCopy {
     }
 }
 
-/// How a re-added endpoint's capability key differs from the removed
-/// member's. The same key, or none on both sides, is not here: the
-/// continuity marker shows that as a re-enrollment.
+/// How a re-added endpoint's capability key compares with the removed
+/// member's. `unchanged` (the same key, or none on both sides) is told only
+/// of a member removed earlier: of one that this request removes, the
+/// continuity marker shows it as a re-enrollment.
 enum ReaddKeyChange: Equatable {
-    case dropped, replaced, added
+    case dropped, replaced, added, unchanged
 }

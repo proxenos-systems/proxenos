@@ -21,6 +21,11 @@ struct Baseline: Codable, Equatable {
     struct Tombstone: Codable, Equatable {
         let uuid: String
         let lastPetname: String?
+        /// What it held when a signed request removed it, for the re-add
+        /// warning. No endpoint: removed by a build that did not record it.
+        /// An endpoint and no key: it held none.
+        var endpointIDHex: String? = nil
+        var capabilityPubkeyHex: String? = nil
     }
 
     var lastSignedEpoch: UInt64

@@ -26,6 +26,11 @@ private func membershipRows() -> [(String, AnyView)] {
     let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
     let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
     let allocated = MemberRow.identityDetail(fixtureUUID("relay"))
+    func readd(_ change: ReaddKeyChange, earlier: Bool = false) -> MembershipDiff.Readd {
+        .init(
+            uuid: fixtureUUID("odin"), lastPetname: nil, removedEarlier: earlier,
+            keyChange: change)
+    }
     return [
         (
             "new-keyed",
@@ -46,21 +51,28 @@ private func membershipRows() -> [(String, AnyView)] {
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: nil, readd: ("odin", .dropped)))
+                    capabilityPubkeyHex: nil, readd: ("odin", readd(.dropped))))
         ),
         (
             "new-key-replaced",
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: key, readd: ("odin", .replaced)))
+                    capabilityPubkeyHex: key, readd: ("odin", readd(.replaced))))
         ),
         (
             "new-key-added",
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: key, readd: ("odin", .added)))
+                    capabilityPubkeyHex: key, readd: ("odin", readd(.added))))
+        ),
+        (
+            "new-back-after-an-earlier-removal",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key, readd: ("odin", readd(.unchanged, earlier: true))))
         ),
         (
             "reenrollment",

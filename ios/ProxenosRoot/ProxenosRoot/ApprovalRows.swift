@@ -97,7 +97,7 @@ struct ApprovalRows: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(diff.newMembers) { row in
-                detailed(.newMember(row), of: changes) { newMemberRow(row, removed: diff.removed) }
+                detailed(.newMember(row), of: changes) { newMemberRow(row) }
             }
             ForEach(diff.removed) { member in
                 detailed(.removedMember(member), of: changes) {
@@ -291,9 +291,7 @@ struct ApprovalRows: View {
     /// read as a LOUD genuine addition), the editable petname proposal
     /// (the composer's untrusted suggestion), and the collision flag
     /// naming a prior bearer when the proposal is already taken.
-    private func newMemberRow(
-        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
-    ) -> some View {
+    private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             NewMemberSummary(
                 reenrollmentOf: row.continuityOfUUID.map(model.displayName),
@@ -301,8 +299,7 @@ struct ApprovalRows: View {
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex,
-                readd: Self.endpointReadd(row, removed: removed)
-                    .map { (model.displayName($0.member.name), $0.change) })
+                readd: row.readd.map { (model.displayName($0), $0) })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -326,30 +323,6 @@ struct ApprovalRows: View {
                         .foregroundStyle(.orange)
                 }
             }
-        }
-    }
-
-    /// The removed member whose endpoint this new entry re-adds with a
-    /// different capability key, and how the key changes. The engine refuses
-    /// a key dropped from a member the request carries, not this path, and
-    /// the continuity marker, which matches endpoint and key together, stays
-    /// silent; the same key, or none on both sides, it shows as a
-    /// re-enrollment.
-    static func endpointReadd(
-        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
-    ) -> (member: CeremonyRequest.Member, change: ReaddKeyChange)? {
-        let endpoint = row.endpointIDHex.lowercased()
-        guard let prior = removed.first(where: { $0.endpointIDHex.lowercased() == endpoint })
-        else { return nil }
-        // "" is no key, as everywhere else. A removed member is a
-        // CeremonyRequest.Member, whose initializers fold it to nil; a row
-        // can be built from plain values, so its key folds here.
-        let rowKey = row.capabilityPubkeyHex.flatMap { $0.isEmpty ? nil : $0.lowercased() }
-        switch (prior.capabilityPubkeyHex?.lowercased(), rowKey) {
-        case let (old?, new?) where old != new: return (prior, .replaced)
-        case (.some, nil): return (prior, .dropped)
-        case (nil, .some): return (prior, .added)
-        default: return nil
         }
     }
 
@@ -428,6 +401,12 @@ extension CeremonyModel {
     /// THIS side, never the wire.
     func displayName(_ uuid: String) -> String {
         baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    }
+
+    /// The same for the removed member a new entry brings back. One removed
+    /// earlier has left the petname map; its tombstone holds the name.
+    func displayName(_ readd: MembershipDiff.Readd) -> String {
+        readd.lastPetname ?? displayName(readd.uuid)
     }
 
     /// A member's key-binding words as this phone recorded them and as the

@@ -691,7 +691,10 @@ enum CeremonyEngine {
                 ?? (DeviceIdentity.isCanonicalDeviceUUID(removed.name)
                     ? nil : removed.name)
             nextTombstones.append(
-                Baseline.Tombstone(uuid: removed.name, lastPetname: last))
+                Baseline.Tombstone(
+                    uuid: removed.name, lastPetname: last,
+                    endpointIDHex: removed.endpointIDHex,
+                    capabilityPubkeyHex: removed.capabilityPubkeyHex))
         }
         petnameMap = petnameMap.filter { signedUUIDs.contains($0.key) }
         for (index, petname) in petnames.enumerated() {

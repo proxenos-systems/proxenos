@@ -48,12 +48,16 @@ enum ApprovalChange: Equatable {
     }
 
     /// A change a plain renewal would not carry. A new member is not one:
-    /// adding a machine is what most file requests are for.
+    /// adding a machine is what most file requests are for. A machine that
+    /// an earlier request removed is; one that this request removes has the
+    /// warning on its removal.
     var checkWithSender: Bool {
         switch self {
         case .removedMember, .endpoint, .capabilityKey, .relayAdded, .relayRemoved, .relayMoved:
             return true
-        case .newMember, .grantRevoked, .grantReissued, .grantAdded, .grantChanged:
+        case .newMember(let row):
+            return row.readd?.removedEarlier == true
+        case .grantRevoked, .grantReissued, .grantAdded, .grantChanged:
             return false
         }
     }
@@ -89,19 +93,17 @@ struct ChangeDetail: Equatable {
     init?(_ change: ApprovalChange, model: CeremonyModel) {
         switch change {
         case .newMember(let row):
-            let readd = ApprovalRows.endpointReadd(row, removed: model.diff?.removed ?? [])
-                .map { (name: model.displayName($0.member.name), change: $0.change) }
             let prior = row.continuityOfUUID.map(model.displayName)
-            action = NewMemberSummary.heading(reenrollmentOf: prior, readdOf: readd?.name)
+            action = NewMemberSummary.heading(reenrollmentOf: prior, readdOf: row.readd.map(model.displayName))
             if row.index < model.allocatedNewUUIDs.count {
                 facts += Self.identity(model.allocatedNewUUIDs[row.index])
             }
             facts += Self.keys(endpoint: row.endpointIDHex, capability: row.capabilityPubkeyHex)
             explanations.append(
                 prior.map { "Re-enrollment of \($0) — same keys, fresh identity" }
-                    ?? NewMemberCopy.newMachineHeading(isReadd: readd != nil))
-            if let readd {
-                explanations.append(NewMemberCopy.readdLine(readd.name, readd.change))
+                    ?? NewMemberCopy.newMachineHeading(isReadd: row.readd != nil))
+            if let readd = row.readd {
+                explanations.append(NewMemberCopy.readdLine(model.displayName(readd), readd))
             }
             if (row.capabilityPubkeyHex ?? "").isEmpty {
                 explanations.append(NewMemberCopy.noCapabilityKey)

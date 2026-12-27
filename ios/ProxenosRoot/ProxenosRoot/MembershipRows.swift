@@ -73,9 +73,9 @@ struct NewMemberSummary: View {
     let enrollsAs: String?
     let endpointIDHex: String
     let capabilityPubkeyHex: String?
-    /// The removed member whose endpoint this entry re-adds with a
-    /// different capability key, and how the key changes.
-    var readd: (name: String, change: ReaddKeyChange)? = nil
+    /// The removed member whose endpoint this entry re-adds: its display
+    /// name, when it was removed and how the capability key changes.
+    var readd: (name: String, of: MembershipDiff.Readd)? = nil
 
     /// A re-enrollment when the keys are a removed member's, a re-added
     /// machine when only the endpoint is, else a new machine. The full
@@ -132,7 +132,7 @@ struct NewMemberSummary: View {
                 }
                 if let readd {
                     Label {
-                        Text(verbatim: ApprovalShortCopy.readdLine(readd.name, readd.change))
+                        Text(verbatim: ApprovalShortCopy.readdLine(readd.name, readd.of))
                     } icon: {
                         ApprovalGlyph.checkThisChange.image
                             .foregroundStyle(.orange)
