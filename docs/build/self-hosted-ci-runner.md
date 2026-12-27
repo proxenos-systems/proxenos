@@ -241,8 +241,11 @@ manager `running` with `/run/user/1000/bus` present, cgroup v2 delegating
 
 ### The Firecracker tier — a coverage GAIN, not just speed
 
-Hosted GitHub runners expose no `/dev/kvm`, so the FC tier is **structurally
-unrunnable** there and self-skips. frigg is bare metal: `/dev/kvm` is mode 0666
+On a GitHub-hosted runner `/dev/kvm` opens for the job only after a `chmod`
+(measured 2026-12-26 on six machines), and proxd is built there without a guest,
+so the daemon's Firecracker tests self-skip. The sandbox crate's live tests run
+there as the `linux` job's last steps, which block nothing (`hosted only,
+informational` in `ci.yml`). frigg is bare metal: `/dev/kvm` is mode 0666
 by systemd-udev default on Fedora-family (no `kvm` group needed), `kvm_amd` is
 loaded, and all 8 cores carry SVM. Measured on frigg with firecracker v1.16.1
 (checksum-verified release binary; not packaged on Fedora):
@@ -362,8 +365,8 @@ Now, on the guests only:
   VMM, and exports `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`,
   `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
   `PROXENOS_TEST_FC_GUEST_DIR` (below) through `$GITHUB_ENV`. The daemon's
-  Firecracker tests then run in the main nextest step. Hosted runners have
-  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and
+  Firecracker tests then run in the main nextest step. A hosted
+  runner's proxd embeds no guest, so those tests skip there. The G1 and
   notice twins run on the guests too. Until 2026-10-10 they skipped there:
   `host_tools_skip_reason` found that `ssh-keygen` could not write a key
   (CI run 34210798953; every `ssh_e2e` test took ~0.02 s on `syn` in run
