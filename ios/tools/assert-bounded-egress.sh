@@ -181,6 +181,11 @@ APPROVED_CHANGES=(
   "$APP_DIR/Baseline.swift 472cdff447b1de75e231fb77f062058af2e5dcd0 06e92c305fe7a108607c9719bd9a6759670930a2 ba99ae6fb673fd2b06961a2cc3604893707597db"
   # Two of its messages say "now" (approved by name, rr-operator-settle-error-words-1).
   "$APP_DIR/SignedFiles.swift fb7058dc4eeeb06cef4e2511c25e00ff0bf5f7c4 464f3d4c5751394683061929508d7ce405295825 c600b849b59382a1e1221350a11e603a08706586"
+  # A removed machine that comes back later is told (approved by name,
+  # rr-operator-readd-later-1).
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 c16e0cb471fc766d10c221fdea0ec2b8195ac416 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  "$APP_DIR/Baseline.swift 06e92c305fe7a108607c9719bd9a6759670930a2 65b15c4ca4d44402fd9854ef44013e97f5fc269d 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 3c1e497eed1628165b689971447ab28f6c405dbf 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
