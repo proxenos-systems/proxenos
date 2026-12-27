@@ -279,8 +279,9 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   with the latest time it happened. `at=` is that time, in UTC, to the second.
 - **Read every line, not only the first.** After a decline, a second try with
   another key puts its own refusal on top; the decline is still below it.
-- **A line is never removed.** A decline can still stand there after you have
-  said yes to a later request, so compare the times.
+- **A line stays until a newer one of the same kind replaces it.** A decline can
+  still stand there after you have said yes to a later request, so compare the
+  times.
 - **Keys that no grant covers for this sandbox share one line per reason,**
   which names the latest of them. So do all keys at `off`, and any past the
   first 16.
