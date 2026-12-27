@@ -6400,10 +6400,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
   petname map + tombstone set follow the same Codable-OPTIONAL
   precedent. A tombstone's endpoint and capability key are optional too:
-  one written before them decodes with neither and warns of nothing; their
-  stored names never change; and an app from before them drops them at its
-  next signing. The signer still owns epoch monotonicity against its own
-  baseline (`installed_epoch` only FLOORS it); the replay-ledger
+  one written before them decodes with neither and brings no re-add
+  warning; their stored names never change; and an app from before them
+  drops them at its next signing. The signer still owns epoch
+  monotonicity against its own baseline
+  (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
   guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
   the high-water epoch + the FULL ledger-key and tombstone-uuid sets
@@ -6423,7 +6424,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch
   0, so replay refusal survives the loss; tombstone uuids with nil
-  petnames) — a bare rebuild would regress against the union-advanced
+  petnames, endpoints and keys) — a bare rebuild would regress
+  against the union-advanced
   anchor forever (the session-G brick); membership is not recoverable,
   so recovery ceremonies remain the all-new identity-reset shape.
   **Signed artifacts persist**
