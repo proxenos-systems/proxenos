@@ -3707,6 +3707,56 @@ async fn live_fc_writable_bind_roundtrip() {
     }
 }
 
+/// A Unix socket of the host's in a folder that a micro-VM shares answers nobody in
+/// the guest (`crate::shared_folder_socket`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_host_socket_in_a_shared_folder_answers_no_guest() {
+    use crate::shared_folder_socket::HostSocket;
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let folder = TempDir::new().unwrap();
+    let socket = HostSocket::listen(folder.path());
+    let mut spec = live_vm_spec();
+    spec.mounts.push(Mount::Bind {
+        host: folder.path().to_path_buf(),
+        guest: "/workspace".into(),
+        readonly: false,
+    });
+    // Nothing between create and destroy may panic: see the round trip above.
+    let probe_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox with a shared folder");
+    let outcome: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        socket.answers_the_host().await?;
+        let probe = HostSocket::guest_probe("/workspace");
+        let argv = probe.each_ref().map(String::as_str);
+        let wall = Duration::from_secs(30);
+        let r = try_exec_with_wall(&fx, probe_pass, sandbox.id, &argv, vec![], wall).await?;
+        eprintln!("the guest: {:?} {}{}", r.exit_code, out(&r), err(&r));
+        socket.answers_the_host().await?;
+        socket.judge(&out(&r), "a socket, ECONNREFUSED")
+    }
+    .await;
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy the sandbox");
+    outcome.unwrap();
+}
+
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
 /// production guest image, complete the vsock handshake (the happy path 8.1
 /// deferred), and prove the FULL in-guest MAC stack + exec via the guest's
@@ -3912,6 +3962,57 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// All micro-VMs of an image share one root disk. What one tries to change on it,
+/// a truncation included, is refused with EROFS, and one that boots afterwards, with
+/// no cache of its own yet, finds the file as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_sandbox_cannot_change_the_root_disk_that_others_share() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    const FACTS: &str = "stat -c '%a %u %g %s %Y' /etc/debian_version; cksum /etc/debian_version";
+    let mut seen = Vec::new();
+    let mut tries = String::new();
+    for changes in [true, false] {
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                live_vm_spec(),
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create a real Firecracker sandbox");
+        wait_for_handshake(&fx, sandbox.id).await;
+        seen.push(out(&exec_sh(&fx, sandbox.id, FACTS).await));
+        if changes {
+            tries = perl_errnos(
+                &fx,
+                sandbox.id,
+                r#"$f = "/etc/debian_version";
+                   e(truncate($f, 0)); e(chmod(0600, $f)); e(chown(1, 1, $f));
+                   e(utime(1, 1, $f)); e(unlink($f)); e(sysopen(F, "$f.new", O_WRONLY | O_CREAT));"#,
+            )
+            .await;
+            // What a writable disk took would else be lost with this VM.
+            exec_sh(&fx, sandbox.id, "sync").await;
+        }
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+            .await
+            .expect("destroy");
+    }
+    assert_eq!(seen[0].lines().count(), 2, "INSTRUMENT: {seen:?}");
+    assert_eq!(
+        (tries.as_str(), &seen[1]),
+        ("30 30 30 30 30 30", &seen[0]),
+        "want EROFS for each, and the file unchanged"
+    );
 }
 
 /// Run `script` in the guest's perl (in every Debian image: perl-base), where

@@ -43,7 +43,7 @@ fn limits() -> ResourceLimits {
 
 fn spec(name_hint: &str) -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: limits(),
         mounts: vec![],
         env: vec![],
@@ -100,7 +100,7 @@ pub(crate) async fn wire_issue(
 
 pub(crate) fn lifecycle_grant() -> CapabilityGrant {
     CapabilityGrant::SandboxLifecycle {
-        allowed_tiers: vec![IsolationTier::Container],
+        allowed_tiers: vec![IsolationTier::SeparateKernel],
         allow_writable_binds: true,
     }
 }
@@ -185,7 +185,7 @@ async fn every_door_is_unavailable_without_a_registry() {
     h.shutdown().await;
 }
 
-/// The create door: a happy Native create, then the sandbox_create.rs
+/// The create door: a happy create, then the sandbox_create.rs
 /// non-egress refusal pair (a supplied network-policy capability id on a
 /// None-mode spec is an evidently-confused client), and both decode
 /// refusals.
@@ -269,7 +269,7 @@ fn plant_b_sandbox(fake: &FakeSandboxRegistry, b_user: UserId, b_session: Sessio
     fake.insert_sandbox(Sandbox {
         recipe_content_hash: String::new(),
         id,
-        kind: SandboxKind::NativeLinux,
+        kind: SandboxKind::NativeLinuxVm,
         name: "b-box-0".into(),
         owner_user: b_user,
         owning_task: None::<TaskId>,
@@ -311,7 +311,7 @@ async fn sandbox_summary_carries_the_recipe_hash_on_get_and_list() {
     let launched_id = SandboxId(Uuid::new_v4());
     fake.insert_sandbox(Sandbox {
         id: launched_id,
-        kind: SandboxKind::NativeLinux,
+        kind: SandboxKind::NativeLinuxVm,
         name: "launched-0".into(),
         owner_user: owner,
         owning_task: None::<TaskId>,

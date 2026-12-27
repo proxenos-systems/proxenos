@@ -297,6 +297,11 @@ impl MembershipView for AdmitAny {
         true
     }
 
+    /// The door is on no relay.
+    fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
+    }
+
     fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
         KeylessAnswer::Exempt
     }
