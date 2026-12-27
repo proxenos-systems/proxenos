@@ -39,6 +39,16 @@ pub enum HcsError {
         detail: &'static str,
     },
 
+    /// Windows' list of compute systems could not be read.
+    #[error("HCS {context}: the list cannot be read: {source}")]
+    List {
+        /// The HCS function name, for the message.
+        context: &'static str,
+        /// What was wrong with the list's JSON.
+        #[source]
+        source: serde_json::Error,
+    },
+
     /// A host-side I/O error (e.g. joining the blocking-accept task).
     #[error("{context}: {source}")]
     Io {

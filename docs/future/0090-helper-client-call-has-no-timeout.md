@@ -9,7 +9,7 @@
 > 2026-10-06). No blocking observed. Windows only, and it requires a helper
 > service that takes a connection and does not answer: one that is wedged, or,
 > since 2026-12-23, one that cannot make its next pipe instance. A stop gives up
-> after 90 s since then; a create and a start still wait.
+> after 120 s; a create and a start still wait.
 > **First flagged:** repo-correctness hardening, the pre-merge review round
 > (2026-08-20), while bounding the Windows startup reconcile.
 > **Owner:** founder
@@ -29,6 +29,8 @@
   first takes that much longer. A failed create has no row, so after three such
   stops a task goes on asking until the helper confirms or proxd ends
   (rr-failed-create-stop-1).
+  **Since 2026-12-26 it is 120 s** (`owed/release-readiness/t6/08`): the helper's own waits
+  can now add up to 100 s, and 20 s are left over.
 - **What stays open:** `create_uvm` and `start_uvm` have no deadline. A create that
   timed out could leave a VM nobody tracks (below, "What to do").
 

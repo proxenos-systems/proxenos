@@ -25,9 +25,15 @@ Read from the code, not reproduced.
 
 - proxd starts, with one WARN that names every row it kept.
 - A destroy of a kept sandbox asks for its stop again. One whose VM the pass did stop then closes,
-  since the helper no longer holds that VM.
-- No terminate failing on a running VM is on record (t6/04). `owed/release-readiness/t6/08` is one way
-  such a failure could last.
+  since neither the helper nor Windows knows that VM any more.
+- A terminate failing on a running VM is on record only after a restart of `vmcompute`
+  (`owed/release-readiness/t6/08`, fixed since). One case of it is left: when the helper restarts after
+  that too, it refuses the VM, so the starts stay degraded until that VM ends.
+- Since #1117: when the handle of a VM that the helper holds is dead and Windows does not list the VM, a
+  stop asks for a second list after 3 s. The stops go one after the other, so about seven such VMs use
+  up the pass's 20 s and degrade that start, though none of them runs. The helper forgets each one it
+  finds gone, so a later start gets through. Read from the code, not reproduced.
+- 2026-12-27: the operator looked at the date again on these facts; it stays after 1.0.
 - `owed/release-readiness/t6/06` is the same VM without a row: this pass never sees it.
 
 ## Candidate fix

@@ -36,7 +36,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-vm-stop-deadline-1
 - **Question:** With rr-pipe-name-1 a request to the Windows helper waits while the helper cannot make its next pipe instance, where it used to
   end as an error. A request to stop a sandbox's VM then holds up every later stop of that sandbox. Should it give up?
 - **Decision:** Yes, for a stop request alone: after 90 seconds, the connect included. An error comes back, the sandbox stays listed as active, and

@@ -63,6 +63,20 @@ const ENTRYPOINT_INPUTS: &[&str] = &[
     "Cargo.toml",
 ];
 
+/// What the guests' `build.sh` share, relative to the workspace. The macOS
+/// guest is built here, so an input that is missing leaves an old image in
+/// proxd. The last three count only in a release build of a guest
+/// (`PROXENOS_GUEST_RELEASE=1`, `docs/build/base-image.md`), which a developer
+/// can ask of a `cargo build` too.
+const GUEST_BUILD_INPUTS: &[&str] = &[
+    "assets/guest-trust-check.sh",
+    "assets/guest-apt-snapshot.sh",
+    "assets/guest-release.sh",
+    "assets/guest-snapshot",
+    "assets/guest-tools/Containerfile",
+    "rust-toolchain.toml",
+];
+
 fn main() {
     // The crate root sits at `<workspace>/crates/proxenos-sandbox`.
     // Two `pop()`s walk us back to the workspace root.
@@ -91,14 +105,17 @@ fn main() {
         "cargo:rustc-env=PROXENOS_ENTRYPOINT_INPUTS={}",
         ENTRYPOINT_INPUTS.join(";")
     );
-    // Every guest image's Containerfile runs this shared check.
+    for input in GUEST_BUILD_INPUTS {
+        println!(
+            "cargo:rerun-if-changed={}",
+            workspace_dir.join(input).display()
+        );
+    }
     println!(
-        "cargo:rerun-if-changed={}",
-        workspace_dir
-            .join("assets")
-            .join("guest-trust-check.sh")
-            .display()
+        "cargo:rustc-env=PROXENOS_GUEST_BUILD_INPUTS={}",
+        GUEST_BUILD_INPUTS.join(";")
     );
+    println!("cargo:rerun-if-env-changed=PROXENOS_GUEST_RELEASE");
     // Every guest's build.sh records its packages and licence texts with these.
     for f in [
         "guest-licences.sh",
