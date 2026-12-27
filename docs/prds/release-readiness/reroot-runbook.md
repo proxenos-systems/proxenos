@@ -904,10 +904,14 @@ Steps 12 to 14 rehearse something else, an issuer key change, which is no
 part of a re-root: a second entitlementd with its own key takes the first
 one's place, agora restarts with only the new key pinned, both seats come
 back by themselves, and the old issuer's voucher admits nobody. `--slow` adds
-a seat whose first forced refresh still reaches the old service. They
-rehearse the hard cut, with the old key unpinned at once, and not the
-rotation of `docs/architecture/invariants.md`: pin both keys, rotate the mint,
-unpin the old one.
+a seat whose first forced refresh still reaches the old service. A seat that
+has fetched a voucher since it last bound its relay can need 10 minutes more:
+at the first refusal it binds again at once with the old issuer's saved
+voucher, and it binds again at most once in 10 minutes. That is read from the
+code, and no step shows it. The steps rehearse the hard cut (`docs/future/0325`,
+step 4), with the old key unpinned at once, and not the rotation of
+`docs/architecture/invariants.md`: pin both keys, rotate the mint, unpin the
+old one.
 
 **Its limits, from the tree:** a plain-HTTP relay can never enter a signed
 relay ceiling (mint requires https), and at installed epoch > 0 an empty

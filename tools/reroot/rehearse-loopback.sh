@@ -45,12 +45,14 @@
 #    still holds the old issuer's voucher, and one that has already fetched a
 #    new one. The old issuer's voucher admits nobody any more. With --slow, also
 #    a seat whose first forced refresh still reaches the old service: here it
-#    comes back at its next one, 10 minutes later. By the code it can take one
-#    more such wait, if the new voucher comes only after the seat has bound its
-#    relay again: that too happens at most once in 10 minutes. The second service
-#    starts on the first one's port, which stands in for a DNS change; there is
-#    no DNS here. This is the hard cut, with the old key unpinned at once, and
-#    not the rotation of invariants.md: pin both, rotate the mint, unpin the old.
+#    comes back at its next one, 10 minutes later. A seat that has fetched a
+#    voucher since it last bound its relay can need 10 minutes more: at the first
+#    refusal it binds again at once with the old issuer's saved voucher, and it
+#    binds again at most once in 10 minutes. That is read from the code, and no
+#    step shows it. The second service starts on the first one's port, which
+#    stands in for a DNS change; there is no DNS here. This is the hard cut
+#    (docs/future/0325, step 4), with the old key unpinned at once, and not the
+#    rotation of invariants.md: pin both, rotate the mint, unpin the old.
 # The known limit, from the tree: a plain-HTTP relay can never enter a
 # signed relay ceiling (mint requires https), and at installed epoch > 0 an
 # empty ceiling is LAN-only, which also keeps the voucher fetch dormant. So
@@ -164,14 +166,15 @@ start_seat() { # n
 stop_seat() { # n — the rig's own process, then the state lock must be free
   local pid
   eval "pid=\$SEAT$1_PID"
-  if own_job "$pid"; then kill "$pid" 2>/dev/null || true; fi
+  own_job "$pid" || die "seat$1 ended by itself"
+  kill "$pid"
   wait "$pid" 2>/dev/null || true
   wait_for 20 "seat$1 released its state lock" state_lock_free "$W/seat$1"
 }
 fleet_status() { TMPDIR="$SOCK/$1" "$BIN/proxenos-test-client" --state-dir "$W/seat$1" fleet status; }
 # seat3 at epoch 1 listing a uuid among its members.
 seat3_lists() { fleet_status 3 | jq -e --arg u "$1" '.installed_epoch == 1 and ([.members[] | tostring] | any(contains($u)))'; }
-agora_alive() { kill -0 "$AGORA_PID"; }
+agora_alive() { own_job "$AGORA_PID"; }
 
 step "1. root A: three seats and agora's coordinator key"
 SEAT1=00000000-0000-4000-8000-0073656174a1
@@ -461,12 +464,19 @@ stop_ent() {
   wait "$ENT_PID" 2>/dev/null || true
 }
 # The rig's 60 s refresh would hide the forced one, so seat1 gets the default, a day.
+# It starts while no service answers. A fetch at its start would leave it with a newer
+# voucher than the one it binds with, and in step 13 it would then bind again before it
+# has the second issuer's: whether it came back at once would hang on the fetch's speed.
 stop_seat 1
+stop_ent
 sed '/^refresh_secs/d' "$W/seat1/config.toml" > "$RUN/seat1-config.daily"
 cp "$RUN/seat1-config.daily" "$W/seat1/config.toml"
 from=$(mark)
+from1=$(seat_mark 1)
 start_seat 1
 wait_for 60 "seat1 admitted on the first issuer's voucher" allowed_in "$EP1" "$HASH_B" "$from"
+wait_for 30 "seat1's fetch at start has failed" seat_logged 1 "$from1" "entitlement fetch failed" "127.0.0.1:$ENT_PORT"
+start_ent 1
 cp "$W/seat1/mesh/voucher.b64" "$OLD_VOUCHER"
 issued_by "$OLD_VOUCHER" "$KEY1" || die "seat1's voucher does not hold the first issuer's key id"
 if issued_by "$OLD_VOUCHER" "$KEY2"; then die "seat1's voucher holds the second issuer's key id already"; fi
@@ -483,7 +493,7 @@ stop_ent
 start_ent 2
 # seat2 still refreshes every 60 s: it fetches a new voucher in the gap.
 wait_for 120 "seat2 holds a new voucher before agora restarts" issued_by "$W/seat2/mesh/voucher.b64" "$KEY2"
-issued_by "$W/seat1/mesh/voucher.b64" "$KEY1" || die "seat1 has fetched from the second service: it no longer stands for a seat with the old voucher"
+cmp -s "$OLD_VOUCHER" "$W/seat1/mesh/voucher.b64" || die "seat1 has fetched since its start: its saved voucher is not the one it is bound with"
 PINNED="$ISSUER2"
 agora_config "$W/B"
 t0=$SECONDS
@@ -546,8 +556,10 @@ if [ "$SLOW" = 1 ]; then
     die "15: the first service has not answered seat1's forced refresh"
   stop_ent
   start_ent 2
-  wait_for 780 "seat1 comes back at its next forced refresh" allowed_in "$EP1" "$HASH_B" "$from"
-  printf '      %s s after the first forced refresh (its limit is 600 s)\n' "$((SECONDS - t0))"
+  # The next forced refresh comes 600 s after the first. If seat1 binds again before that
+  # one's voucher is there, it waits 600 s more: it binds again at most once in 600 s.
+  wait_for 1380 "seat1 comes back by itself" allowed_in "$EP1" "$HASH_B" "$from"
+  printf '      %s s after the first forced refresh (at most one in 600 s)\n' "$((SECONDS - t0))"
   [ "$((SECONDS - t0))" -ge 540 ] || die "15: seat1 came back too early for a second forced refresh"
 fi
 

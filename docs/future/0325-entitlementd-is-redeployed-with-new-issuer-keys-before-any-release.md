@@ -66,10 +66,12 @@ ring that is stood up or carried forward (testing and production):
    same check. Each such seat is refused from its relay's restart until H7's forced refresh
    fetches a new-key voucher and the endpoint rebinds with it: minutes as read from the code
    (`force_entitlement_refresh` and `maybe_enqueue_rebind` in
-   `crates/proxenos-mesh/src/supervisor.rs`, each at most once per 10 min), not measured. A
-   seat that already fetched a new-key voucher in the gap needs only the rebind. That holds
-   only because step 3 came first: a seat whose URL still reaches the old service is refused
-   again at every refresh. A seat presents its voucher only to a
+   `crates/proxenos-mesh/src/supervisor.rs`, each at most once per 10 min), not measured over
+   a real network. On loopback (`tools/reroot/rehearse-loopback.sh`, steps 13 and 15) a seat
+   came back within seconds, and one that still reached the old service after about 10
+   minutes. A seat that already fetched a new-key voucher in the gap needs only the rebind.
+   That holds only because step 3 came first: a seat whose URL still reaches the old service
+   is refused again at every refresh. A seat presents its voucher only to a
    relay under its `[mesh.entitlement] managed_suffixes`, so if the redeploy changes a
    relay's hostname, every seat's suffixes must cover the new one, or that seat is refused
    there for good. mac-dev and odin-dev run enforcement `on`, so they are checked first:
