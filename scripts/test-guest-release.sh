@@ -3,7 +3,8 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # Hermetic table for the release mode of the guest images (assets/guest-release.sh,
-# assets/guest-apt-snapshot.sh, owed release-readiness t9/163). A real build takes
+# assets/guest-apt-snapshot.sh, scripts/rebuild-guest-image.sh, owed
+# release-readiness t9/163). A real build takes
 # minutes and is whole, so the refusals fire only here. It runs the real build.sh
 # and build-kernel.sh of the macOS, Firecracker and Windows guests from a copy of
 # the tree, with the container engines, `cargo`, `apt-get` and the packing tools
@@ -43,6 +44,7 @@ for a in "$@"; do
         debian:trixie-slim@*) image=kernel ;;
     esac
 done
+[ -z "${FAKE_BROKEN:-}" ] || exit 1
 [ "$verb" = run ] || exit 0
 case $all in *" -i "*) cat >"$CALLS.stdin" ;; esac
 echo "vmlinuz=1 initrd=1 rootfs_kb=1"
@@ -78,7 +80,7 @@ printf '#!/bin/sh\necho /made-up-sysroot\n' >"$tmp/bin/rustc"
 # The made-up kernels get the sum that a row names.
 cat >"$tmp/bin/sha256sum" <<'FAKE'
 #!/usr/bin/env bash
-case ${1:-} in */vmlinux | */bzImage) echo "${KERNEL_SUM:-0000}  $1" ;; *) echo "1111  ${1:--}" ;; esac
+case ${1:-} in */vmlinux | */bzImage) echo "${KERNEL_SUM:-0000}  $1" ;; *) printf '%064d  %s\n' 1 "${1:--}" ;; esac
 FAKE
 chmod +x "$tmp"/bin/* || instrument "no fakes"
 # With all but an engine, for the row without one.
@@ -180,6 +182,15 @@ for g in firecracker windows; do
     if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-gets-the-script" ""
     else verdict "$g-kernel-gets-the-script" "another stdin"; fi
 done
+# The workflows hold the same two sums; a new kernel moves every copy. As fixed text:
+# each line that names the constant with a value has this value.
+same_kernel() { # GUEST CONSTANT
+    local lines
+    lines="$(grep -hF "$2: " "$here"/../.github/workflows/*.yml)" || { echo "no workflow names $2"; return 1; }
+    ! grep -vF "$2: $(expected "$1")" <<<"$lines"
+}
+row the-workflows-expect-the-same-vmlinux 0 '' same_kernel firecracker FCGUEST_VMLINUX_SHA256
+row the-workflows-expect-the-same-bzimage 0 '' same_kernel windows WINGUEST_BZIMAGE_SHA256
 fresh; GUEST_RELEASE_NO_CACHE=1 row no-cache 0 'release mode' guest macos
 called no-cache-reaches-docker '^docker build .*--no-cache'
 
@@ -220,6 +231,39 @@ debian_root; rm "$root/sbin/proxenos-init"
 row an-ordinary-root-without-its-last-step 1 'has no /sbin/proxenos-init' snapshot finish "$root" sbin/proxenos-init
 debian_root; DEBIAN_SNAPSHOT=$day snapshot use "$root" >/dev/null 2>&1
 row an-ordinary-build-of-a-release-root 1 "holds a release build's sources" snapshot finish "$root" sbin/proxenos-init
+
+# --- The command: scripts/rebuild-guest-image.sh in a checkout of its own ---
+unset DEBIAN_SNAPSHOT
+checkout() {
+    fresh
+    mkdir "$tmp/tree/scripts" && cp "$here/rebuild-guest-image.sh" "$tmp/tree/scripts/" \
+        && git -C "$tmp/tree" init -q && git -C "$tmp/tree" add -A \
+        && git -C "$tmp/tree" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+            -c core.hooksPath=/dev/null commit -qm made-up || instrument "no checkout"
+}
+rebuild() { env -u OUT_DIR -u WORKSPACE_DIR bash "$tmp/tree/scripts/rebuild-guest-image.sh" "$@"; }
+same="$(printf '%064d' 1)" other="$(printf '%064d' 2)"
+checkout
+row the-command-matches 0 MATCHES rebuild macos --expect "$same" --out "$tmp/out"
+called the-command-builds-in-release-mode "--build-arg DEBIAN_SNAPSHOT=$day"
+row another-hash 1 'DOES NOT MATCH' rebuild macos --expect "$other"
+row nothing-to-compare 0 'NOTHING COMPARED' rebuild macos
+: >"$CALLS"; row the-command-without-a-cache 0 MATCHES rebuild macos --no-cache --expect "$same"
+called the-command-passes-no-cache-on '^docker build .*--no-cache'
+for g in firecracker windows; do
+    case $g in firecracker) image=linux ;; *) image=windows ;; esac
+    KERNEL_SUM="$(expected "$g")" row "the-command-matches-$image" 0 MATCHES rebuild "$image" --expect "$same"
+    row "another-kernel-is-no-mismatch-$image" 2 'nothing was compared' rebuild "$image" --expect "$same"
+done
+FAKE_BROKEN=1 row a-failed-build-is-no-mismatch 2 'nothing was compared' rebuild macos --expect "$other"
+row an-unknown-image 2 'usage:' rebuild container
+row no-image 2 'usage:' rebuild
+row an-unknown-option 2 'usage:' rebuild macos --expected "$same"
+row a-short-hash 2 '--expect needs a sha256' rebuild macos --expect 1234
+echo old >"$tmp/out/vmlinux"; row a-folder-in-use 2 'is not empty' rebuild macos --out "$tmp/out"
+echo new >"$tmp/tree/assets/new"; row a-file-that-git-does-not-know 2 'the checkout has changes' rebuild macos
+checkout; echo "# changed" >>"$tmp/tree/rust-toolchain.toml"
+row a-changed-file 2 'the checkout has changes' rebuild macos
 
 if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
     printf '{"run": %d, "failed": %d}\n' "$run" "$failed" >"$PANOPTEST_COUNTS_FILE" || instrument "counts not written"
