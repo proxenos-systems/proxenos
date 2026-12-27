@@ -21,22 +21,24 @@ What it hides today, measured 2026-12-23 with cargo-deny 0.20.2 and `unsound = "
 | RUSTSEC-2026-0221, `event-listener` 5.4.1 | root | `sqlx-core` 0.8.6, so in `proxd` | No: it is in `StackSlot`, made by the `listener!` macro; `sqlx-core` uses neither | `cargo update -p event-listener`: 5.4.2, one package changes | fix |
 | the same | `ee/` | `sqlx-core` 0.8.6 | No, as above | the same command in `ee/`: 5.4.2; `concurrent-queue` drops out | fix |
 | RUSTSEC-2026-0486, `rustix` 1.1.4 | `ee/` | `tempfile`, for tests only | No: it is in the extended-attribute calls, and `tempfile` makes none | `cargo update -p rustix`: 1.1.7 (the root has the fixed 1.1.6); `libc` moves too | fix |
-| RUSTSEC-2024-0429, `glib` 0.18.5 | root | Tauri's GTK 3 crates, so only in the Linux desktop app | Not found: a search of the GTK, WebKit, `tao`, `wry`, `muda` and Tauri sources and of the app's own code finds no use of `VariantStrIter` | none today: the fix is in 0.20, and `gtk` 0.18 requires `glib` 0.18 | accept, with the trigger that RUSTSEC-2024-0370 has: `wry` leaves gtk-rs 0.18 |
+| RUSTSEC-2024-0429, `glib` 0.18.5 | root | Tauri's GTK 3 crates, so only in the Linux desktop app | Not found: a search of the GTK, WebKit, `tao`, `wry`, `muda` and Tauri sources and of the app's own code finds no use of `VariantStrIter` | was none: the fix is in 0.20, and `gtk` 0.18 requires `glib` 0.18 | done, #1114: see Bounds |
 
 ## Bounds
 
 - The two configurations that `future/0240` added, for the iOS and macOS libraries, set both.
 - The table's fourth column was read in the sources of the locked versions. No build or test ran with the updated locks.
+- *(Note, 2026-12-27: #1114 moved Tauri to 2.13.1 and with it `glib` to 0.22.11, so RUSTSEC-2024-0429 is fixed and
+  there is no risk to accept. Measured on `main` at 5dcf30ac with cargo-deny 0.20.2, advisory-db 3efcfee5 and
+  `unsound = "all"`: the root check fails on RUSTSEC-2026-0221 alone.)*
 
 ## Candidate fix
 
-One PR: the two lock updates; the `glib` entry in the root `deny.toml` with its row in the advisory table of
-`docs/release-engineering-followups.md`, if the operator accepts that risk, which is
-asked with that PR; then `unsound = "all"` in both files and `yanked = "deny"` in `ee/deny.toml`.
+One PR: the two lock updates; then `unsound = "all"` in both files and `yanked = "deny"` in `ee/deny.toml`.
 The setting goes in last or together with the rest: alone it turns the lane red.
 
 The same PR brings the root and `ee/` steps of `advisories.yml` level with the two newer ones (both found in the review of
 #1050): `ee/` tests that its `deny.toml` exists and names it with `--config`, because without the file the check falls back
 to the root's and passes; and the summaries of both say to read the log first when a step reported no finding.
 
-Show that it works: with the `glib` entry taken out, the root check is red and names RUSTSEC-2024-0429.
+Show that it works: on the root lock from before its update (`event-listener` 5.4.1) the root check is red and names
+RUSTSEC-2026-0221; on the updated lock it passes.

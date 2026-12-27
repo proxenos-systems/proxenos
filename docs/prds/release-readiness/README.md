@@ -2102,7 +2102,13 @@ items above keep their own shape.)*
   #1041 at 172bcf8d, outside any record, with cargo-deny 0.19.8 and advisory-db
   6c06395c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails on
-  exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
+  exactly the seven accepted IDs that are left.) (Reading note, 2026-12-27:
+  Tauri 2.13.1 cleared RUSTSEC-2024-0370, and #1114 removed its root mask,
+  outside this record: ruling rr-operator-msrv-192-1. Re-measured on #1114 at
+  76eea355, outside any record, with cargo-deny 0.19.8 and advisory-db
+  3efcfee5: the root check reads `advisories ok` with no
+  `advisory-not-detected` warning, and with the ignore list emptied it fails on
+  exactly the six accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
