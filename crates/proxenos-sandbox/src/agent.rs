@@ -333,7 +333,12 @@ impl RefusalNotice {
         (Self(Arc::new(target)), receiver)
     }
 
-    /// Record `line` and publish the notice file's whole content, returning once it
+    /// [`Self::publish_with`], for a line that is already whole.
+    pub async fn publish(&self, line: RefusalLine) -> std::io::Result<Published> {
+        self.publish_with(|_| Some(line)).await
+    }
+
+    /// Record a line and publish the notice file's whole content, returning once it
     /// is where the guest reads it: renamed into the control directory
     /// (container), or set in the slot (VM; the frame follows as soon as the
     /// channel's shared connection is free — a slot is not a promise of zero
@@ -341,12 +346,25 @@ impl RefusalNotice {
     /// previous notice in place, and it is the door's to log: the notice is
     /// legibility, never a control, so a failed write never changes an
     /// answer.
-    pub async fn publish(&self, line: RefusalLine) -> std::io::Result<Published> {
+    ///
+    /// `make` builds the line from its `at`, which is read here, under the lock
+    /// that orders the lines: of two refusals at once, the one filed last has
+    /// the later time and stands first (`future/0214`). After the host's clock
+    /// steps back the order still holds, the times do not. `make` runs under
+    /// that lock, so it does nothing else. On `None` nothing is recorded or
+    /// written.
+    pub async fn publish_with(
+        &self,
+        make: impl FnOnce(time::OffsetDateTime) -> Option<RefusalLine> + Send + 'static,
+    ) -> std::io::Result<Published> {
         match &*self.0 {
             NoticeTarget::Slot { history, sender } => {
                 let mut history = history
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(line) = make(time::OffsetDateTime::now_utc()) else {
+                    return Ok(Published::Coalesced);
+                };
                 let content: Arc<str> = history.record(line).into();
                 let replaced = sender.send_if_modified(|current| {
                     if current.as_deref() == Some(&*content) {
@@ -369,7 +387,7 @@ impl RefusalNotice {
                 // connection torn down) cannot leave a half-published line or
                 // interleave with the next writer.
                 let target = Arc::clone(&self.0);
-                tokio::task::spawn_blocking(move || target.write_control_dir(line))
+                tokio::task::spawn_blocking(move || target.write_control_dir(make))
                     .await
                     .map_err(std::io::Error::other)?
             }
@@ -425,18 +443,24 @@ impl std::fmt::Debug for RefusalNotice {
 }
 
 impl NoticeTarget {
-    /// The container tier's write: record `line`, coalesce byte-identical
+    /// The container tier's write: record `make`'s line, coalesce byte-identical
     /// content, else publish it as `agent-refusal`'s whole content through
     /// [`write_control_dir_file`], all under the one lock. A line whose write
     /// failed stays recorded, so the next publish carries it.
     #[cfg(unix)]
-    fn write_control_dir(&self, line: RefusalLine) -> std::io::Result<Published> {
+    fn write_control_dir(
+        &self,
+        make: impl FnOnce(time::OffsetDateTime) -> Option<RefusalLine>,
+    ) -> std::io::Result<Published> {
         let Self::ControlDir { dir, file } = self else {
             unreachable!("only a ControlDir notice is written to a directory");
         };
         let mut file = file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(line) = make(time::OffsetDateTime::now_utc()) else {
+            return Ok(Published::Coalesced);
+        };
         let content = file.history.record(line);
         if file.last.as_deref() == Some(content.as_str()) {
             return Ok(Published::Coalesced);
@@ -1027,6 +1051,28 @@ mod tests {
         assert_eq!(history.0.len(), AGENT_NOTICE_KEYS + 2);
     }
 
+    /// [`AGENT_NOTICE_MAX_BYTES`] is the fullest file, not only a bound: every
+    /// reason at the longest line, for more covered keys than have lines of
+    /// their own and for no key, fills it exactly. The guest's run dir holds
+    /// two copies of that size.
+    #[test]
+    fn the_fullest_notice_is_exactly_its_bound() {
+        let mut history = RefusalHistory::default();
+        let line = format!("{}\n", "x".repeat(AGENT_NOTICE_LINE_MAX_BYTES - 1));
+        let mut content = String::new();
+        for reason in proxenos_audit::AGENT_REQUEST_REASONS {
+            for key in 0..AGENT_NOTICE_KEYS + 4 {
+                history.record(RefusalLine::for_covered_key(
+                    &format!("K{key}"),
+                    reason,
+                    line.clone(),
+                ));
+            }
+            content = history.record(RefusalLine::shared(reason, line.clone()));
+        }
+        assert_eq!(content.len(), AGENT_NOTICE_MAX_BYTES);
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig {
             cases: 256,
@@ -1205,6 +1251,70 @@ mod tests {
             "line\n"
         );
         assert!(RefusalNotice::slot().0.hold_writer().is_none());
+    }
+
+    /// `future/0214`: a line's time is read under the lock that orders the
+    /// lines, on both targets. While that lock is held no refusal gets its
+    /// time; afterwards the times fall from the first line to the last. Each
+    /// refusal here takes the next number of one counter in place of a time.
+    #[test]
+    fn refusals_at_once_stand_in_the_order_of_their_times() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const REFUSALS: usize = 24;
+        let dir = tempfile::tempdir().unwrap();
+        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
+        let (slot, receiver) = RefusalNotice::slot();
+        for notice in [&file, &slot] {
+            let clock = Arc::new(AtomicUsize::new(0));
+            let started = std::sync::Barrier::new(REFUSALS + 1);
+            std::thread::scope(|scope| {
+                let (file_hold, slot_hold) = match &*notice.0 {
+                    NoticeTarget::ControlDir { file, .. } => (Some(file.lock().unwrap()), None),
+                    NoticeTarget::Slot { history, .. } => (None, Some(history.lock().unwrap())),
+                };
+                for reason in &proxenos_audit::AGENT_REQUEST_REASONS[..REFUSALS] {
+                    let (clock, started) = (Arc::clone(&clock), &started);
+                    scope.spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap();
+                        started.wait();
+                        let published = runtime.block_on(notice.publish_with(move |_| {
+                            let n = clock.fetch_add(1, Ordering::SeqCst);
+                            Some(RefusalLine::shared(reason, format!("{n}\n")))
+                        }));
+                        assert_eq!(published.unwrap(), Published::Replaced);
+                    });
+                }
+                started.wait();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let early = clock.load(Ordering::SeqCst);
+                drop((file_hold, slot_hold));
+                assert_eq!(early, 0, "a refusal got its time before its turn");
+            });
+        }
+        let want: String = (0..REFUSALS).rev().map(|n| format!("{n}\n")).collect();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
+            want
+        );
+        assert_eq!(receiver.borrow().as_deref(), Some(want.as_str()));
+    }
+
+    /// A refusal that makes no line records and writes nothing.
+    #[tokio::test]
+    async fn no_line_files_nothing_on_either_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
+        let (slot, receiver) = RefusalNotice::slot();
+        for notice in [&file, &slot] {
+            assert_eq!(
+                notice.publish_with(|_| None).await.unwrap(),
+                Published::Coalesced
+            );
+        }
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+        assert!(receiver.borrow().is_none());
     }
 
     /// The VM tiers' slot: the newest line always wins, a byte-identical one

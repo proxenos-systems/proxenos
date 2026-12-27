@@ -29,7 +29,7 @@ use time::format_description::well_known::Rfc3339;
 /// `proxenos-agent-refusal/1 at=<RFC 3339 Z, whole seconds> reason=<registered>
 /// key=<SHA256:… or -> timeout_secs=<n or -> meaning="<gloss>"`
 ///
-/// `at` is the HOST clock floored to the second, so a byte-identical line
+/// `at` is the HOST clock when the line is filed, floored to the second, so a byte-identical line
 /// (coalesced, P6-8) is never more than a second stale, and a reader polls
 /// for an `at=` no earlier than its own host-clock time taken before the
 /// request (R2-Q06). `None` for a reason with no gloss — unreachable for a
@@ -56,7 +56,31 @@ pub(crate) fn notice_line(
     ))
 }
 
-/// The line for a request row the door is about to answer: `Some` iff the
+/// What a refusal's line says, settled before its time is known: the notice
+/// reads the clock only when it files the line
+/// ([`proxenos_sandbox::agent::RefusalNotice::publish_with`]).
+#[derive(Debug)]
+pub(crate) struct PendingNotice {
+    reason: String,
+    key: Option<Fingerprint>,
+    /// A grant covers `key` for this sandbox, so it gets lines of its own.
+    covered: bool,
+    timeout_secs: Option<u32>,
+}
+
+impl PendingNotice {
+    /// The line, filed at `at`. It runs under the notice's lock: no wait, no
+    /// log. `None` only for a time that RFC 3339 cannot write.
+    pub(crate) fn line(self, at: OffsetDateTime) -> Option<RefusalLine> {
+        let line = notice_line(at, &self.reason, self.key.as_ref(), self.timeout_secs)?;
+        Some(match self.key.filter(|_| self.covered) {
+            Some(key) => RefusalLine::for_covered_key(key.as_str(), &self.reason, line),
+            None => RefusalLine::shared(&self.reason, line),
+        })
+    }
+}
+
+/// The notice for a request row the door is about to answer: `Some` iff the
 /// row records a refusal (`outcome == "refused"`, the predicate the chain
 /// itself uses — so an `audit`-posture advisory collapse, which is served,
 /// writes nothing). The reason is the ROW's: the notice consumes it and
@@ -68,16 +92,14 @@ pub(crate) fn notice_line(
 /// `covered` says whether a grant covers a key for this sandbox: only such a
 /// key gets lines of its own (`future/0214`).
 pub(crate) fn notice_for_row(
-    at: OffsetDateTime,
     row: &AgentRequestPayload,
     timeout_secs: Option<u32>,
     covered: impl Fn(&Fingerprint) -> bool,
-) -> Option<RefusalLine> {
+) -> Option<PendingNotice> {
     if row.outcome != "refused" {
         return None;
     }
-    let key = Fingerprint::parse(&row.key_fingerprint).ok();
-    let Some(line) = notice_line(at, &row.reason, key.as_ref(), timeout_secs) else {
+    if proxenos_audit::agent_refusal_gloss(&row.reason).is_none() {
         // Unreachable past the compile-time bijection; if it ever fires, the
         // reason is off the registry, which is its own defect — say so loudly
         // rather than write a notice with no meaning.
@@ -87,9 +109,12 @@ pub(crate) fn notice_for_row(
             "agent refusal reason has no registered gloss; no notice written"
         );
         return None;
-    };
-    Some(match key.filter(|key| covered(key)) {
-        Some(key) => RefusalLine::for_covered_key(key.as_str(), &row.reason, line),
-        None => RefusalLine::shared(&row.reason, line),
+    }
+    let key = Fingerprint::parse(&row.key_fingerprint).ok();
+    Some(PendingNotice {
+        reason: row.reason.clone(),
+        covered: key.as_ref().is_some_and(covered),
+        key,
+        timeout_secs,
     })
 }

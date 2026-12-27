@@ -5,7 +5,7 @@
 //! twin. In-module rather than `tests/*_proptest.rs` because proxd is a
 //! BINARY crate (the P4-30 precedent in `forward_tests.rs`).
 
-use super::notice::{notice_for_row, notice_line};
+use super::notice::{self, notice_line};
 use super::{CoverageCheck, request_row};
 use proptest::prelude::*;
 use proxenos_audit::{AGENT_REQUEST_REASONS, agent_refusal_gloss};
@@ -26,6 +26,16 @@ use time::format_description::well_known::Rfc3339;
 
 fn at(rfc3339: &str) -> OffsetDateTime {
     OffsetDateTime::parse(rfc3339, &Rfc3339).unwrap()
+}
+
+/// A row's notice, filed at `at`.
+fn notice_for_row(
+    at: OffsetDateTime,
+    row: &AgentRequestPayload,
+    timeout_secs: Option<u32>,
+    covered: impl Fn(&Fingerprint) -> bool,
+) -> Option<RefusalLine> {
+    notice::notice_for_row(row, timeout_secs, covered)?.line(at)
 }
 
 fn fp() -> Fingerprint {
