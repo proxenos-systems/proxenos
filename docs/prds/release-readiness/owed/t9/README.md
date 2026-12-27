@@ -362,7 +362,7 @@
 
 <!-- owed/release-readiness/t9/179: unfiled -->
 
-<!-- owed/release-readiness/t9/180: unfiled -->
+**[180](./180-two-advisories-without-a-number-name-crates-in-the-root-lock-and-the-daily-check-does-not-report-them.md)** Two advisories without a number name crates in the root lock, and the daily check does not report them — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/181: unfiled -->
 
@@ -383,5 +383,25 @@
 <!-- owed/release-readiness/t9/189: unfiled -->
 
 <!-- owed/release-readiness/t9/190: unfiled -->
+
+<!-- owed/release-readiness/t9/191: unfiled -->
+
+<!-- owed/release-readiness/t9/192: unfiled -->
+
+<!-- owed/release-readiness/t9/193: unfiled -->
+
+<!-- owed/release-readiness/t9/194: unfiled -->
+
+<!-- owed/release-readiness/t9/195: unfiled -->
+
+<!-- owed/release-readiness/t9/196: unfiled -->
+
+<!-- owed/release-readiness/t9/197: unfiled -->
+
+<!-- owed/release-readiness/t9/198: unfiled -->
+
+<!-- owed/release-readiness/t9/199: unfiled -->
+
+<!-- owed/release-readiness/t9/200: unfiled -->
 
 <!-- tracker:index:end -->
