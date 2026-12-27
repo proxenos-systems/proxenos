@@ -186,6 +186,12 @@ APPROVED_CHANGES=(
   "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 c16e0cb471fc766d10c221fdea0ec2b8195ac416 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
   "$APP_DIR/Baseline.swift 06e92c305fe7a108607c9719bd9a6759670930a2 65b15c4ca4d44402fd9854ef44013e97f5fc269d 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
   "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 3c1e497eed1628165b689971447ab28f6c405dbf 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  # The review names the last holder of a key (approved by name,
+  # rr-operator-readd-later-3). The three entries above stay as history.
+  "$APP_DIR/Baseline.swift 06e92c305fe7a108607c9719bd9a6759670930a2 44e2211be3ef569477b92f27841906674af17802 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 9ce73206a03c1f8a0d9fe285333d3dbd9aeaf70e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/CeremonyRequest.swift 12232e8f63a2a4276192762388c54ed8773a40c0 6ea665cf437508a76668e5b0227e296a211d480e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 f6577ad6641312c583ce7f7be91aa82d5f910123 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
