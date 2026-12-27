@@ -308,6 +308,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   CONNECTION's on the `proxenos/ssh-agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
+- The SSH refusal notice (`/run/proxenos/agent-refusal`) holds one line per (key,
+  reason), newest first: at most 16 covered keys have their own, the rest share one
+  per reason; registered words only, no guest byte but the named key's fingerprint.
 - Egress is the only off-box BYTE STREAM (bar the tag-29 agent-forward door):
   **CONNECT-passthrough only**, host+port enforced, labels declared (ADR 0037),
   MITM refused (`future/0013`); `<uuid>.mesh` by membership, `SshDial`-gated; a

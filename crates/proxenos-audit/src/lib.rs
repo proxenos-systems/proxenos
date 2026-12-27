@@ -1038,7 +1038,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "approval_declined",
-        "the operator declined this request; do not use this key for the same destination again, in any command, without asking your user",
+        "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user",
     ),
     (
         "approval_failed",
@@ -1949,7 +1949,7 @@ mod tests {
             ),
             (
                 "approval_declined",
-                "the operator declined this request; do not use this key for the same destination again, in any command, without asking your user",
+                "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user",
             ),
             (
                 "approval_withdrawn",

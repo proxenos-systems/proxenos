@@ -1008,11 +1008,11 @@ mod tests {
             // 40,960 B), and then by the SSH refusal notice's largest file in
             // place of one page, twice (`future/0214`: 2 × 270,336 B for 2 ×
             // 4,096 B). Spelled as a LITERAL, never the constant, so a wrong
-            // constant still fails here. A live AVF guest has booted with the
-            // first of the two sizes — the AVF leg's live egress-file test
-            // (`gate.sh avf`, 2026-11-04, the batch of panoptest run
-            // 20261104-235117Z-7283-000000) — but no full line has been
-            // re-captured from it; that re-capture is owed
+            // constant still fails here. Live AVF guests have booted with the
+            // first of these sizes (`gate.sh avf`, 2026-11-04, the batch of
+            // panoptest run 20261104-235117Z-7283-000000) and with this last
+            // one (`gate.sh avf`, 2026-12-27), but no full line has been
+            // re-captured from a boot; that re-capture is owed
             // (owed/release-readiness/t13/55).
             .replace("/run/proxenos:16793600", "/run/proxenos:17408000");
         let built = guest_kernel_cmdline(

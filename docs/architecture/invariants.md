@@ -1200,14 +1200,18 @@ See also `docs/architecture/sandboxing.md`,
   (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
   refusals of ANY reason, per sandbox: one line per (key, reason), each with its
   latest time, the NEWEST FIRST, so a reader of the first line gets the latest
-  refusal and a later one never hides that the operator declined (`future/0214`;
+  refusal, and for a key with lines of its own a later refusal of another key, or
+  for another reason, never hides that the operator declined. A second decline of
+  the same key does replace the first, and no line names its destination (`future/0214`;
   `a_decline_stays_readable_after_later_refusals_on_both_targets`; the egress
   file keeps a fixed order because no line there matters more for being new).
   Only a key that a grant COVERS for the sandbox, standing or allowance (none at
   `off`, where no coverage is read), gets lines of its own, and at most 16 such
   keys (`AGENT_NOTICE_KEYS`); every other refusal goes to one shared line per
   reason, which names the latest key. So no key the sandbox chooses grows the
-  file or pushes a line out (`a_key_past_the_limit_uses_the_shared_line_and_removes_nothing`,
+  file, and none pushes out a line of a key that has lines of its own. Covered
+  keys past the sixteenth share one line per reason, so their declines replace
+  each other (`a_key_past_the_limit_uses_the_shared_line_and_removes_nothing`,
   `a_decline_stays_in_the_notice_through_a_flood_and_a_served_request`). A line
   stays for the sandbox's life: a served request changes none, so a decline can
   still stand there after a later approval. Each line is

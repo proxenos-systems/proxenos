@@ -281,14 +281,16 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   another key puts its own refusal on top; the decline is still below it.
 - **A line stays until a newer one of the same kind replaces it.** A decline can
   still stand there after you have said yes to a later request, so compare the
-  times.
+  times. The line doesn't name the destination: a second decline of the same key,
+  for another server, replaces the first.
 - **Keys that no grant covers for this sandbox share one line per reason,**
   which names the latest of them. So do all keys at `off`, and any past the
   first 16.
-- **Match it to your request by time.** The refusal and the notice travel
-  separately, so to read the line for YOUR request, poll briefly until the
-  first line's `at=` is no earlier than the moment you sent the request,
-  floored to the second.
+- **Match it to your request by time and key.** The refusal and the notice travel
+  separately, so poll briefly until the first line's `at=` is no earlier than the
+  moment you sent the request, floored to the second. Then read every line with
+  such a time, not only the first, and compare `key=`: one command can have
+  several keys refused.
 - **Every value comes from a fixed list.** Nothing in the line is a byte from
   the guest, except the fingerprint of the key the request named. `key=` and
   `timeout_secs=` are `-` when they do not apply.
@@ -298,7 +300,7 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   |---|---|
   | `prompt_unavailable` | this sandbox may not ask for approval; the request is outside what was pre-approved |
   | `approval_timeout` | the operator did not approve within the timeout; ask your user before retrying |
-  | `approval_declined` | the operator declined this request; do not use this key for the same destination again, in any command, without asking your user |
+  | `approval_declined` | the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user |
   | `approval_failed` | the approval factor did not approve this request; tell your user |
   | `approval_withdrawn` | withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance) |
   | `budget_exhausted` | the grant covering this request has no uses left; do not retry until it is reissued; ask your user |

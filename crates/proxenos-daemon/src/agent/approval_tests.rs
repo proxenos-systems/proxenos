@@ -1439,8 +1439,8 @@ async fn a_decline_stays_in_the_notice_through_a_flood_and_a_served_request() {
         decline,
         format!(
             "proxenos-agent-refusal/1 at={at} reason=approval_declined key={key} \
-             timeout_secs=30 meaning=\"the operator declined this request; do not use this key \
-             for the same destination again, in any command, without asking your user\"\n"
+             timeout_secs=30 meaning=\"the operator declined this request; do not retry it or use \
+             this key for the same destination again, in any command, without asking your user\"\n"
         )
     );
 
