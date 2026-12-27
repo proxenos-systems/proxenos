@@ -135,10 +135,10 @@ async fn events(audit: &dyn AuditLog, kind: &str, sandbox: SandboxId) -> usize {
         .count()
 }
 
-/// What the state directory holds of `sandbox`'s one connection: how many
-/// close events, and whether its row has an end.
+/// What the state directory in the rig's `dir` holds of `sandbox`'s one
+/// connection: how many close events, and whether its row has an end.
 async fn left_behind(dir: &std::path::Path, sandbox: SandboxId) -> (usize, bool) {
-    let store = Store::open(dir).await.unwrap();
+    let store = Store::open(dir.join("state")).await.unwrap();
     let audit = SqliteAuditLog::open(store.pool().clone()).await.unwrap();
     let closes = events(&audit, "network.connection_closed", sandbox).await;
     let ended: bool = sqlx::query_scalar(
