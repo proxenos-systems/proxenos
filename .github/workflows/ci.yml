@@ -811,11 +811,12 @@ jobs:
       # GitHub's runners have /dev/kvm, closed to the job's own user until a
       # chmod (measured 2026-12-26 on six machines: all 18 live tests passed on
       # each). So the live micro-VM tests run here too where this job is hosted:
-      # a fork's pull request, and the failover. A first look, never a verdict:
+      # a fork's pull request, a push to main that runs this lane, and the
+      # failover. A first look, never a verdict:
       # `continue-on-error` keeps a red one out of this job's result, and so out
       # of ci-gate's. The steps come last, because no check above may see an
-      # open /dev/kvm. The guest's build and the tests each have a time limit of
-      # their own inside the job's.
+      # open /dev/kvm. The restore, the guest's build and the tests each have a time
+      # limit of their own inside the job's.
       - name: Open /dev/kvm (hosted only, informational)
         id: hosted-kvm
         if: runner.environment == 'github-hosted'
@@ -832,8 +833,10 @@ jobs:
       - name: Restore the guest kernel's cache (hosted only, informational)
         # The entry that guest-image-firecracker saves on main: the same paths,
         # in its order, and the same key. Restored, never saved.
+        id: hosted-kernel
         if: steps.hosted-kvm.outputs.usable == 'true'
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -843,8 +846,11 @@ jobs:
       - name: Build this commit's Firecracker guest (hosted only, informational)
         # Built here and not taken from guest-image-firecracker: that would need
         # an artifact, which anyone can download, with its sources beside it.
+        # Only with main's kernel: compiling one makes the image step take 20
+        # minutes (1203 s in run 49951761422), too long beside this job's 75.
+        # So a change of the kernel or of build.sh gets no live test here.
         id: hosted-guest
-        if: steps.hosted-kvm.outputs.usable == 'true'
+        if: steps.hosted-kernel.outputs.cache-hit == 'true'
         continue-on-error: true
         timeout-minutes: 15
         env:
@@ -853,11 +859,7 @@ jobs:
           WORKSPACE_DIR: ${{ github.workspace }}
           SOURCE_DATE_EPOCH: "1"
         run: |
-          mkdir -p "$OUT_DIR"
-          if [ -f "$OUT_DIR/vmlinux" ] && ! echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
-            echo "::warning::the restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding it from source"
-            rm -f "$OUT_DIR/vmlinux"
-          fi
+          echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c
           assets/firecracker-guest/build.sh
       - name: test (firecracker live tier, hosted only, informational)
         # The self-hosted step above with the guest built here. The proxd tests
@@ -886,10 +888,11 @@ jobs:
         continue-on-error: true
         env:
           USABLE: ${{ steps.hosted-kvm.outputs.usable }}
+          KERNEL: ${{ steps.hosted-kernel.outputs.cache-hit }}
           GUEST: ${{ steps.hosted-guest.outcome }}
           LIVE: ${{ steps.hosted-live.outcome }}
         run: |
-          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; guest built: ${GUEST:-skipped})"
+          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; main's kernel in the cache: ${KERNEL:-false}; guest built: ${GUEST:-skipped})"
           echo "$line" >>"$GITHUB_STEP_SUMMARY"
           [ "$LIVE" = success ] || echo "::warning::$line. This blocks nothing."
       - name: Report build-cache disk usage

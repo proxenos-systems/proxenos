@@ -944,7 +944,7 @@ identical 1133-test set (1133 run / 7 skipped on *both* runners):
 | ipc / mesh / daemon / agora (mesh) | 220.4s | 196.4s |
 | **comparable total** | **521.8s** | **427.0s** — **18% faster** |
 
-Plus the Firecracker live tier at 13.7s, which hosted cannot run at all.
+Plus the Firecracker live tier at 13.7s, which hosted did not run then.
 
 **Cold, frigg is SLOWER than hosted.** The cold run was 1514s vs the 1585s
 control — only 4.5%, because its lint+doc segment was **489s against hosted's

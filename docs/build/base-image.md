@@ -233,6 +233,8 @@ The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
 from the same commit and points the hatch at it for the whole job. The daemon's
 Firecracker-tier tests then run against this commit's guest, and the lane's
 Firecracker live step unpacks it once into `RUNNER_TEMP` and boots its two files.
+Where the `linux` job is hosted and main's kernel is in the cache, its last steps
+build a copy too, for `proxenos-sandbox`'s live tests alone; they block nothing.
 
 In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
 configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
