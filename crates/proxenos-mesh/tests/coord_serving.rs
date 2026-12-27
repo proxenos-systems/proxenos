@@ -112,6 +112,10 @@ impl proxenos_ipc::MembershipView for MembershipOnly {
         self.0.contains(id)
     }
 
+    fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
+    }
+
     fn keyless_answer(
         &self,
         _: &proxenos_ipc::MeshId,

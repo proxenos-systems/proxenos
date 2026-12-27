@@ -3105,11 +3105,12 @@ async fn wait_for_handshake_within(
 }
 
 /// What this machine says about itself, whole and unread, for a person to compare
-/// (owed/release-readiness/t13/199): load, pressure, the CPU line of `/proc/stat`
-/// (its eighth number is steal: only what the host underneath reports), and
-/// `stat` and `schedstat` of each thread of the VMM. `stat` holds a thread's
-/// state and its user, system and guest time, `schedstat` its nanoseconds run and
-/// its nanoseconds waiting for a CPU. A file that cannot be read says why.
+/// (owed/release-readiness/t13/199): load, pressure, its memory counters
+/// (`/proc/vmstat`), the CPU line of `/proc/stat` (its eighth number is steal: only
+/// what the host underneath reports), and `stat` and `schedstat` of each thread of
+/// the VMM. `stat` holds a thread's state and its user, system and guest time,
+/// `schedstat` its nanoseconds run and its nanoseconds waiting for a CPU. A file
+/// that cannot be read says why.
 fn machine_state(vmm: &Result<i32, String>) -> String {
     let read =
         |path: &str| std::fs::read_to_string(path).unwrap_or_else(|e| format!("unreadable: {e}\n"));
@@ -3119,6 +3120,7 @@ fn machine_state(vmm: &Result<i32, String>) -> String {
         "/proc/pressure/cpu",
         "/proc/pressure/io",
         "/proc/pressure/memory",
+        "/proc/vmstat",
     ] {
         out.push_str(&format!("{path}: {}", read(path)));
     }
@@ -3158,6 +3160,7 @@ fn assert_figures_twice(machine: &str, vmm: i32) {
         "/proc/pressure/cpu: ".to_string(),
         "/proc/pressure/io: ".to_string(),
         "/proc/pressure/memory: ".to_string(),
+        "/proc/vmstat: nr_".to_string(),
         "/proc/stat: cpu ".to_string(),
         format!("{main_thread}/stat: {vmm} (fc-fake-vmm) "),
         format!("{main_thread}/schedstat: "),

@@ -252,7 +252,7 @@ impl Rig {
             .await
     }
 
-    async fn serve_coordinator(
+    pub(crate) async fn serve_coordinator(
         &mut self,
         view: Arc<dyn proxenos_ipc::MembershipView>,
         posture: Posture,
@@ -409,6 +409,10 @@ struct SetAnd {
 impl proxenos_ipc::MembershipView for SetAnd {
     fn admits(&self, id: &proxenos_ipc::MeshId) -> bool {
         *id == self.extra || self.set.contains(id)
+    }
+
+    fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
+        Vec::new()
     }
 
     /// A seat's join endpoint carries the seat's rule (coordinator-roles part

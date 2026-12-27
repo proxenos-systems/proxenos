@@ -104,6 +104,22 @@ What stays, and is accepted:
   closed port keeps its direct dials out;
 - the rule holds only on a box that follows it.
 
+### The relayed part (2026-12-26)
+
+This part was opened again and is closed. The close above says that a dial by relay is not covered
+by the closed port, and that nothing limits one source's share of the 64 slots. The second is now
+right for direct dials only. A dial that comes by relay has a share: 4 slots for one endpoint id,
+and on a hosted relay 16 for one mesh, with the last 16 kept for a mesh that holds none
+(`COORDINATOR_RELAYED_PER_ID`, `COORDINATOR_RELAYED_PER_MESH` and `LAST_SLOTS_FOR_NEW_MESHES`,
+`crates/proxenos-ipc/src/transport.rs`). Past it a dial is left unanswered. Pins, in
+proxenos-ipc: `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
+`only_a_seats_endpoint_shares_out_its_handshake_slots`,
+`one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
+`the_last_slots_go_to_meshes_that_hold_none`. In proxenos-agora, over a real relay, that together
+they leave room for another mesh: `one_endpoint_over_the_relay_cannot_hold_every_slot` and
+`one_mesh_over_the_relay_cannot_hold_every_slot`. For direct dials the close stands as written,
+with the closed port.
+
 ## Related
 
 - Operator ruling rr-join-r2-flood-1 (the rulings ledger).
