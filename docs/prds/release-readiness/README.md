@@ -3081,8 +3081,10 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
   `t6/06`, `t6/07` and `t6/08`.
   **Since 2026-12-26 (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2):** when both stop calls fail, or the
-  helper holds no handle, Windows' own list decides, and our VM is ended by its id. Owed `t6/08` has the live run after
-  a restart of Windows' VM service, what in it is an inference, and what no run shows.
+  helper holds no handle, Windows' own list decides, and our VM is ended by its id. A VM that the helper holds is gone
+  only when two lists 3 s apart lack it (rr-operator-vm-stop-two-lists-1). `t6/08` was closed with that on 2026-12-27
+  (#1117). It has the live run after a restart of Windows' VM service, what in it is an inference, and what no run
+  shows. `t6/06` and `t6/07` stay open.
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
   strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
   helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves). Spliced at `155e4ff6` on a Windows
