@@ -45,7 +45,7 @@ pub const UNLISTED_GROUP: &str = "unlisted";
 
 /// The length of an `at=` value: RFC 3339, whole seconds, `Z` — the `time`
 /// crate formats a four-digit year only, so this is every value's length.
-const RFC3339_SECONDS_LEN: usize = "2026-01-01T00:00:00Z".len();
+pub(crate) const RFC3339_SECONDS_LEN: usize = "2026-01-01T00:00:00Z".len();
 
 /// How long [`EgressNotice::close`] waits for a notice being written. A write
 /// takes one blocking thread, and with the pool full it waits for one, which
@@ -53,7 +53,7 @@ const RFC3339_SECONDS_LEN: usize = "2026-01-01T00:00:00Z".len();
 #[cfg(unix)]
 const CLOSE_DEADLINE: Duration = Duration::from_secs(5);
 
-const fn longest(items: &[&str]) -> usize {
+pub(crate) const fn longest(items: &[&str]) -> usize {
     let mut max = 0;
     let mut i = 0;
     while i < items.len() {
@@ -778,7 +778,7 @@ mod tests {
 #[cfg(all(test, unix))]
 mod control_dir_tests {
     use super::*;
-    use crate::agent::{AGENT_REFUSAL_FILENAME, RefusalNotice};
+    use crate::agent::{AGENT_REFUSAL_FILENAME, RefusalLine, RefusalNotice};
     use crate::egress::EGRESS_REFUSAL_FILENAME;
 
     fn read(dir: &std::path::Path, name: &str) -> String {
@@ -903,7 +903,9 @@ mod control_dir_tests {
         let dir = tempfile::tempdir().unwrap();
         let ssh = RefusalNotice::control_dir(dir.path().to_path_buf());
         let egress = EgressNotice::control_dir(dir.path().to_path_buf());
-        ssh.publish(decline.into()).await.unwrap();
+        ssh.publish(RefusalLine::shared("approval_declined", decline.into()))
+            .await
+            .unwrap();
         for n in 0..50 {
             let reason = NETWORK_DENIAL_REASONS[n % NETWORK_DENIAL_REASONS.len()];
             egress
@@ -930,7 +932,9 @@ mod control_dir_tests {
             .await
             .unwrap();
         let lines = read(dir.path(), EGRESS_REFUSAL_FILENAME);
-        ssh.publish(decline.into()).await.unwrap();
+        ssh.publish(RefusalLine::shared("approval_declined", decline.into()))
+            .await
+            .unwrap();
         assert_eq!(read(dir.path(), AGENT_REFUSAL_FILENAME), decline);
         assert_eq!(read(dir.path(), EGRESS_REFUSAL_FILENAME), lines);
         assert_eq!(lines.lines().count(), 2, "{lines}");
@@ -942,7 +946,9 @@ mod control_dir_tests {
     async fn the_egress_slot_and_the_ssh_slot_are_separate() {
         let (ssh, ssh_slot) = RefusalNotice::slot();
         let (egress, egress_slot) = EgressNotice::slot();
-        ssh.publish("decline\n".into()).await.unwrap();
+        ssh.publish(RefusalLine::shared("approval_declined", "decline\n".into()))
+            .await
+            .unwrap();
         egress.refused("pypi.org", 443, "internal").await.unwrap();
         assert_eq!(ssh_slot.borrow().as_deref(), Some("decline\n"));
         let content = egress_slot.borrow().clone().unwrap();

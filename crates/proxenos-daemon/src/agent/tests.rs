@@ -1946,7 +1946,7 @@ fn assert_notice(line: &str, reason: &str, key: Option<&TestKey>, t0: time::Offs
 /// when the client reads the refusal (the door publishes BEFORE it answers
 /// — the flow's step 9); an `audit` advisory collapse is served and writes
 /// nothing; and an `off`-posture STRUCTURAL refusal writes too, with `key=-`
-/// ("the latest refusal of ANY reason").
+/// (the notice holds refusals of ANY reason).
 #[tokio::test]
 async fn a_refusals_notice_is_on_disk_when_it_is_answered_and_only_a_refusal_writes() {
     // `on`, no grant: identities served, then a sign refused at the pre-check.
@@ -2126,17 +2126,18 @@ async fn two_sandboxes_on_one_door_keep_their_own_notices() {
     );
     assert_notice(&other_file().unwrap(), "forbidden_type", None, t0);
 
-    // A later refusal in the second sandbox leaves the first's notice alone.
+    // A later refusal in the second sandbox leaves the first's notice alone,
+    // and goes above the second's own older line (`future/0214`).
     let first = rig.notice_file().unwrap();
+    let older = other_file().unwrap();
     let refused = exchange(&mut other_client, &sign_request(&rig.other, &sshsig("git"))).await;
     assert_eq!(refused.kind(), 5);
     assert_eq!(rig.notice_file().unwrap(), first);
-    assert_notice(
-        &other_file().unwrap(),
-        "key_not_covered",
-        Some(&rig.other),
-        t0,
-    );
+    let both = other_file().unwrap();
+    let newest = both
+        .strip_suffix(older.as_str())
+        .expect("the older line stays, below the new one");
+    assert_notice(newest, "key_not_covered", Some(&rig.other), t0);
 
     stop.cancel();
     other_stop.cancel();

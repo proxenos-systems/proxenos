@@ -323,7 +323,7 @@ change the outcome would teach the human to touch without reading.
 | Approval response | Factor signature over the request, factor provenance | Factor → daemon | RAM; the decision lands in the audit chain | Signature discarded after verification; the audit row is permanent |
 | Audit row | Factor class and provenance when engaged, scope, allowance consumed, recorded spend and outcome; `approved` on approved-then-lapsed denials only | Daemon → local audit chain | Local hash-chained store | Permanent, append-only |
 | Factor enrollment (amended 2026-09-29) | A Mac factor's public key and its Secure-Enclave-wrapped key handle, the factor kind and policy | Enrollment → local disk → daemon | A local file, owner-only | Until re-enrollment or removal |
-| Refusal notice (amended 2026-09-29) | The latest refusal's reason, key fingerprint, timeout and a fixed gloss — registered strings only | Daemon → the sandbox that asked | Inside that sandbox only | Overwritten; ends with the sandbox |
+| Refusal notice (amended 2026-09-29 and 2026-12-27) | One line per reason, and per key for at most 16 keys that a grant covers: the latest refusal's time, reason, key fingerprint, timeout and a fixed gloss — registered strings only | Daemon → the sandbox that asked | Inside that sandbox only | Each line until a newer one takes its place; ends with the sandbox |
 
 No approval artifact crosses a machine boundary in this ADR. The fleet-scoped
 case is `future/0097`'s and its inventory is there.

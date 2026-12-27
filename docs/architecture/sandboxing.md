@@ -334,7 +334,8 @@ identities and signatures only. Per PRD decisions 2–6
   tier the guest's clock may differ from it by an unmeasured skew, so
   comparing `at=` with a guest-side attempt time is only as reliable as the
   guest's clock sync. It is never the SSH notice's file: a
-  background egress refusal cannot replace `agent-refusal`. The container
+  background egress refusal cannot replace `agent-refusal`, which keeps one
+  line per (key, reason), the newest first (`invariants.md`). The container
   tier writes it into the read-only control directory before the refusal is
   answered; AVF and Firecracker get it as control frame tag 21, which may
   land just after the answer (as tag 18's SSH notice may). HCS gets no file yet: its guest has a read-only

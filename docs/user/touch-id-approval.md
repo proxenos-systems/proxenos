@@ -268,18 +268,30 @@ this sandbox; why: /run/proxenos/agent-refusal` instead. Every other key the
 sandbox is shown, and every key at `off` and `audit`, carries that second
 pointer too, because some requests are refused at every posture.
 
-**The notice, for harness authors.** Every refusal leaves one line in
-`/run/proxenos/agent-refusal` inside the sandbox:
+**The notice, for harness authors.** Every refusal leaves a line in
+`/run/proxenos/agent-refusal` inside the sandbox, the newest first:
 
 ```
 proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="the operator did not approve within the timeout; ask your user before retrying"
 ```
 
-- **It holds the latest refusal for this sandbox,** of any reason. `at=` is
-  when it was written, in UTC, to the second.
-- **Match it to your request by time.** The refusal and the notice travel
-  separately, so to read the line for YOUR request, poll briefly until `at=` is
-  no earlier than the moment you sent the request, floored to the second.
+- **It holds this sandbox's refusals,** one line for each key and reason, each
+  with the latest time it happened. `at=` is that time, in UTC, to the second.
+- **Read every line, not only the first.** After a decline, a second try with
+  another key puts its own refusal on top; the decline is still below it.
+- **A line stays until a newer one of the same kind replaces it.** A decline can
+  still stand there after you have said yes to a later request, so compare the
+  times. The line doesn't name the destination: a second decline of the same key,
+  for another server, replaces the first.
+- **Keys that no grant covers for this sandbox share one line per reason,**
+  which names the latest of them. So do all keys at `off`, and any past the
+  first 16.
+- **Find your request's lines by what is new.** Read the file before the request.
+  After a refusal, poll briefly until a line is new or has a later `at=`, then read
+  every such line; they can also belong to other keys or requests. If nothing
+  changes, read the lines with your key. Don't compare `at=` with your own clock:
+  it is the host's, and a VM's can differ. `key=-` names no key, and a shared line
+  names only the latest one.
 - **Every value comes from a fixed list.** Nothing in the line is a byte from
   the guest, except the fingerprint of the key the request named. `key=` and
   `timeout_secs=` are `-` when they do not apply.
@@ -289,7 +301,7 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   |---|---|
   | `prompt_unavailable` | this sandbox may not ask for approval; the request is outside what was pre-approved |
   | `approval_timeout` | the operator did not approve within the timeout; ask your user before retrying |
-  | `approval_declined` | the operator declined this request; do not retry without asking your user |
+  | `approval_declined` | the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user |
   | `approval_failed` | the approval factor did not approve this request; tell your user |
   | `approval_withdrawn` | withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance) |
   | `budget_exhausted` | the grant covering this request has no uses left; do not retry until it is reissued; ask your user |
