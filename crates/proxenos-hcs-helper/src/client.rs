@@ -104,7 +104,8 @@ impl HelperClient {
 
     /// Ask the helper to shut down + drop the handle (terminating the UVM).
     /// Idempotent on the helper side: a `vm_id` that Windows does not know succeeds. One
-    /// that only the helper does not know is stopped by its id, if proxd made it.
+    /// that only the helper does not know is stopped by its id if Windows lists it as ours;
+    /// else, as when Windows has lost its owner, the call is an error.
     ///
     /// Bounded, the connect included: the caller holds the sandbox's cleanup gate
     /// across it, and a helper that cannot make its next pipe instance leaves

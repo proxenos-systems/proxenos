@@ -219,7 +219,8 @@ impl ComputeSystem {
     }
 
     /// Open the compute system `id`, which another handle or another process made. The
-    /// caller has seen [`Listed::Ours`] for it.
+    /// caller has seen [`Listed::Ours`] for it, or [`Listed::Unowned`] for one that it made
+    /// itself and still holds.
     pub fn open(id: Guid) -> Result<Self, HcsError> {
         let id_w = wide(&id.to_string());
         let mut system: HCS_SYSTEM = ptr::null_mut();

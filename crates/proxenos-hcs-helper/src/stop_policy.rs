@@ -45,7 +45,9 @@ pub enum Stop {
 /// restart of Windows' VM service has made useless, and for an id that this helper
 /// does not hold, since it may itself have restarted. Then `look_up` decides: a VM
 /// that Windows does not list is gone, ours is opened anew and ended by
-/// `terminate_by_id`, and another owner's is an error and not touched.
+/// `terminate_by_id`, and another owner's is an error and not touched. That restart also
+/// makes Windows forget the owner, so a VM listed without one is ours only when this
+/// helper made it and still holds it; else it may be anybody's, and is an error too.
 ///
 /// Blocks for as long as these calls do.
 pub fn stop_uvm<H>(
@@ -56,9 +58,15 @@ pub fn stop_uvm<H>(
     look_up: impl FnOnce() -> Result<Listed, HcsError>,
     terminate_by_id: impl FnOnce() -> Result<(), HcsError>,
 ) -> Result<Stop, HcsError> {
-    let stop_by_id = || match look_up()? {
+    let stop_by_id = |held: bool| match look_up()? {
         Listed::No => Ok(Stop::Unknown),
-        Listed::Ours => stopped(terminate_by_id()).map(|()| Stop::Confirmed),
+        Listed::Unowned if !held => Err(HcsError::Handle {
+            context: "stop by id",
+            detail: "Windows lists this VM without an owner, as after a restart of its VM \
+                     service, and this helper does not hold it; it is left alone. An \
+                     administrator can end it with `hcsdiag kill` and its id",
+        }),
+        Listed::Ours | Listed::Unowned => stopped(terminate_by_id()).map(|()| Stop::Confirmed),
         Listed::Anothers => Err(HcsError::Handle {
             context: "stop by id",
             detail: "Windows lists this VM with another owner; it is left alone",
@@ -66,7 +74,7 @@ pub fn stop_uvm<H>(
     };
     let vm = vms.lock().expect("vm map poisoned").get(&vm_id).cloned();
     let Some(vm) = vm else {
-        return stop_by_id();
+        return stop_by_id(false);
     };
     match shutdown(&vm) {
         Ok(()) => {}
@@ -76,7 +84,7 @@ pub fn stop_uvm<H>(
             },
         ) => {
             tracing::warn!(%vm_id, error = %e, "the VM's handle is dead; stopping it by its id");
-            stop_by_id()?;
+            stop_by_id(true)?;
         }
         Err(e) => {
             tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; terminating");
@@ -192,7 +200,7 @@ mod tests {
     /// Owed release-readiness/t6/08. A handle from before a restart of Windows' VM service
     /// answers `0x800706b5` for a VM that runs on, and a helper that restarted holds none:
     /// then Windows' own list decides. "Gone" is said only when Windows does not list the
-    /// VM, and nothing but ours is opened.
+    /// VM, and nothing but ours is opened: without an owner, only one that is held.
     #[test]
     fn a_vm_without_a_handle_that_answers_is_stopped_by_its_id() {
         const DEAD: u32 = 0x8007_06b5;
@@ -202,17 +210,20 @@ mod tests {
         /// when it may not run; the stop or a part of its error.
         type Row = (Result<Listed, u32>, Option<u32>, Result<Stop, &'static str>);
         for holds in [true, false] {
-            let gone = if holds {
-                Stop::Confirmed
+            let (gone, unowned): (_, Row) = if holds {
+                let ended = Ok(Stop::Confirmed);
+                (Stop::Confirmed, (Ok(Listed::Unowned), Some(0), ended))
             } else {
-                Stop::Unknown
+                let refused = Err("without an owner");
+                (Stop::Unknown, (Ok(Listed::Unowned), None, refused))
             };
-            let rows: [Row; 8] = [
+            let rows: [Row; 9] = [
                 (Ok(Listed::No), None, Ok(gone)),
                 (Ok(Listed::Ours), Some(0), Ok(Stop::Confirmed)),
                 (Ok(Listed::Ours), Some(STOPPED), Ok(Stop::Confirmed)),
                 (Ok(Listed::Ours), Some(DENIED), Err("0x8037011b")),
                 (Ok(Listed::Ours), Some(DEAD), Err("0x800706b5")),
+                unowned,
                 (Ok(Listed::Anothers), None, Err("another owner")),
                 (Err(DENIED), None, Err("0x8037011b")),
                 (Err(DEAD), None, Err("0x800706b5")),

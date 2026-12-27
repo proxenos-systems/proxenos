@@ -24,7 +24,10 @@ pub enum Listed {
     No,
     /// It does, and the owner is [`VM_OWNER`].
     Ours,
-    /// It does, with another owner or with none.
+    /// It does, and names no owner: so it listed a VM of ours after a restart of its VM
+    /// service (measured on a Windows box, 2026-12-26). Others' may stand there so too.
+    Unowned,
+    /// It does, with another owner.
     Anothers,
 }
 
@@ -51,11 +54,14 @@ pub(crate) fn find(list: &str, id: Guid) -> Result<Listed, HcsError> {
         if Guid::from_str(&system.id).ok() != Some(id) {
             continue;
         }
-        // Compared whole: this crate's smoke tests own theirs as `proxenos-hcs-smoke`.
-        if system.owner.as_deref() != Some(VM_OWNER) {
-            return Ok(Listed::Anothers);
+        // Were an id there twice, the entry that says least for us decides.
+        match system.owner.as_deref() {
+            None => found = Listed::Unowned,
+            // Compared whole: this crate's smoke tests own theirs as `proxenos-hcs-smoke`.
+            Some(VM_OWNER) if found == Listed::No => found = Listed::Ours,
+            Some(VM_OWNER) => {}
+            Some(_) => return Ok(Listed::Anothers),
         }
-        found = Listed::Ours;
     }
     Ok(found)
 }
@@ -90,9 +96,13 @@ mod tests {
                 format!("[{}]", entry(&id.to_uppercase(), ours)),
                 Listed::Ours,
             ),
-            (format!("[{}]", entry(&id, "")), Listed::Anothers),
+            (format!("[{}]", entry(&id, "")), Listed::Unowned),
             (
                 format!("[{}]", entry(&id, r#""Owner":null,"#)),
+                Listed::Unowned,
+            ),
+            (
+                format!("[{}]", entry(&id, r#""Owner":"","#)),
                 Listed::Anothers,
             ),
             (
@@ -107,9 +117,18 @@ mod tests {
                 format!("[{}]", entry(&id, r#""Owner":"Proxenos","#)),
                 Listed::Anothers,
             ),
-            // Windows lists an id once. Were it there twice, one other owner decides.
+            // Windows lists an id once. Were it there twice, the entry that says least
+            // for us decides, in either order.
             (
                 format!("[{},{}]", entry(&id, ours), entry(&id, "")),
+                Listed::Unowned,
+            ),
+            (
+                format!("[{},{}]", entry(&id, ""), entry(&id, ours)),
+                Listed::Unowned,
+            ),
+            (
+                format!("[{},{}]", entry(&id, ""), entry(&id, r#""Owner":"WSL","#)),
                 Listed::Anothers,
             ),
         ] {
