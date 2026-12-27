@@ -1029,7 +1029,11 @@ links here rather than carrying the detail inline.
      arm64 runner would not remove the difference by itself: with no `rust-src`
      on either side, a Mac and an arm64 Linux container give different bytes.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
-  unproven. (The DMG-skip observation below predates the fix: the `release`
+  unproven. *(2026-12-27: `release.yml` now builds both guests with Debian's packages
+  of one committed day and a compiler container of ours, the macOS one on an arm64
+  runner, and makes no draft unless a rebuild on fresh machines gave the same bytes.
+  The half stays open until a tag has run so: `owed/release-readiness/t9/163`.)*
+  (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
   the macOS build outright — which is what the first dry-run showed
   (`release: skipped`). With guest-image green, a branch dispatch now RUNS
