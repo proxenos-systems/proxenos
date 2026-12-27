@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Before 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the lane that built `future/0240`
-> **Fixed:** fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none the verdict comes from an advisory feed outside the repository that changes daily, so no test here can hold it; run none; applies when always
+> **Fixed:** fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none a test is possible, with made-up advisories in a local database as `future/0240` shows, but none is built, so a later edit could take a setting out unseen; run none; applies when always
 
 ## The gap
 
@@ -27,7 +27,8 @@ What it hides today, measured 2026-12-23 with cargo-deny 0.20.2 and `unsound = "
 ## Bounds
 
 - The two configurations that `future/0240` added, for the iOS and macOS libraries, set both.
-- The table's fourth column was read in the sources of the locked versions. No build or test ran with the updated locks.
+- The table's fourth column was read in the sources of the locked versions. When this was filed, no build or test had
+  run with the updated locks.
 - *(Note, 2026-12-27: #1114 moved Tauri to 2.13.1 and with it `glib` to 0.22.11, so RUSTSEC-2024-0429 is fixed and
   there is no risk to accept. Measured on `main` at 5dcf30ac with cargo-deny 0.20.2, advisory-db 3efcfee5 and
   `unsound = "all"`: the root check fails on RUSTSEC-2026-0221 alone.)*

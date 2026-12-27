@@ -7,7 +7,7 @@
 # Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 #       (PR-blocking in ci.yml's ee job, the only enforcer: scripts/gate.sh runs
 #       no cargo-deny step)
-#       cargo deny --manifest-path ee/Cargo.toml check advisories
+#       cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check advisories
 #       (scheduled, non-blocking: advisories.yml)
 
 [graph]
