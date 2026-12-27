@@ -4,7 +4,7 @@
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** The first release (operator, 2026-12-27).
+> **Blocking:** None by itself. The step before a release is `t9/181`, Gate RELEASE.
 > **Filed:** 2026-12-27 — the local review of `t9/175`
 
 ## The gap
@@ -27,14 +27,9 @@ cleared it.
   - `zbus` 4.4.0 (RUSTSEC-2026-0724) stands in the root lock as an optional dependency of `keyring` that we do not turn on.
     It is not built, and the root check passes with that advisory in the database (shown with a2b2d223).
   - `p9`, our vendored copy: `future/0172`. The lock of `spikes/iroh-mesh`: `t9/176`.
-- The release workflow checks no advisories, with or without a number.
+- The release workflow checks no advisories at all: `t9/181`.
 
 ## Candidate fix
 
-Chosen by the operator (rr-operator-advisory-release-1), in a PR of its own:
-
-- The usual check of all four locks becomes the first job of `release.yml`, and every build waits for it.
-- `docs/build/release.md` gets a step by hand for advisories without a number, beside the one for `p9`: `cargo-deny` runs once
-  more, offline, on a copy of the database in which each such entry has a made-up number of its own. With one number for
-  all of them, `cargo-deny` keeps the first entry and drops the others with only a warning (shown with 0.20.2).
-- The daily check stays as it is. A red on a made-up number could not be accepted in writing.
+Chosen by the operator (rr-operator-advisory-release-1): a step by hand before each release, `t9/181`. The daily check
+stays as it is: a red on a made-up number could not be accepted in writing.

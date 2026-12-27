@@ -364,7 +364,7 @@
 
 **[180](./180-the-daily-advisory-check-does-not-report-an-advisory-that-has-no-number-yet.md)** The daily advisory check does not report an advisory that has no number yet — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/181: unfiled -->
+**[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/182: unfiled -->
 
