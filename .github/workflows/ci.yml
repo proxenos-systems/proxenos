@@ -334,10 +334,13 @@ jobs:
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
     # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
-    # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
-    # a cold run, after a toolchain bump, is longer. The queue's check timeout
-    # (120) bounds it from above.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    # gets 105. 75 of it is the linux-app-build budget: hosted was ~26 min warm
+    # (1585 s) and a cold run, after a toolchain bump, is longer. The other 30
+    # are for the hosted Firecracker steps at the end, whose own limits add up
+    # to that: `continue-on-error` does not cover this limit, so without them a
+    # step that hangs could cancel the job after every check had passed. The
+    # queue's check timeout (120) bounds it from above.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 105 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
         # First, so that the addresses `hostname -I` gives are masked in every later line.
@@ -847,7 +850,7 @@ jobs:
         # Built here and not taken from guest-image-firecracker: that would need
         # an artifact, which anyone can download, with its sources beside it.
         # Only with main's kernel: compiling one makes the image step take 20
-        # minutes (1203 s in run 49951761422), too long beside this job's 75.
+        # minutes (1203 s in run 49951761422), more than this step's 15.
         # So a change of the kernel or of build.sh gets no live test here.
         id: hosted-guest
         if: steps.hosted-kernel.outputs.cache-hit == 'true'

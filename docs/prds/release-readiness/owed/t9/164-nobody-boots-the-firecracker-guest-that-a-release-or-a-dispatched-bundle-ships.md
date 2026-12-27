@@ -15,6 +15,10 @@ on a dispatch in `ci.yml` and `branch-bundles.yml`, and at a release tag in `rel
 image. The hosted jobs do not try: our texts say that a hosted runner has no `/dev/kvm`, and nobody has measured
 that lately.
 
+(Note 2026-12-27: measured since. A hosted runner has a `/dev/kvm` that a job can open, and the live Firecracker
+tests passed there: rr-operator-hosted-fc-1, PR #1115. The first of the three ways below is therefore possible;
+the choice stays the operator's.)
+
 The self-hosted `linux` lane boots a guest on every pull request and queue run. Until #1019 that was the hosted
 build of the same run; since then it is the lane's own build of the same commit. In run 51184347895 the two were
 the same bytes (sha256 `e1f1ae3a…`). They can differ when Debian publishes a package between two builds, and
