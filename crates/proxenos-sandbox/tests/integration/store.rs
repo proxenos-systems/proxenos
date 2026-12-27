@@ -118,7 +118,7 @@ async fn seed_capability(pool: &SqlitePool, owner: UserId, session: SessionId) -
 
 fn make_spec() -> SandboxSpec {
     SandboxSpec {
-        kind_requested: SandboxKindRequest::Native,
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 256 * 1024 * 1024,
             cpu_millicores: 500,
@@ -177,7 +177,7 @@ fn make_record(
     let sandbox = Sandbox {
         recipe_content_hash: spec.recipe_content_hash.clone(),
         id: SandboxId(Uuid::new_v4()),
-        kind: SandboxKind::NativeLinux,
+        kind: SandboxKind::NativeLinuxVm,
         name: "task-abc-agent-0".into(),
         owner_user: owner,
         owning_task: None,
@@ -470,7 +470,7 @@ async fn sandbox_round_trip() {
         .unwrap()
         .expect("inserted sandbox should be retrievable");
     assert_eq!(got.sandbox.id, record.sandbox.id);
-    assert_eq!(got.sandbox.kind, SandboxKind::NativeLinux);
+    assert_eq!(got.sandbox.kind, SandboxKind::NativeLinuxVm);
     assert_eq!(got.sandbox.owner_user, owner);
     assert_eq!(got.sandbox.created_by_session, session);
     assert_eq!(got.sandbox.authorizing_capability, cap);

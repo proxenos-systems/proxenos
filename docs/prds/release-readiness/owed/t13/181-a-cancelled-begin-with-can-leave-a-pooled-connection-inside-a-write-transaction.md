@@ -31,7 +31,7 @@ A leftover capability is of little use after a restart, by the code. `check` ref
 
 The cause first: a test on a one-connection pool that drops `begin_with` in its second wait, and shows that the connection comes back inside a transaction. No fix is written before that test is red. Then one of these, not chosen yet:
 
-1. Move to sqlx 0.9. Its `begin` makes the guard before it sends BEGIN, and has no second wait (read in 0.9.0). It needs Rust 1.94, and our stated minimum is 1.91.
+1. Move to sqlx 0.9. Its `begin` makes the guard before it sends BEGIN, and has no second wait (read in 0.9.0). It needs Rust 1.94, and our stated minimum is 1.92.
 2. One helper for every write transaction, which runs `begin_with` in a task of its own, so a dropped caller cannot cut it short. A `Transaction` nobody takes rolls back when it is dropped.
 3. A pool hook that closes a connection released while still inside a transaction (`is_in_transaction`). It catches the leak whatever its cause, and cures none.
 

@@ -28,6 +28,7 @@ root's is ignored with a WARN, and the seat starts on the kit's grant set, which
 - The runbook's section 13 gives the step by hand: copy the kit's `mesh/snapshot.kept.bin` over the live one while the
   seat is stopped.
 - Read in the scripts, not run.
+- A switch to another root and back by hand is an accepted limit: the fix below covers the kits only.
 
 ## Candidate fix
 

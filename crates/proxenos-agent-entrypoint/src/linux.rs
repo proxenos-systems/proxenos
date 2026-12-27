@@ -113,7 +113,7 @@ pub fn run() {
     // are namespaced like the mount plan and applied here — before the
     // control loop, while the process is still single-threaded. No-op
     // on the Linux container path (libcontainer carries the OCI env).
-    if let Err(e) = apply_env_from_cmdline() {
+    if let Err(e) = apply_env_from_cmdline(&read_proc_cmdline()) {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
     }
@@ -883,9 +883,8 @@ fn run_tool(program: &str, args: &[&str], ok: &[i32]) -> Result<(), String> {
 /// No-op on the Linux container path (no `proxenos.transport=vsock`):
 /// libcontainer delivers that backend's env through the OCI process
 /// spec.
-fn apply_env_from_cmdline() -> Result<(), String> {
-    let cmdline = read_proc_cmdline();
-    let toks = parse_cmdline(&cmdline);
+fn apply_env_from_cmdline(cmdline: &str) -> Result<(), String> {
+    let toks = parse_cmdline(cmdline);
     if !is_vm_transport(&toks) {
         return Ok(());
     }
@@ -4030,6 +4029,20 @@ mod tests {
         // splitn(2, '=') keeps everything after the first '='.
         let m = parse_cmdline("env=KEY=VALUE");
         assert_eq!(m.get("env"), Some(&"KEY=VALUE"));
+    }
+
+    /// The last value is the one with the highest index, as a number, wherever it
+    /// stands on the line. The guest's half of why a sandbox that names one of proxd's
+    /// folder lists itself changes nothing; that proxd's own come last is pinned in
+    /// proxenos-sandbox (`a_specs_own_landlock_paths_do_not_stand`).
+    #[test]
+    fn a_variable_that_is_given_twice_takes_its_last_value() {
+        apply_env_from_cmdline(
+            "proxenos.transport=vsock proxenos.env.10=PROXENOS_LANDLOCK_RW_PATHS=/tmp \
+             proxenos.env.9=PROXENOS_LANDLOCK_RW_PATHS=/",
+        )
+        .unwrap();
+        assert_eq!(std::env::var("PROXENOS_LANDLOCK_RW_PATHS").unwrap(), "/tmp");
     }
 
     #[test]

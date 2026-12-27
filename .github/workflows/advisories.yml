@@ -96,7 +96,7 @@ jobs:
               summary "A conservative \`cargo update\` clears the advisory failure. Run it locally, review the lockfile diff, and land it through a normal PR."
             else
               summary "### Root workspace: no mechanical fix"
-              summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.91 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
+              summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.92 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
             fi
           fi
           if [ "${{ steps.ee.outcome }}" = "failure" ]; then
