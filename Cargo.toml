@@ -36,7 +36,7 @@ exclude = [
 # version at first seed.
 version = "0.31.1"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.92"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 # Guardrail: no workspace crate is published to crates.io (the core ships as the

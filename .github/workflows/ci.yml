@@ -3563,7 +3563,7 @@ jobs:
           cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 
   msrv:
-    # `rust-version = "1.91"` (Cargo.toml, ee/Cargo.toml) is the oldest
+    # `rust-version = "1.92"` (Cargo.toml, ee/Cargo.toml) is the oldest
     # compiler we promise, and until this job nothing built at it. COMPILE
     # ONLY: `check` proves neither the tests, the desktop app (the `desktop`
     # feature stays off) nor macOS or Windows. `--locked` means only a PR that
@@ -3587,10 +3587,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Rust 1.91.0 (the MSRV, not rust-toolchain.toml's pin)
+      - name: Rust 1.92.0 (the MSRV, not rust-toolchain.toml's pin)
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustc +1.91.0 -vV
+          rustup toolchain install 1.92.0 --profile minimal
+          rustc +1.92.0 -vV
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
         # The linux lane's hosted set, for the same build scripts, plus
         # pcsc-lite for proxenos-factor and proxenos-piv-card (which the
@@ -3598,16 +3598,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: Provide empty prebuilt base image
         # proxenos-sandbox's build.rs would build the real base image (podman
-        # and a musl std the minimal 1.91 toolchain lacks); a check needs
+        # and a musl std the minimal 1.92 toolchain lacks); a check needs
         # neither, so point the documented hatch at an empty file.
         run: |
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: check at 1.91 (root workspace)
-        run: cargo +1.91.0 check --workspace --features proxenos-prover/smt --locked
-      - name: check at 1.91 (ee/)
-        run: cargo +1.91.0 check --manifest-path ee/Cargo.toml --workspace --locked
+      - name: check at 1.92 (root workspace)
+        run: cargo +1.92.0 check --workspace --features proxenos-prover/smt --locked
+      - name: check at 1.92 (ee/)
+        run: cargo +1.92.0 check --manifest-path ee/Cargo.toml --workspace --locked
 
   factor-helper:
     # proxenos-factor, the Linux YubiKey PIV approval helper (gortyn/phase-7,
