@@ -6204,7 +6204,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   structural, not procedural: the phone allocates the UUID at approval
   (`SecRandomCopyBytes` + RFC 9562 v4 bits, collision-refusing), a removed
   member can never return as `existing`, and retired identifiers persist as
-  (uuid, last-petname) tombstones in the phone Baseline — a ceremony
+  tombstones in the phone Baseline (the uuid, the last petname and, since
+  owed t9/51, the endpoint and capability key the member held, which the
+  review compares every new entry with) — a ceremony
   presenting one refuses BY NAME, making G5's revival detectable on the
   signing device rather than merely forbidden. The name-era identifiers
   (`mac`, `odin`, …) retired wholesale at epoch 18 and are tombstoned;
@@ -6397,7 +6399,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the first v3 diff shows every relay as an ADDITION), and the recorded
   EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
   petname map + tombstone set follow the same Codable-OPTIONAL
-  precedent. The signer still owns epoch monotonicity against its own
+  precedent. A tombstone's endpoint and capability key are optional too:
+  one written before them decodes with neither and warns of nothing; their
+  stored names never change; and an app from before them drops them at its
+  next signing. The signer still owns epoch monotonicity against its own
   baseline (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
   guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
