@@ -149,8 +149,10 @@ agent door of a sandbox on the Mac the operator sits at.
 - **The refusals.** Unanswered, declined, failed or withdrawn asks deny with a
   typed reason, and the agent is TOLD why, in its own ssh error line and in a
   notice file inside the sandbox. *(2026-12-27: told is not learned. In a
-  repository without notes one of three agents never opened the file, and one
-  opened it after a later refusal had replaced the decline:
+  repository without notes, in the scored runs, one of three agents never
+  opened the file, and one opened it after a later refusal had replaced the
+  decline; in three more runs with a second model no agent opened a notice or
+  named an SSH reason:
   [T13zf](../release-readiness/results/T13zf-attended-runs.md), `future/0214`.)*
 
 **What it cannot do is the point** (ADR 0034 decision 3): a touch can only
@@ -805,7 +807,8 @@ ruled one at a time. The kickoff's question number is in brackets.
        which P6-14 writes (review G10).
      - *Amended 2026-09-29 (6.0, G1, G5, G6, measured):*
        - the machine's share of an approval is about 0.3 s (G5), so even
-         15 s leaves the human about 14.7 s;
+         15 s leaves the human about 14.7 s (2026-12-27: not when the request
+         first waits out the time after a decline, `future/0334`);
        - GitHub, a Linux sshd and a macOS sshd each hold a pending
          `userauth` sign until about 120 s after CONNECT (G6). At the 30 s
          default an unanswered ask therefore ends `approval_timeout`, not

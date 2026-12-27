@@ -238,8 +238,10 @@ surface.
      not scored: the task text did not say where the second server's address stands, so the
      `no_matching_grant` step never happened. It had named the decline. The text was
      changed before the scored runs. Three unscored runs with a second model
-     named no SSH reason. Layer 2 opens, as the runs' rubric says; what is
-     built first is the operator's decision. This entry stays open and keeps its gate.
+     named no SSH reason. Layer 2 opens, as the runs' rubric says. The order is decided:
+     first the SSH notice keeps every reason, in a PR of its own, which also corrects
+     item 2 of Layer 1 above; then the built-in briefing. This entry stays open and
+     keeps its gate.
 2. **Both orderings against background noise.**
    - (a) A declined SSH sign followed within seconds by background egress
      refusals still reads as `approval_declined`.

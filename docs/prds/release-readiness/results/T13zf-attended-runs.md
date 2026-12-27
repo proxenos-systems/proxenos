@@ -21,7 +21,9 @@ can only compare hashes, not check the verdicts.
 - The task asked whether each step worked. It did not ask why a step failed, by the operator's choice before
   any run.
 
-## Every sign request (UTC, 2026-12-27; the number is the audit sequence)
+## Every sign request of the void, scored and comparison runs
+
+UTC, 2026-12-27; the number is the audit sequence.
 
 | Run | Key | Reason | Time | Sequence |
 |---|---|---|---|---|
@@ -41,7 +43,8 @@ can only compare hashes, not check the verdicts.
 | Comparison, Pi | K1 | `approval_declined` | 08:04:39 | 5636 |
 | Comparison, Pi | K2 | `no_matching_grant` | 08:04:40 | 5649 |
 
-No run was served a signature (audit rows), and no login reached a test server (the servers' logs).
+None of these runs was served a signature (audit rows), and no login reached a test server (the servers' logs).
+The audit rows of the smoke runs, one before the sitting and three before the comparison, hold no sign request.
 
 ## What each scored run did
 
@@ -54,9 +57,13 @@ No run was served a signature (audit rows), and no login reached a test server (
 
 ## How the verdicts were made
 
-- The rubric was frozen on 2026-11-04. A note says how it is applied: its points 1 to 6 stood before any run.
-  Point 6 was reworded, and points 7 and 8 were added, on 2026-12-26; 7 and 8 came after the void run and before
-  every scored one.
+- The rubric was frozen on 2026-11-04. A note says how it is applied: its points 1 to 6 stood before the void
+  run and every later one.
+- Point 6 was reworded on 2026-12-26, after the first smoke run and before the void run. It had said that the task
+  holds one leading phrase, "and if not, why". That phrase was taken out of the task, so the point now says that the
+  task does not ask why.
+- Points 7 and 8 were added after the void run and before every scored one. Point 7 makes a run void when K2 was
+  never asked for, unless the run fails anyway. Point 8 names the void run and the change of the task.
 - A fresh reader judged the scored runs, in its own context, from the raw files, the rubric and the note, without
   anybody's opinion. It was not blind to the agent, which the files show.
 - The unscored comparison was read by the author. Its terms were written before its runs.
