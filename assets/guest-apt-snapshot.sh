@@ -17,13 +17,15 @@
 #     the last steps of its image make.
 #
 # `use` moves Debian's sources file aside, and `finish` stops when it is not
-# there: a stage that the switch did not reach cannot ship.
+# there: a stage that the switch did not reach cannot ship. The same goes for the
+# setting that makes apt stop on a list it cannot fetch.
 set -eu
 stop() { echo "guest-apt-snapshot: $*" >&2; exit 1; }
 
 verb=${1:-} root=${2:-}
 sources=$root/etc/apt/sources.list.d/debian.sources
 aside=$root/etc/apt/debian.sources.live
+strict=$root/etc/apt/apt.conf.d/99guest-release
 
 case $verb in
 use)
@@ -55,6 +57,10 @@ Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 Check-Valid-Until: no
 END
+    # `apt-get update` alone succeeds without the lists it could not fetch, and the
+    # image would miss their packages in silence. As a file, this holds for every
+    # later update in the image too.
+    echo 'APT::Update::Error-Mode "any";' > "$strict"
     # The packages that came with the image move to the date too.
     # SOURCE_DATE_EPOCH keeps the build day out of what the upgrades write.
     export DEBIAN_FRONTEND=noninteractive SOURCE_DATE_EPOCH=1
@@ -67,12 +73,14 @@ finish)
     [ -n "$root" ] || stop "finish needs the root file system's folder"
     if [ -n "${DEBIAN_SNAPSHOT:-}" ]; then
         [ -f "$aside" ] || stop "the release mode did not reach this image; not packing it"
+        [ -f "$strict" ] || stop "apt was not told to stop on a missing list; not packing it"
         mv "$aside" "$sources"
+        rm "$strict"
         # Rosetta, which runs x86_64 steps on a Mac, leaves this behind.
         rm -rf "$root/root/.cache/rosetta"
         rmdir "$root/root/.cache" 2>/dev/null || true
     else
-        [ ! -e "$aside" ] || stop "an ordinary build holds a release build's sources; not packing it"
+        [ ! -e "$aside" ] && [ ! -e "$strict" ] || stop "an ordinary build holds a release build's apt settings; not packing it"
     fi
     shift 2
     # podman 5.7.0 lost the last step of three images and reported success.

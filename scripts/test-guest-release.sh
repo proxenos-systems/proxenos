@@ -75,7 +75,14 @@ echo "zstd $*" >>"$CALLS"
 while [ $# -gt 0 ]; do [ "$1" != -o ] || echo packed >"$2"; shift; done
 FAKE
 printf '#!/bin/sh\necho "tar $*" >>"$CALLS"\n' >"$tmp/bin/tar"
-printf '#!/bin/sh\necho "apt-get $*" >>"$CALLS"\n' >"$tmp/bin/apt-get"
+# With the settings that an update finds in the made-up root.
+cat >"$tmp/bin/apt-get" <<'FAKE'
+#!/bin/sh
+echo "apt-get $*" >>"$CALLS"
+[ "$1" = update ] || exit 0
+cat "$APT_ROOT"/etc/apt/apt.conf.d/* >>"$CALLS" 2>/dev/null
+exit "${FAKE_APT:-0}"
+FAKE
 printf '#!/bin/sh\necho /made-up-sysroot\n' >"$tmp/bin/rustc"
 # The made-up kernels get the sum that a row names.
 cat >"$tmp/bin/sha256sum" <<'FAKE'
@@ -104,9 +111,9 @@ expected() { sed -n 's/^KERNEL_SHA256=//p' "$here/../assets/$1-guest/build-kerne
 
 # A Debian root file system, its files stamped with the image's day.
 debian_root() {
-    root="$tmp/root"
+    root="$tmp/root"; export APT_ROOT="$root"
     rm -rf "${tmp:?}/root"
-    mkdir -p "$root/etc/apt/sources.list.d" "$root/var/lib/dpkg" "$root/var/lib/apt/lists" "$root/sbin" \
+    mkdir -p "$root/etc/apt/sources.list.d" "$root/etc/apt/apt.conf.d" "$root/var/lib/dpkg" "$root/var/lib/apt/lists" "$root/sbin" \
         || instrument "no root"
     echo "live mirror" >"$root/etc/apt/sources.list.d/debian.sources"
     touch -t 202612181200 "$root/var/lib/dpkg/status" || instrument "no image day"
@@ -209,13 +216,18 @@ fresh; row an-ordinary-build-takes-another-kernel 0 'sha256 = 0000' kernel firec
 export DEBIAN_SNAPSHOT=20261226T000000Z
 debian_root; : >"$CALLS"; row apt-takes-the-date 0 "packages as of $DEBIAN_SNAPSHOT" snapshot use "$root"
 called the-image-moves-to-the-date '^apt-get .*dist-upgrade'
+called a-missing-list-is-an-error '^APT::Update::Error-Mode "any";$'
 row the-date-is-in-the-sources 0 "debian-security/$DEBIAN_SNAPSHOT" cat "$root/etc/apt/sources.list.d/debian.sources"
 row a-release-root-finishes 0 '' snapshot finish "$root" sbin/proxenos-init
+row apt-has-its-own-settings-again 1 '' test -e "$root/etc/apt/apt.conf.d/99guest-release"
 row the-live-mirror-is-back 0 'live mirror' cat "$root/etc/apt/sources.list.d/debian.sources"
+debian_root; FAKE_APT=100 row a-failed-update-stops 100 '' snapshot use "$root"
 debian_root; DEBIAN_SNAPSHOT=20261115T000000Z row a-date-before-the-image 1 "lies before the Debian image's own" snapshot use "$root"
 debian_root; echo more >"$root/etc/apt/sources.list.d/other.sources"
 row another-source 1 "not the pinned Debian image's" snapshot use "$root"
 debian_root; row the-switch-did-not-reach-it 1 'did not reach this image' snapshot finish "$root" sbin/proxenos-init
+debian_root; snapshot use "$root" >/dev/null 2>&1; rm "$root/etc/apt/apt.conf.d/99guest-release"
+row a-release-root-without-the-strict-setting 1 'not told to stop on a missing list' snapshot finish "$root" sbin/proxenos-init
 debian_root; snapshot use "$root" >/dev/null 2>&1; rm "$root/sbin/proxenos-init"
 row a-release-root-without-its-last-step 1 'has no /sbin/proxenos-init' snapshot finish "$root" sbin/proxenos-init
 debian_root; snapshot use "$root" >/dev/null 2>&1
@@ -229,8 +241,10 @@ uncalled an-ordinary-image-runs-no-apt '^apt-get'
 row an-ordinary-root-finishes 0 '' snapshot finish "$root" sbin/proxenos-init
 debian_root; rm "$root/sbin/proxenos-init"
 row an-ordinary-root-without-its-last-step 1 'has no /sbin/proxenos-init' snapshot finish "$root" sbin/proxenos-init
-debian_root; DEBIAN_SNAPSHOT=$day snapshot use "$root" >/dev/null 2>&1
-row an-ordinary-build-of-a-release-root 1 "holds a release build's sources" snapshot finish "$root" sbin/proxenos-init
+debian_root; echo "live mirror" >"$root/etc/apt/debian.sources.live"
+row an-ordinary-build-of-a-release-root 1 "holds a release build's apt settings" snapshot finish "$root" sbin/proxenos-init
+debian_root; echo strict >"$root/etc/apt/apt.conf.d/99guest-release"
+row an-ordinary-build-with-the-strict-setting 1 "holds a release build's apt settings" snapshot finish "$root" sbin/proxenos-init
 
 # --- The command: scripts/rebuild-guest-image.sh in a checkout of its own ---
 unset DEBIAN_SNAPSHOT
