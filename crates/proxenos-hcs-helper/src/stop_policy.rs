@@ -27,7 +27,8 @@ const ALREADY_STOPPED: i32 = 0x8037_0110_u32 as i32;
 pub enum Stop {
     /// The helper holds no VM of that id and Windows lists none: it is already gone.
     Unknown,
-    /// HCS confirmed the stop, and the handle is released.
+    /// HCS confirmed the stop, or the helper held the VM and Windows lists it no more. A
+    /// handle that was held is released.
     Confirmed,
 }
 
