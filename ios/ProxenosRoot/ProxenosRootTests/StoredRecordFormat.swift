@@ -95,25 +95,73 @@ struct StoredRecordFormat {
         #expect(try encoder.encode(loaded) == Data(Self.record.utf8))
     }
 
-    /// Two tombstones as a signing writes them since t9/51, keys sorted: a
-    /// member that held a key, and one that held none.
-    private static let tombstones = #"""
-        [{"capabilityPubkeyHex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","endpointIDHex":"3333333333333333333333333333333333333333333333333333333333333333","lastPetname":"old","uuid":"00000000-0000-4000-8000-676f6e652d31"},{"endpointIDHex":"4444444444444444444444444444444444444444444444444444444444444444","uuid":"00000000-0000-4000-8000-676f6e652d32"}]
+    /// The key history as a signing writes it, keys sorted: a member that
+    /// held a key, and one that held none.
+    private static let history = #"""
+        {"entries":[{"capabilityPubkeyHex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","endpointIDHex":"3333333333333333333333333333333333333333333333333333333333333333","epoch":6,"uuid":"00000000-0000-4000-8000-676f6e652d31"},{"endpointIDHex":"4444444444444444444444444444444444444444444444444444444444444444","epoch":7,"uuid":"00000000-0000-4000-8000-676f6e652d32"}],"sinceEpoch":6}
         """#
 
-    /// The names a tombstone's endpoint and key are stored under stay as
-    /// they are: a phone that updates must find them again.
-    @Test func aTombstonesEndpointAndKeyKeepTheirStoredNames() throws {
-        let expected: [Baseline.Tombstone] = [
-            .init(
-                uuid: fixtureUUID("gone-1"), lastPetname: "old", endpointIDHex: Self.hex("33"),
-                capabilityPubkeyHex: Self.hex("aa")),
-            .init(uuid: fixtureUUID("gone-2"), lastPetname: nil, endpointIDHex: Self.hex("44")),
-        ]
-        let bytes = Data(Self.tombstones.utf8)
-        #expect(try JSONDecoder().decode([Baseline.Tombstone].self, from: bytes) == expected)
+    /// The names the key history is stored under stay as they are: a phone
+    /// that updates must find it again.
+    @Test func theKeyHistoryKeepsItsStoredNames() throws {
+        let expected = Baseline.KeyHistory(
+            sinceEpoch: 6,
+            entries: [
+                .init(
+                    epoch: 6, uuid: fixtureUUID("gone-1"), endpointIDHex: Self.hex("33"),
+                    capabilityPubkeyHex: Self.hex("aa")),
+                .init(
+                    epoch: 7, uuid: fixtureUUID("gone-2"), endpointIDHex: Self.hex("44"),
+                    capabilityPubkeyHex: nil),
+            ])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        #expect(try encoder.encode(expected) == bytes)
+        #expect(try encoder.encode(expected) == Data(Self.history.utf8))
+        let stored = Self.record.dropFirst()
+        let whole = Data(("{\"keyHistory\":" + Self.history + "," + stored).utf8)
+        #expect(try JSONDecoder().decode(Baseline.self, from: whole).keyHistory == expected)
     }
+
+    /// A history of another shape makes the record one that cannot be read, as
+    /// any other field does: it never passes for a record without one.
+    @Test(arguments: [#"{"entries":5,"sinceEpoch":6}"#, #"{"entries":[]}"#, "7"])
+    func aDamagedHistoryIsADamagedRecord(history: String) throws {
+        let stored = Self.record.dropFirst()
+        let bytes = Data(("{\"keyHistory\":" + history + "," + stored).utf8)
+        #expect(throws: BaselineStoreError.corrupt) {
+            try KeychainBaselineStore.decodeGuarded(baselineData: bytes, anchorData: nil)
+        }
+    }
+
+    /// Two stored shapes without a history: tombstones of an id and a name,
+    /// as every released build writes them, and tombstones that also hold an
+    /// endpoint and a key, which no build that was installed ever wrote.
+    /// Both are read with their names, and the review of a machine on that
+    /// endpoint says from which epoch on the phone holds earlier keys.
+    @Test(arguments: [
+        "",
+        #""capabilityPubkeyHex":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","endpointIDHex":"3333333333333333333333333333333333333333333333333333333333333333","#,
+    ])
+    func aRecordWithoutAHistorySaysSo(fields: String) throws {
+        let bytes = Self.record.replacingOccurrences(
+            of: #"{"lastPetname":"old""#, with: "{" + fields + #""lastPetname":"old""#)
+        #expect((bytes == Self.record) == fields.isEmpty)
+        let loaded = try JSONDecoder().decode(Baseline.self, from: Data(bytes.utf8))
+        #expect(loaded == Self.expected)
+        #expect(loaded.keys == .init(sinceEpoch: 6, entries: []))
+        let diff = MembershipDiff.compute(
+            baseline: loaded.members, baselinePetnames: loaded.petnames,
+            baselineTombstones: loaded.tombstones, baselineRelays: loaded.relays,
+            keys: loaded.keys, existing: [], new: [.init(endpointIDHex: Self.hex("33"))],
+            requestedRelays: [])
+        #expect(diff.newMembers.first?.endpointHolders == [])
+        #expect(
+            diff.recordGap.map(ApprovalShortCopy.gapLine)
+                == "Keys given up before epoch 6 are not on record")
+    }
+}
+
+extension Baseline.KeyHistory {
+    /// A history that nothing is missing from: the phone signed every epoch.
+    static let whole = Self(sinceEpoch: 1, entries: [])
 }

@@ -740,7 +740,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: [existing("keep", "11"), existing("rekey", "44")],
+            keys: .whole, existing: [existing("keep", "11"), existing("rekey", "44")],
             new: [newMember("55", petname: "fresh")],
             requestedRelays: [])
 
@@ -775,7 +775,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [], baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: [], new: [newMember("11"), newMember("22")],
+            keys: .whole, existing: [], new: [newMember("11"), newMember("22")],
             requestedRelays: [])
         #expect(diff.newMembers.count == 2)
         #expect(diff.newMembers.allSatisfy { $0.continuityOfUUID == nil })
@@ -790,7 +790,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: [existing("dev-a", "11"), existing("dev-b", "22")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11"), existing("dev-b", "22")], new: [],
             requestedRelays: [])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged == base.sorted { $0.name < $1.name })
@@ -802,7 +802,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "aa")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: [],
-            existing: [existing("dev-a", "AA")], new: [],
+            keys: .whole, existing: [existing("dev-a", "AA")], new: [],
             requestedRelays: [])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged.count == 1)
@@ -820,7 +820,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: [existing("dev-a", "11")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [])
         #expect(diff.removed.isEmpty && diff.keyChanged.isEmpty && diff.unchanged.isEmpty)
         #expect(diff.capabilityKeyChanged.count == 1)
@@ -834,7 +834,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "11", cap: "d1")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: [],
-            existing: [existing("dev-a", "11", cap: "d2")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11", cap: "d2")], new: [],
             requestedRelays: [])
         #expect(
             diff.capabilityKeyChanged == [
@@ -853,7 +853,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "11", cap: "d1")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: [],
-            existing: [existing("dev-a", "22", cap: "d2")], new: [],
+            keys: .whole, existing: [existing("dev-a", "22", cap: "d2")], new: [],
             requestedRelays: [])
         #expect(diff.keyChanged.count == 1)
         #expect(diff.capabilityKeyChanged.count == 1)
@@ -873,7 +873,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: [],
+            keys: .whole, existing: [],
             new: [
                 newMember("11", petname: "mac"),  // mac's keys — re-enrollment
                 newMember("22", petname: "odin"),  // odin's keys — re-enrollment
@@ -899,7 +899,7 @@ struct DiffTable {
             baselinePetnames: [fixtureUUID("dev-a"): "odin"],
             baselineTombstones: [.init(uuid: fixtureUUID("dev-t"), lastPetname: "frigg")],
             baselineRelays: [],
-            existing: [existing("dev-a", "11")],
+            keys: .whole, existing: [existing("dev-a", "11")],
             new: [
                 newMember("22", petname: "odin"),  // live collision
                 newMember("33", petname: "frigg"),  // tombstone collision
@@ -926,7 +926,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [relay("fsn1"), relay("hel1"), relay("old")],
-            existing: carried, new: [],
+            keys: .whole, existing: carried, new: [],
             requestedRelays: [
                 relay("fsn1", region: "eu-central"),  // region moved
                 relay("hel1"),  // unchanged
@@ -946,7 +946,7 @@ struct DiffTable {
         let relaysOnly = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
             baselineRelays: [],
-            existing: carried, new: [],
+            keys: .whole, existing: carried, new: [],
             requestedRelays: [relay()])
         #expect(relaysOnly.hasChanges)
         #expect(relaysOnly.relaysAdded == [relay()])
@@ -958,7 +958,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "11")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: [relay("fsn1")],
-            existing: [existing("dev-a", "11")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [relay("fsn1", url: "https://fsn1.other.example.com")])
         #expect(diff.relaysAdded.isEmpty && diff.relaysRemoved.isEmpty)
         #expect(diff.relayChanged.count == 1)
@@ -973,7 +973,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "11")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: nil,
-            existing: [existing("dev-a", "11")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [relay()])
         #expect(diff.relaysAdded == [relay()])
         #expect(diff.relaysRemoved.isEmpty && diff.relayChanged.isEmpty)
@@ -985,7 +985,7 @@ struct DiffTable {
         let lanOnly = MembershipDiff.compute(
             baseline: [member("dev-a", "11")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: nil,
-            existing: [existing("dev-a", "11")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [])
         #expect(!lanOnly.hasChanges)
     }
@@ -997,7 +997,7 @@ struct DiffTable {
         let diff = MembershipDiff.compute(
             baseline: [member("dev-a", "11")], baselinePetnames: nil,
             baselineTombstones: nil, baselineRelays: ceiling,
-            existing: [existing("dev-a", "11")], new: [],
+            keys: .whole, existing: [existing("dev-a", "11")], new: [],
             requestedRelays: [relay("hel1", region: nil), relay("fsn1")])
         #expect(!diff.hasChanges)
     }

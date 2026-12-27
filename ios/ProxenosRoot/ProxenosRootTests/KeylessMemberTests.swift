@@ -104,7 +104,7 @@ struct KeylessMemberTests {
         let base = [CeremonyRequest.Member(name: Self.uuidA, endpointIDHex: Self.endpointA)]
         let diff = MembershipDiff.compute(
             baseline: base, baselinePetnames: nil, baselineTombstones: nil,
-            baselineRelays: [], existing: [],
+            baselineRelays: [], keys: .whole, existing: [],
             new: [.init(endpointIDHex: Self.endpointA, proposedPetname: "back")],
             requestedRelays: [])
         #expect(diff.newMembers.first?.continuityOfUUID == Self.uuidA)
@@ -157,6 +157,53 @@ struct KeylessMemberTests {
         }
     }
 
+    /// One member's endpoint as another's capability key refuses and names
+    /// both, whichever list each is in and in either case and order. A new one
+    /// is named by its proposed name, else by the start of its endpoint.
+    @Test(arguments: [(false, false), (false, true), (true, false)])
+    func anEndpointIsNoOtherMembersKey(upperEndpoint: Bool, upperKey: Bool) throws {
+        typealias Entry = (uuid: String?, name: String?, endpoint: String, key: String?)
+        func decode(_ entries: [Entry]) throws {
+            func json(_ entry: Entry) -> String {
+                "{" + (entry.uuid.map { #""uuid": "\#($0)", "# } ?? "")
+                    + (entry.name.map { #""proposed_petname": "\#($0)", "# } ?? "")
+                    + #""endpoint_id": "\#(entry.endpoint)""#
+                    + (entry.key.map { #", "capability_pubkey": "\#($0)""# } ?? "") + "}"
+            }
+            func list(_ entries: [Entry]) -> String { entries.map(json).joined(separator: ",") }
+            let request =
+                #"{"version": 5, "ceremony_id": "c-x", "installed_epoch": 7, "#
+                + #""grants": {"op": "none"}, "relays": [], "existing": ["#
+                + list(entries.filter { $0.uuid != nil }) + #"], "new": ["#
+                + list(entries.filter { $0.uuid == nil }) + "]}"
+            _ = try JSONDecoder().decode(CeremonyRequest.self, from: Data(request.utf8))
+        }
+        let shared = Self.keyA
+        let other = String(repeating: "22", count: 32)
+        let endpoint = upperEndpoint ? shared.uppercased() : shared
+        let written = upperKey ? shared.uppercased() : shared
+        for (first, second, names) in [
+            (nil, nil, false), (nil, nil, true), (Self.uuidA, nil, false), (nil, Self.uuidA, false),
+            (Self.uuidA, fixtureUUID("dev-b"), false),
+        ] as [(String?, String?, Bool)] {
+            let holder: Entry = (first, names ? "odin" : nil, endpoint, nil)
+            let user: Entry = (second, names ? "thor" : nil, other, written)
+            let expected = CeremonyRequestError.capabilityIsEndpoint(
+                second ?? (names ? "thor" : "22222222…"),
+                of: first ?? (names ? "odin" : "\(endpoint.prefix(8))…"))
+            for entries in [[holder, user], [user, holder]] {
+                #expect(throws: expected) { try decode(entries) }
+            }
+            // Each of the two alone is fine.
+            try decode([holder])
+            try decode([user])
+        }
+        #expect(
+            CeremonyRequestError.capabilityIsEndpoint("thor", of: "odin").errorDescription
+                == "Member “thor” has the endpoint_id of member “odin” as its "
+                + "capability_pubkey — one key cannot serve two members.")
+    }
+
     /// The same rule in the `existing` loop, which has its own guard: two
     /// keyless existing members decode, while two existing members sharing
     /// one real key still refuse.
@@ -203,7 +250,7 @@ struct KeylessMemberTests {
                     removing, new: [.init(endpointIDHex: endpointIDHex, capabilityPubkeyHex: key)]
                 ).newMembers.first)
             #expect(row.readd == nil || row.readd?.uuid == prior.name)
-            #expect(row.readd?.removedEarlier != true)
+            #expect(row.readd?.standing != .removedEarlier)
             #expect(row.readd == nil || row.continuityOfUUID == nil)
             return row
         }
@@ -215,13 +262,13 @@ struct KeylessMemberTests {
         let upper = CeremonyRequest.Member(
             name: Self.uuidA, endpointIDHex: endpoint.uppercased(),
             capabilityPubkeyHex: Self.keyA.uppercased())
-        #expect(try row(endpoint.uppercased(), nil, keyed).readd?.keyChange == .dropped)
-        #expect(try row(endpoint.uppercased(), otherKey, keyed).readd?.keyChange == .replaced)
-        #expect(try row(endpoint.uppercased(), Self.keyA, keyless).readd?.keyChange == .added)
-        #expect(try row(endpoint, nil, upper).readd?.keyChange == .dropped)
+        #expect(try row(endpoint.uppercased(), nil, keyed).keyChange == .dropped)
+        #expect(try row(endpoint.uppercased(), otherKey, keyed).keyChange == .replaced)
+        #expect(try row(endpoint.uppercased(), Self.keyA, keyless).keyChange == .added)
+        #expect(try row(endpoint, nil, upper).keyChange == .dropped)
         // "" is no key: it drops a removed member's key and adds nothing to
         // a keyless one.
-        #expect(try row(endpoint, "", keyed).readd?.keyChange == .dropped)
+        #expect(try row(endpoint, "", keyed).keyChange == .dropped)
         for same in [
             try row(endpoint, Self.keyA.uppercased(), keyed), try row(endpoint, Self.keyA, upper),
             try row(endpoint, nil, keyless), try row(endpoint, "", keyless),
@@ -236,25 +283,12 @@ struct KeylessMemberTests {
 
     /// What the row and the detail say of a re-added machine, written out.
     @Test func theReaddWordsReadAsRuled() {
-        func readd(_ change: ReaddKeyChange, earlier: Bool = false) -> MembershipDiff.Readd {
-            .init(
-                uuid: Self.uuidA, lastPetname: nil, removedEarlier: earlier, keyChange: change)
-        }
+        let odin = MembershipDiff.Holder(
+            uuid: Self.uuidA, lastPetname: nil, standing: .removedHere, slot: .endpoint)
         #expect(
-            NewMemberCopy.newMachineHeading(isReadd: true)
-                == "Re-added machine — endpoint matches a removed member")
-        #expect(
-            NewMemberCopy.newMachineHeading(isReadd: false)
-                == "New machine — keys match no current member")
-        func summary(_ readd: (name: String, of: MembershipDiff.Readd)?) -> NewMemberSummary {
-            NewMemberSummary(
-                reenrollmentOf: nil, enrollsAs: nil, endpointIDHex: Self.endpointA,
-                capabilityPubkeyHex: nil, readd: readd)
-        }
-        #expect(
-            summary(("odin", readd(.dropped))).heading
+            NewMemberSummary.heading(reenrollmentOf: nil, readdOf: "odin")
                 == "Re-add machine · endpoint matches odin")
-        #expect(summary(nil).heading == "Add machine")
+        #expect(NewMemberSummary.heading(reenrollmentOf: nil, readdOf: nil) == "Add machine")
         let words: [(ReaddKeyChange, short: String, full: String)] = [
             (.dropped, "key dropped",
              "That member held a capability key; this one holds none, so the key is dropped."),
@@ -265,10 +299,10 @@ struct KeylessMemberTests {
         ]
         for (change, short, full) in words {
             #expect(
-                ApprovalShortCopy.readdLine("odin", readd(change))
+                ApprovalShortCopy.holderLine("odin", odin, in: .endpoint, key: change)
                     == "Same endpoint as odin, removed here · \(short)")
             #expect(
-                NewMemberCopy.readdLine("odin", readd(change))
+                NewMemberCopy.holderLine("odin", odin, in: .endpoint, key: change)
                     == "Same endpoint as odin, which this request removes. \(full)")
         }
     }
@@ -493,6 +527,6 @@ struct KeylessMemberTests {
         MembershipDiff.compute(
             baseline: baseline?.members ?? [], baselinePetnames: baseline?.petnames,
             baselineTombstones: baseline?.tombstones, baselineRelays: baseline?.relays,
-            existing: existing, new: new, requestedRelays: [])
+            keys: baseline?.keys, existing: existing, new: new, requestedRelays: [])
     }
 }

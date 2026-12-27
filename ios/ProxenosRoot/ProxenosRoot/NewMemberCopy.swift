@@ -20,37 +20,75 @@ enum NewMemberCopy {
         "No capability key. This member can only coordinate. Other machines "
         + "refuse its other connections and any request issued in its name."
 
-    /// A new member's opening sentence when it is not a re-enrollment: a new
-    /// machine, or, when it re-adds the endpoint of a removed member (the
-    /// line below names that member), a re-added one, whatever its key.
-    static func newMachineHeading(isReadd: Bool) -> String {
-        isReadd
-            ? "Re-added machine — endpoint matches a removed member"
+    /// A new member's opening sentence when it is not a re-enrollment. It
+    /// says that the keys match no current member only when this phone has
+    /// compared them with its member list and found none.
+    static func newMachineHeading(
+        _ row: MembershipDiff.NewRow, gap: MembershipDiff.RecordGap?
+    ) -> String {
+        if row.readd != nil { return "Re-added machine — endpoint matches a removed member" }
+        if !(row.endpointHolders + row.capabilityKeyHolders).isEmpty {
+            return "New machine — a key matches a current or earlier member"
+        }
+        return gap == .noMemberList
+            ? "New machine — this phone has no member list to compare its keys with"
             : "New machine — keys match no current member"
     }
 
-    /// A new entry that re-adds the endpoint of a member that this request
-    /// removes or an earlier one removed. The engine refuses neither, and
-    /// the continuity marker shows only a member removed here whose
-    /// endpoint and key both match.
-    static func readdLine(_ removedMember: String, _ readd: MembershipDiff.Readd) -> String {
-        let removal = readd.removedEarlier
-            ? "which an earlier request removed" : "which this request removes"
-        let opening = "Same endpoint as \(removedMember), \(removal). "
-        switch readd.keyChange {
+    /// The member that last held a value which an entry now carries, what
+    /// became of the value there and, for a new entry's endpoint, how the
+    /// capability key compares. The engine refuses none of it.
+    static func holderLine(
+        _ name: String, _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot,
+        key: ReaddKeyChange? = nil
+    ) -> String {
+        let standing: String
+        switch holder.standing {
+        case .removedHere: standing = "which this request removes"
+        case .changedHere: standing = "which gives it up in this request"
+        case .removedEarlier: standing = "which an earlier request removed"
+        case .changedEarlier: standing = "which gave it up in an earlier request"
+        }
+        let opening = "\(ApprovalShortCopy.match(name, holder, in: slot)), \(standing)."
+        switch key {
+        case nil:
+            return opening
         case .dropped:
             return opening
-                + "That member held a capability key; this one holds none, so the "
+                + " That member held a capability key; this one holds none, so the "
                 + "key is dropped."
         case .replaced:
-            return opening + "That member held a different capability key, so the key is replaced."
+            return opening
+                + " That member held a different capability key, so the key is replaced."
         case .added:
             return opening
-                + "That member held no capability key; this one holds one, so a key "
+                + " That member held no capability key; this one holds one, so a key "
                 + "is added."
         case .unchanged:
-            return opening + "Its capability key has not changed."
+            return opening
+                + (holder.standing == .removedHere || holder.standing == .removedEarlier
+                    ? " Its capability key has not changed."
+                    : " Compared with what that member held, the capability key has not changed.")
         }
+    }
+
+    static let noOtherSince = "No other member has held it since."
+
+    /// A member that takes back a value it held itself. `alone`: nothing else
+    /// is said of who held it.
+    static func ownLine(
+        _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot, alone: Bool
+    ) -> String {
+        "\(ApprovalShortCopy.ownLine(holder, in: slot))."
+            + (alone ? " \(noOtherSince)" : "")
+    }
+
+    /// What this phone cannot compare a new key with. Without a member list a
+    /// new machine's opening sentence says it.
+    static func gapLine(_ gap: MembershipDiff.RecordGap) -> String? {
+        guard case .before(let epoch) = gap else { return nil }
+        return "Keys that members gave up before epoch \(epoch) are not in this "
+            + "phone's record, so one of those would not be named here."
     }
 
     /// The capability line: the key's first 16 hex characters as carried,
@@ -77,10 +115,10 @@ enum NewMemberCopy {
     }
 }
 
-/// How a re-added endpoint's capability key compares with the removed
-/// member's. `unchanged` (the same key, or none on both sides) is told only
-/// of a member removed earlier: of one that this request removes, the
-/// continuity marker shows it as a re-enrollment.
+/// How a returning endpoint's capability key compares with the one its last
+/// holder had, when at least one of the two is there. `unchanged` is not told
+/// of a member that this request removes, unless another member is named too:
+/// the continuity marker shows that one as a re-enrollment.
 enum ReaddKeyChange: Equatable {
     case dropped, replaced, added, unchanged
 }

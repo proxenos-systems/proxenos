@@ -87,9 +87,10 @@ enum ApprovalGlyph: CaseIterable {
             return ApprovalShortCopy.action("relay-1", ApprovalShortCopy.relayAuthorized)
         case .lanOnly: return "LAN-only — no relays authorized by this ceremony"
         case .checkThisChange:
-            return ApprovalShortCopy.readdLine(
+            return ApprovalShortCopy.holderLine(
                 "workstation",
-                .init(uuid: "", lastPetname: nil, removedEarlier: false, keyChange: .dropped))
+                .init(uuid: "", lastPetname: nil, standing: .removedHere, slot: .endpoint),
+                in: .endpoint, key: .dropped)
         case .nameAlreadyUsed: return "Name “workstation” is already used"
         case .details: return "the button beside a change"
         case .sign: return GrantDiff.approveTitle(epoch: 5, diff: nil)

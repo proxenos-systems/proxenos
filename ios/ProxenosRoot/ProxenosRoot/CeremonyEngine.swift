@@ -419,6 +419,10 @@ enum CeremonyEngine {
             throw CeremonyError.alreadySigned(epoch: signedAs)
         }
         let epoch = baseline.lastSignedEpoch + 1
+        // The key history this signing adds to, before the first signature. A
+        // rebuilt record has no member list, so what this signing takes from
+        // the mesh is not recorded either.
+        var keys = stored == nil && epoch > 1 ? .starting(after: epoch) : baseline.keys
         // The anti-rollback floor (ADR 0030 d5/d11): this phone's records
         // must be AHEAD of the fleet's installed epoch. Refuse, never
         // skip ahead — a silently bumped epoch would still sign from
@@ -691,11 +695,10 @@ enum CeremonyEngine {
                 ?? (DeviceIdentity.isCanonicalDeviceUUID(removed.name)
                     ? nil : removed.name)
             nextTombstones.append(
-                Baseline.Tombstone(
-                    uuid: removed.name, lastPetname: last,
-                    endpointIDHex: removed.endpointIDHex,
-                    capabilityPubkeyHex: removed.capabilityPubkeyHex))
+                Baseline.Tombstone(uuid: removed.name, lastPetname: last))
         }
+        keys.record(epoch: epoch, before: baseline.members, after: signedMembers)
+        next.keyHistory = keys
         petnameMap = petnameMap.filter { signedUUIDs.contains($0.key) }
         for (index, petname) in petnames.enumerated() {
             if let petname {

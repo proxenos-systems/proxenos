@@ -117,14 +117,21 @@ struct ApprovalRows: View {
                         detail: NewMemberCopy.endpointChangeLine(
                             old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
                         color: .orange)
+                    holderRows(change.holders, in: .endpoint, of: change.uuid)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
             }
             ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
                 detailed(.capabilityKey(change), of: changes) {
                     capabilityRow(change)
+                    holderRows(change.holders, in: .capabilityKey, of: change.uuid)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
+            }
+            if let gap = diff.recordGap {
+                Text(verbatim: ApprovalShortCopy.gapLine(gap))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             if !diff.unchanged.isEmpty {
                 Text(verbatim: "\(diff.unchanged.count.formatted()) unchanged")
@@ -268,6 +275,23 @@ struct ApprovalRows: View {
             : "\(addressAndRegion(change.old)) → \(addressAndRegion(change.new))"
     }
 
+    /// Who last held the endpoint or key a member changes to.
+    private func holderRows(
+        _ holders: [MembershipDiff.Holder], in slot: MembershipDiff.KeySlot, of uuid: String
+    ) -> some View {
+        ForEach(holders, id: \.slot) { holder in
+            if holder.uuid == uuid {
+                HolderLine(
+                    text: ApprovalShortCopy.ownLine(holder, in: slot),
+                    warns: HolderLine.warnsOfOwn(holder, in: slot))
+            } else {
+                HolderLine(
+                    text: ApprovalShortCopy.holderLine(
+                        model.displayName(holder), holder, in: slot))
+            }
+        }
+    }
+
     /// The 8-word key-binding words on a key-change row (Chunk E): the
     /// old pair above the new — the operator compares the seat-side
     /// rendering against what this ceremony signs.
@@ -294,12 +318,21 @@ struct ApprovalRows: View {
     private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             NewMemberSummary(
-                reenrollmentOf: row.continuityOfUUID.map(model.displayName),
+                reenrollmentOf: row.continuityOfUUID.map { model.distinctName($0) },
                 enrollsAs: row.index < model.allocatedNewUUIDs.count
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex,
-                readd: row.readd.map { (model.displayName($0), $0) })
+                readdOf: row.readd.map { model.displayName($0) },
+                holderLines: row.endpointHolders.map {
+                    ApprovalShortCopy.holderLine(
+                        model.displayName($0), $0, in: .endpoint,
+                        key: $0.slot == .endpoint ? row.keyChange : nil)
+                }
+                    + row.capabilityKeyHolders.map {
+                        ApprovalShortCopy.holderLine(
+                            model.displayName($0), $0, in: .capabilityKey)
+                    })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -403,10 +436,26 @@ extension CeremonyModel {
         baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
     }
 
-    /// The same for the removed member a new entry brings back. One removed
-    /// earlier has left the petname map; its tombstone holds the name.
-    func displayName(_ readd: MembershipDiff.Readd) -> String {
-        readd.lastPetname ?? displayName(readd.uuid)
+    /// The same for the last holder of a key, whose name is in its tombstone
+    /// when it was removed earlier.
+    func displayName(_ holder: MembershipDiff.Holder, withID: Bool = false) -> String {
+        distinctName(holder.uuid, lastPetname: holder.lastPetname, withID: withID)
+    }
+
+    /// The name of the member that an entry comes from. Two members can bear
+    /// one name: then, or when `withID` asks for it, the end of the id is there
+    /// too.
+    func distinctName(
+        _ uuid: String, lastPetname: String? = nil, withID: Bool = false
+    ) -> String {
+        guard let name = lastPetname ?? baseline?.petnames?[uuid], name != uuid else {
+            // A name from before the ids is its own id, and stands whole.
+            return DeviceIdentity.isCanonicalDeviceUUID(uuid) ? displayName(uuid) : uuid
+        }
+        let bearers =
+            (baseline?.petnames ?? [:]).values.filter { $0 == name }.count
+            + (baseline?.tombstones ?? []).filter { $0.lastPetname == name }.count
+        return withID || bearers > 1 ? "\(name) (…\(uuid.suffix(12)))" : name
     }
 
     /// A member's key-binding words as this phone recorded them and as the
