@@ -14,7 +14,7 @@ use std::time::Duration;
 use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotHashes};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::{Artifact, KeryxHandler, Standing, State};
@@ -24,8 +24,8 @@ use crate::supervisor::{Event, InstalledSnapshot};
 /// The largest frame that carries a file.
 pub(super) const MAX_GIFT_FRAME_LEN: usize = 8 * 1024 * 1024;
 
-/// The largest file: the frame's own fields need the rest.
-const MAX_GIFT_LEN: usize = MAX_GIFT_FRAME_LEN - 64;
+/// The largest file that goes over: the frame's own fields need the rest.
+pub const MAX_GIFT_LEN: usize = MAX_GIFT_FRAME_LEN - 64;
 
 /// Files that a seat gives at a time, of all members together: each is in memory twice.
 const GIFTS: usize = 4;
@@ -42,6 +42,11 @@ const PAUSE_MAX: Duration = Duration::from_secs(600);
 /// How long nothing is taken from a member after its `Pass`, whichever side dials. It
 /// does not grow: an honest member may pass several times and then have a revocation.
 const PASSED: Duration = PAUSE;
+
+/// How long this kind of file is not taken from a member after one that the root signed
+/// and that was of no use here. No fault of the member's, so it does not grow and leaves
+/// the other kind alone; without it one member could keep the seat's one place busy.
+const NO_USE: Duration = PAUSE;
 
 /// How long a file that a member did not take is not given to it again.
 const NOT_TAKEN: Duration = Duration::from_secs(3600);
@@ -118,7 +123,7 @@ fn longer(length: Duration) -> Duration {
     (length * 2).clamp(PAUSE, PAUSE_MAX)
 }
 
-/// A file that a member did not take, and what it had then.
+/// A file that a member did not take, and the list it had then.
 struct NotTaken {
     file: [u8; 32],
     its_list: Vec<u8>,
@@ -134,7 +139,15 @@ struct Memory {
     bad: Option<Pause>,
     /// Since it last gave nothing: until this seat asks it again by itself.
     passed: Option<Pause>,
-    not_taken: Option<NotTaken>,
+    /// Until when its lists, and its sets, are not taken after one of no use.
+    no_use: [Option<Instant>; 2],
+    /// The list and the set that it did not take last.
+    not_taken: [Option<NotTaken>; 2],
+}
+
+/// Where [`Memory`] keeps what it knows of `file` alone.
+fn slot(file: File) -> usize {
+    usize::from(file == File::Set)
 }
 
 /// The places and the memory of the hand-over, one for the whole seat.
@@ -159,16 +172,22 @@ impl Shares {
         self.members.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The seat's one place to take a file, or how long to leave `peer` alone.
-    pub(super) fn place(&self, peer: &MeshId) -> Result<OwnedSemaphorePermit, Duration> {
+    /// The seat's one place to take `file`, or how long to leave `peer` alone with it.
+    pub(super) fn place(
+        &self,
+        peer: &MeshId,
+        file: File,
+    ) -> Result<OwnedSemaphorePermit, Duration> {
         let now = Instant::now();
         let paused = self.members().get(peer).and_then(|member| {
             let bad = member.bad.filter(|pause| now < pause.until);
             let passed = member.passed;
-            bad.or(passed.filter(|pause| now + pause.length < pause.until + PASSED))
+            let passed = passed.filter(|pause| now + pause.length < pause.until + PASSED);
+            let no_use = member.no_use[slot(file)].filter(|until| now < *until);
+            bad.or(passed).map(|pause| pause.until).or(no_use)
         });
-        if let Some(pause) = paused {
-            return Err(pause.until - now);
+        if let Some(until) = paused {
+            return Err(until - now);
         }
         let place = self.taking.clone().try_acquire_owned();
         place.map_err(|_| PLACE_TAKEN)
@@ -204,20 +223,27 @@ impl Shares {
         }
     }
 
-    /// `peer` still had `its_list` after it was given `file`.
-    pub(super) fn not_taken(&self, peer: MeshId, file: [u8; 32], its_list: Vec<u8>) {
-        self.members().entry(peer).or_default().not_taken = Some(NotTaken {
-            file,
+    fn no_use(&self, peer: MeshId, file: File) {
+        let mut members = self.members();
+        members.entry(peer).or_default().no_use[slot(file)] = Some(Instant::now() + NO_USE);
+    }
+
+    /// `peer` did not take the `file` with the payload hash `hash`, and has `its_list`.
+    pub(super) fn not_taken(&self, peer: MeshId, file: File, hash: [u8; 32], its_list: Vec<u8>) {
+        let mut members = self.members();
+        members.entry(peer).or_default().not_taken[slot(file)] = Some(NotTaken {
+            file: hash,
             its_list,
             at: Instant::now(),
         });
     }
 
-    fn is_not_taken(&self, peer: &MeshId, file: [u8; 32], its_list: &[u8]) -> bool {
+    fn is_not_taken(&self, peer: &MeshId, file: File, hash: [u8; 32], its_list: &[u8]) -> bool {
         let members = self.members();
-        let last = members.get(peer).and_then(|m| m.not_taken.as_ref());
+        let last = members.get(peer);
+        let last = last.and_then(|member| member.not_taken[slot(file)].as_ref());
         last.is_some_and(|last| {
-            last.file == file && last.its_list == its_list && last.at.elapsed() < NOT_TAKEN
+            last.file == hash && last.its_list == its_list && last.at.elapsed() < NOT_TAKEN
         })
     }
 
@@ -233,7 +259,8 @@ impl Shares {
 pub(crate) struct Transfer {
     handler: Gated<dyn KeryxHandler>,
     shares: Arc<Shares>,
-    /// The number that the member said its list has.
+    file: File,
+    /// The number that the member said the file has.
     said: u64,
     open: bool,
     _place: OwnedSemaphorePermit,
@@ -243,7 +270,8 @@ pub(crate) struct Transfer {
 pub(crate) enum Verdict {
     /// Installed, or it is what this seat has.
     Good,
-    /// The root signed it, and this seat has no use for it: no fault of the member's.
+    /// The root signed it, and this seat has no use for it: no fault of the member's, so
+    /// only this kind of file rests for a while.
     NoUse,
     /// The root did not sign it, it is no list at all, or its number is lower than the
     /// one that the member said.
@@ -255,11 +283,13 @@ impl Transfer {
         place: OwnedSemaphorePermit,
         handler: Gated<dyn KeryxHandler>,
         shares: Arc<Shares>,
+        file: File,
         said: u64,
     ) -> Self {
         Self {
             handler,
             shares,
+            file,
             said,
             open: true,
             _place: place,
@@ -270,8 +300,40 @@ impl Transfer {
         self.handler.peer()
     }
 
-    pub(crate) fn said(&self) -> u64 {
-        self.said
+    /// A list with this payload hash is about to be judged.
+    pub(crate) fn handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handler.handed_over(payload_sha256);
+    }
+
+    /// The gate's word on a file that the root signed with the number `number`; `None` =
+    /// nothing shows that the root signed it, or it is not for this seat. `of_use`: it is
+    /// in force now.
+    ///
+    /// An honest member gives what it has in force, whose number never falls. One that
+    /// gives less could otherwise keep this seat's one place busy for good.
+    pub(crate) fn judged_as(self, number: Option<u64>, of_use: bool) {
+        let verdict = match number {
+            None => Verdict::Bad,
+            Some(number) if number < self.said => {
+                // At most once in each pause of this member.
+                tracing::warn!(
+                    target: "mesh",
+                    peer = %crate::supervisor::hex(&self.peer()),
+                    said = self.said,
+                    given = number,
+                    "a machine of the mesh gave a {} with a lower number than it had said: \
+                     nothing is taken from it for a while",
+                    match self.file {
+                        File::Set => "grant set",
+                        File::List | File::Unspecified => "member list",
+                    }
+                );
+                Verdict::Bad
+            }
+            Some(_) if of_use => Verdict::Good,
+            Some(_) => Verdict::NoUse,
+        };
+        self.judged(verdict);
     }
 
     /// The member has nothing to give now.
@@ -289,7 +351,7 @@ impl Transfer {
         self.shares.gave(self.peer());
         match verdict {
             Verdict::Good => self.shares.good(self.peer()),
-            Verdict::NoUse => {}
+            Verdict::NoUse => self.shares.no_use(self.peer(), self.file),
             Verdict::Bad => return,
         }
         self.open = false;
@@ -302,6 +364,51 @@ impl Drop for Transfer {
             self.handler.ask_again(self.shares.bad(self.peer()));
         }
     }
+}
+
+/// A grant set that a member handed over, for the daemon's one task that installs such
+/// sets. The seat's place for a file goes with it, and the exchange waits for the word;
+/// what the task has begun does not end with the exchange.
+pub struct HandedSet {
+    /// The set as it came: what is around the signed part is the member's.
+    pub bytes: Vec<u8>,
+    pub(super) transfer: Transfer,
+    pub(super) done: oneshot::Sender<()>,
+}
+
+impl HandedSet {
+    /// Who handed it over.
+    pub fn peer(&self) -> MeshId {
+        self.transfer.peer()
+    }
+
+    /// The gate's word. `number` is what the root signed it with; `None` = nothing shows
+    /// that the root signed it, or it is not for this seat. `of_use`: it is in force now.
+    pub fn judged(self, number: Option<u64>, of_use: bool) {
+        self.transfer.judged_as(number, of_use);
+        // The exchange may have ended meanwhile.
+        let _ = self.done.send(());
+    }
+
+    /// It was not judged, for a cause that says nothing about the member.
+    pub fn not_judged(self) {
+        self.transfer.left();
+        let _ = self.done.send(());
+    }
+}
+
+/// The grant set in force here, for a member that has an older one.
+#[derive(Clone, Debug)]
+pub struct SetToGive {
+    /// The set as the root signed it. Shared: a copy is made only with a place to give it.
+    pub bytes: Arc<[u8]>,
+    /// Its number.
+    pub seq: u64,
+    /// SHA-256 of its signed payload.
+    pub payload_sha256: [u8; 32],
+    /// When it was installed from this machine's own files. `None` = a member handed it
+    /// over in this run.
+    pub installed_at: Option<Instant>,
 }
 
 /// A file to give, with one of the places for it.
@@ -320,6 +427,8 @@ pub(crate) struct Seat {
     pub(crate) shares: Arc<Shares>,
     /// The highest epoch of a list that the root signed and this seat's gate refused.
     pub(crate) refused_list: Arc<AtomicU64>,
+    /// When the last poll began that has read the member list's file, or found none.
+    pub(crate) list_polled: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Seat {
@@ -330,7 +439,8 @@ impl Seat {
         let place = self.shares.giving.clone().try_acquire_owned().ok()?;
         let set = self.authorized.read();
         let payload_sha256 = set.ok()?.hashes()?.payload;
-        if self.shares.is_not_taken(peer, payload_sha256, its_list) {
+        let shares = &self.shares;
+        if shares.is_not_taken(peer, File::List, payload_sha256, its_list) {
             return None;
         }
         let bytes = self.installed.read().ok()?.bytes.clone()?;
@@ -343,13 +453,55 @@ impl Seat {
         })
     }
 
+    /// The same for `set`, which is in force here. `None` also while this seat may lack a
+    /// newer list: who gets the set must not miss a removal that belongs to it.
+    pub(super) fn gift_of(&self, peer: &MeshId, its_list: &[u8], set: SetToGive) -> Option<Gift> {
+        if self.behind() || !self.list_was_polled_after(set.installed_at) {
+            return None;
+        }
+        let place = self.shares.giving.clone().try_acquire_owned().ok()?;
+        let hash = set.payload_sha256;
+        let shares = &self.shares;
+        if shares.is_not_taken(peer, File::Set, hash, its_list) || set.bytes.len() > MAX_GIFT_LEN {
+            return None;
+        }
+        Some(Gift {
+            bytes: set.bytes.to_vec(),
+            payload_sha256: hash,
+            place,
+        })
+    }
+
+    /// Whether the list file was read, or found missing, by a poll that began after this
+    /// time and has ended: whoever copies both files here may copy the set first.
+    fn list_was_polled_after(&self, installed_at: Option<Instant>) -> bool {
+        let polled = *self
+            .list_polled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        installed_at.is_none_or(|at| polled.is_some_and(|began| began > at))
+    }
+
+    /// Whether what this seat knows of the member list is enough to take a set from a
+    /// member that said it has `theirs`: that is no newer list than the one in force here,
+    /// or this seat's own gate has refused that list, signed by the root, or a higher one.
+    ///
+    /// There is one format of the list today. Whoever adds a second one must settle that a
+    /// build which cannot read it takes no set by hand-over either: nothing shows such a
+    /// build that the root signed the list.
+    pub(super) fn is_settled(&self, theirs: Option<&Artifact>) -> bool {
+        let Some(theirs) = theirs else {
+            return true;
+        };
+        let set = self.authorized.read();
+        let in_force = set.unwrap_or_else(PoisonError::into_inner).epoch();
+        let refused = self.refused_list.load(atomic::Ordering::SeqCst);
+        theirs.seq.is_some_and(|seq| seq <= in_force.max(refused))
+    }
+
     /// Whether the root has signed a newer list than the one in force here, as far as
     /// this seat has seen it itself. A number that a peer only claims never counts: one
     /// false number would stop this seat for good.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the hand-over of the grant set asks it")
-    )]
     pub(crate) fn behind(&self) -> bool {
         let set = self.authorized.read();
         let in_force = set.unwrap_or_else(PoisonError::into_inner).epoch();
@@ -366,11 +518,27 @@ pub(crate) mod testing {
     /// List `epoch` of a new root, whose members are `members`, each with a new
     /// capability key: its bytes, and the set that they install.
     pub(crate) fn list(epoch: u64, members: &[MeshId]) -> (Vec<u8>, AuthorizedSet) {
+        let keys = members
+            .iter()
+            .map(|_| CapabilityKey::generate().public_bytes());
+        let keyed: Vec<_> = members
+            .iter()
+            .copied()
+            .zip(keys.map(|k| k.to_vec()))
+            .collect();
+        list_keyed(epoch, &keyed)
+    }
+
+    /// The same with these capability keys.
+    pub(crate) fn list_keyed(
+        epoch: u64,
+        members: &[(MeshId, Vec<u8>)],
+    ) -> (Vec<u8>, AuthorizedSet) {
         let root = MeshRoot::generate();
         let certs: Vec<_> = members
             .iter()
             .zip(1..)
-            .map(|(peer, n): (_, u8)| {
+            .map(|((peer, key), n): (_, u8)| {
                 let payload = CertPayload {
                     endpoint_id: peer.to_vec(),
                     device_uuid: format!("00000000-0000-4000-8000-0000000000{n:02x}"),
@@ -378,7 +546,7 @@ pub(crate) mod testing {
                     role: "member".into(),
                     chain_depth: 1,
                     not_after_unix: crate::supervisor::now_unix() + 86_400,
-                    capability_pubkey: CapabilityKey::generate().public_bytes().to_vec(),
+                    capability_pubkey: key.clone(),
                     ..Default::default()
                 };
                 root.mint(payload).unwrap()
@@ -446,6 +614,7 @@ pub(crate) mod testing {
                 place.expect("the place is free"),
                 handler,
                 self.clone(),
+                File::List,
                 said,
             )
         }
@@ -580,19 +749,62 @@ mod tests {
         let shares = &seat.shares;
         for secs in [30, 60, 120, 240, 480, 600, 600] {
             assert_eq!(shares.bad(PEER), Duration::from_secs(secs));
-            assert_eq!(shares.place(&PEER).err(), Some(Duration::from_secs(secs)));
-            assert!(shares.place(&OTHER).is_ok(), "another member's is its own");
+            assert_eq!(
+                shares.place(&PEER, File::List).err(),
+                Some(Duration::from_secs(secs))
+            );
+            assert!(
+                shares.place(&OTHER, File::List).is_ok(),
+                "another member's is its own"
+            );
             tokio::time::sleep(Duration::from_secs(secs - 1)).await;
-            assert_eq!(shares.place(&PEER).err(), Some(Duration::from_secs(1)));
+            assert_eq!(
+                shares.place(&PEER, File::List).err(),
+                Some(Duration::from_secs(1))
+            );
             assert!(seat.gift(&PEER, &[]).is_some(), "it is still given to");
             tokio::time::sleep(Duration::from_secs(1)).await;
-            assert!(shares.place(&PEER).is_ok(), "{secs}: the pause is over");
+            assert!(
+                shares.place(&PEER, File::List).is_ok(),
+                "{secs}: the pause is over"
+            );
         }
         shares.good(OTHER);
         assert_eq!(shares.bad(PEER), Duration::from_secs(600), "not by another");
         shares.good(PEER);
-        assert!(shares.place(&PEER).is_ok());
+        assert!(shares.place(&PEER, File::List).is_ok());
         assert_eq!(shares.bad(PEER), Duration::from_secs(30));
+    }
+
+    /// Test 26, the memory. The rest is that member's alone and that kind's alone, ends
+    /// after 30 s, does not hide a pause, and goes with the member.
+    #[tokio::test(start_paused = true)]
+    async fn a_rest_is_for_one_member_and_one_kind_of_file() {
+        let shares = Shares::default();
+        let secs = Duration::from_secs;
+        for (file, other) in [(File::List, File::Set), (File::Set, File::List)] {
+            shares.no_use(PEER, file);
+            assert_eq!(shares.place(&PEER, file).err(), Some(secs(30)));
+            assert!(
+                shares.place(&PEER, other).is_ok(),
+                "{file:?}: the other kind"
+            );
+            assert!(shares.place(&OTHER, file).is_ok(), "another member");
+            tokio::time::sleep(secs(29)).await;
+            assert_eq!(shares.place(&PEER, file).err(), Some(secs(1)));
+            assert_eq!(
+                shares.bad(PEER),
+                secs(30),
+                "a pause begins at its first step"
+            );
+            assert_eq!(shares.place(&PEER, file).err(), Some(secs(30)), "the pause");
+            shares.good(PEER);
+            tokio::time::sleep(secs(1)).await;
+            assert!(shares.place(&PEER, file).is_ok(), "{file:?}: it is over");
+        }
+        shares.no_use(PEER, File::List);
+        shares.retain(&AuthorizedSet::default());
+        assert!(!shares.remembers(&PEER));
     }
 
     fn seat(bytes: Vec<u8>, set: AuthorizedSet) -> Seat {
@@ -604,6 +816,7 @@ mod tests {
             installed: Arc::new(RwLock::new(InstalledSnapshot { bytes, epoch })),
             shares: Arc::default(),
             refused_list: Arc::default(),
+            list_polled: Arc::default(),
         }
     }
 
@@ -618,7 +831,8 @@ mod tests {
         let gives = |its_list: &[u8]| seat.gift(&PEER, its_list).is_some();
         assert!(gives(b"its list"));
 
-        seat.shares.not_taken(PEER, hash, b"its list".to_vec());
+        seat.shares
+            .not_taken(PEER, File::List, hash, b"its list".to_vec());
         assert!(!gives(b"its list"));
         assert!(gives(b"another list"), "its list has changed");
         assert!(gives(b""), "it has none now");
@@ -628,7 +842,8 @@ mod tests {
         tokio::time::sleep(2 * MINUTE).await;
         assert!(gives(b"its list"), "at 61 minutes");
 
-        seat.shares.not_taken(PEER, hash, b"its list".to_vec());
+        seat.shares
+            .not_taken(PEER, File::List, hash, b"its list".to_vec());
         assert!(!gives(b"its list"));
         let (bytes, set) = testing::list(8, &[PEER, OTHER]);
         *seat.authorized.write().unwrap() = set;

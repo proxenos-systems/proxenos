@@ -14,7 +14,7 @@ use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditLog, AuditQuery};
 use proxenos_grants::binding::{SshAdmissionBindingV1, SshSigningBindingV1};
 use proxenos_grants::{Binding, GrantClass, encode_binding};
-use proxenos_mesh::load_or_create_transport_key;
+use proxenos_mesh::{load_or_create_capability_key, load_or_create_transport_key};
 use proxenos_mesh_cert::{
     CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
     GRANT_SSH_SIGNING_PROFILE_V1, GrantRecordPayload, MeshRoot,
@@ -518,6 +518,17 @@ pub(super) async fn boot_pair(
     sshd_port: u16,
     host_key_pub_contents: &str,
 ) -> Result<Pair> {
+    boot_pair_with(client, sshd_port, host_key_pub_contents, false).await
+}
+
+/// [`boot_pair`]. With `own_keys` the certificates name the capability keys that the two
+/// seats hold, so that they can prove them and hand each other what they have.
+pub(super) async fn boot_pair_with(
+    client: std::path::PathBuf,
+    sshd_port: u16,
+    host_key_pub_contents: &str,
+    own_keys: bool,
+) -> Result<Pair> {
     let (target_parent, target_dir) = state_tempdir()?;
     let (dialer_parent, dialer_dir) = state_tempdir()?;
     let shared = TempDir::new()?;
@@ -529,7 +540,18 @@ pub(super) async fn boot_pair(
     let root_pub = shared.path().join("root-pub.sec1");
     let snapshot = shared.path().join("snapshot.bin");
     std::fs::write(&root_pub, root.root_public_sec1())?;
-    std::fs::write(&snapshot, snapshot_bytes(&root, target_ep, dialer_ep))?;
+    let list = if own_keys {
+        let key = |dir: &TempDir| -> Result<Vec<u8>> {
+            let key = load_or_create_capability_key(&dir.path().join("mesh/capability.key"))?;
+            Ok(key.public_bytes().to_vec())
+        };
+        let target = (target_ep, TARGET, key(&target_dir)?);
+        let dialer = (dialer_ep, DIALER, key(&dialer_dir)?);
+        snapshot_bytes_with_keys(&root, &[target, dialer])
+    } else {
+        snapshot_bytes(&root, target_ep, dialer_ep)
+    };
+    std::fs::write(&snapshot, list)?;
 
     let host_keys = shared.path().join("hostkeys");
     std::fs::create_dir_all(&host_keys)?;

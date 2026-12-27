@@ -734,14 +734,24 @@ message MeshStoaRequestedPayload {
 // The op=query_pools arm is COALESCED: one record per (peer, daemon boot) —
 // the boundary crossing lands on the chain without the 30-second pull
 // cadence spamming it; denials stay per-event.
+// future/0102: op = serve_grant_set is no request on proxenos/stoa/1. This seat
+// handed its grant set to another seat on proxenos/keryx/1, after that seat's
+// proof. One row per receiving seat and set in a daemon run, written BEFORE
+// the bytes go out, so it also stands for a transfer that broke off. Unlike the
+// two query ops, a row that cannot be written does NOT refuse: revocation is by
+// omission, and a seat that cannot write its log would otherwise keep a revoked
+// grant alive on the others. One WARN names the seat and the set instead.
+// on_behalf_of_session is the nil UUID and the three counts are 0. A member
+// list that is handed over writes no row, as a coordinator's does not.
 message MeshStoaServedPayload {
   string issuer_device_uuid = 1;    // the verified envelope issuer
   string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
   string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally; the nil UUID = the peer's kernel-initiated puller)
-  string op = 4;                    // query_audit | query_pools (append-only)
+  string op = 4;                    // query_audit | query_pools | serve_grant_set (append-only)
   uint32 entries_returned = 5;      // how many entries the query internals returned (0 for query_pools)
   uint32 views_returned = 6;        // cross-node backend views served (0 for query_audit)
   uint32 pools_returned = 7;        // pool projections served (0 for query_audit)
+  uint64 grant_set_seq = 8;         // the sequence of the set handed over; 0 for every other op
 }
 
 // AUDITED: kind = "mesh.envelope_denied"
@@ -838,8 +848,10 @@ message GrantPostureResolvedPayload {
 // sequence (decision 4). The seat's authorization state changed, possibly with
 // no operator action on-seat (the mesh.snapshot_installed situation, at the
 // grant plane). Kernel-initiated. `source` is append-only:
-// "file" | "coordinator" | "publish" | "kept" ("kept" = the seat's own kept
-// set, installed at a start).
+// "file" | "coordinator" | "publish" | "kept" | "peer" ("kept" = the seat's own
+// kept set, installed at a start).
+// "peer" = future/0102's set, handed over by another seat on
+// proxenos/keryx/1.
 //
 // Emitted AFTER the swap and fire-and-forget (append_or_log), unlike
 // mesh.inference_served's fail-closed discipline. The difference is that the
@@ -876,7 +888,8 @@ message GrantSetInstalledPayload {
   // stays one row. Empty on the first install of a daemon run (nothing to
   // diff against), which is NOT the same as "nothing was revoked".
   repeated string revoked_grant_ids = 10;
-  string source = 11;                   // file | coordinator | publish | kept (append-only)
+  string source = 11;                   // file | coordinator | publish | kept | peer (append-only)
+  string peer_device_uuid = 12;         // the seat that handed the set over; "" for every other source
 }
 
 // AUDITED: kind = "grant.set_rejected"
@@ -914,7 +927,7 @@ message GrantSetInstalledPayload {
 // keeps failing and recovering rows once per recurrence (future/0313).
 message GrantSetRejectedPayload {
   string reason = 1;                    // the append-only refusal vocabulary above
-  string source = 2;                    // file | coordinator | publish | kept (append-only)
+  string source = 2;                    // file | coordinator | publish | kept | peer (append-only)
   // Both sequences are meaningful ONLY when reason = "rollback_refused" or
   // "same_seq_other_content" (where they are equal), and are 0 on every other
   // reason BY DESIGN. Elsewhere the candidate's payload
@@ -924,6 +937,8 @@ message GrantSetRejectedPayload {
   // signed fields are recorded).
   uint64 current_seq = 3;               // the sequence still installed, or the run's floor when none is; 0 = neither
   uint64 candidate_seq = 4;             // the refused candidate's sequence
+  string peer_device_uuid = 5;          // the seat that handed the refused set over; "" for every other source
+  uint32 suppressed = 6;                // refusals from that seat logged but NOT chained since its previous row; 0 for every other source
 }
 
 // AUDITED: kind = "grant.allowed"

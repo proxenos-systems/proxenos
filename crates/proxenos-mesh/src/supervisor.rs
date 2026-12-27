@@ -1589,6 +1589,8 @@ pub(crate) struct SupervisorCore {
     keryx_shares: Arc<keryx::Shares>,
     /// [`InstallGate::refused`].
     refused_list: Arc<AtomicU64>,
+    /// [`keryx::Seat::list_polled`].
+    list_polled: Arc<Mutex<Option<tokio::time::Instant>>>,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -1785,10 +1787,10 @@ impl Default for SourceBudget {
 ///
 /// Placed on this gate deliberately — it is the one place every MESH source
 /// passes through. It does NOT reach the grant plane.
-/// `GrantSetSource::{Coordinator, Publish}`
-/// (`proxenos-daemon/src/grants/install.rs`) are `#[allow(dead_code)]`
-/// placeholders today, so the grant plane adds no remote-driven append yet;
-/// but `install_grant_set` is a separate gate in another crate that shares no
+/// `GrantSetSource::Peer` (`proxenos-daemon/src/grants/install.rs`) has a
+/// bound of its own there, and `GrantSetSource::{Coordinator, Publish}` are
+/// `#[allow(dead_code)]` placeholders today, which add no remote-driven append
+/// yet; but `install_grant_set` is a separate gate in another crate that shares no
 /// code with this one, so when gortyn/2-3 wires those paths R27 arrives there
 /// verbatim on three more append-only kinds and this memo-plus-budget has to
 /// be built again at that gate. Recorded at the enum and in
@@ -5298,33 +5300,26 @@ impl SupervisorCore {
         // the member put there would be kept, and could make the file too large to give on.
         let list = SignedSnapshot::decode(bytes.as_slice()).ok();
         let bytes = list.as_ref().map_or(bytes, |list| list.encode_to_vec());
+        if let Some(list) = &list {
+            transfer.handed_over(SnapshotHashes::payload_of(list));
+        }
 
         let now = now_unix();
         let disposition = self.try_install(&bytes, SnapshotSource::Peer(peer), now);
         if disposition.installed() {
             self.sweep(now);
         }
-        let (number, verdict) = match disposition {
+        let (number, of_use) = match disposition {
             InstallDisposition::Installed { epoch }
-            | InstallDisposition::AlreadyCurrent { epoch } => (Some(epoch), keryx::Verdict::Good),
-            InstallDisposition::RollbackRefused { candidate, .. } => {
-                (Some(candidate), keryx::Verdict::NoUse)
-            }
+            | InstallDisposition::AlreadyCurrent { epoch } => (Some(epoch), true),
+            InstallDisposition::RollbackRefused { candidate, .. } => (Some(candidate), false),
             InstallDisposition::Invalid { .. } => {
                 let signed = list.map(|list| verify_snapshot_root_signature(&list, &self.root_pub));
                 let signed = signed.and_then(Result::ok);
-                (signed.map(|list| list.epoch), keryx::Verdict::NoUse)
+                (signed.map(|list| list.epoch), false)
             }
         };
-        // An honest member gives the list that it has in force, whose number never falls.
-        // One that gives less could otherwise keep this seat's one place busy for good.
-        let as_said = number.is_some_and(|number| number >= transfer.said());
-        let verdict = if as_said {
-            verdict
-        } else {
-            keryx::Verdict::Bad
-        };
-        transfer.judged(verdict);
+        transfer.judged_as(number, of_use);
     }
 
     /// What a keryx exchange needs of this seat, on either side.
@@ -5335,6 +5330,7 @@ impl SupervisorCore {
             installed: self.installed.clone(),
             shares: self.keryx_shares.clone(),
             refused_list: self.refused_list.clone(),
+            list_polled: self.list_polled.clone(),
         }
     }
 
@@ -6441,6 +6437,7 @@ impl MeshSupervisor {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list,
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -6604,6 +6601,16 @@ impl MeshSupervisor {
     pub fn keryx_client(&self) -> crate::keryx::KeryxClient {
         crate::keryx::KeryxClient {
             tx: self.core.tx.clone(),
+        }
+    }
+
+    /// How many bytes the member list's file in force has, now: one over
+    /// [`crate::keryx::MAX_GIFT_LEN`] cannot be handed over.
+    pub fn installed_list_len(&self) -> impl Fn() -> usize + Send + Sync + 'static + use<> {
+        let installed = self.core.installed.clone();
+        move || {
+            let installed = installed.read().unwrap_or_else(PoisonError::into_inner);
+            installed.bytes.as_ref().map_or(0, Vec::len)
         }
     }
 
@@ -6811,6 +6818,7 @@ impl MeshSupervisor {
         let mut reading: Option<tokio::task::JoinHandle<SnapshotRead>> = None;
         // A tick has gone on without the read that runs.
         let mut overdue = false;
+        let mut read_began = tokio::time::Instant::now();
         loop {
             // Reap finished leaf tasks (non-blocking; events and ticks drive
             // the loop often enough that completion never accumulates).
@@ -6830,6 +6838,10 @@ impl MeshSupervisor {
                     reading = None;
                     let (read, stamp) =
                         ended.unwrap_or_else(|e| (Err(std::io::Error::other(e)), None));
+                    // One that failed may have missed a newer list.
+                    let polled = read
+                        .as_ref()
+                        .map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
                     let (bytes, refused) = refusals.judge(read, stamp);
                     if let Some(refusal) = refused {
                         tracing::warn!(
@@ -6849,12 +6861,19 @@ impl MeshSupervisor {
                     } else {
                         core.on_tick(bytes, now_unix());
                     }
+                    if polled {
+                        *core
+                            .list_polled
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) = Some(read_began);
+                    }
                 }
                 // A tick's work follows its read, or the next tick if the read is
                 // not done by then.
                 _ = ticker.tick() => {
                     if reading.is_none() {
                         let (read_file, path) = (read_file.clone(), snapshot_path.clone());
+                        read_began = tokio::time::Instant::now();
                         reading = Some(tokio::task::spawn_blocking(move || read_file(&path)));
                     } else {
                         if !std::mem::replace(&mut overdue, true) {
@@ -8674,6 +8693,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -8823,6 +8843,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10121,6 +10142,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10282,6 +10304,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10548,6 +10571,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -12127,6 +12151,7 @@ mod tests {
             keryx_places: Default::default(),
             keryx_shares: Default::default(),
             refused_list: Default::default(),
+            list_polled: Default::default(),
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -21125,6 +21150,7 @@ mod tests {
                 keryx_places: Default::default(),
                 keryx_shares: Default::default(),
                 refused_list: Default::default(),
+                list_polled: Default::default(),
                 agent_slots: HashMap::new(),
                 inference_rooms: Default::default(),
                 agent_dial_flights: DialFlights::default(),
@@ -26654,6 +26680,64 @@ mod tests {
                 let next = core.try_install(&next, SnapshotSource::File, now_unix());
                 assert!(next.installed());
                 assert!(!core.keryx_seat().behind(), "{at}: a list with that number");
+            }
+        }
+
+        /// Test 17, the poll. It counts from when it began, once it has read the list file
+        /// or found none. One that could not read the file does not count: a newer list
+        /// may be in it.
+        #[tokio::test]
+        async fn a_poll_counts_when_it_has_read_the_list_file_or_found_none() {
+            for case in ["read", "missing", "failed"] {
+                let (root, id_self) = (MeshRoot::generate(), random_secret());
+                let id_self = *id_self.public().as_bytes();
+                let dir = custody_tempdir();
+                let list = snapshot_bytes(&root, 1, &[(id_self, SELF_UUID)], &[]);
+                let paths = write_paths(dir.path(), &root, &list);
+                let mut cfg = config(&paths, inert_keepalive(), vec![]);
+                cfg.poll_interval = Duration::from_millis(20);
+                let supervisor = MeshSupervisor::start(cfg).await.unwrap();
+                let polled = supervisor.core.list_polled.clone();
+                let polled = move || *polled.lock().unwrap();
+                let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let fails = Arc::new(std::sync::atomic::AtomicBool::new(case == "failed"));
+                let read_file = {
+                    let (reads, fails) = (reads.clone(), fails.clone());
+                    move |path: &Path| -> SnapshotRead {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        if fails.load(Ordering::SeqCst) {
+                            let denied = std::io::ErrorKind::PermissionDenied;
+                            return (Err(denied.into()), None);
+                        }
+                        if case == "missing" {
+                            return (Err(std::io::ErrorKind::NotFound.into()), None);
+                        }
+                        read_snapshot(path)
+                    }
+                };
+                assert_eq!(polled(), None, "{case}: the start's own read is no poll");
+                let began = tokio::time::Instant::now();
+                let stop = CancellationToken::new();
+                let run = tokio::spawn(supervisor.run_reading(stop.clone(), read_file));
+                let wait = async |what: &str, done: &dyn Fn() -> bool| {
+                    let waited = tokio::time::timeout(Duration::from_secs(20), async {
+                        while !done() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    });
+                    waited.await.unwrap_or_else(|_| panic!("{case}: {what}"));
+                };
+                if case == "failed" {
+                    wait("five reads", &|| reads.load(Ordering::SeqCst) >= 5).await;
+                    assert_eq!(polled(), None, "one that failed counts");
+                    fails.store(false, Ordering::SeqCst);
+                }
+                wait("a poll that counts", &|| polled().is_some()).await;
+                let first = polled().unwrap();
+                assert!(first >= began);
+                wait("the next one", &|| polled().is_some_and(|at| at > first)).await;
+                stop.cancel();
+                run.await.unwrap();
             }
         }
     }

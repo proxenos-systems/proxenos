@@ -289,6 +289,32 @@ impl Gated<dyn KeryxHandler> {
         self.handler.ask_again(self.gate.peer, after);
     }
 
+    /// This seat's own plan, as the next three are.
+    pub(crate) fn handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handler.handed_over(payload_sha256);
+    }
+
+    pub(crate) fn takes_sets(&self) -> bool {
+        self.handler.takes_sets()
+    }
+
+    /// The caller has asked [`CarrierGate::admit_send_to`], and the installing task asks
+    /// for the membership once more.
+    pub(crate) fn take_set(&self, set: crate::keryx::HandedSet) {
+        self.handler.take_set(set);
+    }
+
+    pub(crate) fn set_to_give(&self) -> Option<crate::keryx::SetToGive> {
+        self.handler.set_to_give()
+    }
+
+    /// The record of a gift. The caller has asked [`CarrierGate::admit_send_to`], and asks
+    /// again for the gift itself.
+    pub(crate) async fn giving_set(&self, seq: u64, payload_sha256: [u8; 32]) {
+        let peer = self.gate.peer;
+        self.handler.giving_set(peer, seq, payload_sha256).await;
+    }
+
     /// The grant of this seat's own proof: about no peer, so it needs no admission.
     pub(crate) fn grant(&self) -> Vec<u8> {
         self.handler.grant()

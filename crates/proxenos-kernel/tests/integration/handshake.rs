@@ -2383,7 +2383,7 @@ async fn installed_grants_names_what_the_other_members_have() {
         serves_ssh_agent: Some(true),
         serves_signed_state: Some(false),
     };
-    states.look(&list, &[[0xf1; 32]].into(), None);
+    states.look(&list, &[[0xf1; 32]].into(), None, [false; 2]);
     let key = list.capability_pubkey_of(&[0xf1; 32]).unwrap();
     states.record([0xf1; 32], key, Outcome::Answered(answer), now);
     let _ = h.kernel.seat_states.set(states);

@@ -11,13 +11,16 @@
 //! | 2 | | judges it: `Hello` with its own proof, or `Refused` and the end |
 //! | 3 | judges that: `State`, or `Refused` and the end | |
 //! | 4 | | `State` |
-//! | 5 | the seat with the lower list: `Want`, or `Pass` and the end | |
-//! | 6 | the other one: `Give`, or `Pass` and the end | |
-//! | 7 | the first: its `State` as it is now, and the end | |
+//! | 5 | the seat with the lower list: `Want`, or `Pass` instead of 5 to 7 | |
+//! | 6 | the other one: `Give`, or `Pass` instead of 6 and 7 | |
+//! | 7 | the first: its `State` as it is now | |
+//! | 8 to 10 | the same for the grant set, by the states said last | |
 //!
 //! Steps 5 to 7 hand the member list over. Which seat has which part follows from the
 //! two states (the module `taking`); if the lists have the same number, or the seat with the
-//! higher one does not give it, step 4 is the last.
+//! higher one does not give it, they fall away. So do steps 8 to 10 by the sets. A set is
+//! taken only by a seat whose list is not behind the other one's: a removal that belongs
+//! to the set would be missing.
 //!
 //! So neither side says anything about itself before it has judged the other's
 //! proof. The compiler holds the order: a `State` goes out only with a
@@ -29,7 +32,8 @@
 //!
 //! **The seat that takes asks first.** It has its one place for a file before a byte of
 //! it is on the way, and only the frame that follows its own `Want` may be long. The
-//! file goes through the seat's one install gate, as a list from every other source.
+//! file goes through the seat's one install gate, as one from every other source: a list
+//! through the supervisor's, a set through the daemon's.
 //!
 //! This crate carries the wire and stays grant-blind and audit-free, as with
 //! stoa: the injected [`KeryxHandler`] judges a proof and writes the row.
@@ -58,7 +62,8 @@ use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, KERYX_ALPN, MeshCallError};
 
 mod taking;
 
-pub(crate) use taking::{File, Seat, Shares, Transfer, Verdict};
+pub(crate) use taking::{File, Seat, Shares, Transfer};
+pub use taking::{HandedSet, MAX_GIFT_LEN, SetToGive};
 use taking::{MAX_GIFT_FRAME_LEN, Side};
 
 /// The most that one frame carries, but for a [`Give`]. The codec refuses a longer one
@@ -292,6 +297,27 @@ pub trait KeryxHandler: Send + Sync {
     /// this time, on whichever side this one was dialed. It is said before the exchange
     /// ends, and an exchange after it decides anew.
     fn ask_again(&self, peer: MeshId, after: Duration);
+
+    /// A list with this payload hash, which a member handed over, is about to be judged.
+    fn handed_over(&self, _payload_sha256: [u8; 32]) {}
+
+    /// Whether a grant set from a member can be judged now.
+    fn takes_sets(&self) -> bool {
+        false
+    }
+
+    /// Have `set` judged and installed, by a task that does not end with the exchange.
+    /// Dropped, it counts as not taken, and the exchange ends.
+    fn take_set(&self, _set: HandedSet) {}
+
+    /// The grant set in force here, if it may be given to other seats.
+    fn set_to_give(&self) -> Option<SetToGive> {
+        None
+    }
+
+    /// `peer` is given the grant set `seq` with this payload hash: said before its first
+    /// byte.
+    async fn giving_set(&self, _peer: MeshId, _seq: u64, _payload_sha256: [u8; 32]) {}
 }
 
 /// Why an exchange that this seat dialed brought no state.
@@ -466,13 +492,15 @@ struct HandOver<'a> {
 }
 
 impl HandOver<'_> {
-    /// Hand the member list over if one side's is newer. The side that spoke last is
-    /// the one that waits for the other's close.
+    /// Hand the member list over if one side's is newer, then the grant set. The side
+    /// that spoke last is the one that waits for the other's close.
     async fn run(mut self) -> Result<Side, Fault> {
-        match taking::taker(File::List, &self.here, self.there) {
-            Some(Side::Here) => self.take().await?,
-            Some(Side::There) => self.give().await?,
-            None => {}
+        for file in [File::List, File::Set] {
+            match taking::taker(file, &self.here, self.there) {
+                Some(Side::Here) => self.take(file).await?,
+                Some(Side::There) => self.give(file).await?,
+                None => {}
+            }
         }
         Ok(self.last)
     }
@@ -493,21 +521,32 @@ impl HandOver<'_> {
         Ok(body)
     }
 
-    async fn take(&mut self) -> Result<(), Fault> {
-        let place = match self.seat.shares.place(&self.handler.peer()) {
+    async fn take(&mut self, file: File) -> Result<(), Fault> {
+        // A set is taken only with the list that belongs to it: this seat decides that by
+        // what it has itself.
+        if file == File::Set
+            && !(self.seat.is_settled(self.there.list.as_ref()) && self.handler.takes_sets())
+        {
+            return self.send(Body::Pass(Pass {})).await;
+        }
+        let place = match self.seat.shares.place(&self.handler.peer(), file) {
             Ok(place) => place,
             Err(wait) => {
                 self.handler.ask_again(wait);
                 return self.send(Body::Pass(Pass {})).await;
             }
         };
-        let file = File::List.into();
-        self.send(Body::Want(Want { file })).await?;
-        let said = self.there.list.as_ref().and_then(|list| list.seq);
+        self.send(Body::Want(Want { file: file.into() })).await?;
+        let theirs = match file {
+            File::Set => self.there.set.as_ref(),
+            File::List | File::Unspecified => self.there.list.as_ref(),
+        };
+        let said = theirs.and_then(|theirs| theirs.seq);
         let transfer = Transfer::new(
             place,
             self.handler.clone(),
             self.seat.shares.clone(),
+            file,
             said.unwrap_or_default(),
         );
         self.wire
@@ -527,20 +566,43 @@ impl HandOver<'_> {
             transfer.left();
             return Err(fault);
         }
-        self.seat.judged(bytes, transfer).await?;
+        if file == File::Set {
+            let (done, judged) = oneshot::channel();
+            self.handler.take_set(HandedSet {
+                bytes,
+                transfer,
+                done,
+            });
+            judged.await.map_err(|_| Fault::Stopping)?;
+        } else {
+            self.seat.judged(bytes, transfer).await?;
+        }
         self.here = say_state(self.wire, self.handler, self.key).await?;
         self.last = Side::Here;
         Ok(())
     }
 
-    async fn give(&mut self) -> Result<(), Fault> {
+    async fn give(&mut self, file: File) -> Result<(), Fault> {
         match self.hear().await? {
-            Body::Want(want) if want.file() == File::List => {}
+            Body::Want(want) if want.file() == file => {}
             Body::Pass(_) => return Ok(()),
             _ => return Err(Fault::BadFrame),
         }
         let peer = self.handler.peer();
-        let Some(gift) = self.seat.gift(&peer, taking::list_hash(self.there)) else {
+        let its_list = taking::list_hash(self.there);
+        let gift = if file == File::Set {
+            let set = self.handler.set_to_give();
+            let seq = set.as_ref().map(|set| set.seq);
+            let gift = set.and_then(|set| self.seat.gift_of(&peer, its_list, set));
+            if let (Some(gift), Some(seq)) = (&gift, seq) {
+                still_proved(self.handler, self.key)?;
+                self.handler.giving_set(seq, gift.payload_sha256).await;
+            }
+            gift
+        } else {
+            self.seat.gift(&peer, its_list)
+        };
+        let Some(gift) = gift else {
             return self.send(Body::Pass(Pass {})).await;
         };
         // The codec holds what is sent to the same limit.
@@ -557,12 +619,14 @@ impl HandOver<'_> {
         };
         still_proved(self.handler, self.key)?;
         *self.there = state;
-        let its_list = taking::list_hash(self.there);
-        if its_list != gift.payload_sha256 {
-            let its_list = its_list.to_vec();
-            self.seat
-                .shares
-                .not_taken(peer, gift.payload_sha256, its_list);
+        let its_list = taking::list_hash(self.there).to_vec();
+        let has = match file {
+            File::Set => self.there.set.as_ref(),
+            File::List | File::Unspecified => self.there.list.as_ref(),
+        };
+        if has.is_none_or(|has| has.payload_sha256 != gift.payload_sha256) {
+            let hash = gift.payload_sha256;
+            self.seat.shares.not_taken(peer, file, hash, its_list);
         }
         if self.accepted {
             let state = Heard::State(self.there.clone());
@@ -1013,6 +1077,7 @@ mod tests {
     use tokio::task::JoinHandle;
     use tokio::time::Instant;
 
+    use super::taking::Verdict;
     use super::*;
     use crate::carrier::{Served, testing};
     use crate::outbound::testing::{Stalling, registered};
@@ -1036,6 +1101,9 @@ mod tests {
         says: Mutex<VecDeque<State>>,
         /// The gate for a list; without one every list is good.
         gate: Option<GateHook>,
+        /// It takes sets, and this is its gate's word on each.
+        takes: Option<(Option<u64>, bool)>,
+        gives: Option<SetToGive>,
     }
 
     impl Script {
@@ -1079,6 +1147,20 @@ mod tests {
         }
         fn ask_again(&self, _: MeshId, after: Duration) {
             self.note(format!("again {}", after.as_secs()), &None);
+        }
+        fn takes_sets(&self) -> bool {
+            self.takes.is_some()
+        }
+        fn take_set(&self, set: HandedSet) {
+            self.note(format!("set {}", set.bytes.len()), &None);
+            let (number, of_use) = self.takes.unwrap();
+            set.judged(number, of_use);
+        }
+        fn set_to_give(&self) -> Option<SetToGive> {
+            self.gives.clone()
+        }
+        async fn giving_set(&self, _: MeshId, seq: u64, _: [u8; 32]) {
+            self.note(format!("giving {seq}"), &None);
         }
     }
 
@@ -1204,6 +1286,7 @@ mod tests {
             installed: Arc::default(),
             shares: Arc::default(),
             refused_list: Arc::default(),
+            list_polled: Arc::default(),
         }
     }
 
@@ -1818,6 +1901,8 @@ mod tests {
         fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
         fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
         fn event(&self, event: &tracing::Event<'_>) {
+            let level = event.metadata().level();
+            self.0.lock().unwrap().push_str(&format!("level={level}\n"));
             event.record(&mut self.clone());
         }
         fn enter(&self, _: &tracing::span::Id) {}
@@ -1905,6 +1990,7 @@ mod tests {
         let mut state = state(epoch);
         let list = state.list.as_mut().unwrap();
         list.payload_sha256 = payload_sha256.to_vec();
+        state.set = None;
         state.serves_signed_state = Some(true);
         state
     }
@@ -2266,7 +2352,7 @@ mod tests {
             };
 
             let seat = seat(&mut Script::default(), &installed());
-            let place = seat.shares.place(&[8; 32]).unwrap();
+            let place = seat.shares.place(&[8; 32], File::List).unwrap();
             passes(&seat, "again 5").await;
             drop(place);
 
@@ -2413,5 +2499,488 @@ mod tests {
             let mut side = asks(with_list(5, b"5")).await;
             assert_eq!(side.next().await, Some(give(&bytes)));
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // The grant set, after the list
+    // -------------------------------------------------------------------------
+
+    /// `state`, with a set in force too.
+    fn with_set(mut state: State, seq: u64, payload_sha256: &[u8]) -> State {
+        state.set = Some(Artifact {
+            standing: Standing::InForce.into(),
+            seq: Some(seq),
+            payload_sha256: payload_sha256.to_vec(),
+            reason: String::new(),
+        });
+        state
+    }
+
+    fn set_6() -> SetToGive {
+        SetToGive {
+            bytes: (*b"set six").into(),
+            seq: 6,
+            payload_sha256: [6; 32],
+            installed_at: None,
+        }
+    }
+
+    /// A seat with list `epoch`, in which the peer has the key `key`.
+    fn listed(epoch: u64, key: &[u8]) -> (Seat, Vec<u8>) {
+        let (bytes, set) = taking::testing::list_keyed(epoch, &[(PEER, key.to_vec())]);
+        let hash = set.hashes().unwrap().payload.to_vec();
+        let seat = seat(&mut Script::default(), &Arc::new(RwLock::new(set)));
+        *seat.installed.write().unwrap() = crate::supervisor::InstalledSnapshot {
+            bytes: Some(bytes),
+            epoch,
+        };
+        (seat, hash)
+    }
+
+    fn peer_key() -> Vec<u8> {
+        let key = proxenos_mesh_cert::CapabilityKey::generate();
+        key.public_bytes().to_vec()
+    }
+
+    /// Test 12, the wire. The set goes over after the list and in the same exchange, on
+    /// either side and in either direction, and each side says once more what it has.
+    #[tokio::test(start_paused = true)]
+    async fn the_newer_set_goes_over_after_the_newer_list() {
+        for dialed in [false, true] {
+            let key = peer_key();
+            let (bytes, newer) = taking::testing::list_keyed(8, &[(PEER, key.clone())]);
+            let (old, hash) = listed(7, &key);
+            let mut script = saying([
+                with_set(with_list(7, &hash), 5, b"5"),
+                with_set(with_list(8, b"8"), 5, b"5"),
+                with_set(with_list(8, b"8"), 6, &[6; 32]),
+            ]);
+            script.takes = Some((Some(6), true));
+            let installs = old.authorized.clone();
+            script.gate = Some(Box::new(move |_| {
+                *installs.write().unwrap() = newer.clone();
+                Verdict::Good
+            }));
+            let taker = seat(&mut script, &old.authorized);
+            let theirs = with_set(with_list(8, b"8"), 6, &[6; 32]);
+            let mut side = opened(dialed, &taker, script, theirs.clone()).await;
+            assert_eq!(side.next().await, Some(want(File::List)), "{dialed}");
+            side.send(give(&bytes)).await;
+            let after_the_list = with_set(with_list(8, b"8"), 5, b"5");
+            assert_eq!(side.next().await, Some(Body::State(after_the_list)));
+            assert_eq!(side.next().await, Some(want(File::Set)), "{dialed}");
+            assert!(!taker.shares.is_free());
+            side.send(give(b"set six")).await;
+            assert_eq!(side.next().await, Some(Body::State(theirs.clone())));
+            assert_eq!(side.next().await, None, "{dialed}: the last word");
+            side.conn.over.cancel();
+            let said = side.ended().await.map(Result::unwrap);
+            assert_eq!(said, dialed.then_some(theirs));
+            assert_eq!((side.count("set 7"), side.count("again")), (1, 0));
+            assert!(taker.shares.is_free());
+
+            // The other direction: a seat that has the same list, and gives the set.
+            let (giver, hash) = listed(7, &key);
+            let mut script = saying([with_set(with_list(7, &hash), 6, &[6; 32])]);
+            script.gives = Some(set_6());
+            let its = with_set(with_list(7, &hash), 5, b"5");
+            let mut side = opened(dialed, &giver, script, its).await;
+            side.quiet().await;
+            assert_eq!(side.count("giving"), 0, "nobody has asked yet");
+            side.send(want(File::Set)).await;
+            assert_eq!(side.next().await, Some(give(b"set six")));
+            assert_eq!(side.count("giving 6"), 1);
+            let now = with_set(with_list(7, &hash), 6, &[6; 32]);
+            side.send(Body::State(now.clone())).await;
+            let said = side.ended().await.map(Result::unwrap);
+            assert_eq!(said, dialed.then_some(now));
+            assert_eq!(side.conn.closes(), done());
+        }
+    }
+
+    /// Tests 13 and 16a. A set is taken only when this seat can judge one, and only with
+    /// its list: whatever kept the newer list away keeps the set away too, in the same
+    /// exchange. Two lists with one number, or a list that the root signed and this
+    /// seat's own gate refused, do not.
+    #[tokio::test(start_paused = true)]
+    async fn a_set_is_not_taken_without_its_list() {
+        for dialed in [false, true] {
+            for (cause, taken) in [
+                ("no place", false),
+                ("a pause", false),
+                ("the giver passes", false),
+                ("a bad list", false),
+                ("the list waits there", false),
+                ("a list without a number", false),
+                ("no set can be judged yet", false),
+                ("a conflict of lists", true),
+                ("the list was refused here", true),
+                ("it has no list", true),
+            ] {
+                let at = format!("{dialed} {cause}");
+                let (old, hash) = listed(7, &peer_key());
+                let mut script = saying([with_set(with_list(7, &hash), 5, b"5")]);
+                script.takes = (cause != "no set can be judged yet").then_some((Some(6), true));
+                let mut theirs = with_set(with_list(8, b"8"), 6, &[6; 32]);
+                let list = theirs.list.as_mut().unwrap();
+                match cause {
+                    "a bad list" => script.gate = Some(Box::new(|_| Verdict::Bad)),
+                    "the list was refused here" => {
+                        script.gate = Some(Box::new(|_| Verdict::NoUse));
+                    }
+                    "the list waits there" => list.standing = Standing::Waiting.into(),
+                    "a list without a number" => list.seq = None,
+                    "a conflict of lists" | "no set can be judged yet" => list.seq = Some(7),
+                    "it has no list" => theirs.list = None,
+                    _ => {}
+                }
+                let mut taker = seat(&mut script, &old.authorized);
+                taker.refused_list = old.refused_list.clone();
+                let mut held = None;
+                match cause {
+                    "no place" => held = taker.shares.place(&[8; 32], File::List).ok(),
+                    "a pause" => {
+                        let handler = gated(Script::default(), &taker.authorized);
+                        drop(taker.shares.transfer(handler, 7));
+                    }
+                    "the list was refused here" => {
+                        taker
+                            .refused_list
+                            .store(8, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    _ => {}
+                }
+                let mut side = opened(dialed, &taker, script, theirs).await;
+                let mut asks_again = 0;
+                match cause {
+                    "no place" | "a pause" => {
+                        assert_eq!(side.next().await, Some(pass()), "{at}: the list");
+                        asks_again = 1;
+                    }
+                    "the giver passes" => {
+                        assert_eq!(side.next().await, Some(want(File::List)), "{at}");
+                        side.send(pass()).await;
+                        asks_again = 1;
+                    }
+                    "a bad list" | "the list was refused here" => {
+                        assert_eq!(side.next().await, Some(want(File::List)), "{at}");
+                        side.send(give(b"the list")).await;
+                        assert!(matches!(side.next().await, Some(Body::State(_))), "{at}");
+                        asks_again = usize::from(cause == "a bad list");
+                    }
+                    // This seat's list is the newer one then, and goes first.
+                    "it has no list" => side.send(pass()).await,
+                    _ => {}
+                }
+                let expected = if taken { want(File::Set) } else { pass() };
+                assert_eq!(side.next().await, Some(expected), "{at}: the set");
+                assert_eq!(side.count("again"), asks_again, "{at}: {:?}", side.asked());
+                assert_eq!(side.count("set"), 0, "{at}");
+                drop(held);
+            }
+        }
+    }
+
+    /// Test 26. After a file that the root signed and that is of no use here, this kind of
+    /// file is not taken from that member for 30 s, whichever side dials, and however
+    /// often it was of no use. A `Pass` for that cause has the member asked when the time
+    /// is over, so that a newer file which came meanwhile does not wait for this seat's
+    /// next question.
+    #[tokio::test(start_paused = true)]
+    async fn after_a_file_of_no_use_its_kind_rests_for_30_s() {
+        let sleep = |secs| tokio::time::sleep(Duration::from_secs(secs));
+        for dialed in [false, true] {
+            for file in [File::List, File::Set] {
+                let at = format!("dialed={dialed} {file:?}");
+                let (old, hash) = listed(7, &peer_key());
+                let mut gate = Script {
+                    gate: Some(Box::new(|bytes| match bytes {
+                        b"nine" => Verdict::Good,
+                        _ => Verdict::NoUse,
+                    })),
+                    ..Default::default()
+                };
+                let seat = seat(&mut gate, &old.authorized);
+                // The member has this number of the file, and all else is as here.
+                let with = async |number: u64| {
+                    let mut script = saying([with_set(with_list(7, &hash), 5, b"5")]);
+                    script.takes = Some((Some(number), number == 9));
+                    let theirs = match file {
+                        File::Set => with_set(with_list(7, &hash), number, b"theirs"),
+                        _ => with_set(with_list(number, b"theirs"), 5, b"5"),
+                    };
+                    opened(dialed, &seat, script, theirs).await
+                };
+                let takes = async |number: u64, bytes: &[u8]| {
+                    let mut side = with(number).await;
+                    assert_eq!(side.next().await, Some(want(file)), "{at} {number}");
+                    side.send(give(bytes)).await;
+                    assert!(matches!(side.next().await, Some(Body::State(_))), "{at}");
+                    side.conn.over.cancel();
+                    side.ended().await;
+                    assert_eq!(side.count("again"), 0, "{at} {number}");
+                    assert!(seat.shares.is_free(), "{at}");
+                };
+                let passes = async |number: u64, again: &str| {
+                    let mut side = with(number).await;
+                    assert_eq!(side.next().await, Some(pass()), "{at} {number}");
+                    side.conn.over.cancel();
+                    side.ended().await;
+                    assert_eq!(side.count("again"), 1, "{at}: {:?}", side.asked());
+                    assert_eq!(side.count(again), 1, "{at}: {:?}", side.asked());
+                };
+
+                // Twice: it does not grow.
+                for _ in 0..2 {
+                    takes(8, b"eight").await;
+                    assert_eq!(seat.shares.pause_of(&PEER), None, "{at}");
+                    sleep(29).await;
+                    passes(8, "again 1").await;
+                    sleep(1).await;
+                }
+                // Number 8 is refused, the member has 9 soon after, and dials.
+                takes(8, b"eight").await;
+                sleep(10).await;
+                passes(9, "again 20").await;
+                sleep(20).await;
+                takes(9, b"nine").await;
+                // A good one leaves no rest.
+                takes(9, b"nine").await;
+            }
+        }
+    }
+
+    /// Test 26, the two kinds side by side. A set of no use does not hold up a newer list,
+    /// and a list of no use does not hold up a set, in the same exchange or in the next.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_of_no_use_does_not_hold_up_the_other_kind() {
+        for dialed in [false, true] {
+            for first in [File::List, File::Set] {
+                let at = format!("dialed={dialed} {first:?}");
+                let (old, hash) = listed(7, &peer_key());
+                let mut gate = Script {
+                    gate: Some(Box::new(|_| Verdict::NoUse)),
+                    ..Default::default()
+                };
+                let mut seat = seat(&mut gate, &old.authorized);
+                seat.refused_list = old.refused_list.clone();
+                let opens = async |theirs: State| {
+                    let mut script = saying([with_set(with_list(7, &hash), 5, b"5")]);
+                    script.takes = Some((Some(6), false));
+                    opened(dialed, &seat, script, theirs).await
+                };
+                let set_only = with_set(with_list(7, &hash), 6, &[6; 32]);
+                let both = with_set(with_list(8, b"8"), 6, &[6; 32]);
+
+                if first == File::Set {
+                    let mut side = opens(set_only).await;
+                    assert_eq!(side.next().await, Some(want(File::Set)), "{at}");
+                    side.send(give(b"set six")).await;
+                    assert!(matches!(side.next().await, Some(Body::State(_))), "{at}");
+                    side.conn.over.cancel();
+                    side.ended().await;
+                }
+                // The gate has seen that the root signed this list.
+                let order = std::sync::atomic::Ordering::SeqCst;
+                old.refused_list.store(8, order);
+                let mut side = opens(both.clone()).await;
+                assert_eq!(side.next().await, Some(want(File::List)), "{at}");
+                side.send(give(b"list eight")).await;
+                assert!(matches!(side.next().await, Some(Body::State(_))), "{at}");
+                let set = side.next().await;
+                if first == File::Set {
+                    assert_eq!(set, Some(pass()), "{at}: the set rests");
+                } else {
+                    assert_eq!(set, Some(want(File::Set)), "{at}: the same exchange");
+                }
+            }
+        }
+    }
+
+    /// Tests 16, 17 and 23. What a seat asks itself before it gives its set: it is not
+    /// behind with its list, by what it has seen itself; its list file was polled after
+    /// the set came from its own files; the set is not too large.
+    #[tokio::test(start_paused = true)]
+    async fn a_set_is_given_only_when_nothing_is_missing_here() {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let now = Instant::now();
+        let (before, after) = (now - Duration::from_secs(1), now + Duration::from_secs(1));
+        for dialed in [false, true] {
+            for (at, refused, installed_at, polled, len, claims, given) in [
+                ("nothing is missing", 0, None, None, 7, 7, true),
+                ("a newer list was refused here", 8, None, None, 7, 7, false),
+                ("that number is in force now", 7, None, None, 7, 7, true),
+                ("the peer only claims one", 0, None, None, 7, 99, true),
+                ("never polled", 0, Some(now), None, 7, 7, false),
+                ("polled before", 0, Some(now), Some(before), 7, 7, false),
+                ("a poll began with it", 0, Some(now), Some(now), 7, 7, false),
+                ("polled after", 0, Some(now), Some(after), 7, 7, true),
+                ("the largest", 0, None, None, MAX_GIFT_LEN, 7, true),
+                ("one byte more", 0, None, None, MAX_GIFT_LEN + 1, 7, false),
+            ] {
+                let at = format!("{dialed} {at}");
+                let (seat, hash) = listed(7, &peer_key());
+                let order = std::sync::atomic::Ordering::SeqCst;
+                seat.refused_list.store(refused, order);
+                *seat.list_polled.lock().unwrap() = polled;
+                let mut script = saying([with_set(with_list(7, &hash), 6, &[6; 32])]);
+                script.gives = Some(SetToGive {
+                    bytes: vec![1; len].into(),
+                    installed_at,
+                    ..set_6()
+                });
+                let mut its = with_set(with_list(claims, &hash), 5, b"5");
+                // So that this seat does not ask for the list that is claimed.
+                its.serves_signed_state = Some(false);
+                let mut side = opened(dialed, &seat, script, its).await;
+                side.send(want(File::Set)).await;
+                let answer = side.next().await;
+                match answer {
+                    Some(Body::Give(file)) if given => assert_eq!(file.bytes.len(), len, "{at}"),
+                    Some(Body::Pass(_)) if !given => {}
+                    _ => panic!("{at}: another answer"),
+                }
+                assert_eq!(side.count("giving"), usize::from(given), "{at}");
+            }
+
+            // A set for one seat, or none at all: the handler has nothing to give.
+            let (seat, hash) = listed(7, &peer_key());
+            let script = saying([with_set(with_list(7, &hash), 6, &[6; 32])]);
+            let its = with_set(with_list(7, &hash), 5, b"5");
+            let mut side = opened(dialed, &seat, script, its).await;
+            side.send(want(File::Set)).await;
+            assert_eq!(side.next().await, Some(pass()));
+        }
+    }
+
+    /// Test 21. A set that a member did not take is not given to it again for an hour,
+    /// unless its list or the set has changed; and the list that it did not take is
+    /// remembered beside it.
+    #[tokio::test(start_paused = true)]
+    async fn a_set_that_a_member_did_not_take_is_withheld_for_an_hour() {
+        const MINUTE: Duration = Duration::from_secs(60);
+        for dialed in [false, true] {
+            let (seat, hash) = listed(7, &peer_key());
+            let asks = async |file: File, set: [u8; 32], its_list: u8| {
+                let mut script = saying([with_set(with_list(7, &hash), 6, &set)]);
+                script.gives = Some(SetToGive {
+                    payload_sha256: set,
+                    ..set_6()
+                });
+                let its = with_set(with_list(6, &[its_list]), 5, b"5");
+                let mut side = opened(dialed, &seat, script, its.clone()).await;
+                if file == File::Set {
+                    side.send(pass()).await;
+                }
+                side.send(want(file)).await;
+                let given = matches!(side.next().await, Some(Body::Give(_)));
+                if given {
+                    side.send(Body::State(its)).await;
+                    if file == File::List {
+                        side.send(pass()).await;
+                    }
+                    side.ended().await;
+                }
+                given
+            };
+            assert!(asks(File::List, [6; 32], 1).await);
+            assert!(asks(File::Set, [6; 32], 1).await);
+            tokio::time::sleep(59 * MINUTE).await;
+            assert!(
+                !asks(File::List, [6; 32], 1).await,
+                "the list, at 59 minutes"
+            );
+            assert!(!asks(File::Set, [6; 32], 1).await, "the set, at 59 minutes");
+            assert!(asks(File::Set, [6; 32], 2).await, "its list has changed");
+            assert!(asks(File::Set, [7; 32], 2).await, "the set has changed");
+            tokio::time::sleep(61 * MINUTE).await;
+            assert!(asks(File::Set, [7; 32], 2).await, "at 61 minutes");
+            assert!(asks(File::List, [7; 32], 1).await, "at 61 minutes");
+        }
+    }
+
+    /// Test 14d. A file with a lower number than its member said gets one line that names
+    /// the member and the two numbers. One that is only older than ours gets none.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_below_the_number_that_was_said_is_logged() {
+        let said = Said::default();
+        let _guard = tracing::subscriber::set_default(said.clone());
+        let set = installed();
+        for (file, name) in [(File::List, "a member list"), (File::Set, "a grant set")] {
+            for (given, lines) in [(Some(7), 0), (Some(8), 0), (None, 0), (Some(4), 1)] {
+                said.0.lock().unwrap().clear();
+                let shares = Arc::<Shares>::default();
+                let place = shares.place(&PEER, File::List).unwrap();
+                let handler = gated(Script::default(), &set);
+                Transfer::new(place, handler, shares.clone(), file, 7).judged_as(given, false);
+                let log = said.0.lock().unwrap().clone();
+                let at = format!("{name}, {given:?}: {log}");
+                assert_eq!(
+                    log.matches("lower number than it had said").count(),
+                    lines,
+                    "{at}"
+                );
+                if lines == 1 {
+                    for part in ["level=WARN", name, &hex(&PEER), "said=7", "given=4"] {
+                        assert!(log.contains(part), "{part}: {at}");
+                    }
+                }
+                let is_bad = given.is_none_or(|given| given < 7);
+                assert_eq!(shares.pause_of(&PEER).is_some(), is_bad, "{at}");
+            }
+        }
+    }
+
+    /// The task for sets has stopped: the exchange ends, and the place is free.
+    #[tokio::test(start_paused = true)]
+    async fn a_set_that_nobody_installs_ends_the_exchange() {
+        struct Stopped(Script);
+        #[async_trait::async_trait]
+        impl KeryxHandler for Stopped {
+            fn grant(&self) -> Vec<u8> {
+                self.0.grant()
+            }
+            async fn judge(
+                &self,
+                peer: MeshId,
+                set: AuthorizedSet,
+                envelope: CapabilityEnvelope,
+            ) -> Result<(), &'static str> {
+                self.0.judge(peer, set, envelope).await
+            }
+            async fn state(&self, peer: MeshId, set: AuthorizedSet) -> State {
+                self.0.state(peer, set).await
+            }
+            async fn heard(&self, _: MeshId, _: Heard) {}
+            fn ask_again(&self, _: MeshId, _: Duration) {}
+            fn takes_sets(&self) -> bool {
+                true
+            }
+        }
+        let (taker, hash) = listed(7, &peer_key());
+        let ours = with_set(with_list(7, &hash), 5, b"5");
+        let handler: Arc<dyn KeryxHandler> = Arc::new(Stopped(saying([ours.clone()])));
+        let gate = testing::gate(PEER, taker.authorized.clone());
+        let handler = Served::new(handler).behind(gate);
+        let key = handler.judge(handler.gate().admit("test").unwrap(), proof());
+        let key = key.await.unwrap();
+        let (far, near) = ends();
+        let (mut far, mut near) = (far_wire(far), wire(near));
+        let body = Some(give(b"set six"));
+        let frame = Frame { body }.encode_to_vec();
+        far.send(frame.into()).await.unwrap();
+        let hand_over = HandOver {
+            wire: &mut near,
+            handler: &handler,
+            key: &key,
+            seat: &taker,
+            accepted: true,
+            here: ours,
+            there: &mut with_set(with_list(7, &hash), 6, &[6; 32]),
+            last: super::Side::Here,
+        };
+        let ended = timeout(Duration::from_secs(1), hand_over.run()).await;
+        assert!(matches!(ended, Ok(Err(Fault::Stopping))));
+        assert!(taker.shares.is_free());
     }
 }

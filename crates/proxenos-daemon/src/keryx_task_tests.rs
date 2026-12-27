@@ -14,7 +14,7 @@ use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityKey, GRANT_SET_PROFILE_V1, MeshRoot, verify_grant_set,
 };
 use proxenos_proto::ipc::{MemberSignedStateProto, SignedArtifactStateProto};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::keryx::tests::{
     DAY, NOW, NeverSpends, audit_log, authorized, cert, endpoint, logged, plane_of,
@@ -104,7 +104,8 @@ impl Fleet {
 
     fn look(&self, connected: &[u8]) {
         let connected = connected.iter().map(|n| endpoint(*n)).collect();
-        self.states.look(&self.plane.membership(), &connected, None);
+        self.states
+            .look(&self.plane.membership(), &connected, None, [false; 2]);
     }
 
     fn entry(&self, n: u8) -> MemberSignedStateProto {
@@ -349,6 +350,7 @@ struct Clock {
     due: Due,
     start: Instant,
     own: Own,
+    handed_over: [Option<[u8; 32]>; 2],
     connected: Vec<u8>,
     answers: HashMap<u8, u64>,
     again: HashMap<u8, Instant>,
@@ -360,7 +362,11 @@ impl Clock {
         Self {
             due: Due::new(endpoint(this)),
             start: Instant::now(),
-            own: [Some([1; 32]), None],
+            own: Own {
+                files: [Some([1; 32]), None],
+                takes_sets: true,
+            },
+            handed_over: [None; 2],
             connected: vec![],
             answers: HashMap::new(),
             again: HashMap::new(),
@@ -380,7 +386,10 @@ impl Clock {
             })
             .collect();
         let now = self.start + Duration::from_secs(secs);
-        let due = self.due.look(now, self.own, &members);
+        let wait = Duration::from_secs(4);
+        let due = self
+            .due
+            .look(now, self.own, &members, self.handed_over, wait);
         due.into_iter().map(|peer| peer[0]).collect()
     }
 
@@ -413,9 +422,9 @@ async fn who_is_asked_when() {
     }
     // An install here ends the pause, for a try under way as well.
     clock.ended(at, 2, &Outcome::ProofRefused("expired"));
-    clock.own[1] = Some([2; 32]);
+    clock.own.files[1] = Some([2; 32]);
     assert_eq!(clock.look(at + 1), [2]);
-    clock.own[0] = Some([3; 32]);
+    clock.own.files[0] = Some([3; 32]);
     assert_eq!(clock.look(at + 2), [0; 0]);
     clock.ended(at + 3, 2, &Outcome::Failed);
     assert_eq!(clock.look(at + 4), [2]);
@@ -459,6 +468,108 @@ async fn who_is_asked_when() {
     assert_eq!(clock.look(2), [4]);
 }
 
+/// Test 24. After a file that a member handed over the others are asked after one wait: a
+/// second such file does not begin another. After any other change they are asked at once,
+/// also when this seat can judge sets from now on.
+#[tokio::test(start_paused = true)]
+async fn a_file_from_a_member_brings_one_wait_before_the_others_are_asked() {
+    let answered = |clock: &mut Clock, at: u64| {
+        *clock.answers.entry(2).or_default() += 1;
+        let now = clock.start + Duration::from_secs(at);
+        clock.due.ended(now, &endpoint(2), None);
+        assert_eq!(clock.look(at), [0; 0]);
+    };
+    let asked = || {
+        let mut clock = Clock::new(1, &[2]);
+        assert_eq!(clock.look(0), [2]);
+        answered(&mut clock, 1);
+        clock
+    };
+    // The rig's wait is 4 s.
+    for file in [0, 1] {
+        let mut clock = asked();
+        clock.own.files[file] = Some([5; 32]);
+        clock.handed_over[file] = Some([5; 32]);
+        assert_eq!(clock.next(10, 2), 14, "file {file}");
+        answered(&mut clock, 15);
+        assert!(clock.next(16, 2) > 600, "file {file}: once");
+    }
+    // The list, and the set 2 s after it.
+    let mut clock = asked();
+    clock.own.files[0] = Some([5; 32]);
+    clock.handed_over = [Some([5; 32]), Some([6; 32])];
+    assert_eq!(clock.look(10), [0; 0]);
+    clock.own.files[1] = Some([6; 32]);
+    assert_eq!(clock.next(12, 2), 14, "one wait for both");
+
+    // From this machine's own files, also right after one from a member.
+    let mut clock = asked();
+    clock.own.files[1] = Some([5; 32]);
+    assert_eq!(clock.look(10), [2]);
+    let mut clock = asked();
+    clock.own.files[0] = Some([5; 32]);
+    clock.handed_over[0] = Some([5; 32]);
+    assert_eq!(clock.look(10), [0; 0]);
+    clock.own.files[1] = Some([6; 32]);
+    assert_eq!(clock.look(11), [2]);
+    // Both at one look, one of them from a member.
+    let mut clock = asked();
+    clock.own.files = [Some([5; 32]), Some([6; 32])];
+    clock.handed_over[0] = Some([5; 32]);
+    assert_eq!(clock.look(10), [2]);
+
+    // This run's first offer has ended.
+    let mut clock = Clock::new(1, &[2]);
+    clock.own.takes_sets = false;
+    assert_eq!(clock.look(0), [2]);
+    answered(&mut clock, 1);
+    clock.own.takes_sets = true;
+    assert_eq!(clock.look(10), [2]);
+}
+
+/// Test 23, the word. It stands where this seat's own list or set is the newer one and
+/// too large to hand over, and nowhere else.
+#[test]
+fn too_large_replaces_older_and_none_table() {
+    for (its, plain) in [
+        (Some(SEQ - 1), "older"),
+        (None, "none"),
+        (Some(SEQ), "in_force"),
+        (Some(SEQ + 1), "newer"),
+    ] {
+        let fleet = Fleet::new(2);
+        let mut state = fleet.state();
+        match (its, &mut state.set) {
+            (Some(seq), Some(set)) => set.seq = Some(seq),
+            _ => state.set = None,
+        }
+        fleet.ended(2, answered(&state));
+        for (too_large, expected) in [
+            ([false, false], plain),
+            ([true, false], plain),
+            (
+                [false, true],
+                match plain {
+                    "older" | "none" => "too_large",
+                    other => other,
+                },
+            ),
+        ] {
+            let members = &fleet.plane.membership();
+            fleet
+                .states
+                .look(members, &[endpoint(2)].into(), None, too_large);
+            let entry = fleet.entry(2);
+            assert_eq!(entry.set, word(expected, its, ""), "{plain} {too_large:?}");
+            assert_eq!(
+                entry.list.unwrap().state,
+                "in_force",
+                "{plain} {too_large:?}"
+            );
+        }
+    }
+}
+
 /// Test 7 of commit 6, the part of this task. A member that has a file which this seat
 /// could not take is asked again at the time that the exchange named, once, whichever
 /// side dialed; the word of a member that left is forgotten.
@@ -485,6 +596,17 @@ async fn a_member_whose_file_was_not_taken_is_asked_again_at_its_time() {
     clock.answers.insert(2, 2);
     clock.again.insert(2, clock.start + Duration::from_secs(35));
     assert_eq!(clock.next(5, 2), 35);
+
+    // A word for a later time than this seat's own question leaves that as it is.
+    let mut clock = Clock::new(1, &[2]);
+    assert_eq!(clock.look(0), [2]);
+    clock.answers.insert(2, 1);
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.look(1), [0; 0]);
+    clock
+        .again
+        .insert(2, clock.start + Duration::from_secs(900));
+    assert_eq!(clock.next(5, 2), 1 + 600);
 
     let fleet = Fleet::new(3);
     for n in [2, 3] {
@@ -565,7 +687,9 @@ async fn handler(fleet: &Fleet, dir: &std::path::Path) -> KernelKeryxHandler {
         Serves {
             ssh: true,
             ssh_agent: false,
+            signed_state: false,
         },
+        mpsc::channel(1).0,
     )
 }
 
@@ -595,6 +719,7 @@ async fn two_seats_share_their_exchanges() {
             fleets[this].asked.clone(),
             true,
             move || async move { HashSet::from([endpoint(other as u8 + 1)]) },
+            || [false; 2],
             move |_| {
                 count.fetch_add(1, Ordering::SeqCst);
                 let (dialed, state, theirs) = (dialed.clone(), state.clone(), theirs.clone());
@@ -721,6 +846,7 @@ async fn the_places_are_bounded_and_come_back() {
             let connected = connected.clone();
             async move { connected }
         },
+        || [false; 2],
         {
             let under_way = under_way.clone();
             move |peer| {
@@ -878,6 +1004,7 @@ async fn a_seat_without_a_proof_asks_nobody() {
             fleet.asked.clone(),
             has_key,
             || async { HashSet::new() },
+            || [false; 2],
             |peer| async move { panic!("asked {peer}") },
             stop.clone(),
         ));
@@ -902,6 +1029,7 @@ async fn a_keyless_member_is_shown_and_not_asked() {
         fleet.asked.clone(),
         true,
         || async { HashSet::new() },
+        || [false; 2],
         {
             let asked = asked.clone();
             move |peer| {

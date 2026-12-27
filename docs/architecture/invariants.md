@@ -89,13 +89,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only (`publish`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
   release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
   rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
   per epoch; `kept` joined at release-readiness t13/215: the seat's own kept
-  list, offered at start, on installed and rejected rows); payload growth is append-only
+  list, offered at start, on installed and rejected rows; `peer` joined at
+  `future/0102`: a list that another member handed over, on installed and
+  rejected rows); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -5583,7 +5585,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   plural, file-only) beside the file source — every source feeds the ONE
   caller-owned install gate (highest valid epoch wins; the three snapshot
   events carry the append-only
-  `source ∈ {file, coordinator, publish, reevaluate, kept}`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated).
@@ -5591,15 +5593,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   proto3-default-absent, so a throttled writer's rows stay byte-identical to
   a pre-`0.24.1` writer's; no audit KIND was added, so the CI-checked total
   stays **57**. `mesh.snapshot_rejected` EMISSION is bounded at the gate,
-  per source — a fingerprint memo of the last emitted
+  per source, and for `peer` (`future/0102`) per handing member — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
   the chain never under-reports silently. The one exception is a refused
   same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
   T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
-  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
+  gate's per-epoch latch bounds it to one row per installed epoch. Three of the sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
-  `Publish` per stream) and the audit chain has NO retention, prune, or
+  `Publish` per stream, a member's lists on `proxenos/keryx/1`) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
   growing `verify_chain` cost; the `tracing::warn` at each refusal stays
   unconditional. The bound lives on the SHARED gate rather than per caller
@@ -5607,10 +5609,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   grant plane: `install_grant_set` is a different crate's gate sharing no
   code with this one, deliberately (a mesh-off daemon has no supervisor,
   and `proxenos-mesh` shares machinery with `proxenos-agora`, which must
-  never write a seat's chain). When `GrantSetSource::{Coordinator,
-  Publish}` are wired, the same memo-plus-budget is an OBLIGATION to build
-  at that gate (`future/0077`), never a property inherited — latent today
-  only because the one production caller is pinned to `File` and dedups. Derived
+  never write a seat's chain). `GrantSetSource::Peer` (`future/0102`) has a
+  budget of its own there: three rows in ten minutes for each member. When
+  `GrantSetSource::{Coordinator, Publish}` are wired, the same is an
+  OBLIGATION to build at that gate (`future/0077`), never a property
+  inherited — latent for them today only because nothing offers a set from
+  them. Derived
   dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets

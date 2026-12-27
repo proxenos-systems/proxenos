@@ -132,6 +132,8 @@ struct Inner {
     rows: HashMap<SeatId, Row>,
     /// Why this seat can prove nothing, so that nobody is asked.
     own_fault: Option<&'static str>,
+    /// This seat's own list, and its set, are too large to hand over.
+    too_large: [bool; 2],
 }
 
 /// See the module's text.
@@ -169,14 +171,17 @@ impl SeatStates {
 
     /// The members and who of them is connected, as the asking task sees them now. The
     /// rows of everybody else go, and those of a member with another key than before.
+    /// `too_large`: whether this seat's own list, and its set, are too large to hand over.
     pub fn look(
         &self,
         members: &AuthorizedSet,
         connected: &HashSet<SeatId>,
         own_fault: Option<&'static str>,
+        too_large: [bool; 2],
     ) {
         let mut inner = self.lock();
         inner.own_fault = own_fault;
+        inner.too_large = too_large;
         inner
             .rows
             .retain(|peer, row| members.capability_pubkey_of(peer) == Some(row.key.as_slice()));
@@ -201,8 +206,13 @@ impl SeatStates {
             set: plane
                 .installed()
                 .map(|set| (set.seq(), set.payload_sha256())),
+            too_large: [false; 2],
         };
         let inner = self.lock();
+        let own = Own {
+            too_large: inner.too_large,
+            ..own
+        };
         let mut members: Vec<_> = list
             .member_ids()
             .filter(|peer| **peer != plane.local_endpoint_id())
@@ -223,6 +233,8 @@ struct Own {
     root: Option<[u8; 32]>,
     list: Option<(u64, [u8; 32])>,
     set: Option<(u64, [u8; 32])>,
+    /// [`Inner::too_large`].
+    too_large: [bool; 2],
 }
 
 fn entry(
@@ -244,23 +256,32 @@ fn entry(
         .and_then(|row| row.answer.as_ref())
         .filter(|_| refused.is_none())
         .map(|(answer, _)| answer);
-    let word = |held: fn(&Answer) -> Option<Held>, own_has: Option<(u64, [u8; 32])>| {
-        if let Some(reason) = refused {
-            return Some(state("proof_refused", None, reason));
-        }
-        let Some(answer) = answer else {
-            // The reason here is why this seat's own proof was refused.
-            let reason = match last {
-                Some(Last::OwnProofRefused(reason)) => reason,
-                _ => own_fault,
+    let word =
+        |held: fn(&Answer) -> Option<Held>, own_has: Option<(u64, [u8; 32])>, too_large: bool| {
+            if let Some(reason) = refused {
+                return Some(state("proof_refused", None, reason));
+            }
+            let Some(answer) = answer else {
+                // The reason here is why this seat's own proof was refused.
+                let reason = match last {
+                    Some(Last::OwnProofRefused(reason)) => reason,
+                    _ => own_fault,
+                };
+                return Some(state("not_confirmed", None, reason.unwrap_or_default()));
             };
-            return Some(state("not_confirmed", None, reason.unwrap_or_default()));
+            if Some(answer.root_sha256) != own.root {
+                return Some(state("other_root", None, ""));
+            }
+            let mut state = compare(held(answer), own_has, connected);
+            // The two words that a hand-over would end.
+            if let Some(state) = &mut state
+                && too_large
+                && matches!(state.state.as_str(), "older" | "none")
+            {
+                state.state = "too_large".to_owned();
+            }
+            state
         };
-        if Some(answer.root_sha256) != own.root {
-            return Some(state("other_root", None, ""));
-        }
-        compare(held(answer), own_has, connected)
-    };
     proto::MemberSignedStateProto {
         device_uuid: device_uuid.to_owned(),
         connected,
@@ -275,8 +296,8 @@ fn entry(
             .unwrap_or_default(),
         serves_ssh: answer.and_then(|answer| answer.serves_ssh),
         serves_ssh_agent: answer.and_then(|answer| answer.serves_ssh_agent),
-        list: word(|answer| answer.list, own.list),
-        set: word(|answer| answer.set, own.set),
+        list: word(|answer| answer.list, own.list, own.too_large[0]),
+        set: word(|answer| answer.set, own.set, own.too_large[1]),
     }
 }
 

@@ -32,17 +32,23 @@ use std::time::Duration;
 
 use prost::Message as _;
 use proxenos_audit::{AuditLog, AuditLogExt as _, build_event};
+use proxenos_ipc::MeshId;
 use proxenos_kernel::{GrantPlane, GrantSetDisposition};
 use proxenos_mesh::GrantSweepClient;
+use proxenos_mesh::keryx::{HandedSet, SetToGive};
 use proxenos_mesh_cert::{
     GRANT_SET_MAX_SEQ, GrantError, GrantSet, GrantSetPayload, GrantSetRootSignature,
     verify_grant_set,
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::hex;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::kept::{HeldBack, KeptSet, SetKeeper, root_signature};
+use super::kept::{HeldBack, KeptSet, SetKeeper, SetRecord, root_signature};
+use super::refusal_budget::{RefusalBudget, RowVerdict};
+use crate::keryx_task::Asked;
 
 /// Where a delivered grant set came from.
 ///
@@ -56,10 +62,12 @@ use super::kept::{HeldBack, KeptSet, SetKeeper, root_signature};
 /// **Before wiring `Coordinator` or `Publish`, build R27's emission bound at
 /// [`install_grant_set`].** The mesh supervisor's `RejectionThrottle` bounds
 /// `mesh.snapshot_rejected` per source, and it does NOT extend here: that gate
-/// lives in `proxenos-mesh` and shares no code with this one. Both variants are
+/// lives in `proxenos-mesh` and shares no code with this one. [`Self::Peer`] is
+/// remote-driven too and has a bound of its own, for each member
+/// (`audit_rejection`). `Coordinator` and `Publish` are
 /// remote-driven, the three `grant.*` kinds are append-only, and the audit chain
 /// has no retention, prune or vacuum path — so an unbounded refusal row is a
-/// permanent disk fill plus a growing `verify_chain` cost. Today the only
+/// permanent disk fill plus a growing `verify_chain` cost. Today the other
 /// production caller offers `File`, deduped on a `last_bytes` memo, and
 /// `Kept`, once in a run, which is the whole reason this is latent.
 /// `docs/future/0077`. A file it
@@ -68,10 +76,10 @@ use super::kept::{HeldBack, KeptSet, SetKeeper, root_signature};
 /// it: an account that can touch or append to a refused file, a holder that
 /// keeps writing under its hold, or any writer of a file proxd's account
 /// cannot read, rows every poll (`future/0313`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GrantSetSource {
+#[derive(Clone, Copy)]
+pub(crate) enum GrantSetSource<'a> {
     /// The on-disk artifact at `[grants].set_path`, polled by
-    /// [`grant_set_file_task`]. The only source a set is delivered by today.
+    /// [`grant_set_file_task`].
     File,
     /// Fetched from a coordinator.
     #[allow(
@@ -88,9 +96,25 @@ pub(crate) enum GrantSetSource {
     /// The set this seat kept of its own (`grants::kept`), offered at a
     /// start by [`GrantSetPoller::first_offer`].
     Kept,
+    /// Another member handed it over on `proxenos/keryx/1` ([`PeerSets`]).
+    Peer(&'a Giver<'a>),
 }
 
-impl GrantSetSource {
+/// The member that handed a set over, and the bound on the rows of its refused ones.
+pub(crate) struct Giver<'a> {
+    endpoint_id: MeshId,
+    device_uuid: &'a str,
+    refusals: &'a RefusalBudget,
+}
+
+/// Rows for one member's refused sets in [`PEER_REFUSAL_WINDOW_SECS`], as for its proofs.
+const PEER_REFUSAL_ROWS: u32 = 3;
+const PEER_REFUSAL_WINDOW_SECS: u64 = 600;
+
+/// The budget's one key here: the bound is on the member, whatever the reasons.
+const ONE_BUDGET: &str = "grant_set";
+
+impl GrantSetSource<'_> {
     /// The append-only discriminant string.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -98,11 +122,20 @@ impl GrantSetSource {
             Self::Coordinator => "coordinator",
             Self::Publish => "publish",
             Self::Kept => "kept",
+            Self::Peer(_) => "peer",
+        }
+    }
+
+    /// The device UUID of the member that handed the set over.
+    fn peer(&self) -> Option<&str> {
+        match self {
+            Self::Peer(giver) => Some(giver.device_uuid),
+            Self::File | Self::Coordinator | Self::Publish | Self::Kept => None,
         }
     }
 }
 
-impl std::fmt::Display for GrantSetSource {
+impl std::fmt::Display for GrantSetSource<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -155,8 +188,9 @@ pub(crate) enum GrantSetOutcome {
         /// The installed sequence.
         seq: u64,
     },
-    /// Verified, and another set at the installed sequence. The installed one
-    /// stays. One WARN and one row for each such set while it is installed.
+    /// Verified, and another set at the installed sequence: the installed one
+    /// stays. Or a member's, at the floor's while no set is installed: none
+    /// is then. One WARN and one row for each such set until the next install.
     Conflict {
         /// The sequence of both.
         seq: u64,
@@ -183,7 +217,8 @@ pub(crate) enum GrantSetOutcome {
     /// ordinary state of a seat in the seconds between startup and the mesh
     /// supervisor's first snapshot install, and the permanent state of one that
     /// was never enrolled. The bytes are untouched and unjudged, so the caller
-    /// must retry them rather than remember them.
+    /// must retry them rather than remember them. Also a member's set before this
+    /// run's first offer has ended.
     Parked,
 }
 
@@ -238,7 +273,7 @@ pub(crate) async fn install_grant_set(
     audit: &dyn AuditLog,
     root_pub_sec1: &[u8],
     bytes: &[u8],
-    source: GrantSetSource,
+    source: GrantSetSource<'_>,
     sweep: Option<&GrantSweepClient>,
     serve_ssh_agent: bool,
     keeper: Option<&SetKeeper>,
@@ -264,6 +299,7 @@ pub(crate) async fn install_grant_set(
                 reason = REJECT_REASON_DECODE,
                 error = %e,
                 source = %source,
+                peer = source.peer(),
                 "grant_set_rejected"
             );
             audit_rejection(audit, REJECT_REASON_DECODE, source, 0, 0).await;
@@ -291,6 +327,7 @@ pub(crate) async fn install_grant_set(
                 seat,
                 composed_for = scope.as_deref().unwrap_or("-"),
                 source = %source,
+                peer = source.peer(),
                 "grant_set_rejected"
             );
             // Both sequences stay 0: the candidate's payload is unauthenticated
@@ -316,13 +353,25 @@ pub(crate) async fn install_grant_set(
     let warning_sets = serve_ssh_agent.then(|| (plane.installed(), verified.clone()));
     #[cfg(not(feature = "mesh"))]
     let _ = serve_ssh_agent;
-    match plane.install_if_greater(verified) {
+    let disposition = match source {
+        GrantSetSource::Peer(_) => plane.install_from_peer(verified),
+        _ => Some(plane.install_if_greater(verified)),
+    };
+    let Some(disposition) = disposition else {
+        tracing::debug!(
+            target: "grants",
+            source = %source,
+            "this run's first offer has not ended, so no set from another machine is judged yet"
+        );
+        return GrantSetOutcome::Parked;
+    };
+    match disposition {
         GrantSetDisposition::Installed {
             seq,
             revoked_grant_ids,
         } => {
             if let Some(keeper) = keeper
-                && source != GrantSetSource::Kept
+                && !matches!(source, GrantSetSource::Kept)
             {
                 keeper.keep(seq, bytes);
             }
@@ -349,6 +398,7 @@ pub(crate) async fn install_grant_set(
                 revoked = revoked_grant_ids.len(),
                 seat,
                 source = %source,
+                peer = source.peer(),
                 "grant_set_installed"
             );
             // Enforcement before bookkeeping: the wake goes out ahead of the
@@ -371,6 +421,7 @@ pub(crate) async fn install_grant_set(
                         authority_key_hex: hex(root_pub_sec1),
                         revoked_grant_ids,
                         source: source.as_str().to_owned(),
+                        peer_device_uuid: source.peer().unwrap_or_default().to_owned(),
                     },
                     None,
                     None,
@@ -391,14 +442,20 @@ pub(crate) async fn install_grant_set(
         }
         GrantSetDisposition::Conflict { seq, first: false } => GrantSetOutcome::Conflict { seq },
         GrantSetDisposition::Conflict { seq, first: true } => {
+            let said = if plane.installed().is_some() {
+                "the one in force, which stays. Only a set with a higher number ends this"
+            } else {
+                "this machine's newest one, which was refused, so no set is in force. A set \
+                 with a higher number ends this"
+            };
             tracing::warn!(
                 target: "grants",
                 reason = REJECT_REASON_CONFLICT,
                 seq,
                 source = %source,
+                peer = source.peer(),
                 "grant_set_rejected: the root signed another grant set with the number of \
-                 the one in force, which stays. Only a set with a higher number ends this: \
-                 sign a new one"
+                 {said}: sign a new one"
             );
             // Both sequences are authenticated, as on the rollback arm.
             audit_rejection(audit, REJECT_REASON_CONFLICT, source, seq, seq).await;
@@ -411,6 +468,7 @@ pub(crate) async fn install_grant_set(
                 current,
                 candidate,
                 source = %source,
+                peer = source.peer(),
                 "grant_set_rejected"
             );
             // Here both sequences ARE authenticated: the candidate
@@ -430,19 +488,34 @@ pub(crate) async fn install_grant_set(
 /// [`GrantSetPoller::on_read`] re-arms its budget on it, so a row it lost is
 /// appended at a later poll that still finds the file unread (or, for a
 /// custody refusal, still refuses it) rather than counted as reported.
+///
+/// A member's refused sets have a budget of rows (`docs/future/0077`); what it withholds
+/// is counted in that member's next row.
 async fn audit_rejection(
     audit: &dyn AuditLog,
     reason: &str,
-    source: GrantSetSource,
+    source: GrantSetSource<'_>,
     current_seq: u64,
     candidate_seq: u64,
 ) -> bool {
+    let suppressed = match source {
+        GrantSetSource::Peer(giver) => {
+            let now = super::now_unix();
+            match giver.refusals.admit(giver.endpoint_id, ONE_BUDGET, now) {
+                RowVerdict::Write { suppressed } => suppressed,
+                RowVerdict::Withhold => return true,
+            }
+        }
+        _ => 0,
+    };
     let event = build_event(
         audit_proto::GrantSetRejectedPayload {
             reason: reason.to_owned(),
             source: source.as_str().to_owned(),
             current_seq,
             candidate_seq,
+            peer_device_uuid: source.peer().unwrap_or_default().to_owned(),
+            suppressed,
         },
         None,
         None,
@@ -769,6 +842,9 @@ impl GrantSetPoller {
     /// file copied to the wrong seat must not hold back this seat's own. The
     /// operator's file that does not count still goes to the gate, for the
     /// WARN and the row it has always had.
+    ///
+    /// It ends by opening the gate to sets from other members, on every way out: from
+    /// then on such a set meets the floor, and this seat's own newest one.
     async fn first_offer(&mut self, seat: &str, file: Option<Vec<u8>>) -> Option<GrantSetOutcome> {
         let kept = self.kept.take().filter(|kept| self.kept_counts(kept, seat));
         if let Some(keeper) = &self.keeper {
@@ -777,11 +853,29 @@ impl GrantSetPoller {
                 .record()
                 .set_saved(kept.as_ref().map(|kept| kept.signed.payload_sha256));
         }
-        let seat = Some(seat);
-        let file_seq = file
+        let signed = file
             .as_deref()
-            .and_then(|bytes| self.counted(bytes, seat))
-            .map(|signed| signed.seq);
+            .and_then(|bytes| self.counted(bytes, Some(seat)));
+        // At one number the kept set is offered first, so it is the one that counts.
+        let newest = signed
+            .iter()
+            .chain(kept.as_ref().map(|kept| &kept.signed))
+            .max_by_key(|signed| signed.seq)
+            .map(|signed| signed.payload_sha256);
+        let file_seq = signed.map(|signed| signed.seq);
+        let outcome = self.offer_own(Some(seat), kept, file, file_seq).await;
+        self.plane.open_to_peers(newest);
+        outcome
+    }
+
+    /// The offers of [`Self::first_offer`], after the floor.
+    async fn offer_own(
+        &mut self,
+        seat: Option<&str>,
+        kept: Option<KeptSet>,
+        file: Option<Vec<u8>>,
+        file_seq: Option<u64>,
+    ) -> Option<GrantSetOutcome> {
         let Some(kept) = kept else {
             if let Some(seq) = file_seq {
                 self.plane.set_floor(seq);
@@ -857,12 +951,7 @@ impl GrantSetPoller {
     /// run's floor it would be above every set that can install. While the
     /// seat has no name, only a set for every seat counts.
     fn counts(&self, signed: &GrantSetRootSignature, seat: Option<&str>) -> bool {
-        signed.authority_key_sec1 == self.root_pub_sec1
-            && (1..=GRANT_SET_MAX_SEQ).contains(&signed.seq)
-            && signed
-                .scope_device_uuid
-                .as_deref()
-                .is_none_or(|scope| Some(scope) == seat)
+        counts(&self.root_pub_sec1, signed, seat)
     }
 
     /// `bytes`' signature, if the set counts ([`Self::counts`]).
@@ -889,29 +978,12 @@ impl GrantSetPoller {
         }));
     }
 
-    /// For the seat's state: a set that counts and that the gate refused, if
-    /// no newer one was refused before it.
-    fn tell_refused(&self, seat: Option<&str>, bytes: &[u8], reason: &'static str) {
-        let Some(keeper) = &self.keeper else { return };
-        let Some(signed) = self.counted(bytes, seat) else {
-            return;
-        };
-        let record = keeper.record();
-        if record.held_back().is_none_or(|held| held.seq < signed.seq) {
-            record.hold_back(Some(HeldBack {
-                seq: signed.seq,
-                payload_sha256: signed.payload_sha256,
-                refused: Some(reason),
-            }));
-        }
-    }
-
     /// One set to the gate, with the seat's name as this tick read it.
     async fn offer(
         &self,
         seat: Option<&str>,
         bytes: &[u8],
-        source: GrantSetSource,
+        source: GrantSetSource<'_>,
         keep: bool,
     ) -> GrantSetOutcome {
         let outcome = install_grant_set(
@@ -926,8 +998,16 @@ impl GrantSetPoller {
             self.keeper.as_ref().filter(|_| keep),
         )
         .await;
-        if let GrantSetOutcome::Rejected { reason } = outcome {
-            self.tell_refused(seat, bytes, reason);
+        if let Some(keeper) = &self.keeper {
+            let own = Some(Instant::now());
+            tell(
+                keeper.record(),
+                &outcome,
+                &self.root_pub_sec1,
+                seat,
+                bytes,
+                own,
+            );
         }
         outcome
     }
@@ -994,6 +1074,171 @@ impl GrantSetPoller {
                 None,
             ))
             .await;
+    }
+}
+
+/// [`GrantSetPoller::counts`], for the root `root_pub_sec1`.
+fn counts(root_pub_sec1: &[u8], signed: &GrantSetRootSignature, seat: Option<&str>) -> bool {
+    signed.authority_key_sec1 == root_pub_sec1
+        && (1..=GRANT_SET_MAX_SEQ).contains(&signed.seq)
+        && signed
+            .scope_device_uuid
+            .as_deref()
+            .is_none_or(|scope| Some(scope) == seat)
+}
+
+/// What the gate said of `bytes`, for the seat's state and for other members: an
+/// installed set can be given on, and a refused one that counts is shown, if no newer one
+/// was refused before it. `installed_at`: [`SetToGive::installed_at`].
+fn tell(
+    record: &SetRecord,
+    outcome: &GrantSetOutcome,
+    root_pub_sec1: &[u8],
+    seat: Option<&str>,
+    bytes: &[u8],
+    installed_at: Option<Instant>,
+) {
+    let counted = || {
+        let signed = root_signature(bytes).ok();
+        signed.filter(|signed| counts(root_pub_sec1, signed, seat))
+    };
+    match outcome {
+        GrantSetOutcome::Installed { seq } => {
+            if let Some(signed) = counted() {
+                record.set_in_force(SetToGive {
+                    bytes: bytes.into(),
+                    seq: *seq,
+                    payload_sha256: signed.payload_sha256,
+                    installed_at,
+                });
+            }
+        }
+        GrantSetOutcome::Rejected { reason } => {
+            let newer = |signed: &GrantSetRootSignature| {
+                let held = record.held_back();
+                held.is_none_or(|held| held.seq < signed.seq)
+            };
+            if let Some(signed) = counted().filter(newer) {
+                record.hold_back(Some(HeldBack {
+                    seq: signed.seq,
+                    payload_sha256: signed.payload_sha256,
+                    refused: Some(reason),
+                }));
+            }
+        }
+        GrantSetOutcome::Same { .. }
+        | GrantSetOutcome::Conflict { .. }
+        | GrantSetOutcome::RollbackRefused { .. }
+        | GrantSetOutcome::Parked => {}
+    }
+}
+
+/// Installs the sets that other members hand over (`future/0102`), through the one gate.
+pub(crate) struct PeerSets {
+    plane: Arc<GrantPlane>,
+    audit: Arc<dyn AuditLog>,
+    root_pub_sec1: Vec<u8>,
+    sweep: Option<GrantSweepClient>,
+    serve_ssh_agent: bool,
+    keeper: SetKeeper,
+    asked: Arc<Asked>,
+    refusals: RefusalBudget,
+}
+
+impl PeerSets {
+    pub(crate) fn new(
+        plane: Arc<GrantPlane>,
+        audit: Arc<dyn AuditLog>,
+        root_pub_sec1: Vec<u8>,
+        sweep: Option<GrantSweepClient>,
+        serve_ssh_agent: bool,
+        keeper: SetKeeper,
+        asked: Arc<Asked>,
+    ) -> Self {
+        Self {
+            plane,
+            audit,
+            root_pub_sec1,
+            sweep,
+            serve_ssh_agent,
+            keeper,
+            asked,
+            refusals: RefusalBudget::new(PEER_REFUSAL_ROWS, PEER_REFUSAL_WINDOW_SECS),
+        }
+    }
+
+    /// Install what comes, one after the other, until `shutdown`. An install is a swap, a
+    /// sweep and a row: one that has begun is finished, whatever becomes of the exchange
+    /// that brought the set, and on a stop too.
+    pub(crate) async fn run(
+        self,
+        mut sets: mpsc::Receiver<HandedSet>,
+        shutdown: CancellationToken,
+    ) {
+        loop {
+            let set = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => break,
+                set = sets.recv() => set,
+            };
+            let Some(set) = set else { break };
+            self.install(set).await;
+        }
+        tracing::debug!(target: "grants", "the task for sets from other machines stopped");
+    }
+
+    async fn install(&self, mut set: HandedSet) {
+        let peer = set.peer();
+        let list = self.plane.membership();
+        // It may have been removed while its set waited.
+        let Some(device_uuid) = list.device_uuid_of(&peer) else {
+            return set.not_judged();
+        };
+        // The root signs what is in the set, not what is around it: anything more that the
+        // member put there would be kept, and could make the file too large to give on.
+        let came = std::mem::take(&mut set.bytes);
+        let decoded = GrantSet::decode(came.as_slice()).ok();
+        let bytes = decoded.map_or(came, |decoded| decoded.encode_to_vec());
+        let signed = root_signature(&bytes).ok();
+        if let Some(signed) = &signed {
+            self.asked.set_handed_over(signed.payload_sha256);
+        }
+        let giver = Giver {
+            endpoint_id: peer,
+            device_uuid,
+            refusals: &self.refusals,
+        };
+        let seat = self.plane.seat_device_uuid();
+        let outcome = install_grant_set(
+            &self.plane,
+            seat.as_deref(),
+            self.audit.as_ref(),
+            &self.root_pub_sec1,
+            &bytes,
+            GrantSetSource::Peer(&giver),
+            self.sweep.as_ref(),
+            self.serve_ssh_agent,
+            Some(&self.keeper),
+        )
+        .await;
+        let (record, root) = (self.keeper.record(), &self.root_pub_sec1);
+        tell(record, &outcome, root, seat.as_deref(), &bytes, None);
+        match outcome {
+            GrantSetOutcome::Installed { seq } | GrantSetOutcome::Same { seq } => {
+                set.judged(Some(seq), true);
+            }
+            GrantSetOutcome::Conflict { seq } => set.judged(Some(seq), false),
+            GrantSetOutcome::RollbackRefused { candidate, .. } => {
+                set.judged(Some(candidate), false);
+            }
+            // A set that the root signed for this seat is no fault of the member's, whatever
+            // this build's gate has against it.
+            GrantSetOutcome::Rejected { .. } => {
+                let signed = signed.filter(|signed| counts(root, signed, seat.as_deref()));
+                set.judged(signed.map(|signed| signed.seq), false);
+            }
+            GrantSetOutcome::Parked => set.not_judged(),
+        }
     }
 }
 
@@ -2188,6 +2433,7 @@ mod tests {
                         source: "file".into(),
                         current_seq: 0,
                         candidate_seq: 0,
+                        ..Default::default()
                     },
                     "no bytes were read, so no sequence is recorded"
                 );
@@ -4334,6 +4580,91 @@ mod tests {
             .expect("the poller does not panic");
     }
 
+    /// Tries to bring a member's set in whenever a row is written.
+    struct Early {
+        plane: Arc<GrantPlane>,
+        set: proxenos_mesh_cert::VerifiedGrantSet,
+        answers: Mutex<Vec<Option<GrantSetDisposition>>>,
+        rows: RecordingAudit,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLog for Early {
+        async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+            let answer = self.plane.install_from_peer(self.set.clone());
+            self.answers.lock().unwrap().push(answer);
+            self.rows.append(event).await
+        }
+        async fn query(&self, query: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+            self.rows.query(query).await
+        }
+        async fn verify_chain(&self, full: bool) -> Result<ChainVerification, AuditError> {
+            self.rows.verify_chain(full).await
+        }
+    }
+
+    /// Test 13 of `future/0102`, commit 6, at the poller. The gate opens to members' sets
+    /// when this run's first offer has ended: not while no list names the seat, not while
+    /// the file cannot be read, and not between the floor and the seat's own set.
+    #[tokio::test]
+    async fn the_first_offer_opens_the_gate_to_members_sets() {
+        for (at, kept, file) in [
+            ("a file", None, Some(2)),
+            ("a kept set", Some(2), None),
+            ("a newer file", Some(1), Some(2)),
+            ("an older file", Some(2), Some(1)),
+            ("nothing", None, None),
+        ] {
+            let rig = Rig::new();
+            let set = |seq| rig.set_bytes_with(seq, &["own"]);
+            let newer = GrantSet::decode(rig.set_bytes(3, None).as_slice()).unwrap();
+            let newer = verify_grant_set(&newer, &rig.root_pub(), SEAT).unwrap();
+            let audit = Arc::new(Early {
+                plane: rig.plane.clone(),
+                set: newer.clone(),
+                answers: Mutex::default(),
+                rows: RecordingAudit::default(),
+            });
+            let kept = kept.map(|seq| {
+                let bytes = set(seq);
+                let signed = root_signature(&bytes).unwrap();
+                KeptSet { bytes, signed }
+            });
+            let mut poller = GrantSetPoller::new(rig.plane.clone(), audit.clone(), rig.root_pub())
+                .with_clock(|| NOW)
+                .with_kept(kept, None);
+            let path = Path::new("set");
+            let file = file.map(set);
+            let read = || file.clone().ok_or(std::io::ErrorKind::NotFound.into());
+            poller.on_read(path, read(), None).await;
+            assert!(
+                !rig.plane.is_open_to_peers(),
+                "{at}: no list names the seat"
+            );
+            rig.enroll();
+            let denied = std::io::ErrorKind::PermissionDenied.into();
+            poller.on_read(path, Err(denied), None).await;
+            assert!(!rig.plane.is_open_to_peers(), "{at}: the file was not read");
+            assert_eq!(rig.plane.install_from_peer(newer.clone()), None, "{at}");
+            poller.on_read(path, read(), None).await;
+            assert!(rig.plane.is_open_to_peers(), "{at}");
+            let early = audit.answers.lock().unwrap().clone();
+            assert!(
+                !early.is_empty() && early.iter().all(Option::is_none),
+                "{at}: {early:?}"
+            );
+            let own = (at != "nothing").then_some(2);
+            assert_eq!(rig.plane.installed().map(|set| set.seq()), own, "{at}");
+            assert!(
+                matches!(
+                    rig.plane.install_from_peer(newer),
+                    Some(GrantSetDisposition::Installed { seq: 3, .. })
+                ),
+                "{at}"
+            );
+        }
+    }
+
     /// The same signed set in other bytes: a field added to the file, and the other
     /// signature that ECDSA has for every message. Anybody can make both.
     fn rewrapped(bytes: &[u8]) -> [Vec<u8>; 2] {
@@ -4357,6 +4688,7 @@ mod tests {
         let serves = crate::keryx::Serves {
             ssh: false,
             ssh_agent: false,
+            signed_state: false,
         };
         let audit = Arc::new(RecordingAudit::default());
         crate::keryx::KernelKeryxHandler::new(
@@ -4367,6 +4699,7 @@ mod tests {
             audit,
             endpoint(1),
             serves,
+            mpsc::channel(1).0,
         )
         .with_clock(|| NOW)
         .state(endpoint(2), AuthorizedSet::default())
@@ -4487,6 +4820,45 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    /// The same from a member while no set is in force, because the gate refused this
+    /// seat's own newest one: the line does not say that a set stays in force.
+    #[tokio::test]
+    async fn a_conflict_while_no_set_is_in_force_says_so() {
+        let rig = Rig::new();
+        rig.enroll();
+        rig.plane.set_floor(2);
+        rig.plane.open_to_peers(Some([9; 32]));
+        let refusals = RefusalBudget::new(PEER_REFUSAL_ROWS, PEER_REFUSAL_WINDOW_SECS);
+        let giver = Giver {
+            endpoint_id: [7; 32],
+            device_uuid: "the-member",
+            refusals: &refusals,
+        };
+        let (root_pub, set) = (rig.root_pub(), rig.set_bytes(2, None));
+        let (log, _sink) = log_sink();
+        for _ in 0..2 {
+            let outcome = install_grant_set(
+                &rig.plane,
+                Some(SEAT),
+                rig.audit.as_ref(),
+                &root_pub,
+                &set,
+                GrantSetSource::Peer(&giver),
+                None,
+                false,
+                None,
+            );
+            assert_eq!(outcome.await, GrantSetOutcome::Conflict { seq: 2 });
+        }
+        assert!(rig.plane.installed().is_none());
+        let row = rig.audit.sole::<audit_proto::GrantSetRejectedPayload>();
+        assert_eq!(row.peer_device_uuid, "the-member");
+        let said = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(said.matches("WARN").count(), 1, "{said}");
+        assert!(said.contains("no set is in force"), "{said}");
+        assert!(!said.contains("which stays"), "{said}");
     }
 
     /// A seat says that its set is in force only when its own copy holds that set: not

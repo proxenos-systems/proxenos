@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prost::Message as _;
+use proxenos_mesh::keryx::SetToGive;
 use proxenos_mesh_cert::{GrantSet, GrantSetRootSignature, grant_set_root_signature};
 use tokio::sync::watch;
 
@@ -49,6 +50,8 @@ struct Recorded {
     /// The payload hash of the set in the kept file.
     saved: Option<[u8; 32]>,
     held_back: Option<HeldBack>,
+    /// The newest set that was installed in this run, as it can be given to other seats.
+    in_force: Option<SetToGive>,
 }
 
 /// The newest set the pinned root signed for this seat, while it is not in force.
@@ -76,6 +79,23 @@ impl SetRecord {
 
     pub(crate) fn hold_back(&self, set: Option<HeldBack>) {
         self.lock().held_back = set;
+    }
+
+    /// `set` was installed. Of two installs close together the older one may be told
+    /// last, and changes nothing then.
+    pub(crate) fn set_in_force(&self, set: SetToGive) {
+        let mut recorded = self.lock();
+        if recorded
+            .in_force
+            .as_ref()
+            .is_none_or(|last| last.seq < set.seq)
+        {
+            recorded.in_force = Some(set);
+        }
+    }
+
+    pub(crate) fn in_force(&self) -> Option<SetToGive> {
+        self.lock().in_force.clone()
     }
 
     pub(crate) fn held_back(&self) -> Option<HeldBack> {

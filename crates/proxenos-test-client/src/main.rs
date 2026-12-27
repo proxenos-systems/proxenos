@@ -623,6 +623,7 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "authority_key_hex": p.authority_key_hex,
                 "revoked_grant_ids": p.revoked_grant_ids,
                 "source": p.source,
+                "peer_device_uuid": p.peer_device_uuid,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -632,6 +633,8 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "source": p.source,
                 "current_seq": p.current_seq,
                 "candidate_seq": p.candidate_seq,
+                "peer_device_uuid": p.peer_device_uuid,
+                "suppressed": p.suppressed,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -5940,7 +5943,8 @@ mod audit_payload_tests {
             seat_device_uuid: "47a22b92-ecae-4dfc-8e0b-028ea98c47c9".into(),
             authority_key_hex: "04ab".into(),
             revoked_grant_ids: vec!["offload-hosted-fallback-mac-dev".into()],
-            source: "file".into(),
+            source: "peer".into(),
+            peer_device_uuid: "seat-b".into(),
         };
         let v = decode_payload("grant.set_installed", &installed.encode_to_vec());
         assert_eq!(v["seq"], 2);
@@ -5965,20 +5969,25 @@ mod audit_payload_tests {
             v["revoked_grant_ids"],
             json!(["offload-hosted-fallback-mac-dev"])
         );
-        assert_eq!(v["source"], "file");
+        assert_eq!(v["source"], "peer");
+        assert_eq!(v["peer_device_uuid"], "seat-b");
         assert!(v.get("raw_payload_bytes").is_none(), "{v}");
 
         let rejected = audit_proto::GrantSetRejectedPayload {
             reason: "rollback_refused".into(),
-            source: "file".into(),
+            source: "peer".into(),
             current_seq: 2,
             candidate_seq: 1,
+            peer_device_uuid: "seat-b".into(),
+            suppressed: 3,
         };
         let v = decode_payload("grant.set_rejected", &rejected.encode_to_vec());
         assert_eq!(v["reason"], "rollback_refused");
-        assert_eq!(v["source"], "file");
+        assert_eq!(v["source"], "peer");
         assert_eq!(v["current_seq"], 2);
         assert_eq!(v["candidate_seq"], 1);
+        assert_eq!(v["peer_device_uuid"], "seat-b");
+        assert_eq!(v["suppressed"], 3);
 
         let snapshot = audit_proto::MeshSnapshotInstalledPayload {
             epoch: 20,

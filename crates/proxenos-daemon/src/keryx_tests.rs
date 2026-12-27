@@ -23,6 +23,7 @@ use proxenos_mesh_cert::{
 };
 use proxenos_store::Store;
 use sha2::{Digest as _, Sha256};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -72,9 +73,14 @@ fn plane(at: MeshId, posture: EnforcePosture, max_staleness: u64) -> Arc<GrantPl
 
 /// A plane at `at` with this member list and no grant set.
 pub(crate) fn plane_of(at: MeshId, list: AuthorizedSet) -> Arc<GrantPlane> {
+    plane_with(at, Arc::new(RwLock::new(list)))
+}
+
+/// The same with a member list that others write.
+pub(crate) fn plane_with(at: MeshId, list: Arc<RwLock<AuthorizedSet>>) -> Arc<GrantPlane> {
     Arc::new(GrantPlane::new(
         Arc::new(NeverSpends),
-        Arc::new(RwLock::new(list)),
+        list,
         at,
         None,
         DEFAULT_MAX_SET_STALENESS_SECS,
@@ -166,7 +172,9 @@ impl Rig {
             Serves {
                 ssh: true,
                 ssh_agent: false,
+                signed_state: false,
             },
+            mpsc::channel(1).0,
         );
         handler.clock = at_now;
         Self {
@@ -657,6 +665,21 @@ impl KeryxHandler for Watched {
     fn ask_again(&self, peer: MeshId, after: std::time::Duration) {
         self.handler.ask_again(peer, after);
     }
+    fn handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handler.handed_over(payload_sha256);
+    }
+    fn takes_sets(&self) -> bool {
+        self.handler.takes_sets()
+    }
+    fn take_set(&self, set: HandedSet) {
+        self.handler.take_set(set);
+    }
+    fn set_to_give(&self) -> Option<SetToGive> {
+        self.handler.set_to_give()
+    }
+    async fn giving_set(&self, peer: MeshId, seq: u64, payload_sha256: [u8; 32]) {
+        self.handler.giving_set(peer, seq, payload_sha256).await;
+    }
 }
 
 /// One real seat of a [`pair`].
@@ -676,6 +699,7 @@ impl Setup {
             serves: Serves {
                 ssh: false,
                 ssh_agent: false,
+                signed_state: false,
             },
             set_seq: 1,
             clock: crate::grants::now_unix,
@@ -760,8 +784,16 @@ async fn seat(
         crate::grants::now_unix(),
     ));
     let asked = Arc::new(Asked::new(Arc::default()));
-    let mut handler =
-        KernelKeryxHandler::new(plane, sets, lists, asked, audit.clone(), id, setup.serves);
+    let mut handler = KernelKeryxHandler::new(
+        plane,
+        sets,
+        lists,
+        asked,
+        audit.clone(),
+        id,
+        setup.serves,
+        mpsc::channel(1).0,
+    );
     handler.clock = setup.clock;
     let watched = Arc::new(Watched {
         handler,
@@ -832,7 +864,7 @@ async fn seat(
             posture: posture.into(),
             serves_ssh: Some(setup.serves.ssh),
             serves_ssh_agent: Some(setup.serves.ssh_agent),
-            serves_signed_state: Some(false),
+            serves_signed_state: Some(setup.serves.signed_state),
         },
         _dir: dir,
     };
@@ -875,6 +907,7 @@ async fn two_seats_read_what_the_other_has() {
         serves: Serves {
             ssh: true,
             ssh_agent: false,
+            signed_state: false,
         },
         set_seq: 5,
         ..Setup::plain()
@@ -884,6 +917,7 @@ async fn two_seats_read_what_the_other_has() {
         serves: Serves {
             ssh: false,
             ssh_agent: true,
+            signed_state: false,
         },
         set_seq: 8,
         ..Setup::plain()

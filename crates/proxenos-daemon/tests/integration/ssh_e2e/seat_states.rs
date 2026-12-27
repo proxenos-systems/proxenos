@@ -5,13 +5,18 @@
 //! wires, the handler, the asking task and the table that tag 99 reads, seen from outside.
 
 use super::rig::*;
-use crate::common::{LiveDaemon, open_session, round_trip, serial_guard, state_tempdir};
-use anyhow::{Result, bail, ensure};
+use crate::common::{
+    LiveDaemon, locate_proxenos_ssh_bin, open_session, round_trip, serial_guard, state_tempdir,
+};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use prost::Message as _;
+use proxenos_audit::{AuditLog as _, AuditQuery};
 use proxenos_mesh::{load_or_create_capability_key, load_or_create_transport_key};
 use proxenos_mesh_cert::MeshRoot;
-use proxenos_proto::ipc as proto;
+use proxenos_proto::{audit as audit_proto, ipc as proto};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// Each names the other and says that it has the same list and the same set. Only one of
 /// them can dial: the other learns it from the exchange that it accepted.
@@ -86,5 +91,103 @@ async fn two_proxd_show_that_the_other_has_the_same_list_and_set() -> Result<()>
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
+    Ok(())
+}
+
+/// Test 25. A set put on one machine is in force on the other by itself. A session that
+/// lives by a grant which that set leaves out ends there, and a new one is refused; also
+/// after a restart without the machine's own file.
+#[tokio::test]
+async fn a_revocation_put_on_one_proxd_reaches_the_other_and_stays() -> Result<()> {
+    let _serial = serial_guard().await;
+    let Some(client) = locate_proxenos_ssh_bin() else {
+        eprintln!("skip: proxenos-ssh is not built beside proxd (narrow -p run)");
+        return Ok(());
+    };
+    let sshd_port = spawn_echo_held_sshd().await?;
+    let host_key = format!("{HOST_KEY_ONE} root@target\n");
+    let mut pair = boot_pair_with(client, sshd_port, &host_key, true).await?;
+
+    // The dialer has no set of its own: it gets the target's.
+    wait_grant_seq(&mut pair.dialer, 1, Instant::now()).await?;
+    let mut held = spawn_client_held(&pair.client, &pair.dialer_state, &pair.host)?;
+    held.stdin.write_all(b"hello\n").await?;
+    let mut echo = [0; 6];
+    tokio::time::timeout(PATIENCE, held.stdout.read_exact(&mut echo))
+        .await
+        .context("INSTRUMENT: the grant admits a session")??;
+    ensure!(&echo == b"hello\n", "{echo:?}");
+
+    // The set without the grant goes to the dialer's folder only.
+    let revoked = grant_set_bytes(&pair.root, &pair.subject_user, 2, false);
+    std::fs::write(pair.dialer_state.join("mesh/grant-set.bin"), &revoked)?;
+    let ended = tokio::time::timeout(PATIENCE, held.child.wait()).await;
+    let ended = ended.map_err(|_| anyhow!("the session lives on"))??;
+    ensure!(!ended.success(), "{ended:?}");
+    wait_grant_seq(&mut pair.target, 2, Instant::now()).await?;
+    let refused = async |pair: &Pair, at: &str| -> Result<()> {
+        let args = ["dial", pair.host.as_str()];
+        let run = run_client(&pair.client, &pair.dialer_state, &args, b"hello\n").await?;
+        ensure!(
+            run.code != 0 && run.stdout.is_empty(),
+            "{at}: {}",
+            run.stderr
+        );
+        ensure!(
+            run.stderr.contains("no_matching_grant"),
+            "{at}: {}",
+            run.stderr
+        );
+        Ok(())
+    };
+    refused(&pair, "before the restart").await?;
+
+    // Its own file is gone, and what it saved is all that it starts with: the other proxd
+    // is not running.
+    let target_dir = pair.target.state_dir.path().to_path_buf();
+    let kept = target_dir.join("mesh/grant-set.kept.bin");
+    let deadline = Instant::now() + PATIENCE;
+    while !std::fs::read(&kept).is_ok_and(|kept| kept == revoked) {
+        ensure!(Instant::now() < deadline, "the set was not saved");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    std::fs::remove_file(&pair.grant_set_path)?;
+    pair.dialer.kill().await?;
+    pair.target.restart().await?;
+    open_session(&mut pair.target).await?;
+    let hints = dial_hints(&wait_installed(&mut pair.target, TARGET).await?.bound_addrs);
+    wait_grant_seq(&mut pair.target, 2, Instant::now()).await?;
+    let config = std::fs::read_to_string(pair.dialer_state.join("config.toml"))?;
+    let (before, _) = config
+        .split_once("direct_hints = ")
+        .context("the dialer's hints")?;
+    let config = format!("{before}direct_hints = {hints:?}\n");
+    write_config(&pair.dialer_state, &config)?;
+    pair.dialer.start_again().await?;
+    open_session(&mut pair.dialer).await?;
+    wait_installed(&mut pair.dialer, DIALER).await?;
+    refused(&pair, "after the restart").await?;
+
+    let (_store, audit) = pair.target.shutdown_and_open_audit().await?;
+    let rows = audit.query(AuditQuery::default()).await?;
+    let mut installed = Vec::new();
+    for row in rows
+        .iter()
+        .filter(|r| r.event_kind == "grant.set_installed")
+    {
+        let row = audit_proto::GrantSetInstalledPayload::decode(row.payload.as_slice())?;
+        installed.push((row.seq, row.source, row.peer_device_uuid));
+    }
+    installed.sort();
+    let row = |seq, source: &str, peer: &str| (seq, source.to_owned(), peer.to_owned());
+    ensure!(
+        installed
+            == [
+                row(1, "file", ""),
+                row(2, "kept", ""),
+                row(2, "peer", DIALER)
+            ],
+        "{installed:?}"
+    );
     Ok(())
 }

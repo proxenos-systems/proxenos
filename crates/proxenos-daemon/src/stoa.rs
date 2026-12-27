@@ -265,6 +265,7 @@ impl KernelStoaHandler {
             entries_returned: u32::try_from(response.entries.len()).unwrap_or(u32::MAX),
             views_returned: 0,
             pools_returned: 0,
+            grant_set_seq: 0,
         };
         if let Err(e) = self
             .kernel
@@ -360,6 +361,7 @@ impl KernelStoaHandler {
                 entries_returned: 0,
                 views_returned: u32::try_from(views.len()).unwrap_or(u32::MAX),
                 pools_returned: u32::try_from(pools.len()).unwrap_or(u32::MAX),
+                grant_set_seq: 0,
             };
             if let Err(e) = self
                 .kernel

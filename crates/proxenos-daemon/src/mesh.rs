@@ -323,6 +323,7 @@ mod tests {
             serve_coordinator: None,
             serve_ssh: None,
             serve_ssh_agent: None,
+            serve_signed_state: None,
             ssh_host_keys_dir: None,
             ssh_target_port: None,
             use_fleet_inference: None,

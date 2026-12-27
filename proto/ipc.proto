@@ -602,7 +602,8 @@ message MemberSignedStateProto {
   // started here.
   optional uint64 last_exchange_at_unix = 3;
   // Whether it gives its member list and its grant set to other seats. Absent =
-  // not known.
+  // not known. If it serves as a coordinator, it still gives the list to those that
+  // ask the coordinator.
   optional bool serves_signed_state = 4;
   // It is connected and does not offer the exchange. A guess: somebody on the
   // way can forge that answer.
@@ -626,6 +627,8 @@ message SignedArtifactStateProto {
   //   older, newer  it has one with a lower or a higher number
   //   conflict      it has another one with the same number
   //   none          it has none, and this seat has one
+  //   too_large     it has none or an older one, and this seat's is too large to
+  //                 hand over: copy the file there
   //   refused       it refused the newest one it knows, and has none in force
   //   waiting       it has not judged the newest one it knows, and has none
   //                 in force

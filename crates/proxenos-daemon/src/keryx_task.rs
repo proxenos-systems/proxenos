@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use proxenos_ipc::MeshId;
@@ -46,6 +46,9 @@ const PAUSE: Duration = Duration::from_secs(30);
 const CONNECTED_AT_A_TIME: usize = 4;
 const OTHERS_AT_A_TIME: usize = 2;
 
+/// The longest wait after a file that a member handed over, before the others are asked.
+const WAIT_MAX_MS: u64 = 5000;
+
 /// One WARN for each reason that this seat's proof was refused for, in this time.
 const OWN_REFUSAL_WARN_EVERY: Duration = Duration::from_secs(3600);
 
@@ -55,6 +58,8 @@ pub(crate) struct Asked {
     warned: Mutex<HashMap<&'static str, Instant>>,
     /// When a member is to be asked again that has a file this seat could not take.
     again: Mutex<HashMap<MeshId, Instant>>,
+    /// The payload hashes of the last list and the last set that members handed over.
+    handed_over: Mutex<[Option<[u8; 32]>; 2]>,
 }
 
 impl Asked {
@@ -63,7 +68,25 @@ impl Asked {
             states,
             warned: Mutex::default(),
             again: Mutex::default(),
+            handed_over: Mutex::default(),
         }
+    }
+
+    /// Said before the gate judges it, so that a look which finds the file in force knows
+    /// where it came from.
+    pub(crate) fn list_handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handed_over()[0] = Some(payload_sha256);
+    }
+
+    /// The same for a set.
+    pub(crate) fn set_handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handed_over()[1] = Some(payload_sha256);
+    }
+
+    fn handed_over(&self) -> MutexGuard<'_, [Option<[u8; 32]>; 2]> {
+        self.handed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `peer` has a file that this seat could not take now.
@@ -188,8 +211,14 @@ fn held(artifact: &Artifact) -> Result<Held, NotWellFormed> {
     })
 }
 
-/// What decides on this seat, by hash: the member list and the grant set.
-type Own = [Option<[u8; 32]>; 2];
+/// What this seat has when it looks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Own {
+    /// What decides here, by hash: the member list and the grant set.
+    files: [Option<[u8; 32]>; 2],
+    /// A set from another seat can be judged now.
+    takes_sets: bool,
+}
 
 /// A keyed member as one look finds it.
 struct Member {
@@ -223,6 +252,8 @@ struct Ask {
 struct Due {
     this: MeshId,
     own: Option<Own>,
+    /// After a file that a member handed over: the members are asked then, not at once.
+    not_before: Option<Instant>,
     rows: HashMap<MeshId, Ask>,
 }
 
@@ -231,6 +262,7 @@ impl Due {
         Self {
             this,
             own: None,
+            not_before: None,
             rows: HashMap::new(),
         }
     }
@@ -244,8 +276,31 @@ impl Due {
     }
 
     /// The members to ask now; each counts as under way until [`Self::ended`].
-    fn look(&mut self, now: Instant, own: Own, members: &[Member]) -> Vec<MeshId> {
-        let changed = self.own.replace(own) != Some(own);
+    /// `handed_over`: the last list and the last set that came from members. Everybody
+    /// gets a new file at about the same time that way, so the seat waits for `wait`
+    /// before it asks the others; a second such file does not begin another wait.
+    fn look(
+        &mut self,
+        now: Instant,
+        own: Own,
+        members: &[Member],
+        handed_over: [Option<[u8; 32]>; 2],
+        wait: Duration,
+    ) -> Vec<MeshId> {
+        let before = self.own.replace(own);
+        let changed = before != Some(own);
+        if changed {
+            let by_members = before.is_some_and(|before| {
+                before.takes_sets == own.takes_sets
+                    && (0..2).all(|n| {
+                        own.files[n] == before.files[n]
+                            || own.files[n].is_some() && own.files[n] == handed_over[n]
+                    })
+            });
+            let waiting = self.not_before.filter(|at| *at > now);
+            self.not_before = by_members.then(|| waiting.unwrap_or(now + wait));
+        }
+        let soon = self.not_before.filter(|at| *at > now).unwrap_or(now);
         let listed: HashSet<_> = members.iter().map(|member| member.peer).collect();
         // A member that left keeps its place until its try has ended.
         self.rows
@@ -284,7 +339,7 @@ impl Due {
             ask.connected = member.connected;
             if changed || (ask.again && ask.running.is_none()) {
                 ask.pause = Duration::ZERO;
-                ask.next = now;
+                ask.next = soon;
                 ask.again = ask.running.is_some();
             }
         }
@@ -342,12 +397,14 @@ impl Due {
 
 /// Ask every keyed member of the installed list what it has, until `shutdown`.
 /// `exchange` is one exchange with a member by its device UUID, `connected` the members
-/// with a live presence connection: an exchange's own connection is none.
+/// with a live presence connection: an exchange's own connection is none; `too_large`
+/// whether this seat's own list, and its set, are too large to hand over.
 pub(crate) async fn ask_members<C, X>(
     plane: Arc<GrantPlane>,
     asked: Arc<Asked>,
     has_capability_key: bool,
     connected: impl Fn() -> C,
+    too_large: impl Fn() -> [bool; 2],
     exchange: impl Fn(String) -> X,
     shutdown: CancellationToken,
 ) where
@@ -390,7 +447,7 @@ pub(crate) async fn ask_members<C, X>(
         } else {
             None
         };
-        asked.states.look(&list, &connected, own_fault);
+        asked.states.look(&list, &connected, own_fault, too_large());
         if own_fault.is_some() {
             continue;
         }
@@ -405,11 +462,17 @@ pub(crate) async fn ask_members<C, X>(
                 again: again.get(peer).copied(),
             })
             .collect();
-        let own = [
-            list.hashes().map(|hashes| hashes.payload),
-            plane.installed().map(|set| set.payload_sha256()),
-        ];
-        for peer in due.look(Instant::now(), own, &members) {
+        let own = Own {
+            files: [
+                list.hashes().map(|hashes| hashes.payload),
+                plane.installed().map(|set| set.payload_sha256()),
+            ],
+            takes_sets: plane.is_open_to_peers(),
+        };
+        let handed_over = *asked.handed_over();
+        let wait = rand_core::RngCore::next_u64(&mut rand_core::OsRng) % (WAIT_MAX_MS + 1);
+        let wait = Duration::from_millis(wait);
+        for peer in due.look(Instant::now(), own, &members, handed_over, wait) {
             let (Some(uuid), Some(key)) =
                 (list.device_uuid_of(&peer), list.capability_pubkey_of(&peer))
             else {

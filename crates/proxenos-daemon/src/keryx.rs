@@ -8,7 +8,8 @@
 //!
 //! What a peer says of itself is the peer's text: nothing here logs it.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use prost::Message as _;
@@ -18,12 +19,13 @@ use proxenos_ipc::MeshId;
 use proxenos_kernel::seat_states::Outcome;
 use proxenos_kernel::stoa::{encode_delegated_grant, enforce_envelope_grant};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
-use proxenos_mesh::keryx::{Artifact, Heard, Posture, Standing, State};
+use proxenos_mesh::keryx::{Artifact, HandedSet, Heard, Posture, SetToGive, Standing, State};
 use proxenos_mesh::{
     AuthorizedSet, CapabilityEnvelopePayload, KeryxHandler, SavedList, verify_envelope,
 };
 use proxenos_mesh_cert::CapabilityEnvelope;
 use proxenos_proto::audit as audit_proto;
+use tokio::sync::mpsc;
 
 use crate::grants::SetRecord;
 use crate::grants::refusal_budget::{RefusalBudget, RowVerdict};
@@ -43,6 +45,8 @@ const ONE_BUDGET: &str = "keryx";
 pub(crate) struct Serves {
     pub(crate) ssh: bool,
     pub(crate) ssh_agent: bool,
+    /// Its member list and its grant set, to seats with older ones.
+    pub(crate) signed_state: bool,
 }
 
 pub(crate) struct KernelKeryxHandler {
@@ -54,10 +58,16 @@ pub(crate) struct KernelKeryxHandler {
     local_endpoint_id: MeshId,
     serves: Serves,
     refusals: RefusalBudget,
+    /// To the one task that installs sets from other seats.
+    installs: mpsc::Sender<HandedSet>,
+    /// The set that each member was given last, by payload hash: one row for each, or two
+    /// if two exchanges with it give the same one at once.
+    given: Mutex<HashMap<MeshId, [u8; 32]>>,
     clock: fn() -> u64,
 }
 
 impl KernelKeryxHandler {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         plane: Arc<GrantPlane>,
         sets: SetRecord,
@@ -66,6 +76,7 @@ impl KernelKeryxHandler {
         audit: Arc<dyn AuditLog>,
         local_endpoint_id: MeshId,
         serves: Serves,
+        installs: mpsc::Sender<HandedSet>,
     ) -> Self {
         Self {
             plane,
@@ -76,6 +87,8 @@ impl KernelKeryxHandler {
             local_endpoint_id,
             serves,
             refusals: RefusalBudget::new(REFUSAL_ROWS, REFUSAL_WINDOW_SECS),
+            installs,
+            given: Mutex::default(),
             clock: crate::grants::now_unix,
         }
     }
@@ -221,8 +234,7 @@ impl KeryxHandler for KernelKeryxHandler {
             posture: posture.into(),
             serves_ssh: Some(self.serves.ssh),
             serves_ssh_agent: Some(self.serves.ssh_agent),
-            // Nothing hands a list or a set over yet.
-            serves_signed_state: Some(false),
+            serves_signed_state: Some(self.serves.signed_state),
         }
     }
 
@@ -239,8 +251,71 @@ impl KeryxHandler for KernelKeryxHandler {
     fn ask_again(&self, peer: MeshId, after: Duration) {
         self.asked.ask_again(peer, after);
     }
+
+    fn handed_over(&self, payload_sha256: [u8; 32]) {
+        self.asked.list_handed_over(payload_sha256);
+    }
+
+    fn takes_sets(&self) -> bool {
+        self.plane.is_open_to_peers() && self.plane.seat_device_uuid().is_some()
+    }
+
+    fn take_set(&self, set: HandedSet) {
+        // The seat's one place for a file goes with it, so there is never a second one. It
+        // does not get through when proxd stops.
+        let _ = self.installs.try_send(set);
+    }
+
+    /// Never one for a single seat: to another seat that set says nothing, and it would
+    /// tell what the first one may do.
+    fn set_to_give(&self) -> Option<SetToGive> {
+        let in_force = self.plane.installed()?;
+        let set = self.sets.in_force()?;
+        let is_that = set.payload_sha256 == in_force.payload_sha256();
+        (is_that && in_force.scope_device_uuid().is_none()).then_some(set)
+    }
+
+    async fn giving_set(&self, peer: MeshId, seq: u64, payload_sha256: [u8; 32]) {
+        let list = self.plane.membership();
+        let given = || self.given.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = {
+            let mut given = given();
+            given.retain(|peer, _| list.contains(peer));
+            given.get(&peer) != Some(&payload_sha256)
+        };
+        if !is_new {
+            return;
+        }
+        let device_uuid = list.device_uuid_of(&peer).unwrap_or_default();
+        let row = audit_proto::MeshStoaServedPayload {
+            issuer_device_uuid: device_uuid.to_owned(),
+            issuer_endpoint_id: hex(&peer),
+            on_behalf_of_session: uuid::Uuid::nil().to_string(),
+            op: "serve_grant_set".to_owned(),
+            entries_returned: 0,
+            views_returned: 0,
+            pools_returned: 0,
+            grant_set_seq: seq,
+        };
+        let event = build_event(row, None, None, None, None);
+        if let Err(e) = self.audit.append(event).await {
+            tracing::warn!(
+                target: "mesh",
+                peer = device_uuid,
+                seq,
+                error = %e,
+                "the grant set is given to another machine, and the audit log has no row for it"
+            );
+        }
+        // Only now: the exchange can end while the log writes, and then nothing was written.
+        given().insert(peer, payload_sha256);
+    }
 }
 
 #[cfg(test)]
 #[path = "keryx_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "keryx_sets_tests.rs"]
+mod sets_tests;
