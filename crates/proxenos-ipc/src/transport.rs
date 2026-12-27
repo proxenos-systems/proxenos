@@ -1153,6 +1153,13 @@ struct HandshakeCounts {
     meshes: HashMap<[u8; 32], usize>,
 }
 
+impl HandshakeCounts {
+    /// Every handshake in flight, wherever it came from.
+    fn all(&self) -> usize {
+        self.unproven + self.proven.values().sum::<usize>() + self.relayed.values().sum::<usize>()
+    }
+}
+
 /// Counts one more of `key`'s handshakes.
 fn count_one<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: K) {
     *held.entry(key).or_insert(0) += 1;
@@ -1214,8 +1221,17 @@ impl HandshakePlace {
                 }
                 let of = |mesh: &[u8; 32]| held.meshes.get(mesh).copied().unwrap_or(0);
                 mesh = meshes().into_iter().min_by_key(of);
-                if mesh.is_some_and(|mesh| of(&mesh) >= COORDINATOR_RELAYED_PER_MESH) {
-                    return Err(SourceGate::LeaveUnanswered);
+                if let Some(mesh) = mesh {
+                    let few_left =
+                        held.all() >= MAX_INFLIGHT_HANDSHAKES - LAST_SLOTS_FOR_NEW_MESHES;
+                    let share = if few_left {
+                        1
+                    } else {
+                        COORDINATOR_RELAYED_PER_MESH
+                    };
+                    if of(&mesh) >= share {
+                        return Err(SourceGate::LeaveUnanswered);
+                    }
                 }
                 count_one(&mut held.relayed, id);
                 if let Some(mesh) = mesh {
@@ -1262,6 +1278,13 @@ const COORDINATOR_RELAYED_PER_ID: usize = 4;
 /// endpoints at their own share. After a relay restart all of a mesh's seats dial at
 /// once; those past it get in when they send again, or on their next dial.
 const COORDINATOR_RELAYED_PER_MESH: usize = 16;
+
+/// The last of [`MAX_INFLIGHT_HANDSHAKES`] on a hosted relay's coordinator: once
+/// only these are free, a relayed dial is taken only if its mesh holds no place. So
+/// a few meshes at their share leave room for one that has nothing yet. What is
+/// taken counts whole, direct dials too; the rule itself is asked only where the
+/// view names a mesh.
+const LAST_SLOTS_FOR_NEW_MESHES: usize = 16;
 
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5575,6 +5598,48 @@ mod tests {
         ));
         held.remove(0);
         assert!(take(&[one]).is_ok(), "a place given back");
+    }
+
+    /// Once 48 of the 64 slots are held, by relayed and direct dials together, a mesh
+    /// that holds one gets no more, and one that holds none still gets its first.
+    /// Where the view names no mesh, as on a seat and on a relay of one mesh, the
+    /// rule is not asked.
+    #[test]
+    fn the_last_slots_go_to_meshes_that_hold_none() {
+        let counts = Arc::default();
+        let mut ids = 0u8..;
+        let mut take = |from: Option<DialedFrom>, meshes: &[[u8; 32]]| {
+            let id = [ids.next().unwrap(); 32];
+            let from = from.unwrap_or(DialedFrom::Relayed(Some(id)));
+            HandshakePlace::take(&counts, from, None, Some(4), || meshes.to_vec())
+        };
+        let mut held = Vec::new();
+        for n in 1..=47 {
+            // Two meshes at their share, one a dial short of it, and a direct one.
+            let place = match n {
+                1..=16 => take(None, &[[1; 32]]),
+                17..=32 => take(None, &[[2; 32]]),
+                33..=46 => take(None, &[[3; 32]]),
+                _ => take(Some(DialedFrom::Unproven), &[]),
+            };
+            held.push(place.unwrap_or_else(|_| panic!("dial {n}")));
+        }
+        held.push(take(None, &[[3; 32]]).unwrap_or_else(|_| panic!("the 48th")));
+        assert!(
+            matches!(take(None, &[[3; 32]]), Err(SourceGate::LeaveUnanswered)),
+            "a mesh that holds 15 is under its share, and gets no 49th"
+        );
+        for mesh in 4..=19 {
+            let place = take(None, &[[mesh; 32]]);
+            held.push(place.unwrap_or_else(|_| panic!("the first dial of mesh {mesh}")));
+        }
+        assert_eq!(counts.lock().unwrap().all(), MAX_INFLIGHT_HANDSHAKES);
+
+        assert!(take(None, &[]).is_ok(), "a view that names no mesh");
+        assert!(
+            take(Some(DialedFrom::Unproven), &[]).is_ok(),
+            "a direct dial"
+        );
     }
 
     /// Owed release-readiness/t13/109: on a seat's endpoint the 32nd dial that
