@@ -362,7 +362,7 @@
 
 **[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
-**[180](./180-two-advisories-without-a-number-name-crates-in-the-root-lock-and-the-daily-check-does-not-report-them.md)** Two advisories without a number name crates in the root lock, and the daily check does not report them — Owed · hardening · low · cost.
+**[180](./180-the-daily-advisory-check-does-not-report-an-advisory-that-has-no-number-yet.md)** The daily advisory check does not report an advisory that has no number yet — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t9/181: unfiled -->
 
