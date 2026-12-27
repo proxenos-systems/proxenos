@@ -3961,6 +3961,57 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .expect("destroy");
 }
 
+/// All micro-VMs of an image share one root disk. What one tries to change on it,
+/// a truncation included, is refused with EROFS, and one that boots afterwards, with
+/// no cache of its own yet, finds the file as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_a_sandbox_cannot_change_the_root_disk_that_others_share() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    const FACTS: &str = "stat -c '%a %u %g %s %Y' /etc/debian_version; cksum /etc/debian_version";
+    let mut seen = Vec::new();
+    let mut tries = String::new();
+    for changes in [true, false] {
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                live_vm_spec(),
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create a real Firecracker sandbox");
+        wait_for_handshake(&fx, sandbox.id).await;
+        seen.push(out(&exec_sh(&fx, sandbox.id, FACTS).await));
+        if changes {
+            tries = perl_errnos(
+                &fx,
+                sandbox.id,
+                r#"$f = "/etc/debian_version";
+                   e(truncate($f, 0)); e(chmod(0600, $f)); e(chown(1, 1, $f));
+                   e(utime(1, 1, $f)); e(unlink($f)); e(sysopen(F, "$f.new", O_WRONLY | O_CREAT));"#,
+            )
+            .await;
+            // What a writable disk took would else be lost with this VM.
+            exec_sh(&fx, sandbox.id, "sync").await;
+        }
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+            .await
+            .expect("destroy");
+    }
+    assert_eq!(seen[0].lines().count(), 2, "INSTRUMENT: {seen:?}");
+    assert_eq!(
+        (tries.as_str(), &seen[1]),
+        ("30 30 30 30 30 30", &seen[0]),
+        "want EROFS for each, and the file unchanged"
+    );
+}
+
 /// Run `script` in the guest's perl (in every Debian image: perl-base), where
 /// `e(call)` prints 0 for a call that worked and else its errno.
 async fn perl_errnos(fx: &Fixture, id: SandboxId, script: &str) -> String {
