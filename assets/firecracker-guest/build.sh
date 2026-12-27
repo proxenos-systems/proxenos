@@ -62,6 +62,11 @@ export SOURCE_DATE_EPOCH
 
 log() { echo "build-firecracker-guest: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_check
+
 # ---- 1. Cross-compile the entrypoint (x86_64-musl, static, deterministic) ----
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
@@ -70,29 +75,33 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
 # cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
 # rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
-ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
-_add_remap() {
-    ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
-    local real
-    real="$(realpath -m "$1" 2>/dev/null || echo "$1")"
-    if [[ "$real" != "$1" ]]; then
-        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
-    fi
-}
-_add_remap "$WORKSPACE_DIR" /proxenos-src
-_add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
-_add_remap "$HOME/.cargo" /cargo-home
-_add_remap "$(rustc --print sysroot)" /rustc-sysroot
-_add_remap "$ENTRYPOINT_TARGET_DIR" /build
-env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
-    RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
-    --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
-    -p proxenos-agent-entrypoint \
-    --target x86_64-unknown-linux-musl \
-    --release \
-    --target-dir "$ENTRYPOINT_TARGET_DIR" \
-    --quiet
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release
+else
+    ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
+    _add_remap() {
+        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
+        local real
+        real="$(realpath -m "$1" 2>/dev/null || echo "$1")"
+        if [[ "$real" != "$1" ]]; then
+            ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
+        fi
+    }
+    _add_remap "$WORKSPACE_DIR" /proxenos-src
+    _add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
+    _add_remap "$HOME/.cargo" /cargo-home
+    _add_remap "$(rustc --print sysroot)" /rustc-sysroot
+    _add_remap "$ENTRYPOINT_TARGET_DIR" /build
+    env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+        RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
+        --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
+        -p proxenos-agent-entrypoint \
+        --target x86_64-unknown-linux-musl \
+        --release \
+        --target-dir "$ENTRYPOINT_TARGET_DIR" \
+        --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -102,7 +111,9 @@ fi
 log "  entrypoint: $(du -h "$ENTRYPOINT_BIN" | cut -f1)"
 
 # ---- 2. Build the rootfs + builder Containerfile stages ----
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_check chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -117,19 +128,21 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 ROOTFS_TAG="proxenos-firecracker-guest-rootfs-$$"
 BUILDER_TAG="proxenos-firecracker-guest-builder-$$"
 cleanup() {
     "$ENGINE" rm -f "${ROOTFS_TAG}-tmp" >/dev/null 2>&1 || true
     "$ENGINE" rmi -f "$ROOTFS_TAG" "$BUILDER_TAG" >/dev/null 2>&1 || true
+    guest_release_cleanup
     rm -rf "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR" "$OUT_DIR/rootfs-raw.tar"
 }
 trap cleanup EXIT
 
-"$ENGINE" build --platform linux/amd64 --target rootfs \
+"$ENGINE" build --platform linux/amd64 --target rootfs ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$ROOTFS_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
-"$ENGINE" build --platform linux/amd64 --target builder \
+"$ENGINE" build --platform linux/amd64 --target builder ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
 # Its packages and licence texts, beside the archive.
@@ -139,21 +152,32 @@ PLATFORM=linux/amd64 KERNEL_VERSION="$KERNEL_VERSION" bash "$WORKSPACE_DIR/tools
 
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"
-"$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
-"$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
-"$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
+if [[ -n "$GUEST_RELEASE" ]]; then
+    # The stage as it was built: `export` adds files of the engine's own.
+    "$ENGINE" build --platform linux/amd64 --target rootfs "${GUEST_BUILD_ARGS[@]}" \
+        --output "type=tar,dest=$OUT_DIR/rootfs-raw.tar" \
+        --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+else
+    "$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
+    "$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
+    "$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
+fi
 
 # ---- 4. Build rootdisk.ext4 via mkfs.ext4 -d in the builder (has e2fsprogs) ----
 log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
 # `:z` relabels the bind mount for SELinux (Fedora/Bazzite rootless podman).
-"$ENGINE" run --rm --platform linux/amd64 \
+"$ENGINE" run --rm -i --platform linux/amd64 \
     -e SOURCE_DATE_EPOCH \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     -v "$OUT_DIR:/out:z" \
     "$BUILDER_TAG" \
     bash -c '
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
+        # The script on stdin.
+        cat > /tmp/guest-apt-snapshot.sh
+        sh /tmp/guest-apt-snapshot.sh finish /stage sbin/proxenos-init
         # Scrub volatile artifacts (apt/ldconfig) so the rootdisk is stable, and
         # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true
@@ -183,7 +207,7 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d)"
             -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0,no_copy_xattrs \
             -d /stage \
             /out/rootdisk.ext4
-    ' >&2
+    ' < "$SCRIPT_DIR/../guest-apt-snapshot.sh" >&2
 rm -f "$OUT_DIR/rootfs-raw.tar"
 
 # ---- 5. Build the pinned kernel (cached if already present) ----
@@ -201,12 +225,17 @@ ARTIFACT="$OUT_DIR/proxenos-firecracker-guest.tar.zst"
 # Deterministic tar (sorted, mtime 0, root-owned) over the two reproducible
 # inputs, then zstd. The two files sit at the archive root under the exact names
 # firecracker_guest_image.rs::guest_image_paths expects.
-tar -C "$OUT_DIR" \
-    --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
-    -cf - vmlinux rootdisk.ext4 \
-    | zstd -19 -q -o "$ARTIFACT" -f
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_tools 'tar -C /out --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -cf - vmlinux rootdisk.ext4 | zstd -19 -T4 -q -f -o /out/proxenos-firecracker-guest.tar.zst'
+else
+    tar -C "$OUT_DIR" \
+        --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
+        -cf - vmlinux rootdisk.ext4 \
+        | zstd -19 -q -o "$ARTIFACT" -f
+fi
 
-SIZE=$(stat -c %s "$ARTIFACT")
+SIZE=$(($(wc -c < "$ARTIFACT")))
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=$(sha256sum "$ARTIFACT" | cut -d' ' -f1)
 else
