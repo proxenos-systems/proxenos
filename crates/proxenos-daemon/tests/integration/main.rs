@@ -112,4 +112,5 @@ mod attach_live_e2e_macos;
 mod recipes_live_e2e;
 mod recipes_live_e2e_macos;
 mod sandbox_live_e2e;
+mod sandbox_live_e2e_firecracker;
 mod sandbox_live_e2e_macos;

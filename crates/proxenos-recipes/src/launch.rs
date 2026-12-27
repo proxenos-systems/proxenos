@@ -547,7 +547,7 @@ mod tests {
             recipe_version: "1".into(),
             setup_command: Some(vec!["npm".into(), "install".into()]),
             entrypoint: vec!["claude".into()],
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 4 << 30,
                 cpu_millicores: 2000,
@@ -706,7 +706,7 @@ mod tests {
         let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         let spec = &resolved.spec;
 
-        assert_eq!(spec.kind_requested, SandboxKindRequest::Native);
+        assert_eq!(spec.kind_requested, SandboxKindRequest::NativeVm);
         assert_eq!(spec.limits, r.limits);
         assert_eq!(
             spec.mounts,
