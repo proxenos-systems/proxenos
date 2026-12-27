@@ -4586,7 +4586,7 @@ proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
 - **Leg-d — the existing live AVF suite, green**
   - **What shipped.** `scripts/gate.sh avf` PASSED in the pre-push hook of `f3d7880b`
     (11:52:15–11:54:36 PST 2026-11-02), with eleven opt-in skips named by its log.
-  - **Deviation.** `gate.sh avf` keeps no nextest log, so the measured figures come from
+  - **Deviation.** `gate.sh avf` kept no nextest log then, so the measured figures come from
     the direct nextest run above, on commit 3's text.
   - **Pinned by.** No discriminating pin: a green suite.
 
