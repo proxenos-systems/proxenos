@@ -1273,6 +1273,11 @@ impl Drop for HandshakePlace {
 /// names its share, and admits nobody.
 const COORDINATOR_RELAYED_PER_ID: usize = 4;
 
+/// The same on a seat. Half of the slots, as for direct dialers that have proved
+/// nothing: one member may open many inference and stoa connections at once. A seat
+/// has one mesh, so nothing is shared out by mesh.
+const SEAT_RELAYED_PER_ID: usize = 32;
+
 /// Handshake slots that one mesh may hold by relay on a hosted relay's
 /// coordinator, whichever of its endpoints dial. A choice, not a measurement: four
 /// endpoints at their own share. After a relay restart all of a mesh's seats dial at
@@ -1556,8 +1561,8 @@ struct BindRecipe {
     /// `Some` on a seat's endpoint only; a relay's endpoints have
     /// `source_cap`.
     handshake_shares: Option<HandshakeShares>,
-    /// Handshake slots that one endpoint id may hold by relay: `Some` on a
-    /// relay box's coordinator only.
+    /// Handshake slots that one endpoint id may hold by relay; `None` on the
+    /// snapshot door's endpoint, which is on no relay.
     relayed_per_id: Option<usize>,
     /// The door's request cap: `Some` only for the snapshot door's
     /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
@@ -1769,7 +1774,7 @@ impl IrohTransport {
             lan_source: lan_discovery.map(|name| LanSource::Mdns(name.to_string())),
             source_cap,
             handshake_shares,
-            relayed_per_id: None,
+            relayed_per_id: handshake_shares.map(|_| SEAT_RELAYED_PER_ID),
             door_request_cap: None,
         };
         Self::bind_recipe(secret, relay, recipe).await
@@ -5528,8 +5533,15 @@ mod tests {
         }
 
         let counts = Arc::default();
-        let take =
-            |from| HandshakePlace::take(&counts, from, Some(SEAT_HANDSHAKE_SHARES), None, Vec::new);
+        let take = |from| {
+            HandshakePlace::take(
+                &counts,
+                from,
+                Some(SEAT_HANDSHAKE_SHARES),
+                Some(SEAT_RELAYED_PER_ID),
+                Vec::new,
+            )
+        };
         let mut held = Vec::new();
         for n in 1..=32 {
             let place = take(DialedFrom::Unproven);
@@ -5546,9 +5558,17 @@ mod tests {
             take(ip("2001:db8:2::1", true)).is_ok(),
             "another source gets in"
         );
-        for n in 1..=MAX_INFLIGHT_HANDSHAKES {
+        for n in 1..=32 {
             let place = take(from_dialer);
             held.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
+        }
+        assert!(matches!(
+            take(from_dialer),
+            Err(SourceGate::LeaveUnanswered)
+        ));
+        for n in 1..=32 {
+            let place = take(DialedFrom::Relayed(Some([7; 32])));
+            held.push(place.unwrap_or_else(|_| panic!("dial {n} of another id")));
         }
         assert_eq!(in_flight(&counts), (32, 8, MAX_INFLIGHT_HANDSHAKES));
     }
@@ -5894,7 +5914,7 @@ mod tests {
                 per_source: 8
             })
         );
-        assert_eq!(seat.server.recipe.relayed_per_id, None);
+        assert_eq!(seat.server.recipe.relayed_per_id, Some(32));
         let view = || Arc::new(CountingView::default());
         let coordinator = |exemption| {
             IrohTransport::bind_exempt(
