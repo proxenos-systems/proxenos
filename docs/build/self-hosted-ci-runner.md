@@ -243,12 +243,13 @@ manager `running` with `/run/user/1000/bus` present, cgroup v2 delegating
 
 On a GitHub-hosted runner `/dev/kvm` opens for the job only after a `chmod`
 (measured 2026-12-26 on six machines), and proxd is built there without a guest,
-so the daemon's Firecracker tests self-skip. The sandbox crate's live tests run
-there as the `linux` job's last steps, which block nothing (`hosted only,
-informational` in `ci.yml`). frigg is bare metal: `/dev/kvm` is mode 0666
-by systemd-udev default on Fedora-family (no `kvm` group needed), `kvm_amd` is
-loaded, and all 8 cores carry SVM. Measured on frigg with firecracker v1.16.1
-(checksum-verified release binary; not packaged on Fedora):
+so the daemon's Firecracker tests self-skip. Where main's guest kernel is in the
+cache, the sandbox crate's live tests run there as the `linux` job's last steps,
+which block nothing (`hosted only, informational` in `ci.yml`). frigg is bare
+metal: `/dev/kvm` is mode 0666 by systemd-udev default on Fedora-family (no
+`kvm` group needed), `kvm_amd` is loaded, and all 8 cores carry SVM. Measured on
+frigg with firecracker v1.16.1 (checksum-verified release binary; not packaged
+on Fedora):
 
 | test | time |
 |---|---|

@@ -809,7 +809,7 @@ jobs:
           sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --features proxenos-prover/smt -E 'package(proxenos-sandbox) & test(/^firecracker::live_/)'
       # GitHub's runners have /dev/kvm, closed to the job's own user until a
-      # chmod (measured 2026-12-26 on six machines: all 18 live tests passed on
+      # chmod (measured 2026-12-26 on six machines: the live tests passed on
       # each). So the live micro-VM tests run here too where this job is hosted:
       # a fork's pull request, a push to main that runs this lane, and the
       # failover. A first look, never a verdict:
@@ -892,7 +892,7 @@ jobs:
           GUEST: ${{ steps.hosted-guest.outcome }}
           LIVE: ${{ steps.hosted-live.outcome }}
         run: |
-          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; main's kernel in the cache: ${KERNEL:-false}; guest built: ${GUEST:-skipped})"
+          line="live Firecracker tests on this hosted runner: ${LIVE:-skipped} (/dev/kvm usable: ${USABLE:-false}; main's kernel restored: ${KERNEL:-false}; guest built: ${GUEST:-skipped})"
           echo "$line" >>"$GITHUB_STEP_SUMMARY"
           [ "$LIVE" = success ] || echo "::warning::$line. This blocks nothing."
       - name: Report build-cache disk usage
