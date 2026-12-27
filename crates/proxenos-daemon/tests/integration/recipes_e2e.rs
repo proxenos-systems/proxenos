@@ -514,7 +514,7 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 /// request was the all-or-nothing "no host path supplied" refusal.
 ///
 /// The tier's absence is a first-class tested state, not a skip; this runs
-/// green on the hosted no-KVM lanes and creates no sandbox.
+/// green on the hosted lanes and creates no sandbox.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()> {

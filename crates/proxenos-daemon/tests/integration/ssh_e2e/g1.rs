@@ -1652,8 +1652,8 @@ async fn g1_container_clone_push_refusal_and_revocation() -> Result<()> {
 /// socket is the guest relay over the `v.sock_52007` mux and whose stanza
 /// + known_hosts arrived by the SshClientFiles frame. No kernel-feature
 /// pre-gate (the tier needs KVM + the firecracker binary + the embedded
-/// guest, not cgroup-v2/userns). A tier-less host (hosted: no KVM) skips
-/// through the launch's `unavailable`; under
+/// guest, not cgroup-v2/userns). A tier-less host (hosted: no embedded
+/// guest) skips through the launch's `unavailable`; under
 /// `PROXENOS_REQUIRE_FIRECRACKER_TIER` (the self-hosted guests) that fails.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

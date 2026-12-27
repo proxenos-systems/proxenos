@@ -7,7 +7,7 @@
 //! API socket and answers `204`, so the REAL spawn → own-pgid →
 //! handle-capture → mux-bind (bind-before-start) → five-PUT-configure →
 //! killpg-reap lifecycle runs on any Linux host, including the
-//! no-KVM hosted CI lane. The full guest handshake over the real vsock
+//! hosted CI lane. The full guest handshake over the real vsock
 //! mux (happy path) and the daemon-crash orphan-survival case are the
 //! env-gated Odin live lane.
 //!

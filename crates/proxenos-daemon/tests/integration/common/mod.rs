@@ -1510,7 +1510,8 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
 /// tier has its own gate, [`defer_firecracker_tier`], whose variable CI sets
 /// only on the self-hosted guests, which have KVM and embed this commit's
-/// guest (a hosted runner has neither, so there a tier-less answer skips).
+/// guest (a hosted runner's proxd is built without a guest and its
+/// `/dev/kvm` is closed until a `chmod`, so there a tier-less answer skips).
 /// Only that `unavailable` answer, and a guest without tmux, go there. A
 /// Firecracker launch answered `internal`, or a Firecracker create in the
 /// attach drives failing any other way, is a fault on any host and is gated
@@ -1560,9 +1561,9 @@ pub fn defer_live_sandbox(test_name: &str, why: &str) {
 /// A Firecracker-tier live test gives up here: a failure where
 /// `PROXENOS_REQUIRE_FIRECRACKER_TIER` is set, else a skip line. ci.yml sets
 /// it only on the self-hosted guests, which have KVM and build proxd with
-/// this commit's guest embedded; a hosted runner has no KVM, so there the
-/// tier is absent by design and its tests skip. One call, so a new give-up
-/// cannot print its skip line and miss the gate.
+/// this commit's guest embedded; on a hosted runner proxd is built without
+/// a guest, so there the tier is absent by design and its tests skip. One
+/// call, so a new give-up cannot print its skip line and miss the gate.
 ///
 /// The line keeps the `skipping <test>:` head the evidence runners match
 /// (`tools/m85/run-odin.sh`, `tools/gortyn-evidence/g1-criteria.mjs`), with
@@ -2319,7 +2320,7 @@ pub async fn destroy_live_vms(d: &mut LiveDaemon) {
 /// same shape the app pane submits when its pickers are left empty.
 /// A tier-less host (no firecracker binary / no KVM / empty embedded guest
 /// image) surfaces `unavailable` from the create and gives up through
-/// [`defer_firecracker_tier`]: a skip on the hosted no-KVM lanes, a failure
+/// [`defer_firecracker_tier`]: a skip on the hosted lanes, a failure
 /// on the self-hosted guests. `bad_request` here would mean a host path
 /// leaked into the request and stays a loud failure.
 pub async fn recipe_launch_no_host_paths_or_skip(
