@@ -22663,6 +22663,10 @@ mod tests {
                 self.set.admits(id)
             }
 
+            fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
+                self.set.relayed_meshes(id)
+            }
+
             fn keyless_answer(
                 &self,
                 peer: &MeshId,
