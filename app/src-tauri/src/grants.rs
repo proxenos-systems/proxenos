@@ -16,11 +16,10 @@
 //! call, exactly as for any gated RPC. "No audit kind of this subsystem's" is
 //! not "no attribution".
 //!
-//! Three properties this module exists to hold. There are no frontend tests
-//! in this repo, so anything that must be GUARANTEED lives here as a pure
-//! total fn with a `#[test]` — which bounds the claim honestly: it covers
-//! the projection's meaning, and NOT the pane's session lifecycle,
-//! rendering, copy or DOM behaviour, which remain untested frontend logic.
+//! Three properties this module exists to hold, each a pure total fn with a
+//! `#[test]`. That covers the projection's meaning, and NOT the pane's
+//! session lifecycle, rendering or DOM behaviour, which no test covers. The
+//! words about other machines are pinned in `app/tests/seatStates.test.ts`.
 //!
 //! 1. **Sentinels die here.** Every `""` / `0` the wire uses to mean "absent"
 //!    becomes an explicit `Option`/enum, so the frontend never re-interprets a
@@ -46,7 +45,8 @@
 use crate::daemon::DaemonState;
 use crate::types::{
     AppError, BindingView, CeilingBound, IdentityMatch, InstalledGrantRecordView,
-    InstalledGrantSetView, InstalledGrantsView, ProviderScopeView, WindowState,
+    InstalledGrantSetView, InstalledGrantsView, MemberSignedStateView, ProviderScopeView,
+    SignedArtifactStateView, WindowState,
 };
 use proxenos_grants::{Binding, GrantClass, GrantsError};
 use proxenos_proto::ipc as proto;
@@ -342,6 +342,39 @@ fn installed_set_view(
     }
 }
 
+fn artifact_view(state: &proto::SignedArtifactStateProto) -> SignedArtifactStateView {
+    SignedArtifactStateView {
+        state: state.state.clone(),
+        seq: state.seq.map(dec),
+        reason: nullable(&state.reason),
+    }
+}
+
+/// The other machines, one to one: what a word means is the pane's.
+fn members_view(resp: &proto::QueryInstalledGrantsResponse) -> Vec<MemberSignedStateView> {
+    // With this seat's own: a machine that shares its words is told apart.
+    let words = crate::fleet::seat_words(
+        resp.members
+            .iter()
+            .map(|member| member.device_uuid.as_str())
+            .chain((!resp.local_device_uuid.is_empty()).then_some(resp.local_device_uuid.as_str())),
+    );
+    resp.members
+        .iter()
+        .map(|member| MemberSignedStateView {
+            device_uuid: member.device_uuid.clone(),
+            words: words.get(&member.device_uuid).cloned(),
+            connected: member.connected,
+            last_exchange_at_unix: member.last_exchange_at_unix.map(dec),
+            serves_signed_state: member.serves_signed_state,
+            older_build_suspected: member.older_build_suspected,
+            posture: nullable(&member.posture),
+            list: member.list.as_ref().map(artifact_view),
+            set: member.set.as_ref().map(artifact_view),
+        })
+        .collect()
+}
+
 /// The whole projection — total, pure, and the only place this surface's
 /// meaning is decided.
 fn installed_grants_view(resp: &proto::QueryInstalledGrantsResponse) -> InstalledGrantsView {
@@ -361,6 +394,7 @@ fn installed_grants_view(resp: &proto::QueryInstalledGrantsResponse) -> Installe
                 now,
             )
         }),
+        members: members_view(resp),
         local_device_uuid,
         latched_subject_user,
     }
@@ -520,6 +554,77 @@ mod tests {
         assert_eq!(v.local_device_uuid, None);
         assert_eq!(v.latched_subject_user, None);
         assert_eq!(v.evaluated_at_unix, "0");
+    }
+
+    /// future/0102: each field of another machine as proxd said it, not known apart from
+    /// known, and a number that JavaScript could not hold.
+    #[test]
+    fn another_machines_state_rides_one_to_one() {
+        let full = proto::MemberSignedStateProto {
+            device_uuid: OTHER_SEAT.into(),
+            connected: true,
+            last_exchange_at_unix: Some(NOW - 180),
+            serves_signed_state: Some(false),
+            older_build_suspected: true,
+            posture: "audit".into(),
+            // Not shown.
+            serves_ssh: Some(false),
+            serves_ssh_agent: Some(true),
+            list: Some(proto::SignedArtifactStateProto {
+                state: "in_force".into(),
+                seq: Some(u64::MAX),
+                reason: String::new(),
+            }),
+            set: Some(proto::SignedArtifactStateProto {
+                state: "a_word_of_later".into(),
+                seq: None,
+                reason: "expired".into(),
+            }),
+        };
+        let empty = proto::MemberSignedStateProto {
+            device_uuid: "not-a-uuid".into(),
+            ..Default::default()
+        };
+        let mut resp = response(None);
+        resp.members = vec![full, empty];
+        let words = proxenos_mesh_cert::confirmation_words(OTHER_SEAT).unwrap();
+        let expected = [
+            MemberSignedStateView {
+                device_uuid: OTHER_SEAT.into(),
+                words: Some(crate::types::SeatWordsView {
+                    words,
+                    suffix: None,
+                }),
+                connected: true,
+                last_exchange_at_unix: Some((NOW - 180).to_string()),
+                serves_signed_state: Some(false),
+                older_build_suspected: true,
+                posture: Some("audit".into()),
+                list: Some(SignedArtifactStateView {
+                    state: "in_force".into(),
+                    seq: Some("18446744073709551615".into()),
+                    reason: None,
+                }),
+                set: Some(SignedArtifactStateView {
+                    state: "a_word_of_later".into(),
+                    seq: None,
+                    reason: Some("expired".into()),
+                }),
+            },
+            MemberSignedStateView {
+                device_uuid: "not-a-uuid".into(),
+                words: None,
+                connected: false,
+                last_exchange_at_unix: None,
+                serves_signed_state: None,
+                older_build_suspected: false,
+                posture: None,
+                list: None,
+                set: None,
+            },
+        ];
+        assert_eq!(installed_grants_view(&resp).members, expected);
+        assert_eq!(installed_grants_view(&response(None)).members, []);
     }
 
     #[test]

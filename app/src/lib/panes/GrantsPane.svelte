@@ -41,7 +41,23 @@
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { durationLabel, relUnix, shortId, unixTime } from "../format";
   import { tick } from "svelte";
-  import { describeError, installedGrants, type InstalledGrantsView } from "../ipc";
+  import {
+    describeError,
+    installedGrants,
+    prefsGet,
+    type AppPrefsView,
+    type InstalledGrantsView,
+    type MemberSignedStateView,
+  } from "../ipc";
+  import {
+    answer,
+    confirmedLine,
+    detail,
+    enforces,
+    lastHeardText,
+    lookHereFirst,
+    notes,
+  } from "../seatStates";
 
   /** The last-good frame; null = never loaded for this session. */
   let frame: InstalledGrantsView | null = $state(null);
@@ -56,6 +72,20 @@
   let generation = 0;
 
   const set = $derived.by(() => frame?.installed_set ?? null);
+
+  // The person's own names for machines, as in the Fleet pane. Without them the row
+  // shows the machine's words.
+  let prefs: AppPrefsView | null = $state(null);
+  void prefsGet()
+    .then((p) => (prefs = p))
+    .catch(() => {});
+
+  function machineName(m: MemberSignedStateView): string {
+    const label = prefs?.labels[m.device_uuid];
+    if (label) return label;
+    if (!m.words) return shortId(m.device_uuid);
+    return m.words.suffix ? `${m.words.words} · ${m.words.suffix}` : m.words.words;
+  }
 
   /** How old the frame itself is, in whole seconds, as a decimal string.
    *
@@ -413,7 +443,8 @@
 >
   <p>
     A <strong>grant set</strong> is a bundle of authorizations you sign on
-    your phone and deliver to this seat as a file. This pane reads the
+    your phone. You put it on one of your machines as a file, and the others
+    take it from there. This pane reads the
     installed set back so you can check it before arming enforcement. It is
     an <strong>inventory of what is installed</strong>, not a list of what is
     authorized here: a set signed for the whole fleet carries other
@@ -532,6 +563,56 @@
     ? `Refresh failed — showing the set as read ${durationLabel(frameAgeSecs)} ago.`
     : ""}
 </p>
+
+{#if daemon.status.connected && frame}
+  <!-- After a revocation "who has it?" comes first (future/0102). From proxd's memory:
+       this read asks no other machine. -->
+  <h2 aria-labelledby="{uid}-machines">
+    <span id="{uid}-machines">Other machines</span><Info
+      text="What each machine of your mesh said when it last answered this one. A machine that somebody took over can say something untrue about itself."
+    />
+  </h2>
+  <p>{confirmedLine(frame.members, frame.local_device_uuid, set !== null)}</p>
+  {#if lookHereFirst(frame.members)}
+    <p>{lookHereFirst(frame.members)}</p>
+  {/if}
+  {#if frame.members.length > 0}
+    <table class="data machines">
+      <thead>
+        <tr>
+          <th>Machine</th>
+          <th>Connected</th>
+          <th>Member list</th>
+          <th>Grant set</th>
+          <th>Last heard</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each frame.members as m (m.device_uuid)}
+          <tr>
+            <td>
+              <span title={m.device_uuid}>{machineName(m)}</span>
+              {#each notes(m) as text (text)}
+                <div class="muted">{text}</div>
+              {/each}
+            </td>
+            <td>{m.connected ? "yes" : "no"}</td>
+            <td>
+              {answer(m.list)}
+              <div class="muted">{detail(m.list)}</div>
+            </td>
+            <td>
+              {answer(m.set)}
+              <div class="muted">{detail(m.set)}</div>
+              <div class="muted">{enforces(m)}</div>
+            </td>
+            <td class="muted">{lastHeardText(m, frame.evaluated_at_unix)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+{/if}
 
 {#if daemon.status.connected && frame && set}
   <!-- At the top of the set (D11, ruled placement). -->
@@ -1033,6 +1114,11 @@
     overflow-wrap: anywhere;
   }
 
+  /* proxd's reason words are long; whole, they push the table past a narrow window. */
+  .machines td .muted {
+    overflow-wrap: anywhere;
+  }
+
   /* Always mounted above the whole set, hidden until a frame lands, so
      its height is the same in every state (no-CLS). */
   .matrix-slot {
@@ -1119,11 +1205,13 @@
     margin: 6px 0 0;
   }
 
-  .keys {
+  .keys,
+  .machines {
     max-width: 1000px;
   }
 
-  .keys td {
+  .keys td,
+  .machines td {
     vertical-align: top;
   }
 
