@@ -55,6 +55,7 @@ use p256::ecdsa::{Signature, VerifyingKey};
 use prost::Message;
 use prost::bytes::Buf;
 use prost::encoding::{WireType, decode_key, decode_varint, encoded_len_varint};
+use sha2::{Digest, Sha256};
 
 use crate::MeshRoot;
 use crate::voucher::valid_pub_sec1;
@@ -1924,6 +1925,7 @@ pub struct VerifiedGrantSet {
     records: Vec<VerifiedGrantRecord>,
     dropped_unverifiable: usize,
     dropped_duplicate_ids: Vec<String>,
+    payload_sha256: [u8; 32],
 }
 
 impl VerifiedGrantSet {
@@ -1984,6 +1986,13 @@ impl VerifiedGrantSet {
     /// outright would mean a composer bug could freeze revocation fleet-wide.
     pub fn dropped_duplicate_ids(&self) -> &[String] {
         &self.dropped_duplicate_ids
+    }
+
+    /// SHA-256 of the signed payload, without its wrapper: anybody can change the
+    /// wrapper and leave the signature good. With [`Self::seq`] it tells whether two
+    /// seats have the same set.
+    pub fn payload_sha256(&self) -> [u8; 32] {
+        self.payload_sha256
     }
 }
 
@@ -2270,6 +2279,7 @@ fn verify_grant_set_with_profiles(
         records,
         dropped_unverifiable,
         dropped_duplicate_ids: duplicated.into_iter().collect(),
+        payload_sha256: Sha256::digest(&set.payload).into(),
     })
 }
 
@@ -2980,6 +2990,8 @@ mod tests {
         assert_eq!(verified.seq(), 7);
         assert_eq!(verified.records().len(), 2);
         assert_eq!(verified.records()[1].use_count(), Some(5));
+        let hash: [u8; 32] = Sha256::digest(&set.payload).into();
+        assert_eq!(verified.payload_sha256(), hash);
     }
 
     #[test]

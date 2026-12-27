@@ -59,6 +59,10 @@
 //! is durable state the chain must explain. The tracing WARN is unconditional
 //! at every refusal; only the durable row is budgeted.
 //!
+//! `proxenos/keryx/1` (`future/0102`) uses the same budget with one fixed key for a
+//! seat, whatever the reason, and there the WARN goes with the row: a refusal over
+//! the budget is a DEBUG line.
+//!
 //! # The stated concession (decision 8, the round-1 follow-up)
 //!
 //! This bounds what a member that is NOT a named requester can write, and what
@@ -70,8 +74,8 @@
 //! rows would not close that path, so they are not budgeted.
 
 // The module is compiled on EVERY build so its table tests run on every lane,
-// but its only production consumer — the `proxenos/ssh-agent/1` key-holding seat —
-// needs the mesh feature, so on the `--no-default-features` lane the
+// but its production consumers — the `proxenos/ssh-agent/1` key-holding seat and the
+// `proxenos/keryx/1` handler — need the mesh feature, so on the `--no-default-features` lane the
 // constructors are genuinely unreachable, which that lane reports as dead
 // code. (Until gortyn/8.2 Windows was such a lane too: gortyn/phase-4's PRD
 // decision 13 kept the seat Unix-only.) The `AgentSocketSource` idiom, and the
@@ -80,7 +84,7 @@
     not(feature = "mesh"),
     allow(
         dead_code,
-        reason = "the agent tenant needs the mesh feature; the logic and its \
+        reason = "its consumers need the mesh feature; the logic and its \
                   table tests belong on every lane"
     )
 )]

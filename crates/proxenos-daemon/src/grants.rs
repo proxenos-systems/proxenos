@@ -188,7 +188,7 @@ pub(crate) const GRANT_PRUNE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 /// Wall-clock unix seconds. The `stoa`/`inference` helper, restated rather than
 /// shared because both of those modules are mesh-gated and this one is not.
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

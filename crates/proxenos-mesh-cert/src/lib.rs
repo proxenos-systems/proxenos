@@ -119,6 +119,7 @@ use std::collections::{HashMap, HashSet};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
+use sha2::{Digest, Sha256};
 
 mod connect_token;
 mod envelope;
@@ -656,7 +657,6 @@ pub const CONFIRMATION_WORDS: [&str; 256] = [
 /// spelling would silently differ from the canonical form's — exactly the
 /// confusion this rendering exists to prevent.
 pub fn confirmation_words(device_uuid: &str) -> Option<String> {
-    use sha2::{Digest, Sha256};
     if !is_canonical_device_uuid(device_uuid) {
         return None;
     }
@@ -715,7 +715,6 @@ pub fn key_binding_confirmation_words(
     endpoint_id: &[u8; 32],
     capability_pubkey: &[u8; 32],
 ) -> String {
-    use sha2::{Digest, Sha256};
     let mut pair = Vec::with_capacity(64);
     pair.extend_from_slice(endpoint_id);
     pair.extend_from_slice(capability_pubkey);
@@ -1980,6 +1979,19 @@ pub struct AuthorizedSet {
     /// The `not_after_unix` of every cert this build dropped for the
     /// remaining-life ceiling — see [`Self::ceiling_heal_due`].
     ceiling_dropped_not_after: Vec<u64>,
+    /// See [`Self::hashes`].
+    hashes: Option<SnapshotHashes>,
+}
+
+/// What a seat calls its member list by when it compares it with another seat's
+/// ([`AuthorizedSet::hashes`]). Both are SHA-256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapshotHashes {
+    /// Of the root's public key (SEC1) that signed the list.
+    pub root: [u8; 32],
+    /// Of the signed payload, without its wrapper: anybody can change the wrapper and
+    /// leave the signature good.
+    pub payload: [u8; 32],
 }
 
 /// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
@@ -2190,6 +2202,10 @@ impl AuthorizedSet {
             epoch: payload.epoch,
             relay_entries: parse_relay_entries(&payload.relays),
             ceiling_dropped_not_after,
+            hashes: Some(SnapshotHashes {
+                root: Sha256::digest(root_public_sec1).into(),
+                payload: Sha256::digest(&snapshot.payload).into(),
+            }),
         })
     }
 
@@ -2356,6 +2372,12 @@ impl AuthorizedSet {
     /// rollback: install iff `candidate.epoch() > installed.epoch()`.
     pub fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// The hashes of the root and of the list this set was built from; `None` for the
+    /// default empty set, which no list made.
+    pub fn hashes(&self) -> Option<SnapshotHashes> {
+        self.hashes
     }
 
     /// Iterate the authorized member `EndpointId`s (unordered).
@@ -2709,6 +2731,7 @@ mod tests {
             epoch: 1,
             relay_entries: Vec::new(),
             ceiling_dropped_not_after: Vec::new(),
+            hashes: None,
         };
 
         assert_eq!(
@@ -3295,6 +3318,21 @@ mod tests {
             replay.epoch() <= installed.epoch(),
             "replay must not supersede"
         );
+    }
+
+    #[test]
+    fn a_set_carries_the_hashes_of_its_root_and_of_the_signed_list() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let member = [([12u8; 32], "00000000-0000-4000-8000-0000000000ac")];
+        let list = snapshot_for(&root, 1, &member, &[]);
+        let set = AuthorizedSet::from_snapshot(&list, &pk, NOW, POLICY).unwrap();
+        let hashes = SnapshotHashes {
+            root: Sha256::digest(&pk).into(),
+            payload: Sha256::digest(&list.payload).into(),
+        };
+        assert_eq!(set.hashes(), Some(hashes));
+        assert_eq!(AuthorizedSet::default().hashes(), None);
     }
 
     #[test]

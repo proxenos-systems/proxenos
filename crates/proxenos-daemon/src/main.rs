@@ -65,6 +65,9 @@ mod join;
 // release-readiness t13/215: the writer of the seat's own kept member list.
 #[cfg(feature = "mesh")]
 mod kept_list;
+// future/0102: the judge of another seat's proof, and what this seat says it has.
+#[cfg(feature = "mesh")]
+mod keryx;
 mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
@@ -2106,6 +2109,17 @@ async fn daemon_main() -> anyhow::Result<()> {
             ));
             mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
+        // future/0102: on every mesh seat. The protocol is offered only if the seat
+        // has a capability key too.
+        cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
+            grant_plane.clone(),
+            audit.clone(),
+            local_id,
+            keryx::Serves {
+                ssh: serve_ssh,
+                ssh_agent: serve_ssh_agent,
+            },
+        )));
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
