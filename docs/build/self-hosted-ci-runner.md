@@ -522,7 +522,7 @@ both runner types with no label plumbing:
 **As built since 2026-12-09:** the lever routes pull requests and merge-queue
 runs (`(github.event_name == 'pull_request' || github.event_name == 'merge_group')
 && vars.LINUX_RUNNER || 'ubuntu-latest'`), so the tree that lands gets the
-Firecracker live tier. Main-push runs are hosted, with a 75-minute budget, and
+Firecracker live tier. Main-push runs are hosted, with a 105-minute budget, and
 restore main's entry from `linux-hosted-cache.yml`; so are queue runs whose
 `linux` job is queued after the lever is unset (a waiting one: the Risks
 table's frigg-offline row). From 2026-10-08 to 2026-12-09 the lever routed pull requests
