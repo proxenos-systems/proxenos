@@ -18,3 +18,5 @@ all-features = true
 yanked = "deny"
 # The default reports an unsound crate only when it is a direct dependency.
 unsound = "all"
+# Named here because cargo-deny 0.22 makes "workspace" the default.
+unmaintained = "all"
