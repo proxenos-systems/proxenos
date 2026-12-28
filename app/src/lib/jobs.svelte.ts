@@ -4,7 +4,7 @@
 // Shared async-job state (runes module). The Rust job watcher emits a
 // `job-changed` Tauri event per state change; one app-level listener
 // folds them into this $state map, and panes derive from it. Jobs are
-// session-scoped daemon-side (8.2) — clear on disconnect.
+// session-scoped daemon-side (8.2): another session clears them.
 
 import { listen } from "@tauri-apps/api/event";
 import type { JobView } from "./bindings/JobView";
@@ -63,28 +63,27 @@ export function untrackLaunch(jobId: string): void {
   delete jobs.launchingRecipe[jobId];
 }
 
+/** The last session that a read showed, and the state folder it was opened with. */
 let session: string | null = null;
-/** The state folder that the last session was opened with. */
 let folder: string | null = null;
 
-/** The connection's status was read. When its session ended, every job died
- * with it (8.2 registry semantics). By the session's id: Apply & reconnect
- * replaces a session with no disconnect between, and its launches would read
- * as running forever. The same session read again clears nothing. A launch
- * that failed while another page was open still tells its reason. A session
- * with another state folder is another daemon's: no reason goes along, since
- * the sandbox it names is not there. */
+/** The connection's status was read. Another session: every job of the last one
+ * died with it (8.2 registry semantics), also when Apply & reconnect replaced it
+ * with no disconnect between. No session changes nothing: a connect that failed
+ * reads as none, although the app core keeps the old one, and the next read
+ * shows it again, its launches still running. A launch that failed while
+ * another page was open still tells its reason. A session with another state
+ * folder is another daemon's: no reason goes along, since the sandbox it names
+ * is not there. */
 export function jobsForSession(id: string | null, stateDir: string): void {
-  if (id === session) return;
+  if (id === null || id === session) return;
   session = id;
   for (const [jobId, launch] of Object.entries(jobs.launchingRecipe)) {
     const job = jobs.byId[jobId];
     if (job) errors.launchEnded(launch, job);
   }
-  if (id !== null) {
-    if (folder !== null && folder !== stateDir) errors.startAfresh();
-    folder = stateDir;
-  }
+  if (folder !== null && folder !== stateDir) errors.startAfresh();
+  folder = stateDir;
   jobs.byId = {};
   jobs.calibratingPool = {};
   jobs.launchingRecipe = {};

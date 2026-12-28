@@ -18,18 +18,33 @@ it("a launch lasts as long as its session, also when another replaces it with no
   trackLaunch("j2", "r1", "pi");
   jobsForSession("s2", "");
   expect(Object.keys(jobs.launchingRecipe)).toEqual(["j2"]);
-  jobsForSession(null, "");
+});
+
+it("a connect that failed loses nothing of the session that is still there", () => {
+  jobsForSession("s1", "/good");
+  errors.startAfresh();
+  errors.attachFailed("x", "sandbox not found");
+  trackLaunch("j1", "r1", "pi");
+  // Apply & reconnect with a wrong folder, then Refresh.
+  jobsForSession(null, "/bad");
+  jobsForSession("s1", "/bad");
+  expect(Object.keys(jobs.launchingRecipe)).toEqual(["j1"]);
+  expect(errors.launch.length).toBe(1);
+  // The right folder again: the same daemon.
+  jobsForSession("s2", "/good");
   expect(Object.keys(jobs.launchingRecipe)).toEqual([]);
+  expect(errors.launch.length).toBe(1);
+  errors.startAfresh();
 });
 
 it("a launch that failed while another page was open tells its reason when the session goes", () => {
-  jobsForSession("s1", "");
+  jobsForSession("s3", "/good");
   trackLaunch("j1", "r1", "pi");
   trackLaunch("j2", "r2", "opencode");
   const job = { kind: "recipe_launch", error_code: "internal", error_message: "the setup step failed." };
   jobs.byId["j1"] = { ...job, id: "j1", state: "failed" } as never;
   jobs.byId["j2"] = { ...job, id: "j2", state: "running" } as never;
-  jobsForSession("s2", "");
+  jobsForSession("s4", "/good");
   expect(errors.launch.map((r) => r.text)).toEqual(["pi did not start: the setup step failed. (internal)"]);
   jobsForSession(null, "");
   expect(errors.launch.length).toBe(1);

@@ -16,8 +16,9 @@ interface Reason {
 export class LaunchErrors {
   /** What the last read or change on the page ran into. */
   page: string | null = $state(null);
-  /** Why launches, or opening their terminals, failed, oldest first: two
-   * launches can run at once, and each may leave a sandbox to destroy. */
+  /** What went wrong with launches, their terminals or their workspace folders,
+   * oldest first: two launches can run at once, and each may leave a sandbox to
+   * destroy. */
   launch: Reason[] = $state([]);
   /** When the person destroyed which sandbox. */
   private gone = new Map<string, number>();
@@ -48,15 +49,23 @@ export class LaunchErrors {
   }
 
   /** A launch ended. Another's reason stays, however this one went. The app
-   * hears of the end late: by then the person may have destroyed the sandbox.
-   * A launch that began after that may still name it, as the one in its way. */
+   * hears of the end late: by then the person may have destroyed the sandbox,
+   * and the reason says so. A launch that began after that may still name it,
+   * as the one in its way. */
   launchEnded(
     { name, startedAt }: { name: string; startedAt: number },
     job: Pick<JobView, "state" | "error_code" | "error_message">,
   ): void {
     if (job.state !== "failed") return;
     const text = `${name} did not start: ${job.error_message ?? "unknown"} (${job.error_code ?? "?"})`;
-    if (!this.goneSince(startedAt, { text })) this.add({ text });
+    const gone = this.goneSince(startedAt, { text });
+    this.add({ text: gone ? `${text} You have destroyed this sandbox since.` : text });
+  }
+
+  /** A launch began, but its folder will not be proposed next time. Not the
+   * page's own line: the end of that very launch would clear it. */
+  workspaceNotRemembered(why: string): void {
+    this.add({ text: `the workspace folder was not remembered: ${why}` });
   }
 
   /** A sandbox's terminal did not open. */

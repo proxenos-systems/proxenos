@@ -676,7 +676,7 @@
       // never because a remembered folder is missing today.
       if (ws && (chosen !== null || cleared)) {
         void prefsSetWorkspace(recipeId, chosen).catch((e) => {
-          errors.page = `the workspace folder was not remembered: ${describeError(e)}`;
+          errors.workspaceNotRemembered(describeError(e));
         });
       }
     } catch (e) {

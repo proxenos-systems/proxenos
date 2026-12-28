@@ -53,8 +53,8 @@
     initProxdRefresh();
   });
 
-  // Jobs are session-scoped daemon-side: when the session ends, every
-  // job died with it — mirror that here. (Terminal sessions ride their
+  // Jobs are session-scoped daemon-side: with another session, every job
+  // of the last one died — mirror that here. (Terminal sessions ride their
   // own connections; their pumps report their own deaths.)
   $effect(() => {
     jobsForSession(

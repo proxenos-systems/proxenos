@@ -44,16 +44,26 @@ describe("why a launch failed", () => {
     ]);
   });
 
-  it("does not come after the person destroyed that sandbox, unless a later launch names it", () => {
+  it("says that the person has destroyed the sandbox since, unless a later launch names it", () => {
     const errors = new LaunchErrors();
     errors.launchEnded(launch("pi"), names("s1"));
     const refused = errors.startAfresh();
     errors.destroyed("s1");
     refused();
-    errors.launchEnded(launch("pi"), names("s1"));
     expect(texts(errors)).toEqual([]);
+    const reason = "pi did not start: Sandbox s1 is still running. (internal)";
+    errors.launchEnded(launch("pi"), names("s1"));
     errors.launchEnded(launch("pi", Date.now() + 1000), names("s1"));
-    expect(errors.launch.length).toBe(1);
+    expect(texts(errors)).toEqual([`${reason} You have destroyed this sandbox since.`, reason]);
+  });
+
+  it("does not take the line on the workspace folder with it when that launch ends", () => {
+    const errors = new LaunchErrors();
+    errors.startAfresh();
+    errors.workspaceNotRemembered("the disk is full");
+    errors.launchEnded(launch("pi"), completed);
+    errors.reload();
+    expect(texts(errors)).toEqual(["the workspace folder was not remembered: the disk is full"]);
   });
 
   it("comes back when the next launch is refused at once, before one that failed meanwhile", () => {
