@@ -60,8 +60,9 @@ and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
 and its id is never registered. `Proxenos.storekit` is the production
 product for Xcode's local StoreKit testing; Beta runs against the App Store
 Connect sandbox. The shared schemes carry no StoreKit configuration, by design:
-for a local run pick `Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and
-keep that edit out of your commits. To switch rings, build the other scheme;
+for a local run set the production arm of `RelaySales.offered` to `true` and pick
+`Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and keep both edits out of
+your commits. To switch rings, build the other scheme;
 never hand-edit the `#if` arms' literals (checks 4 and 5 fail). The ids must also match each ring's entitlementd
 (`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
 5 of the egress script asserts that.

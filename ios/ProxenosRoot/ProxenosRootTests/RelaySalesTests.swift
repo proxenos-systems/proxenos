@@ -88,22 +88,27 @@ struct RelaySalesTests {
         }
     }
 
-    /// The main screen's words for the page, which are also its title.
+    /// The main screen's words for the page, which are also its title. A link
+    /// that is not told otherwise follows the setting; that the main screen
+    /// tells it nothing is read, not tested.
     @Test func theMainScreenNamesThePageByTheSetting() {
+        expectDrawn(RelayPageLink(rootExists: true), ["Relay options"])
         expectDrawn(RelayPageLink(rootExists: true, offered: false), ["Relay options"])
         expectDrawn(RelayPageLink(rootExists: true, offered: true), ["Relay subscription"])
         #expect(RelaySales.pageTitle(offered: false) == "Relay options")
         #expect(RelaySales.pageTitle(offered: true) == "Relay subscription")
     }
 
-    /// The whole page as a person opens it in production: its title, and no
-    /// text beyond those of the two ways and the policy links.
+    /// The whole page as a person opens it in production: its title, and
+    /// exactly the texts of the two ways and the policy links. A window draws
+    /// a text any number of times, so each counts once, by its length and its
+    /// width; the window is wide enough that none wraps.
     @Test func theProductionPageIsTheShortOne() async throws {
         let scene = try #require(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }
-        window.frame = CGRect(x: 0, y: 0, width: 402, height: 2000)
+        window.frame = CGRect(x: 0, y: 0, width: 1200, height: 2000)
         let record = DrawnLengths()
         window.rootViewController = UIHostingController(
             rootView: NavigationStack { SubscriptionView(rootExists: false) }
@@ -119,7 +124,7 @@ struct RelaySalesTests {
             "Both are fully supported; neither is degraded.",
             "Terms of Service", "Privacy Policy",
         ]
-        #expect(Set(record.texts.map(\.length)) == Set(expected.map(\.count)))
+        #expect(Set(record.texts).map(\.length).sorted() == expected.map(\.count).sorted())
         #expect(navigationBar(in: window)?.topItem?.title == "Relay options")
     }
 }
