@@ -1,6 +1,6 @@
 # owed/release-readiness/t9/01 — A CI check that builds the Firecracker guest twice and compares
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** None: Nothing for a user or tester: a guest that stops being reproducible goes
@@ -8,6 +8,7 @@
 > need a CI lane. (The item's own trigger names "minutes free, or the first tagged release".)
 > (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (kickoff Q4, reversible default)
+> **Fixed:** PR #1136 (2026-12-27) — shipped scripts/rebuild-guest-image.sh::expect; deviation the second build runs at each tag and each Monday and not on main's own builds, so a Firecracker guest that stops being reproducible on main shows at the next tag and not at the commit that caused it, a failure prints the two hashes and not the files that differ, and no tag has run it yet; pin scripts/test-guest-release.sh::another-hash; run 20261228-062310Z-89615-000000 MET 176/1; applies when a release is tagged, or the weekly run finds a published release
 
 ## The gap
 
@@ -26,7 +27,7 @@ Tried on 2026-12-27 in run 52206888840: all three guests came out equal on the s
 
 **What it does not see.** An ordinary build on `main` is still not compared. If the Firecracker guest of `main` stops
 being reproducible, the next tag shows it, not the commit that caused it. A failure prints the two hashes, not the files
-that differ. **Left:** the close line, with the cited run of the script's test table.
+that differ.
 
 ## Bounds
 
