@@ -58,7 +58,9 @@ standing `verify_snapshot`/`dump_members` pair.
   once** — mac-dev has been `on` since 2026-09-15 — and a mis-composed
   `ssh-signing` record fails SILENTLY there (the key is withheld from the
   identities answer; nothing is denied). An armed seat takes §6's positive
-  control before the window closes.
+  control before the window closes. *Amended 2026-12-27:* two things need a
+  grant at `off` too, and a new set changes them at once: SSH logins from
+  other machines on a seat that serves ssh, and SSH signing for other machines.
 - **Abort at any point before the phone signs is clean** (delete the
   request file; nothing distributed). After the phone signs, the set
   either installs or it doesn't — an uninstalled signed set is inert, and

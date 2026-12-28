@@ -327,10 +327,10 @@ restart; only tier 3 can change what is authorized.
 | 3 | sign and deliver a corrected set at `seq + 1` | phone ceremony | **yes** |
 | 4 | re-arm one exhausted budget in the ledger | local root | no |
 
-**Tier 1 — back to advisory.** Everything serves again, and the seat keeps
-recording what it would have done. This is the right first move during an
-incident: it restores service without discarding the evidence you need to fix
-the grant.
+**Tier 1 — back to advisory.** Everything serves again except SSH signing for
+other machines, which needs a grant at every posture; the seat keeps recording
+what it would have done. This is the right first move during an incident: it
+restores service without discarding the evidence you need to fix the grant.
 
 **Tier 2 — disarm.** The signing and egress verdicts are no longer computed;
 ssh admission on a serving seat still evaluates and refuses (§0). With a real
@@ -390,10 +390,10 @@ unreadable file is the not-yet-delivered steady state — the poller keeps the
 set it has and keeps polling. So removing the file:
 
 - changes nothing at all while the daemon is running, and
-- from 0.32.0, changes nothing at the next restart either: the seat installs
-  the same set again from its own copy, `<state_dir>/mesh/grant-set.kept.bin`
-  (audit `source` `kept`). Before 0.32.0 that restart left an armed seat with
-  no set.
+- from 0.32.0, changes nothing at the next restart either, unless its last save
+  failed, which proxd's log says: the seat installs the same set again from its
+  own copy, `<state_dir>/mesh/grant-set.kept.bin` (audit `source` `kept`).
+  Before 0.32.0 that restart left an armed seat with no set.
 
 To stop enforcing, change the posture (tier 1 or 2). To end every grant with
 the root, sign a new set at a higher sequence with no records.

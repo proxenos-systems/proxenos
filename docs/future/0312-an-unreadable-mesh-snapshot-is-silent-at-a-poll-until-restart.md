@@ -19,6 +19,12 @@
 
 ## What is there today
 
+**Note, 2026-12-27 (future/0102).** Since that change the snapshot tick logs one
+WARN when the file cannot be read at two polls in a row; the next one comes only
+after a poll without that failure. Still open: there is no
+`mesh.snapshot_rejected` row, and the read-failure budget is not shared with the
+grant set's poller. The text below is as filed.
+
 The supervisor's snapshot tick reads `snapshot.bin` through
 `proxenos_ipc::read_trusted_file_and_dir`, then passes the read to
 `RefusalLatch::judge`. A custody refusal (Windows) gets one WARN per
