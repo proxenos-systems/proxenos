@@ -624,7 +624,7 @@ pub(crate) async fn serve_resolved(
     let guard = place.unwrap_or_else(|| state.router_state.enter(pool.backend_instance));
     let url = inference_url(&backend.endpoint_url, flavor);
     let req = build_request(
-        &state.http,
+        state.http.for_backend(backend),
         &url,
         backend.kind,
         key,

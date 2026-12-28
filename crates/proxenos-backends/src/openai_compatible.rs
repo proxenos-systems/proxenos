@@ -52,15 +52,15 @@ const MODELS_ENDPOINT: &str = "/models";
 
 /// Adapter for an OpenAI-compatible hosted backend.
 pub struct OpenAiCompatibleAdapter {
-    http: reqwest::Client,
+    http: crate::HostedClients,
 }
 
 impl OpenAiCompatibleAdapter {
-    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
-    /// client (`crate::probe_client`). Fails only if the
+    /// Construct an adapter with timeout-bounded, redirect-refusing HTTP
+    /// clients (`crate::HostedClients`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (surfaced at daemon startup).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = crate::probe_client(PROBE_TIMEOUT)?;
+        let http = crate::HostedClients::new(PROBE_TIMEOUT)?;
         Ok(Self { http })
     }
 
@@ -71,6 +71,7 @@ impl OpenAiCompatibleAdapter {
         let models_url = format!("{}{MODELS_ENDPOINT}", endpoint_url.trim_end_matches('/'));
         let req = self
             .http
+            .for_url(endpoint_url)
             .get(&models_url)
             .header("Authorization", format!("Bearer {key}"));
         if proxenos_pools::is_anthropic_api(endpoint_url) {

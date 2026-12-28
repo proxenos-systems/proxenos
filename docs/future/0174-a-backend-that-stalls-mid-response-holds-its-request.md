@@ -18,7 +18,7 @@
 
 ## What the code does
 
-- **Local dispatch.** `proxenos_endpoint::dispatch_client()`
+- **Local dispatch.** `proxenos_endpoint::dispatch_clients()`
   (`crates/proxenos-endpoint/src/state.rs`) sets a 5 s connect timeout and no
   read or total timeout. Relaying a backend's response waits for as long as the
   backend keeps its socket open.

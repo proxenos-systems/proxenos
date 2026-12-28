@@ -737,8 +737,9 @@ async fn dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim() {
 
     // The test client must not follow the hop either — we are asserting what
     // proxd RETURNS, not what a browser would do with it.
-    let resp = proxenos_endpoint::dispatch_client()
+    let resp = proxenos_endpoint::dispatch_clients()
         .unwrap()
+        .direct
         .post(format!("{base}/v1/messages"))
         .json(&serde_json::json!({"model": "test-alias", "messages": []}))
         .send()

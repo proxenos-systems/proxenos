@@ -252,12 +252,58 @@ pub enum AdapterError {
 /// A backend that answers a redirect is therefore a probe *failure*, which by
 /// the down-backend-no-churn rule records `Unreachable` and leaves the pools
 /// intact — visible, never destructive.
-pub(crate) fn probe_client(timeout: std::time::Duration) -> Result<reqwest::Client, AdapterError> {
-    reqwest::Client::builder()
+///
+/// A proxy that proxd's environment names is used only with `Proxy::Environment`.
+fn probe_client(
+    timeout: std::time::Duration,
+    proxy: Proxy,
+) -> Result<reqwest::Client, AdapterError> {
+    let builder = reqwest::Client::builder()
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AdapterError::ClientInit(e.to_string()))
+        .redirect(reqwest::redirect::Policy::none());
+    match proxy {
+        Proxy::Never => builder.no_proxy(),
+        Proxy::Environment => builder,
+    }
+    .build()
+    .map_err(|e| AdapterError::ClientInit(e.to_string()))
+}
+
+enum Proxy {
+    Never,
+    /// As `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` say.
+    Environment,
+}
+
+/// The client of a local engine's adapter. It never uses a proxy: the server is on
+/// this computer.
+pub(crate) fn local_client(timeout: std::time::Duration) -> Result<reqwest::Client, AdapterError> {
+    probe_client(timeout, Proxy::Never)
+}
+
+/// The clients of a hosted provider's adapter, which can also be registered with an
+/// address on this computer.
+pub(crate) struct HostedClients {
+    direct: reqwest::Client,
+    hosted: reqwest::Client,
+}
+
+impl HostedClients {
+    pub(crate) fn new(timeout: std::time::Duration) -> Result<Self, AdapterError> {
+        Ok(Self {
+            direct: probe_client(timeout, Proxy::Never)?,
+            hosted: probe_client(timeout, Proxy::Environment)?,
+        })
+    }
+
+    /// The client for `endpoint_url`: no proxy for an address on this computer.
+    pub(crate) fn for_url(&self, endpoint_url: &str) -> &reqwest::Client {
+        if proxenos_pools::is_loopback_url(endpoint_url) {
+            &self.direct
+        } else {
+            &self.hosted
+        }
+    }
 }
 
 /// The backend server origin (`scheme://host[:port]`) derived from a registered
