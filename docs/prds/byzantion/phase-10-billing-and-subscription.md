@@ -1436,9 +1436,10 @@ the close commit green on all lanes.
 > **go-live gate**, recorded in full — chain, two candidate fixes, and the
 > failure-posture decision each carries — in
 > [`docs/release-engineering-followups.md`](../../release-engineering-followups.md),
-> not a phase-10 close blocker. Acceptance criterion 7 stands as recorded (the
-> purchase → fold → mint → cancel → 403 sequence was proven live twice); this
-> is a different sequence that no arm claimed.
+> not a phase-10 close blocker. *(2026-12-27: that gate is now the first sale
+> of relay access; ADR 0028 decision 21.)* Acceptance criterion 7 stands as
+> recorded (the purchase → fold → mint → cancel → 403 sequence was proven live
+> twice); this is a different sequence that no arm claimed.
 >
 > **Consciously skipped, named (operator-agreed at planning).** The live
 > expired-voucher sweep on fsn1 (twin-by-design — `expired_voucher_swept` is

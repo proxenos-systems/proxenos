@@ -769,9 +769,10 @@ direction.**
   cannot supply additional usable purchase identities for this product.
 - **The sandbox exception (stage 2b, only if T8.12 is ruled in).**
   *(2026-12-27: stage 2b is replaced, so this exception is looked at again when
-  T8.12 is planned. Q-a's ruling stands: beta purchases end at release. ADR
-  0028 decision 21.)* One per-plan policy at entitlementd's bind and mint
-  doors:
+  T8.12 is planned. Q-a's ruling stands: beta purchases end at release. If
+  T8.12 is built after the first public release, neither this exception nor its
+  release acceptance applies. ADR 0028 decision 21.)* One per-plan policy at
+  entitlementd's bind and mint doors:
   - sandbox rows redeem for the BASIC plan only;
   - they only ever mint BASIC vouchers;
   - the exact signed product and environment are stored with the purchase

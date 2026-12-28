@@ -144,7 +144,7 @@ Each criterion is numbered so it can close with a close-text line
   `403 subscription_not_live` live. If Apple's sandbox cannot issue the
   refund (H5), the expired variant passes and the refund arm is recorded NOT
   PROVEN, with the real-money arm owed at RELEASE (T12). *(2026-12-27: owed
-  before relay access is sold, ADR 0028 decision 21.)*
+  before customers get the offer, ADR 0028 decision 21.)*
 - **BETA-4** The desktop DMG testers install is signed under the company
   Developer ID and notarized. The AppImage is not signed (notarization is
   macOS-only, and the updater key, `TAURI_SIGNING_PRIVATE_KEY`, signs only
@@ -413,6 +413,8 @@ source gate, and done when:
   phase, §T6).
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
+  *(2026-12-27: a release that sells no relay access does not offer it in any
+  app: `owed/release-readiness/t14/06`.)*
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
   accepted-risk line, and every owed item of a Gate-RELEASE track has its
   fate, its dir `Closed` at the cut's version; `tracker.mjs lint` refuses any
@@ -1433,17 +1435,17 @@ only when relay access is sold; the first public release does not wait for it,
 ADR 0028 decision 21)*; App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
 purchase path *(2026-12-27: only when relay access is sold. A release that
-sells nothing must offer no product and no way to buy one; ADR 0028 decision
-21)*); privacy nutrition labels; export compliance (H6: the
+sells nothing must offer customers no product and no way to buy one; ADR 0028
+decision 21)*); privacy nutrition labels; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
 build; counsel only if documentation is required or in doubt); the DSA trader
 declaration; **AGPL and the App Store** — every
 Swift file is `AGPL-3.0-only`, and the licensing S3 session's Apple counsel
 group must answer before submission; the real-money
 refund-before-first-bind arm, which is the definitive proof BETA-3 may leave
-NOT PROVEN. *(2026-12-27: this arm is due before relay access is sold, like the
-rail; a first release that sells nothing does not wait for it. ADR 0028
-decision 21.)*
+NOT PROVEN. *(2026-12-27: due only when relay access is sold, after the rail is
+on and before customers get the offer; ADR 0028 decision 21 has the order. A
+first release that sells nothing does not wait for it.)*
 
 ## T14 — the phone app (LLM Root) and its ceremonies
 
@@ -1535,8 +1537,8 @@ and numbers. Gate: per item, on each item's Blocking line.
   over it. If that fails, the house phone stays on development-signed builds
   and a move to TestFlight is a planned root switch.
 - **H5 is false** (the sandbox cannot refund). Bound: BETA-3's recorded
-  variant; the real-money arm at T12. *(2026-12-27: before relay access is
-  sold, ADR 0028 decision 21.)*
+  variant; the real-money arm at T12. *(2026-12-27: before customers get the
+  offer, ADR 0028 decision 21.)*
 - **The integration branch reads permanently red on check 3.** Bound, as
   built (2026-10-29, owed/release-readiness/t9/23): the real-tree CI run
   compares each change against its own base, sub-PRs pass their base

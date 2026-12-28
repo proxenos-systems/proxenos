@@ -540,8 +540,21 @@ carries a note.
       and 15 stay; one of them is that beta testers are never charged. A paid
       tier beside the free one needs no notice period; ending free access
       does, and its length is set then.
-    - The first public release does not wait for the yearly plan of decision 15
-      either.
+    - Beside the conditions above and every owed item that blocks a first paid
+      release (among them release-readiness t13/73, a backup of the production
+      subscriptions and a restore drill, and t14/04, a check by hand of the
+      free-period words), a first sale takes these steps, in this order: the
+      rehearsal in Apple's sandbox (release-readiness BETA-3;
+      if the sandbox cannot refund, its expired variant counts); the production
+      rail is switched on; the operator makes one real purchase that is
+      charged, not the free trial, and has it refunded before the first bind,
+      and the service must refuse that bind with `403 subscription_not_live`
+      (T12). Only then do customers get the offer. How the operator can buy
+      before customers can, and keep the purchase from binding until the
+      refund, is settled when the sale is planned. If Apple allows that only
+      after a release, the offer opens after the release.
+    - Until customers get the offer, no product is on sale to them, and no
+      released app offers one or tells them to subscribe.
     - The tiers build on each other. Free has the lowest speed and the
       tightest limits, set against abuse and to bound the cost. BASIC, if it
       is sold, is a one-time purchase with somewhat higher limits. PREMIUM is
