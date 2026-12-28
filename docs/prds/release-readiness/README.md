@@ -2744,6 +2744,10 @@ registered in `results/evidence-registry.json`.)*
   mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
   the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
 
+  [2026-12-27: a release builds the macOS guest on an arm64 runner after all,
+  approved by the operator with the plan for rebuildable guests
+  (`rr-253-answer-1`, owed t9/163). The recipe fix stays.]
+
 *Close texts (2026-10-18, release-readiness/T13 — the referenced form, as
 T9's block above: the item below is indexed by `results/T13.jsonl`,
 registered in `results/evidence-registry.json`.)*

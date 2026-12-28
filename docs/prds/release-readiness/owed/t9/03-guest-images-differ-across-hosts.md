@@ -6,9 +6,9 @@
 > **Blocking:** None (the arbiter's default, rr-owed-t9-03-1; the operator may set it), but
 > the first release waits for owed t9/163, which is to end these causes for a release build. The
 > mirror arm, which blocked Gate RELEASE (REL-5), shipped in PR #1060: a release draft lists the
-> hashes of the guests it ships (no Windows guest) and says how to rebuild the Firecracker guest,
-> with podman and a toolchain without `rust-src`. What is left shows only to someone who rebuilds
-> a guest in another way, or rebuilds the Linux base image or the Windows guest on another host.
+> hashes of the guests it ships (no Windows guest). Since #1136 it says how to rebuild the macOS and
+> the Firecracker guest with Docker, and in a release build these causes are gone. What is left shows
+> only to someone who compares ordinary builds, or rebuilds the Linux base image on another host.
 > Function is unaffected.
 > **Filed:** 2026-10-18 — release-readiness/T9 (step 0, the cross-host pair)
 
