@@ -14,11 +14,11 @@
 
 <!-- owed/release-readiness/t14/05: unfiled -->
 
-<!-- owed/release-readiness/t14/06: unfiled -->
+**[06](./06-the-released-apps-offer-relay-access-that-is-not-on-sale.md)** the released apps offer relay access that is not on sale — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t14/07: unfiled -->
 
-<!-- owed/release-readiness/t14/08: unfiled -->
+**[08](./08-apples-privacy-file-declares-data-that-the-production-app-does-not-collect.md)** Apple's privacy file declares data that the production app does not collect — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t14/09: unfiled -->
 

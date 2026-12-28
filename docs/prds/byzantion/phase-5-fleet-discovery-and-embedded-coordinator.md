@@ -1284,6 +1284,14 @@ REPLACED by:*
 > keyless member may only coordinate is planned, not built. The text above
 > is left as it stood at this close. Recorded in the rulings ledger as
 > rr-keyless-approval-1 and rr-keyless-c-1.
+>
+> **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
+> comes in a later request, and names the last holder of every new or
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
+> rr-operator-readd-later-3.
 
 *At byzantion/5.3 close — invariants.md, the mesh block ADDs:*
 

@@ -1203,7 +1203,23 @@ See also `docs/architecture/sandboxing.md`,
   (`the_refusal_notice_has_one_file_name_on_every_tier`); the egress plane's is
   its own (the egress-notice bullet below), and neither ever replaces the other
   (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
-  LATEST refusal of ANY reason, per sandbox, as one line:
+  refusals of ANY reason, per sandbox: one line per (key, reason), each with its
+  latest time, the NEWEST FIRST, so a reader of the first line gets the latest
+  refusal, and for a key with lines of its own a later refusal of another key, or
+  for another reason, never hides that the operator declined. A second decline of
+  the same key does replace the first, and no line names its destination (`future/0214`;
+  `a_decline_stays_readable_after_later_refusals_on_both_targets`; the egress
+  file keeps a fixed order because no line there matters more for being new).
+  Only a key that a grant COVERS for the sandbox, standing or allowance (none at
+  `off`, where no coverage is read), gets lines of its own, and at most 16 such
+  keys (`AGENT_NOTICE_KEYS`); every other refusal goes to one shared line per
+  reason, which names the latest key. So no key the sandbox chooses grows the
+  file, and none pushes out a line of a key that has lines of its own. Covered
+  keys past the sixteenth share one line per reason, so their declines replace
+  each other (`a_key_past_the_limit_uses_the_shared_line_and_removes_nothing`,
+  `a_decline_stays_in_the_notice_through_a_flood_and_a_served_request`). A line
+  stays for the sandbox's life: a served request changes none, so a decline can
+  still stand there after a later approval. Each line is
   `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
   fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
   is a registered string or a fixed per-reason gloss
@@ -1221,12 +1237,12 @@ See also `docs/architecture/sandboxing.md`,
   at 0644 and renames it into place, and logs and skips an empty line
   (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
   The guest `/run/proxenos` tmpfs (AVF and Firecracker; HCS has none) is
-  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 4 * 4096 + 2 *
-  EGRESS_NOTICE_PAGE_BYTES`, the last the egress notice's largest file,
-  `EGRESS_NOTICE_MAX_BYTES`, rounded up to 4 KiB pages; that bound is derived
-  from the line grammar, the reason and group registries and the gloss bound,
-  never a literal), so tag 17's largest files AND a rewrite of EACH notice fit
-  and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
+  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 2 * 4096 + 2 *
+  AGENT_NOTICE_PAGE_BYTES + 2 * EGRESS_NOTICE_PAGE_BYTES`, the last two each
+  notice's largest file, `AGENT_NOTICE_MAX_BYTES` and `EGRESS_NOTICE_MAX_BYTES`,
+  rounded up to 4 KiB pages; both bounds are derived from the line grammar, the
+  registries, the key limit and the gloss bound, never a literal), so tag 17's
+  largest files AND a rewrite of EACH notice fit and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
   `future/0214`;
   `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
@@ -2964,11 +2980,11 @@ See also `docs/architecture/sandboxing.md`,
   guest }` at its declared guest path (the image path from the recipe id, never the caller), and a
   read-only harness role mount is `bad_request` as under `GuestTmpfs`. Under `HostBind` a role's path is REQUIRED (a missing one
   refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
-  create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
-  `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
-  layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
-  present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
-  RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
+  create — Firecracker serves Binds of either mode over 9p, a read-only one with every change
+  refused on proxd's side (ADR 0026 D5), and refuses them on a host without a working Landlock.
+  The two enforcement points are therefore the pure layer's guards and the backend's own; the
+  pre-9.3 formulation ("the recipe path can never present a Bind to the FC backend", whose
+  companion was a blanket raw-Bind refusal) is RETIRED.
 - **A harness image is proxd's alone (release-readiness harness image, 2026-10-20).** On the VM
   tiers that realize the harness role as `GuestImage`, the role is ONE file per recipe,
   `<collection>/<recipe id>/harness_image` (Firecracker; macOS AVF with its own build) or
@@ -4017,7 +4033,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
   HOST-side by vp9fs (A2: root in the guest can remount the share read-write —
   the tier arms no in-guest seccomp — and the post-remount write still refuses,
-  `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
+  `layer=host-vp9fs`), as proxd's own server does on Firecracker. More than
   `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
   realization is the SAME `proxenos.mount9p.<i>` entrypoint branch as FC (dial CID
   2:564 over hv_sock, `trans=fd`, `version=9p2000.L`, msize 1 MiB, `cache=mmap`;
@@ -4320,8 +4336,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   its tests; live `a_firecracker_clients_end_reaches_its_destination`;
   `owed/release-readiness/t13/218`.)
 
-- **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
-  ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
+- **Host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
+  ADR 0026).** Firecracker has no virtio-fs, so each `Bind` is served
   in-daemon as a 9P2000.L share (the `p9` crate — google/rust-p9, crosvm's
   server) over one more per-VM mux listener: `P9_SHARE_PORT_BASE = 52003`,
   `MAX_P9_SHARES = 4`, so `_52003`.._52006`, one per share, bound BEFORE
@@ -4336,9 +4352,23 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   landlock rule and the server are built from that handle, and the path is not
   resolved again. Audit coverage is the
   create-time mount record (`realization = "9p"`, byzantion/9.1), never
-  per-IO. A read-only `Bind` is a typed refusal naming the phase-9 PRD (the
-  crate's server is rw-only); more than `MAX_P9_SHARES` is a typed create-time
-  error. **Confinement is the daemon's, not the crate's.** The `p9` server is
+  per-IO. More than `MAX_P9_SHARES` is a typed create-time error.
+  **A read-only `Bind` is refused every change on proxd's side**, in two layers
+  that do not rest on each other. The server answers `EROFS` to a request that
+  would change something, before it acts on it (`Config.read_only`; every kind
+  of request is judged by name, so a new one does not compile until it is). And
+  the serving thread's landlock rule grants reading files and folders alone.
+  Landlock has no right for a change of mode, owner or times, nor, before its
+  ABI 3, for an open that empties the file: there the server's check stands by
+  itself. How the guest mounts the share is no part of the protection. Read-only
+  holds for the share, not for the folder: another writable share that reaches
+  the same files still changes them. Pinned by
+  `p9_read_only_share_refuses_every_change`,
+  `landlock_alone_refuses_a_change_in_a_read_only_share`,
+  `a_share_is_served_with_the_landlock_rights_of_its_mode`,
+  `create_serves_a_bind_in_either_mode` and live
+  `live_fc_read_only_bind_is_refused_by_proxd`.
+  **Confinement is the daemon's, not the crate's.** The `p9` server is
   written to run inside a minijail and follows in-share symlinks out through
   `/proc/self/fd` on open; so each accepted connection runs on a dedicated
   `std::thread` that **landlock-self-restricts to its share root before reading
@@ -4395,7 +4425,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   limit determines the semaphore capacity. A create atomically reserves all
   requested shares or returns the existing wire `unavailable` code — a ceiling
   above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own
-  answer.** A writable `Bind` is refused at create on a host where Landlock
+  answer.** A `Bind` is refused at create on a host where Landlock
   cannot be armed, rather than served unconfined. The gate is `probe_landlock_support`
   (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset
   build stopping at `create()`, i.e. the two real `landlock_create_ruleset(2)`
@@ -4409,7 +4439,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   enough (`Refer`'s absence denies ALL cross-directory rename/link — more
   restrictive, not less; `Truncate` is reachable only through an open the v1
   bits already gate, since the server refuses the access mode that asks for
-  neither read nor write; the server issues no `ioctl`). The probe is taken ONCE
+  neither read nor write, and on a read-only share the server itself refuses an
+  open that empties the file; the server issues no `ioctl`). The probe is taken ONCE
   at `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
   the `#[doc(hidden)]` injection seam that makes the refusal testable, and it
   is a constructor rather than an env var ON PURPOSE — an env override on this
@@ -4418,7 +4449,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
   out-of-process landlocked sidecar per share root; the shipped serving half
-  is a function of `(stream, share_root)` and of one thing that all shares of the
+  is a function of `(stream, share_root, readonly)` and of one thing that all shares of the
   process have in common, the lock of names (two shares may serve one folder), so
   a future flip moves *who* calls it and puts something in that lock's place. Guest realization: the `proxenos.mount9p.<i>` entrypoint
   branch (byzantion/9.4). Pinned by
@@ -4472,8 +4503,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   guest tmpfs when the lifecycle lacks `allow_writable_binds`. A supplied
   harness path and an ro role mount are both
   `bad_request`, checked BEFORE tier availability; under the share arm an ro
-  `Bind` is the backend's own typed refusal (full text in the sandboxing
-  section above).
+  `Bind` is served, and proxd refuses every change to it (full text in the
+  sandboxing section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (the systemd user transient
@@ -4627,7 +4658,12 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
-  lockstep.
+  lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
+  Firecracker, Windows) takes every Debian package it installs from the one date in
+  `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
+  stops rather than fall back to the live mirror or the host's compiler. `release.yml`
+  makes no draft unless jobs on fresh machines have rebuilt the macOS and the
+  Firecracker guest with the same hashes.
 
 - **Every checked-in `Cargo.lock` is already what cargo would write.**
   Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's
@@ -5138,9 +5174,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
   and StoreKit (OS-mediated, no app-level socket); these are the app's own
-  network origins. Since 2026-11-04 the purchase screen also lets the user
-  open a third host, `www.proxenos.systems`, in Safari: the two pinned
-  policy URLs below. The app opens no socket to it. The rules:
+  network origins. Since 2026-11-04 the pane also lets the user open a third
+  host, `www.proxenos.systems`, in Safari: the two pinned policy URLs below.
+  In a build without a sale it is "Relay options": those two links, and
+  neither origin. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can
@@ -5160,8 +5197,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
-    Privacy Policy (`https://www.proxenos.systems/privacy/`), which App
-    Review 3.1.2 requires in the purchase flow. They are handed off from
+    Privacy Policy (`https://www.proxenos.systems/privacy/`). App Review
+    3.1.2 requires both in the purchase flow, and 5.1.1(i) a privacy link
+    inside every app. They are handed off from
     `SubscriptionView.swift` alone. A hand-off opens no app-level socket and
     sends no app bytes; the system opens the page. No other file hands a URL
     to the system (`Link`, `openURL`, `UIApplication.shared.open`, an
@@ -6230,7 +6268,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   entirely, **keep-first with a WARN** (neither its endpoint nor its
   capability key admits — the mix-and-match state the signed snapshot
   exists to prevent), and at v3 a duplicate EndpointId or capability key
-  across DISTINCT device_uuids refuses the whole snapshot.
+  across DISTINCT device_uuids refuses the whole snapshot. The phone's
+  request decoder also refuses one member's endpoint as another member's
+  capability key; the verifier compares the two only within one certificate.
 - **A cert's key slots are validated structurally by the validator, not by
   their eventual consumers (gortyn/1.1).** A non-empty `capability_pubkey`
   MUST be exactly 32 bytes, a canonical Ed25519 encoding, and a point of
@@ -6413,8 +6453,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the first v3 diff shows every relay as an ADDITION), and the recorded
   EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
   petname map + tombstone set follow the same Codable-OPTIONAL
-  precedent. The signer still owns epoch monotonicity against its own
-  baseline (`installed_epoch` only FLOORS it); the replay-ledger
+  precedent. So does the key history (owed t9/51): each signing records
+  the endpoint and capability key that a member held until that request
+  changed either one or left the member out, and the review names the last
+  known holder, in each of the two roles, of every new or changed one. It
+  warns and refuses nothing, is never signed or exported, and its stored
+  names never change. Where the history starts late, the review says that
+  earlier keys are not on record whenever a new or changed endpoint or key
+  has no known holder. If such a value has a known holder in one role only,
+  the review names that one and does not say that an older holder in the
+  other role may be missing. The first signing after a lost record adds
+  nothing.
+  The signer still owns epoch monotonicity against its own baseline
+  (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
   guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
   the high-water epoch + the FULL ledger-key and tombstone-uuid sets
@@ -6434,7 +6485,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch
   0, so replay refusal survives the loss; tombstone uuids with nil
-  petnames) — a bare rebuild would regress against the union-advanced
+  petnames; no key history, and the review of a new machine says that the
+  phone has no member list to compare its keys with) — a bare rebuild
+  would regress against the union-advanced
   anchor forever (the session-G brick); membership is not recoverable,
   so recovery ceremonies remain the all-new identity-reset shape.
   **Signed artifacts persist**

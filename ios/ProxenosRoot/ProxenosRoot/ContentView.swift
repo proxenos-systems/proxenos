@@ -127,15 +127,13 @@ struct ContentView: View {
                     }
                 }
 
-                // The app's ONE network-bearing surface (byzantion/10.4), kept
-                // a navigation push away from the ceremony flow rather than
-                // folded into it: nothing on this screen gained an origin.
+                // The app's ONE surface that can reach the network
+                // (byzantion/10.4), and only in a build that offers the
+                // subscription. It is kept a navigation push away from the
+                // ceremony flow rather than folded into it: nothing on this
+                // screen gained an origin.
                 Section("Relays") {
-                    NavigationLink {
-                        SubscriptionView(rootExists: model.rootExists)
-                    } label: {
-                        Label("Relay subscription", systemImage: "antenna.radiowaves.left.and.right")
-                    }
+                    RelayPageLink(rootExists: model.rootExists)
                 }
 
                 Section {
@@ -652,6 +650,8 @@ final class CeremonyModel {
             baselinePetnames: effective?.petnames,
             baselineTombstones: effective?.tombstones,
             baselineRelays: effective?.relays,
+            // A recovered record has no member list, so it can name no holder.
+            keys: baseline?.keys,
             existing: loaded.existing,
             new: loaded.new,
             requestedRelays: loaded.relays)

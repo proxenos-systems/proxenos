@@ -34,6 +34,9 @@ allowed edge direction (ADR 0010).
   binds an Apple transaction to a mesh root behind a root-signed
   proof-of-possession (H5(b)), and `POST /v1/appstore/notifications`, which
   keeps that row true.
+- **`basic*`** — the free relay registration (release-readiness T8.5):
+  `basic_routes` (`/v1/basic/*`), `basic` (its limits), `basic_store` (its
+  table) and `basic_totals` (two daily totals); see "Free relay registration".
 
 ## Run (dev loop)
 
@@ -56,6 +59,9 @@ bind asks Apple whether the subscription is live before creating a row — see
 `--asc-issuer-id` and `--asc-key-file` (the `PROXENOS_ENTITLEMENT_ASC_*` vars)
 alongside the bundle id, and refuses to start without them. A comp-only
 deployment needs none of it.
+
+The free relay registration is absent in the same way until
+`--basic-issuer-key-file` is given; see "Free relay registration".
 
 ---
 
@@ -216,6 +222,112 @@ open-ended `comp` row is not clamped.
 
 ---
 
+## Free relay registration
+
+A mesh registers itself for the free relays, with its root's signature and no
+account (ADR 0028 rules 1, 4 and 6). `--basic-issuer-key-file`
+(`PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE`) mounts five routes; without it
+they do not exist. All are `POST` under `/v1/basic/`. `nonce` reads no body; the
+others take one of at most 1024 bytes:
+
+| route | does | answers `200` with |
+|---|---|---|
+| `nonce` | issues a one-time number, good for 120 seconds | `nonce`, `expires_at` |
+| `register` | registers the root, or extends its registration | `outcome: registered`, `expires_at`; or `outcome: already_paid`, and nothing is stored |
+| `renew` | extends a live registration, and never creates one | `outcome: renewed`, `expires_at` |
+| `delete` | deletes the registration | `outcome: deleted`, whether or not there was one |
+| `voucher` | mints a BASIC voucher | `token` |
+
+`register`, `renew` and `delete` carry the root's signature over the number and
+over that one action, so a proof for one is refused by the others. A voucher
+fetch carries none: the full root key is what it takes, as on `/v1/voucher`.
+A BASIC voucher runs 7 days, never past the registration's end, so after a
+delete one already fetched still works for up to 7 days. `/v1/voucher` answers a
+root that is only registered here as it answers an unknown one.
+
+A refusal's `error` is one of:
+
+| `error` | HTTP | means |
+|---|---|---|
+| `rate_limited` | 429 + `Retry-After` | over a limit below |
+| `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
+| `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
+| `malformed_root_key` | 400 | not 65 bytes in hex |
+| `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
+| `bad_signature_encoding` | 401 | not a 64-byte `r‖s` signature |
+| `malformed_bind` | 401 | the 65 bytes are no P-256 key |
+| `bad_pop_signature` | 401 | not this root's signature over this number and action |
+| `not_registered` | 404 | `renew`: no live registration |
+| `unknown_root` | 404 | `voucher`: no live registration |
+| `nonce_capacity`, `busy` | 503 + `Retry-After` | too many callers at once |
+| `registrations_full` | 503 | 100,000 are stored |
+| `internal` | 500 | a fault here |
+
+**The limits** are constants, not settings; `--rate-limit` sizes the paid
+routes' limits only. Per hour:
+
+| | an IPv4 address or IPv6 /64 | an IPv6 /48 |
+|---|---|---|
+| registrations, renewals and deletes together | 10 | 30 |
+| voucher fetches | 60 | 300 |
+
+An action is two requests, its number and itself. As on the paid routes, the
+limits need `--trust-forwarded-for` behind the front proxy.
+
+**A second issuer key, for free relays only.**
+
+```
+proxenos-entitlementd keygen --tier basic \
+  --out     /srv/proxenos/basic-issuer.key \
+  --pub-out /srv/proxenos/basic-issuer.pub
+sudo chown 10001:10001 /srv/proxenos/basic-issuer.key
+sudo chmod 0600        /srv/proxenos/basic-issuer.key
+```
+
+**Never pin `basic-issuer.pub` on a paid relay:** whoever got hold of the BASIC
+key could then sign paid vouchers that the relay accepts. `serve` refuses to
+start when both files hold the same key.
+
+**The front proxy** must forward the five routes and keep no log of them. This
+service writes no line there (see "Retention and deletion"), and a proxy's log
+would put an address and a time beside each registration. The access log is not
+the only one. Caddy keeps no access log unless a `log` directive asks for one,
+but it logs its own errors of 500 and above, such as a 502 while this service
+restarts, with the caller's address and the path (read in the source of 2.10.2,
+`ServeHTTP` in `modules/caddyhttp/server.go`). The lines that stop this are
+settled with T8.10, before any deployment.
+
+**An older build does not start on this database.** A build with these routes
+adds the registrations' table when it first opens the database, with a BASIC
+key or without. A build from before them then refuses to open it, and there is
+no backup to go back to ("No backups" below).
+
+**When the failures total rises** (`--metrics-listen`; "Retention and deletion"
+has both totals). It does not tell a full table from a fault. A new registration
+answered `registrations_full` shows a full table; one answered `internal`, a
+fault. While the table is full, renewals, deletes, the vouchers of registered
+meshes and everything paid go on; only new registrations are refused.
+
+1. Real growth or a flood? The registrations total shows a slow rise or a jump.
+   The rows do not say where they came from.
+2. Raise the limit: `MAX_REGISTRATIONS` in a new build, with no new migration.
+   Look at the free disk space first: a million rows are about 120 MB, and the
+   hourly clean-up needs at least as much again for the write-ahead log (both
+   estimated). With more rows it also holds the write lock for longer; past 5
+   seconds, paid writes that wait for it fail.
+3. Or wait: a row that nobody renews ends after 90 to 120 days.
+4. The last resort is to take two settings out of the configuration together:
+   `PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE` and
+   `PROXENOS_ENTITLEMENT_METRICS_LISTEN`. With the second one alone `serve` does
+   not start, and the paid routes are down too. With both out, all five routes
+   are closed and the paid routes go on. The registered meshes lose the free
+   relays within 7 days, as their vouchers run out.
+
+Do not delete a flood's rows by their end date: real registrations of the same
+month carry the same one.
+
+---
+
 ## Retention and deletion
 
 **The rule.** A row is deleted 180 days after its paid period ends
@@ -243,16 +355,68 @@ A row is not held once this service has stored anything Apple signed about it at
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
 
+**Free relay registrations.** They have a table of their own,
+`basic_registrations`: the root's hash and an end date, nothing else. A
+registration lasts 90 to 120 days unless it is renewed; the end is rounded up to
+a 30-day grid, so a row does not show the day it was made. `serve` cleans
+up before it takes the first request and then every hour, and logs only a
+failure: after a `basic_housekeeping_failed` warning, expired rows can still be
+there. It deletes the expired ones, writes the others again in the order of
+their hashes and empties the write-ahead log, because SQLite's files keep the
+order in which rows were written. A copy of the disk can therefore show the
+order of the changes since the last clean-up. On a host clock that is far ahead,
+the clean-up deletes live registrations, and each of those meshes has to be
+registered again from the phone; a registration made meanwhile keeps its late
+end.
+
+Without a BASIC issuer key (`--basic-issuer-key-file`, from
+`keygen --tier basic`) no mesh can register and `/v1/basic/*` does not exist;
+the clean-up runs all the same. Our code writes no log line on those routes, at
+any level: a line would put a time beside a sign-up. For the same reason `serve`
+switches off the database driver's own line per statement, the warning about a
+slow one included, for the paid routes too: both sides open the database with the
+same settings. Two warnings about those connections stay, for both sides: the
+driver's, when a request waited more than two seconds for one, and ours, when one
+came back inside a transaction and was closed, as a dropped request can cause.
+The driver also reports a connection that turned out to be broken. None of these
+lines says which request.
+
+Two daily totals show part of what the silence hides.
+`serve --metrics-listen <address>` answers `GET /metrics` there, in Prometheus'
+text form and without a label; it is off unless given. It asks nobody who they
+are, so give it a private address, never the one that the front proxy serves.
+- `proxenos_basic_registrations_last_day`: new registrations.
+- `proxenos_basic_failures_last_day`: internal errors, and registrations refused
+  because 100,000 are stored. It does not tell the two apart; "Free relay
+  registration" says what does.
+
+In neither: a request refused for load (`busy`, `nonce_capacity`), and possibly a
+registration or a failure whose caller left before the answer.
+
+Both are the last FINISHED UTC day, so no single registration gets a time. They
+are in memory only: a restart loses the counts of the running day and of the last
+finished one, and there is no sample until a day has finished.
+
+The day on which the service starts is not a whole one; after a start shortly
+before midnight it lasts minutes. Its new registrations are therefore never
+shown. Their first sample comes after the first whole UTC day, and a service that
+is restarted every day never shows one. Its failures are shown, counted from the
+start. The day on which a clock that ran days ahead is set right is treated the
+same way. If the clock is set forward, by hours or by days, the service does not
+notice: what is left of that day is then shown as if it were a whole one.
+
 **Deleting a root's rows on request.** `root delete <hash>` lists the rows the
-request reaches and deletes nothing: the root's rows on both rails, and every
-row under another root that holds the same Apple purchase. A subscriber who
+request reaches and deletes nothing: the root's rows on both rails, its free
+relay registration, and every row under another root that holds the same Apple
+purchase. A subscriber who
 moved their purchase between meshes has one under each root it was bound to.
 `--yes` deletes them all, or, if one of them needs a flag below, refuses,
 deletes nothing and says why: deleting a live row cancels nothing at Apple, the
 mesh loses its relay entitlement, and the row returns when the phone next
 presents the purchase. Neither flag covers the other's rows:
 
-- `--include-live`: this root's own rows that entitle right now;
+- `--include-live`: this root's own rows that entitle right now, and its free
+  relay registration while that is live;
 - `--include-other-root-live`: rows under other roots that are still marked
   `active`, whatever their end date. Such a row is another mesh's purchase,
   which a request for this root does not prove. A period that has just ended may
@@ -260,9 +424,9 @@ presents the purchase. Neither flag covers the other's rows:
   nothing once the row is gone. The flag also deletes a row that really ended but
   whose `EXPIRED` never came.
 
-It does not reach another root's `comp` rows, which hold no Apple id, or a
-different purchase bound to another root, which nothing here ties to the
-requester. And it finds the rows under other roots only through the Apple ids
+It does not reach another root's `comp` rows, which hold no Apple id, another
+root's free relay registration, or a different purchase bound to another root,
+which nothing here ties to the requester. And it finds the rows under other roots only through the Apple ids
 that this root's own rows hold: once those rows are gone, by the sweep or by
 hand, a request for this root no longer finds the others. A delete also takes
 the purchase's count of moves between meshes, which is limited to three in each
@@ -272,20 +436,25 @@ live, and the count starts at zero. There is no HTTP route for any of this.
 Use the by-hand procedure in
 `docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`
 in two cases: to delete only this root's rows while another root's row is still
-marked `active`, and on a host whose build is older than this. Such a build has
-no `root delete`, or one that misses the rows under other roots: its
+marked `active`, and on a host whose build is older than this. In the first case the
+procedure leaves the root's free relay registration in place: run `root delete
+<hash> --yes --include-live` afterwards, which then reaches nothing else. An older
+build has no `root delete`, or one that misses the rows under other roots: its
 `root delete --help` does not list `--include-other-root-live`. In the
 procedure's listing, `live` is 0 once a period has ended. Under another root, go
 by `status` instead: a row marked `active` there may be a paying mesh's, for the
 reason above, so its delete is your decision too.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
-SQLite zeroes a deleted row's bytes in the database file, indexes included,
-and each sweep and each operator delete then empties the write-ahead log,
-which held the older page images, and says so when it could not (the next
-daily sweep tries again). Two limits: bytes freed by a build from
-before this rule were not zeroed and stay until that page is reused, and
-nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
+SQLite zeroes a deleted row's bytes, indexes included. The zeroed page goes to
+the write-ahead log first, and the database file keeps the old bytes until the
+log is written back. Each sweep and each operator delete does that and empties
+the log, and says so when it could not; the hourly clean-up of the free relay
+registrations does it too, so a registration that a phone deletes is out of the
+files at the next clean-up that empties the log. Two limits: bytes freed by a
+build from before this rule were not zeroed and stay until that page is reused,
+and nothing here reaches below SQLite (the filesystem, the disk, a host
+snapshot).
 
 **No backups.** The entitlement database is not backed up today, on either ring, and the host provider's backups and snapshots stay off. A backup would keep rows this service has already deleted. If a host or its database is lost:
 - operator grants are re-added with `comp add`;
@@ -305,6 +474,11 @@ Production gets a short-retention backup, proved by a restore drill, before the 
 - rebinds older than that are no longer visible in `comp list`.
 
 # Runbook 2 — the issuer ceremony
+
+This runbook is for the key of the PAID relays (`--issuer-key-file`). The key for
+the free relays is another one, made with `keygen --tier basic` (see "Free relay
+registration"): never pin it on a paid relay, and do not rotate it by the steps
+below. Steps for rotating it are not written yet.
 
 The issuer key is what relays pin. It is generated once, never enters the
 repository, never leaves the host it was generated on, and has no backup by
@@ -574,9 +748,11 @@ project** (byzantion/10.4b — recorded rather than papered over). The shared
 schemes `ProxenosRoot` and `ProxenosRoot Beta` (committed by release-readiness
 R1) carry **no StoreKit configuration, by design**: `ProxenosRoot` mirrors the
 operator's own scheme, which had none, and Beta runs against the App Store
-Connect sandbox. For a local run: Product → Scheme → Edit Scheme → Run →
-Options → StoreKit Configuration → `Proxenos.storekit`, and keep that scheme
-edit out of your commits.
+Connect sandbox. For a local run, set the production arm of `RelaySales.offered`
+(`ios/ProxenosRoot/ProxenosRoot/RelaySales.swift`) to `true`, since the
+production app does not offer the subscription. Then: Product → Scheme → Edit
+Scheme → Run → Options → StoreKit Configuration → `Proxenos.storekit`. Keep both
+edits out of your commits.
 
 There is deliberately **no `SKTestSession` automation**: purchase, refund and
 expiry are exercised manually here and for real against Apple's sandbox at the
@@ -631,8 +807,8 @@ later ring:
 Production (`entitlement.proxenos.systems`) runs Apple's sandbox today, with
 the byzantion/10.6a rehearsal's throwaway bundle and product ids. It becomes
 **comp-only** at the beta stand-up (W2 step 8), and its App Store rail comes
-back with the real ids at the public release. The issuer key stays, so relay
-pins don't move and no relay restarts.
+back with the real ids when relay access is sold (ADR 0028 decision 21). The
+issuer key stays, so relay pins don't move and no relay restarts.
 
 The live database starts over **empty**, holding only the house root's
 `--until never` comp row. The old database, with the rehearsal rows, leaves
@@ -722,8 +898,8 @@ the two values step 1 prints, and `<V>` is the data volume.
    **After step 7** the restored compose file would mount a shredded key
    and name a revoked one, so the rail can't come back. Rolling back then
    means the old database under the CURRENT comp-only file: run the same
-   line without `cp -a <F>.pre-comp-only <F> &&`. The rail itself returns
-   only at the release, with its own key.
+   line without `cp -a <F>.pre-comp-only <F> &&`. The rail itself returns only
+   when relay access is sold (ADR 0028 decision 21), with its own key.
 
 6. **Clear the host's old copy.** Only after step 5 passes and the Mac's
    archive hashes matched in step 2:
@@ -737,8 +913,8 @@ the two values step 1 prints, and `<V>` is the data volume.
 
 7. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
    key `GGX4Z26KZB` in App Store Connect and delete its copy on your Mac.
-   Revocation is irreversible, so the rail can't come back with that key;
-   the release brings its own.
+   Revocation is irreversible, so the rail can't come back with that key; it
+   gets a key of its own when relay access is sold (ADR 0028 decision 21).
 
    ```
    ! ssh root@<entitlement host> 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'

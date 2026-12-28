@@ -121,9 +121,9 @@ launch.
 
 Every builder requests `NativeVm`, and a recipe that names no kind means it. A recipe whose
 kind does not exist is refused where it is registered, changed or launched
-([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A recipe with a
-**read-only bind** needs a read-write one on Linux (read-only serving is owed:
-[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A **read-only bind** is
+served on every platform, and the host refuses every change to it. Read-only holds for the
+share, not for the folder ([`sandboxing.md`](sandboxing.md)).
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize

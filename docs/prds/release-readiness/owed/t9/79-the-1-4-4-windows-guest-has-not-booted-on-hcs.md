@@ -11,7 +11,7 @@
 > arbiter's terms (rr-bun-bump-mjolnir-2, rr-bun-bump-mjolnir-console-5); number assigned by
 > proxenos-cf
 
-## Where it stands (2026-12-26)
+## Where it stands (2026-12-27)
 
 A Windows guest with Bun 1.4.4 has booted on HCS, and the live tests pass the custody check. At
 `797c20397e85c1d9036668fd05feabfd30c20ca6` (PR #1092), on Windows 11 and with admin rights, all
@@ -24,8 +24,25 @@ That was no release head, so the gate stays open. What is left is the same test 
 release head and on the guest that the release's own build made. That run comes last, after every
 change to the Windows guest that the release takes in.
 
-The unit tests of the backend still open their store on the bare TempDir. They need a temp folder
-under the account's own profile.
+Since 2026-12-27 the backend's unit tests open their store in a new folder inside the TempDir, as the
+live tests do since #996. So do the four other test files of that crate that run on Windows and opened
+theirs on the bare TempDir. By the code none of them needs a temp folder under the account's own
+profile any more.
+
+Two of these tests showed it on Windows on that day, at `62eff1c338227ebe1728c87f91c849d1a30f548d` and
+without admin rights: `create_refuses_more_than_max_shares_before_any_hcs_call` of the backend and
+`store::get_unknown_sandbox_returns_none`, each once per state as a `discriminate-package` run:
+
+- With the new line, and the temp folder in one that also grants `INTERACTIVE`, `SERVICE` and `BATCH`,
+  both passed: `20261227-224301Z-11312-000000`, `20261227-224302Z-19368-000000`, VIOLATED, 1/0 each.
+- With the old line put back, in the same folder, both were refused where they open the store, "its
+  DACL grants NT AUTHORITY\BATCH (S-1-5-3)": `20261227-224304Z-32824-000000`,
+  `20261227-224312Z-29088-000000`, MET, 0/1 each.
+- With the old line, and a temp folder without those three entries, both passed:
+  `20261227-224314Z-34068-000000`, `20261227-224315Z-18632-000000`, VIOLATED, 1/0 each.
+
+The folder was made for these runs; it was not the Public user folder itself. The other tests of the
+five files did not run there, and nothing ran with admin rights.
 
 The sections below stand as they were written.
 

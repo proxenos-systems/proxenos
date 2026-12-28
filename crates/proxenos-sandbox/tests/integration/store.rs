@@ -39,7 +39,8 @@ use uuid::Uuid;
 
 async fn open_store() -> (TempDir, Store) {
     let tmp = TempDir::new().unwrap();
-    let store = Store::open(tmp.path()).await.unwrap();
+    // A new folder: on Windows the TempDir itself can be refused (owed t9/79).
+    let store = Store::open(tmp.path().join("state")).await.unwrap();
     (tmp, store)
 }
 

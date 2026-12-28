@@ -54,6 +54,9 @@ axum = { version = "0.8", default-features = false, features = ["json", "tokio",
 # x5c chain entries — the two alphabets one Apple JWS actually carries.
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
+# The wire form of keys, one-time numbers and signatures. Already transitive via
+# sqlx; the direct line is for the import.
+hex = "0.4"
 # The Apple JWS predicate (10.4, H6). p256 verifies the ES256 body signature
 # with the leaf's key; p384 verifies the CERTIFICATE signatures, because Apple
 # Root CA - G3 and WWDR G6 are secp384r1 keys signing ecdsa-with-SHA384 — the

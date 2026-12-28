@@ -142,6 +142,32 @@ private let wordsMember = CeremonyRequest.Member(
 private let keylessWordsMember = CeremonyRequest.Member(
     name: longWordsUUID, endpointIDHex: endpoint(2))
 
+/// What a new entry on wordsMember's endpoint re-adds.
+private typealias Readd = (holder: MembershipDiff.Holder, change: ReaddKeyChange)
+private func readd(_ change: ReaddKeyChange, earlier: Bool = false) -> Readd {
+    (
+        .init(
+            uuid: longWordsUUID, lastPetname: earlier ? longName : nil,
+            standing: earlier ? .removedEarlier : .removedHere, slot: .endpoint),
+        change
+    )
+}
+
+extension MembershipDiff.NewRow {
+    fileprivate init(
+        index: Int, proposedPetname: String?, endpointIDHex: String,
+        capabilityPubkeyHex: String?, continuityOfUUID: String?, readd: Readd?,
+        petnameCollision: MembershipDiff.PriorBearer?
+    ) {
+        self.init(
+            index: index, proposedPetname: proposedPetname, endpointIDHex: endpointIDHex,
+            capabilityPubkeyHex: capabilityPubkeyHex, continuityOfUUID: continuityOfUUID,
+            endpointHolders: readd.map { [$0.holder] } ?? [], keyChange: readd?.change,
+            capabilityKeyHolders: [],
+            petnameCollision: petnameCollision)
+    }
+}
+
 private func emptyDiff(
     newMembers: [MembershipDiff.NewRow] = [],
     removed: [CeremonyRequest.Member] = [],
@@ -150,13 +176,14 @@ private func emptyDiff(
     capabilityKeyChanged: [MembershipDiff.CapabilityKeyChange] = [],
     relaysAdded: [CeremonyRequest.Relay] = [],
     relaysRemoved: [CeremonyRequest.Relay] = [],
-    relayChanged: [MembershipDiff.RelayChange] = []
+    relayChanged: [MembershipDiff.RelayChange] = [],
+    recordGap: MembershipDiff.RecordGap? = nil
 ) -> MembershipDiff {
     MembershipDiff(
         newMembers: newMembers, removed: removed, unchanged: unchanged,
         keyChanged: keyChanged, capabilityKeyChanged: capabilityKeyChanged,
         relaysAdded: relaysAdded, relaysRemoved: relaysRemoved,
-        relayChanged: relayChanged)
+        relayChanged: relayChanged, recordGap: recordGap)
 }
 
 /// A model at epoch 3 with a stored baseline (so the sign button shows),
@@ -177,7 +204,7 @@ private func model(
         lastSignedEpoch: 3, members: members, signedRequestDigests: [:],
         relays: baselineRelays,
         petnames: Dictionary(uniqueKeysWithValues: members.map { ($0.name, longName) }),
-        grants: baselineGrants)
+        keyHistory: .whole, grants: baselineGrants)
     model.request = CeremonyRequest(
         version: 5, ceremonyID: "glyphs", installedEpoch: 3,
         existing: existing
@@ -295,7 +322,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                     .init(
                         index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
                         capabilityPubkeyHex: key(3), continuityOfUUID: nil,
-                        petnameCollision: nil)
+                        readd: nil, petnameCollision: nil)
                 ]))
              m.allocatedNewUUIDs = [longWordsUUID]
              return m
@@ -307,7 +334,8 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
             diff: emptyDiff(newMembers: [
                 .init(
                     index: 0, proposedPetname: nil, endpointIDHex: endpoint(4),
-                    capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
+                    capabilityPubkeyHex: nil, continuityOfUUID: nil, readd: nil,
+                    petnameCollision: nil)
             ])),
          { $0.diff?.newMembers.first?.capabilityPubkeyHex == nil }),
         ("keyless re-add of a removed keyed member",
@@ -319,13 +347,11 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 newMembers: [
                     .init(
                         index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
-                        capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
+                        capabilityPubkeyHex: nil, continuityOfUUID: nil,
+                        readd: readd(.dropped), petnameCollision: nil)
                 ],
                 removed: [wordsMember])),
-         { model in
-             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .dropped
-         }),
+         { $0.diff?.newMembers.first?.keyChange == .dropped }),
         ("re-add of a removed keyed member with another key",
          model(
             members: [seatMember, wordsMember],
@@ -335,13 +361,11 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 newMembers: [
                     .init(
                         index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
-                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil,
+                        readd: readd(.replaced), petnameCollision: nil)
                 ],
                 removed: [wordsMember])),
-         { model in
-             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .replaced
-         }),
+         { $0.diff?.newMembers.first?.keyChange == .replaced }),
         ("keyed re-add of a removed keyless member",
          model(
             members: [seatMember, keylessWordsMember],
@@ -351,13 +375,54 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 newMembers: [
                     .init(
                         index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
-                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil,
+                        readd: readd(.added), petnameCollision: nil)
                 ],
                 removed: [keylessWordsMember])),
-         { model in
-             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .added
-         }),
+         { $0.diff?.newMembers.first?.keyChange == .added }),
+        ("a machine removed earlier, back with its key",
+         {
+             let m = model(
+                new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(2))],
+                diff: emptyDiff(newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(2), continuityOfUUID: nil,
+                        readd: readd(.unchanged, earlier: true), petnameCollision: nil)
+                ]))
+             m.allocatedNewUUIDs = [longWordsUUID]
+             return m
+         }(),
+         { $0.diff?.newMembers.first?.readd?.standing == .removedEarlier }),
+        ("an endpoint and a key that others held, and a late history",
+         model(
+            members: [wordsMember],
+            existing: [
+                .init(
+                    uuid: longWordsUUID, endpointIDHex: endpoint(6), capabilityPubkeyHex: key(8))
+            ],
+            diff: emptyDiff(
+                keyChanged: [
+                    .init(
+                        uuid: longWordsUUID, oldEndpointIDHex: endpoint(2),
+                        newEndpointIDHex: endpoint(6),
+                        holders: [
+                            .init(
+                                uuid: seat, lastPetname: longestName, standing: .removedEarlier,
+                                slot: .capabilityKey)
+                        ])
+                ],
+                capabilityKeyChanged: [
+                    .init(
+                        uuid: longWordsUUID, oldCapabilityPubkeyHex: key(2),
+                        newCapabilityPubkeyHex: key(8),
+                        holders: [
+                            .init(
+                                uuid: longWordsUUID, lastPetname: nil, standing: .changedEarlier,
+                                slot: .capabilityKey)
+                        ])
+                ], recordGap: .before(1234))),
+         { $0.diff?.keyChanged.first?.holders.isEmpty == false && $0.diff?.recordGap != nil }),
         ("re-enrollment of a removed member",
          model(
             members: [seatMember, wordsMember],
@@ -367,7 +432,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 newMembers: [
                     .init(
                         index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
-                        capabilityPubkeyHex: key(2), continuityOfUUID: longWordsUUID,
+                        capabilityPubkeyHex: key(2), continuityOfUUID: longWordsUUID, readd: nil,
                         petnameCollision: nil)
                 ],
                 removed: [wordsMember])),
@@ -378,7 +443,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
             diff: emptyDiff(newMembers: [
                 .init(
                     index: 0, proposedPetname: longName, endpointIDHex: endpoint(5),
-                    capabilityPubkeyHex: key(5), continuityOfUUID: nil,
+                    capabilityPubkeyHex: key(5), continuityOfUUID: nil, readd: nil,
                     petnameCollision: .init(
                         petname: longName, uuid: longWordsUUID, isTombstone: false))
             ])),
@@ -392,7 +457,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                         .init(
                             index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
                             capabilityPubkeyHex: key(3), continuityOfUUID: nil,
-                            petnameCollision: nil)
+                            readd: nil, petnameCollision: nil)
                     ],
                     unchanged: [seatMember, keylessWordsMember]))
              m.editedPetnames = [longestName]
@@ -556,18 +621,18 @@ struct ApprovalScreenGlyphs {
 // MARK: - The re-add warning, on the screen
 
 /// The character count of every Text drawn, in drawing order.
-private final class DrawnLengths: @unchecked Sendable {
+final class DrawnLengths: @unchecked Sendable {
     var texts: [DrawnText] = []
 }
 
 /// What identifies a drawn Text: its characters, and its width on one line,
 /// which also tells apart two texts of one length.
-private struct DrawnText: Hashable {
+struct DrawnText: Hashable {
     let length: Int
     let width: CGFloat
 }
 
-private struct LengthRecording: TextRenderer {
+struct LengthRecording: TextRenderer {
     let record: DrawnLengths
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
@@ -593,7 +658,7 @@ private func drawnLengths(_ model: CeremonyModel) -> [Int] {
 }
 
 @MainActor
-private func drawnLengths(of rows: some View) -> [Int] {
+func drawnLengths(of rows: some View) -> [Int] {
     drawnTexts(of: rows).map(\.length).sorted()
 }
 
@@ -621,84 +686,107 @@ private func lengthsLess(_ a: [Int], _ b: [Int]) -> [Int] {
     return rest.sorted()
 }
 
-/// A model whose request removes two members and adds a new member at
-/// endpoint(2) holding `newKey`. The first removed member is unrelated
-/// (endpoint(6)). The second, `removedKey` its recorded key, sits at
-/// `removedEndpoint`: at endpoint(2) the new entry re-adds it, elsewhere
-/// it does not. Every member gets its own petname, each of a different
-/// length, so a warning naming the wrong member is a line of another
-/// length.
+/// A model whose request adds a new member at endpoint(2) holding `newKey`,
+/// after two members were removed: by the same request, or by an `earlier`
+/// one. The first removed member is unrelated (endpoint(6)). The second,
+/// `removedKey` its recorded key, sat at `removedEndpoint`: at endpoint(2)
+/// the new entry re-adds it, elsewhere it does not. Every member has its own
+/// name, each of a different length, so a warning naming the wrong member is
+/// a line of another length.
 @MainActor
 private func readdModel(
-    removedEndpoint: String, removedKey: String?, newKey: String?
+    earlier: Bool, removedEndpoint: String, removedKey: String?, newKey: String?
 ) -> CeremonyModel {
     let unrelated = CeremonyRequest.Member(
         name: fixtureUUID("other"), endpointIDHex: endpoint(6), capabilityPubkeyHex: key(6))
     let removed = CeremonyRequest.Member(
         name: longWordsUUID, endpointIDHex: removedEndpoint, capabilityPubkeyHex: removedKey)
     let readdModel = model(
-        members: [seatMember, unrelated, removed],
+        members: earlier ? [seatMember] : [seatMember, unrelated, removed],
         existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
         new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: newKey)],
-        diff: emptyDiff(
-            newMembers: [
-                .init(
-                    index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
-                    capabilityPubkeyHex: newKey, continuityOfUUID: nil, petnameCollision: nil)
-            ],
-            removed: [unrelated, removed]))
+        diff: emptyDiff())
     // The seat keeps model()'s petname (longName, 28 characters).
-    readdModel.baseline?.petnames?[unrelated.name] = "unrelated-removed-node"
-    readdModel.baseline?.petnames?[removed.name] = "removed-machine"
+    if earlier {
+        readdModel.baseline?.tombstones = zip([unrelated, removed], readdNames).map {
+            .init(uuid: $0.name, lastPetname: $1)
+        }
+        readdModel.baseline?.keyHistory?.record(epoch: 3, before: [unrelated, removed], after: [])
+    } else {
+        readdModel.baseline?.petnames?[unrelated.name] = readdNames[0]
+        readdModel.baseline?.petnames?[removed.name] = readdNames[1]
+    }
+    // The diff the import makes, so the row is the matcher's own.
+    if let baseline = readdModel.baseline, let request = readdModel.request {
+        readdModel.diff = MembershipDiff.compute(
+            baseline: baseline.members, baselinePetnames: baseline.petnames,
+            baselineTombstones: baseline.tombstones, baselineRelays: baseline.relays,
+            keys: baseline.keys, existing: request.existing, new: request.new, requestedRelays: request.relays)
+    }
     return readdModel
 }
 
-struct ApprovalScreenReadd {
-    /// The screen's new-member row shows the re-add warning the classifier
-    /// finds, for each kind of key change. The screen draws one Text per
-    /// line and Text.Layout gives no characters, so each line is found by
-    /// its length: the screen re-adding a removed member draws, beyond its
-    /// twin whose removed member had another endpoint, exactly the warning
-    /// line of that kind and the re-add heading in each drawing pass, and
-    /// the twin draws only the plain heading in their place. The warning
-    /// names the re-added member: every member's petname has its own
-    /// length, so another member's name is caught. This pins that the
-    /// screen hands the classifier's result, its member and its change, to
-    /// the row; the full sentence is pinned in the detail, below.
-    @MainActor
-    @Test func theScreenDrawsTheReaddWarning() throws {
-        let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
-        let plainHeading = ApprovalShortCopy.addMachine.count
+/// The unrelated member's name, then the re-added one's.
+private let readdNames = ["unrelated-removed-node", "removed-machine"]
 
-        // Each change: the removed member's key and the new entry's.
-        let keys: [(String?, String?)] = [(key(2), nil), (key(2), key(7)), (nil, key(7))]
-        for (index, change) in changes.enumerated() {
-            let (removedKey, newKey) = keys[index]
-            let readd = readdModel(
-                removedEndpoint: endpoint(2), removedKey: removedKey, newKey: newKey)
-            let twin = readdModel(
-                removedEndpoint: endpoint(5), removedKey: removedKey, newKey: newKey)
-            // Lengths identify the lines only if they differ: the three
-            // kinds for the re-added member's name, every member's name
-            // from every other's, and any kind's line naming another
-            // member from every kind's line naming the re-added one.
-            let petnames = try #require(readd.baseline?.petnames)
-            let name = try #require(petnames[longWordsUUID])
-            let readdHeading = ApprovalShortCopy.readdMachine(name).count
-            let lineLengths = changes.map { ApprovalShortCopy.readdLine(name, $0).count }
-            try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
+struct ApprovalScreenReadd {
+    /// The screen's new-member row shows the re-add warning the matcher
+    /// finds, for each kind of key change, for a member that this request
+    /// removes and for one that an earlier request removed. The screen draws
+    /// one Text per line and Text.Layout gives no characters, so each line
+    /// is found by its length: the screen re-adding a removed member draws,
+    /// beyond its twin whose removed member had another endpoint, exactly
+    /// the warning line of that kind and the re-add heading in each drawing
+    /// pass, and the twin draws only the plain heading in their place. A
+    /// member removed earlier also brings "check with the sender", which
+    /// one removed here has on its removal, in the twin too. The warning
+    /// names the re-added member: every name has its own length, so another
+    /// member's name is caught. This pins that the screen hands the
+    /// matcher's result, its member and its change, to the row; the full
+    /// sentence is pinned in the detail, below.
+    @MainActor
+    @Test(arguments: [false, true])
+    func theScreenDrawsTheReaddWarning(earlier: Bool) throws {
+        let plainHeading = ApprovalShortCopy.addMachine.count
+        let name = readdNames[1]
+        // Each change: the removed member's key and the new entry's. The
+        // same key again is a re-enrollment when this request removes the
+        // member, so it is told here only of an earlier removal.
+        var kinds: [(ReaddKeyChange, String?, String?)] = [
+            (.dropped, key(2), nil), (.replaced, key(2), key(7)), (.added, nil, key(7)),
+        ]
+        if earlier { kinds.append((.unchanged, key(2), key(2))) }
+        func line(_ name: String, _ change: ReaddKeyChange) -> Int {
+            ApprovalShortCopy.holderLine(
+                name, readd(change, earlier: earlier).holder, in: .endpoint, key: change
+            ).count
+        }
+        // Lengths identify the lines only if they differ: the kinds for the
+        // re-added member's name, every name from every other, and any
+        // kind's line naming another member from every kind's line naming
+        // the re-added one.
+        let lineLengths = kinds.map { line(name, $0.0) }
+        try #require(Set(lineLengths).count == kinds.count, "warning lengths \(lineLengths)")
+        let names = readdNames + [longName]
+        try #require(Set(names.map(\.count)).count == names.count)
+        for other in names where other != name {
+            let otherLengths = kinds.map { line(other, $0.0) }
             try #require(
-                Set(petnames.values.map(\.count)).count == petnames.count,
-                "petname lengths \(petnames.values.map(\.count))")
-            for other in petnames.values where other != name {
-                let otherLengths = changes.map { ApprovalShortCopy.readdLine(other, $0).count }
-                try #require(
-                    Set(otherLengths).isDisjoint(with: lineLengths),
-                    "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
-            }
-            #expect(readd.preflightRefusals.isEmpty, "\(change): refused")
+                Set(otherLengths).isDisjoint(with: lineLengths),
+                "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
+        }
+        for (change, removedKey, newKey) in kinds {
+            let back = readdModel(
+                earlier: earlier, removedEndpoint: endpoint(2), removedKey: removedKey,
+                newKey: newKey)
+            let twin = readdModel(
+                // Another key where the new entry brings the removed one's
+                // back: the twin's row would name its holder.
+                earlier: earlier, removedEndpoint: endpoint(5),
+                removedKey: change == .unchanged ? key(8) : removedKey, newKey: newKey)
+            #expect(back.preflightRefusals.isEmpty, "\(change): refused")
             #expect(twin.preflightRefusals.isEmpty, "\(change): twin refused")
-            let drawn = drawnLengths(readd)
+            let drawn = drawnLengths(back)
             let twinDrawn = drawnLengths(twin)
             let beyond = lengthsLess(drawn, twinDrawn)
             let twinBeyond = lengthsLess(twinDrawn, drawn)
@@ -711,13 +799,135 @@ struct ApprovalScreenReadd {
             #expect(
                 twinBeyond == Array(repeating: plainHeading, count: passes),
                 "\(change): the twin drew beyond it \(twinBeyond)")
+            let once = [line(name, change), ApprovalShortCopy.readdMachine(name).count]
+                + (earlier ? [ApprovalShortCopy.checkWithSender.count] : [])
             #expect(
-                beyond
-                    == Array(
-                        repeating: [lineLengths[index], readdHeading], count: passes
-                    ).flatMap { $0 }.sorted(),
+                beyond == Array(repeating: once, count: passes).flatMap { $0 }.sorted(),
                 "\(change): drawn beyond the twin \(beyond)")
         }
+    }
+}
+
+struct ApprovalScreenHolders {
+    /// The screen draws who last held a changed endpoint or key and a new
+    /// machine's key, a member's own earlier endpoint, and from which epoch
+    /// on this phone holds earlier keys. Found by length, as above: each line
+    /// is drawn when the diff holds its fact and not when it does not.
+    @MainActor
+    @Test func theScreenDrawsTheHolderLines() throws {
+        func holder(
+            _ uuid: String, _ standing: MembershipDiff.Holder.Standing,
+            in slot: MembershipDiff.KeySlot = .capabilityKey
+        ) -> MembershipDiff.Holder {
+            .init(uuid: uuid, lastPetname: "loki", standing: standing, slot: slot)
+        }
+        func drawn(
+            endpoint endpointHolder: MembershipDiff.Holder? = nil,
+            key keyHolder: MembershipDiff.Holder? = nil,
+            new newHolder: MembershipDiff.Holder? = nil,
+            newEndpoint: [MembershipDiff.Holder] = [], change: ReaddKeyChange? = nil,
+            gap: MembershipDiff.RecordGap? = nil
+        ) -> [Int] {
+            drawnLengths(
+                model(
+                    existing: [
+                        .init(uuid: seat, endpointIDHex: endpoint(6), capabilityPubkeyHex: key(8))
+                    ],
+                    new: [.init(endpointIDHex: endpoint(3), capabilityPubkeyHex: key(3))],
+                    diff: emptyDiff(
+                        newMembers: [
+                            .init(
+                                index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
+                                capabilityPubkeyHex: key(3), continuityOfUUID: nil,
+                                endpointHolders: newEndpoint, keyChange: change,
+                                capabilityKeyHolders: newHolder.map { [$0] } ?? [],
+                                petnameCollision: nil)
+                        ],
+                        keyChanged: [
+                            .init(
+                                uuid: seat, oldEndpointIDHex: endpoint(1),
+                                newEndpointIDHex: endpoint(6),
+                                holders: endpointHolder.map { [$0] } ?? [])
+                        ],
+                        capabilityKeyChanged: [
+                            .init(
+                                uuid: seat, oldCapabilityPubkeyHex: key(1),
+                                newCapabilityPubkeyHex: key(8),
+                                holders: keyHolder.map { [$0] } ?? [])
+                        ], recordGap: gap)))
+        }
+        let plain = drawn()
+        let other = longWordsUUID
+        var cases: [([Int], String)] = [
+            (
+                drawn(endpoint: holder(other, .removedEarlier)),
+                "Endpoint is the capability key of loki, removed earlier"
+            ),
+            (
+                drawn(endpoint: holder(seat, .changedEarlier, in: .endpoint)),
+                "This member held this endpoint before"
+            ),
+            (
+                drawn(endpoint: holder(seat, .changedEarlier)),
+                "This endpoint was this member's capability key before"
+            ),
+            (
+                drawn(key: holder(other, .changedEarlier)),
+                "Same capability key as loki, changed earlier"
+            ),
+            (
+                drawn(key: holder(seat, .changedEarlier)),
+                "This member held this capability key before"
+            ),
+            (drawn(new: holder(other, .changedHere)), "Same capability key as loki, changed here"),
+            (drawn(gap: .before(1234)), "Keys given up before epoch 1234 are not on record"),
+            (drawn(gap: .noMemberList), "No member list on this phone to compare keys with"),
+        ]
+        // Two holders of a new machine's endpoint: what became of the key
+        // stands on the first line alone.
+        let first = "Same endpoint as loki, changed here · key dropped"
+        let one = drawn(newEndpoint: [holder(other, .changedHere, in: .endpoint)], change: .dropped)
+        let two = drawn(
+            newEndpoint: [
+                holder(other, .changedHere, in: .endpoint), holder(other, .changedHere),
+            ], change: .dropped)
+        cases.append((one, first))
+        for (lengths, line) in cases {
+            let beyond = lengthsLess(lengths, plain)
+            #expect(!beyond.isEmpty && Set(beyond) == [line.count], "\(line): \(beyond)")
+            #expect(lengthsLess(plain, lengths).isEmpty, "\(line)")
+        }
+        let second = "Endpoint is the capability key of loki, changed here"
+        #expect(Set(lengthsLess(two, one)) == [second.count] && lengthsLess(one, two).isEmpty)
+    }
+
+    /// The heading of a re-enrollment has the end of the id when another
+    /// member bears the name, and only then.
+    @MainActor
+    @Test func theScreenSaysWhichOfOneNameReEnrolls() {
+        func drawn(_ seatName: String) -> [Int] {
+            let shown = model(
+                members: [seatMember, wordsMember],
+                existing: [
+                    .init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))
+                ],
+                new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(2))],
+                diff: emptyDiff(
+                    newMembers: [
+                        .init(
+                            index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                            capabilityPubkeyHex: key(2), continuityOfUUID: longWordsUUID,
+                            readd: nil, petnameCollision: nil)
+                    ], removed: [wordsMember]))
+            shown.baseline?.petnames?[seat] = seatName
+            return drawnLengths(shown)
+        }
+        // The seat has no row here, so its name shows only through the heading.
+        let (alone, shared) = (drawn("studio"), drawn(longName))
+        let plain = "Re-enroll \(longName) · same keys, new identity"
+        let told = "Re-enroll \(longName) (…\(longWordsUUID.suffix(12))) · same keys, new identity"
+        #expect(Set(lengthsLess(alone, shared)) == [plain.count])
+        #expect(Set(lengthsLess(shared, alone)) == [told.count])
     }
 }
 
@@ -730,7 +940,7 @@ private func everyChange() throws -> (CeremonyModel, [ApprovalChange]) {
     ].map { GrantBaselineRecord($0) }
     let added = MembershipDiff.NewRow(
         index: 0, proposedPetname: longName, endpointIDHex: endpoint(2),
-        capabilityPubkeyHex: nil, continuityOfUUID: nil,
+        capabilityPubkeyHex: nil, continuityOfUUID: nil, readd: readd(.dropped),
         petnameCollision: .init(petname: longName, uuid: seat, isTombstone: false))
     let moved = MembershipDiff.KeyChange(
         uuid: seat, oldEndpointIDHex: endpoint(1), newEndpointIDHex: endpoint(6))
@@ -1022,11 +1232,14 @@ struct ApprovalChangeDetail {
         let (model, changes) = try everyChange()
         let details = changes.map { ChangeDetail($0, model: model) }
         let added = try #require(details[0])
-        #expect(added.action == "Re-add machine · endpoint matches \(longName)")
+        // Two members bear the name here, so the end of the id is with it.
+        let named = "\(longName) (…\(longWordsUUID.suffix(12)))"
+        #expect(added.action == "Re-add machine · endpoint matches \(named)")
         #expect(
             added.explanations == [
-                NewMemberCopy.newMachineHeading(isReadd: true),
-                NewMemberCopy.readdLine(longName, .dropped),
+                "Re-added machine — endpoint matches a removed member",
+                NewMemberCopy.holderLine(
+                    named, readd(.dropped).holder, in: .endpoint, key: .dropped),
                 NewMemberCopy.noCapabilityKey,
                 "Proposed name “\(longName)” is already borne by current member "
                     + MemberRow.identityDetail(seat)
@@ -1186,7 +1399,7 @@ struct ApprovalChangeDetail {
                 diff: MembershipDiff.compute(
                     baseline: recordsLost ? [] : [seatMember], baselinePetnames: nil,
                     baselineTombstones: nil, baselineRelays: recordsLost ? nil : [fsn1],
-                    existing: existing, new: [], requestedRelays: relays))
+                    keys: recordsLost ? nil : .whole, existing: existing, new: [], requestedRelays: relays))
             if recordsLost { refused.baseline = nil }
             return refused
         }

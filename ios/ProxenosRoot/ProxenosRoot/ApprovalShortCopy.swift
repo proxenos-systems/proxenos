@@ -49,14 +49,58 @@ enum ApprovalShortCopy {
         "Re-enroll \(member) · same keys, new identity"
     }
 
-    static func readdLine(_ removedMember: String, _ change: ReaddKeyChange) -> String {
-        let key: String
-        switch change {
-        case .dropped: key = "key dropped"
-        case .replaced: key = "key replaced"
-        case .added: key = "key added"
+    /// The member that last held a value which an entry now carries.
+    static func match(
+        _ name: String, _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot
+    ) -> String {
+        switch (slot, holder.slot) {
+        case (.endpoint, .endpoint): return "Same endpoint as \(name)"
+        case (.capabilityKey, .capabilityKey): return "Same capability key as \(name)"
+        case (.endpoint, .capabilityKey): return "Endpoint is the capability key of \(name)"
+        case (.capabilityKey, .endpoint): return "Capability key is the endpoint of \(name)"
         }
-        return "Same endpoint as \(removedMember), removed here · \(key)"
+    }
+
+    static func holderLine(
+        _ name: String, _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot,
+        key: ReaddKeyChange? = nil
+    ) -> String {
+        let standing: String
+        switch holder.standing {
+        case .removedHere: standing = "removed here"
+        case .changedHere: standing = "changed here"
+        case .removedEarlier: standing = "removed earlier"
+        case .changedEarlier: standing = "changed earlier"
+        }
+        let line = "\(match(name, holder, in: slot)), \(standing)"
+        switch key {
+        case nil: return line
+        case .dropped: return "\(line) · key dropped"
+        case .replaced: return "\(line) · key replaced"
+        case .added: return "\(line) · key added"
+        case .unchanged: return "\(line) · key unchanged"
+        }
+    }
+
+    /// A value that the member itself held last, in this slot or the other.
+    static func ownLine(
+        _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot
+    ) -> String {
+        switch (slot, holder.slot) {
+        case (.endpoint, .endpoint): return "This member held this endpoint before"
+        case (.capabilityKey, .capabilityKey): return "This member held this capability key before"
+        case (.endpoint, .capabilityKey):
+            return "This endpoint was this member's capability key before"
+        case (.capabilityKey, .endpoint):
+            return "This capability key was this member's endpoint before"
+        }
+    }
+
+    static func gapLine(_ gap: MembershipDiff.RecordGap) -> String {
+        switch gap {
+        case .noMemberList: return "No member list on this phone to compare keys with"
+        case .before(let epoch): return "Keys given up before epoch \(epoch) are not on record"
+        }
     }
 
     static func capabilityKey(isAddition: Bool) -> String {
@@ -95,7 +139,8 @@ enum ApprovalShortCopy {
 }
 
 /// The warning beside a change a renewal would not carry: a relay, a
-/// removed member, an endpoint or a capability key. A file request only,
+/// removed member, a new one with a key that a member gave up earlier, an
+/// endpoint or a capability key. A file request only,
 /// which is every request today.
 struct CheckWithSender: View {
     var body: some View {

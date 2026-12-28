@@ -2368,7 +2368,10 @@ mod tests {
         helper: Option<HelperClient>,
         with_egress: bool,
     ) -> TestEnv {
-        let store = Store::open(tmp.path()).await.unwrap();
+        // Not yet there, so `Store::open` creates it in custody wherever the
+        // TempDir sits, as in the live tests (owed release-readiness/t9/79).
+        let state_dir = tmp.path().join("state");
+        let store = Store::open(&state_dir).await.unwrap();
         let pool = store.pool().clone();
         let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
         let capabilities: Arc<dyn CapabilityEngine> =
@@ -2390,7 +2393,7 @@ mod tests {
             ))
         });
         let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
-            state_dir: tmp.path().to_path_buf(),
+            state_dir,
             store: sandbox_store.clone(),
             audit: audit.clone(),
             attribution: attribution.clone(),

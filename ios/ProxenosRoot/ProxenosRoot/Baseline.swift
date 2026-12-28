@@ -23,6 +23,55 @@ struct Baseline: Codable, Equatable {
         let lastPetname: String?
     }
 
+    /// The endpoints and capability keys that members gave up, so that the
+    /// review can name the last holder of one that comes back. Kept on this
+    /// phone only, never signed. An app from before it drops it at its next
+    /// signing, and it then starts again.
+    struct KeyHistory: Codable, Equatable {
+        /// What one member held until the signing of `epoch` changed its
+        /// endpoint or key or left it out.
+        struct Entry: Codable, Equatable {
+            let epoch: UInt64
+            let uuid: String
+            let endpointIDHex: String
+            let capabilityPubkeyHex: String?
+        }
+
+        /// The first signing it covers. What a member gave up before that is
+        /// not recorded, and the review says so; at 1 nothing is missing.
+        let sinceEpoch: UInt64
+        var entries: [Entry]
+
+        /// An empty one from the signing after `epoch` on. After the last epoch
+        /// there is none, and it stays there: a sum that overflows stops the app.
+        static func starting(after epoch: UInt64) -> Self {
+            .init(sinceEpoch: epoch < .max ? epoch + 1 : epoch, entries: [])
+        }
+
+        /// Adds what the signing of `epoch` takes from the members before it.
+        mutating func record(
+            epoch: UInt64, before: [CeremonyRequest.Member], after: [CeremonyRequest.Member]
+        ) {
+            let after = Dictionary(
+                after.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
+            for member in before {
+                let now = after[member.name]
+                let gaveUpKey =
+                    member.capabilityPubkeyHex != nil
+                    && now?.capabilityPubkeyHex?.lowercased()
+                        != member.capabilityPubkeyHex?.lowercased()
+                guard
+                    gaveUpKey
+                        || now?.endpointIDHex.lowercased() != member.endpointIDHex.lowercased()
+                else { continue }
+                entries.append(
+                    Entry(
+                        epoch: epoch, uuid: member.name, endpointIDHex: member.endpointIDHex,
+                        capabilityPubkeyHex: member.capabilityPubkeyHex))
+            }
+        }
+    }
+
     var lastSignedEpoch: UInt64
     /// The signed membership. `name` holds each cert's `device_uuid` — a
     /// canonical UUID once the fleet re-enrolls under format v3 (the
@@ -51,6 +100,8 @@ struct Baseline: Codable, Equatable {
     /// any allocation colliding with one, refuses by name.
     /// Codable-OPTIONAL, same precedent.
     var tombstones: [Tombstone]? = nil
+    /// Codable-OPTIONAL, same precedent: read it through `keys`.
+    var keyHistory: KeyHistory? = nil
     /// The grant-plane record (gortyn/1.1 Chunk E) — Codable-OPTIONAL,
     /// same precedent: a pre-Chunk-E stored baseline decodes with `nil`
     /// (= this phone has never signed a grant set).
@@ -61,6 +112,12 @@ struct Baseline: Codable, Equatable {
     /// approval pins it. The petname map's precedent, applied to users —
     /// phone-side only, never signed, never distributed.
     var knownUserIDs: [String: String]? = nil
+
+    /// The key history, or an empty one from the next signing on where the
+    /// record holds none.
+    var keys: KeyHistory {
+        keyHistory ?? .starting(after: lastSignedEpoch)
+    }
 }
 
 /// The phone's OWN record of the grant plane (gortyn/1.1 Chunk E, ADR

@@ -35,7 +35,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3109
 - **Question:** LLM Root shows its free-period line only once the App Store has said this buyer can get the free period. Tests pin who sees the words for each answer, but three lines that touch StoreKit have no test, because Apple's test session does not work on the simulator the tests run on (owed t14/04). Is a check by hand on a real device in Apple's sandbox required before the first App Store release?
 - **Decision:** Yes, one check: a new buyer sees the words, and a buyer who has used the free period does not. The missing automatic tests do not hold a release.
 - **Why:** The operator picked the recommended option and gave no reasons of their own. The reason on record is the arbiter's: the check covers the untested lines, and no release then waits on Apple's simulator.

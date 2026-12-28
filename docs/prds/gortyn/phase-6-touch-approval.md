@@ -865,7 +865,9 @@ ruled one at a time. The kickoff's question number is in brackets.
        agent refused operation` with NO comment, in every client measured.
        For commit signing, the notice file is the agent's only channel.
      - **The notice file** `/run/proxenos/agent-refusal`:
-       - it holds the door's LATEST refusal of ANY reason as one line;
+       - it holds the door's LATEST refusal of ANY reason as one line
+         *(superseded 2026-12-27, `future/0214`: one line per key and reason,
+         the newest first)*;
        - every field is a registered string or a fixed per-reason gloss;
        - it is per sandbox, coalesced, and written tmp + rename, never
          following a link.
@@ -1370,7 +1372,9 @@ re-voice before 6.3 and 6.4c land.
     later or ask your user");
   - `approval_declined` → "the operator declined this request; do not retry
     without asking your user" (*amended 2026-10-05:* was "… do not retry
-    without asking");
+    without asking"; *superseded 2026-12-27, `future/0214`:* now "… do not
+    retry it or use this key for the same destination again, in any command,
+    without asking your user");
   - `approval_failed` → "the approval factor did not approve this request;
     tell your user" (*amended 2026-09-29, the 6.0 session's ruling:* was
     "the approval factor is unavailable on this seat", false for a finger
@@ -2365,6 +2369,13 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     FIRST `at=`, which the flagship's stale-`at=` check would flag. An agent alternating
     keys defeats coalescing — on the VM tiers Q07's latest-value slot then
     collapses the frames — and the general rate is `future/0169`.)*
+  - *Superseded in part 2026-12-27 (`future/0214`, after an attended run in
+    which a second refusal replaced the operator's decline 9 s later):* the
+    file holds one line per (key, reason), the newest first, instead of the
+    latest refusal alone, and the gloss of `approval_declined` is re-worded.
+    A line's grammar, the content rule and the coalescing are unchanged. The
+    run folder grows with it: 17,408,000 bytes. Text: invariants.md, "The
+    refusal notice says why, and nothing else".
   - A gloss for EVERY `AGENT_REQUEST_REASONS` member.
   - *Pin:* a completeness test (a registered reason with no gloss fails the
     build); a proptest that no request byte reaches the file; a coalescing
@@ -2375,7 +2386,9 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     nine re-voiced (§The normative surface), the other 36 kept byte for byte
     (a parse of the table before and after differs in exactly the nine).
     Pinned by `the_glosses_are_the_operators_ruled_words`: the nine
-    verbatim, and no gloss says "renew" or "re-issue" (X3). No earlier test
+    verbatim, and no gloss says "renew" or "re-issue" (X3).
+    *(2026-12-27, `future/0214`: `approval_declined` was ruled on again; the
+    pin holds its new words.)* No earlier test
     pinned any of the nine (the golden notice lines carry `key_not_covered`
     and `forbidden_type`, and `notice_tests` pins `prompt_unavailable`), so
     the pin is new. DISCRIMINATED, each run with every earlier gloss and
@@ -2478,7 +2491,9 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     it, so it is `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` =
     16867328, and the cmdline token reads that. The AVF pin's recorded line had
     the token remapped, not re-captured; the live re-capture is owed
-    (`owed/release-readiness/t13/55`).
+    (`owed/release-readiness/t13/55`). Superseded again 2026-12-27
+    (`future/0214`): the SSH notice holds one line per key and reason, so the
+    tmpfs has room for its largest file twice, and the size is 17408000.
 
 *Close texts (2026-10-05, gortyn/6.2 — legibility. S-a (P6-7, P6-8, P6-9,
 and P6-10's host side and entrypoint) was built unattended 2026-09-30 on
@@ -4402,7 +4417,7 @@ compiling splice with its predicted red.
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
 | Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (human-in-loop marker, kind, policy, key fp, registration, wait, effective timeout, grant id, counted; backoff, approved and `factor_failure` on denials only — `factor_failure` names which way the factor failed on an `approval_failed` row, e.g. `not_matched` or `biometry_locked_out`: the record of a person's failed attempt to approve; *added 2026-09-30, the security review's S17*) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
-| The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
+| The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten *(2026-12-27, `future/0214`: one such line per key and reason, each with its latest time)*; ends with the sandbox |
 | Key-comment pointer | One of two fixed strings ("some uses may need human approval" / "some uses may not be available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
 | Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
@@ -4591,7 +4606,8 @@ factor value sets, both peer-reason relays, the stale window's exception
   - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
     container tier's notice rides the read-only control dir;
   - the notice's content rule (registered strings and fixed glosses only;
-    latest refusal; per sandbox);
+    latest refusal; per sandbox) *(2026-12-27, `future/0214`: one line per
+    key and reason, the newest first, in place of the latest refusal alone)*;
   - the entrypoint's writer never follows a link (`O_EXCL | O_NOFOLLOW`);
   - the guest `/run/proxenos` tmpfs holds tag 17's largest files AND a
     notice rewrite (`MAX_FRAME_BYTES + 4 * 4096`; P6-10 as amended, S8), so
@@ -4599,7 +4615,9 @@ factor value sets, both peer-reason relays, the stale window's exception
     Superseded by release-readiness refusal legibility (`future/0214`, #812),
     2026-11-04: both notices and a rewrite of each,
     `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` (invariants.md
-    §Sandboxing).
+    §Sandboxing). Superseded again 2026-12-27 (`future/0214`):
+    `MAX_FRAME_BYTES + 2 * 4096 + 2 * AGENT_NOTICE_PAGE_BYTES + 2 *
+    EGRESS_NOTICE_PAGE_BYTES`.
 - **§Audit & identity**: the appended `grant.*` fields; kinds stay 60;
   `counted` continues to report a finite-budget spend, and is absent on an
   approval-path `ledger_unavailable` denial: no claim about a spend (Q01).

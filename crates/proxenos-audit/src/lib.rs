@@ -823,8 +823,8 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
 
 /// The fixed gloss each [`AGENT_REQUEST_REASONS`] member carries into a
 /// sandbox's refusal notice (gortyn/6.2, P6-8): the `meaning="…"` field of
-/// `/run/proxenos/agent-refusal`, the one line an agent inside the sandbox
-/// reads to learn why the brokered agent refused it (the ssh-agent protocol's
+/// each line in `/run/proxenos/agent-refusal`, the file an agent inside the
+/// sandbox reads to learn why the brokered agent refused it (the ssh-agent protocol's
 /// FAILURE carries no text). Each gloss says what happened and what to do,
 /// and never invites a blind retry where retrying cannot help.
 ///
@@ -841,7 +841,8 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
 /// versioned by its first token, not by these), and every one is the
 /// operator's: the PRD drafted `prompt_unavailable`'s and the four approval
 /// glosses, gortyn/6.2 drafted the rest, and the operator ruled on the whole
-/// set on 2026-10-05, re-voicing nine and keeping the other 36 verbatim. Two
+/// set on 2026-10-05, re-voicing nine and keeping the other 36 verbatim;
+/// `approval_declined`'s was ruled on again on 2026-12-27 (`future/0214`). Two
 /// roles, each always spelled the same: "the operator" approves and holds the
 /// SSH agent; "your user" is whom the agent asks. A grant is "reissued",
 /// never renewed (decision 11's vocabulary).
@@ -1037,7 +1038,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "approval_declined",
-        "the operator declined this request; do not retry without asking your user",
+        "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user",
     ),
     (
         "approval_failed",
@@ -1946,9 +1947,10 @@ mod tests {
                 "approval_timeout",
                 "the operator did not approve within the timeout; ask your user before retrying",
             ),
+            // Ruled again on 2026-12-27 (`future/0214`).
             (
                 "approval_declined",
-                "the operator declined this request; do not retry without asking your user",
+                "the operator declined this request; do not retry it or use this key for the same destination again, in any command, without asking your user",
             ),
             (
                 "approval_withdrawn",

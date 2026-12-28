@@ -20,7 +20,7 @@
 //!     hold; the owner task pops and sends.
 //!   - **refusal notice** (gortyn/6.2) — on a VM tier with an agent door,
 //!     the sandbox's latest-value notice slot; the owner task sends each
-//!     newest line as a tag-18 frame, outside the FIFO (and the egress
+//!     newest content as a tag-18 frame, outside the FIFO (and the egress
 //!     notice slot, as tag 21, on the same terms).
 //! - **the reader loop** awaits the next inbound frame on the read half,
 //!   decodes, and routes `ExecOutput`/`ExitFrame` to the matching
@@ -432,9 +432,9 @@ pub(crate) fn sha256_argv_hash(argv: &[String]) -> String {
     proxenos_types::hex(digest.as_slice())
 }
 
-/// The next refusal notice to deliver: resolves with the slot's newest line
+/// The next refusal notice to deliver: resolves with the slot's newest content
 /// once it changes, `None` once the door's end is gone and nothing more can
-/// arrive (a line set just before that is still delivered first), and never
+/// arrive (one set just before that is still delivered first), and never
 /// when there is no slot. Every change between two polls collapses into the
 /// newest value — the latest-value slot's whole point (Q07).
 async fn next_notice(slot: &mut Option<crate::agent::NoticeSlot>) -> Option<Arc<str>> {
@@ -503,7 +503,7 @@ async fn owner_task(
                 tokio::select! {
                     // gortyn/6.2 (P6-10, Q07): the refusal notice, from its own
                     // latest-value slot — never a FIFO slot, so a flood of notices
-                    // takes no exec or PTY capacity and collapses to the newest line.
+                    // takes no exec or PTY capacity and collapses to the newest one.
                     // The write half is still ONE writer: a notice waits behind a
                     // frame already being sent, and a frame behind a notice.
                     notice = next_notice(&mut notices) => {

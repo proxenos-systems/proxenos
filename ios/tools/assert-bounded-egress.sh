@@ -42,7 +42,7 @@
 #   5. the product ids are pinned per ring the same way, and agree with each
 #      ring's compose file and with Proxenos.storekit;
 #   6. the app hands the system EXACTLY two URLs, the pinned policy links
-#      (App Review 3.1.2), and only from SubscriptionView.swift — checked over
+#      (App Review 3.1.2 and 5.1.1(i)), and only from SubscriptionView.swift — checked over
 #      EVERY .swift file under the target for the idioms that give a URL to
 #      Safari, a web view or another app: a hand-off opens no app-level
 #      socket, so check 1 cannot see one, yet it is still the app sending the
@@ -181,6 +181,21 @@ APPROVED_CHANGES=(
   "$APP_DIR/Baseline.swift 472cdff447b1de75e231fb77f062058af2e5dcd0 06e92c305fe7a108607c9719bd9a6759670930a2 ba99ae6fb673fd2b06961a2cc3604893707597db"
   # Two of its messages say "now" (approved by name, rr-operator-settle-error-words-1).
   "$APP_DIR/SignedFiles.swift fb7058dc4eeeb06cef4e2511c25e00ff0bf5f7c4 464f3d4c5751394683061929508d7ce405295825 c600b849b59382a1e1221350a11e603a08706586"
+  # A removed machine that comes back later is told (approved by name,
+  # rr-operator-readd-later-1).
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 c16e0cb471fc766d10c221fdea0ec2b8195ac416 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  "$APP_DIR/Baseline.swift 06e92c305fe7a108607c9719bd9a6759670930a2 65b15c4ca4d44402fd9854ef44013e97f5fc269d 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 3c1e497eed1628165b689971447ab28f6c405dbf 9a3337e7e5360485ae3d53e93fc72c3fa79e2a1f"
+  # The review names the last holder of a key (approved by name,
+  # rr-operator-readd-later-3). The three entries above stay as history.
+  "$APP_DIR/Baseline.swift 06e92c305fe7a108607c9719bd9a6759670930a2 44e2211be3ef569477b92f27841906674af17802 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 9ce73206a03c1f8a0d9fe285333d3dbd9aeaf70e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/CeremonyRequest.swift 12232e8f63a2a4276192762388c54ed8773a40c0 6ea665cf437508a76668e5b0227e296a211d480e 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 f6577ad6641312c583ce7f7be91aa82d5f910123 62ffb6c9a14776925912fc0a9960ecf28b433b7a"
+  # Two sentences that could contradict the line beside them are left out
+  # (approved by name, rr-operator-readd-later-4).
+  "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 1a925d189cc21bfddb1aef9bef2f282045d0dd8e 5858e2716efaab089527f8169f4a1de074126dc0"
+  "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 079db37c1625260bb34d4d3c5d0bf8a070dffeb3 5858e2716efaab089527f8169f4a1de074126dc0"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -832,7 +847,7 @@ fi
 # the app opens no socket, so checks 1 and 4 cannot see it, and without
 # this check any view could start sending the user to a new origin with CI
 # green. The rule: SubscriptionView.swift's two policy links (App Review
-# 3.1.2) are the only hand-offs, and they name exactly the URLs below.
+# 3.1.2 and 5.1.1(i)) are the only hand-offs, and they name exactly the URLs below.
 # Pinned here, not read from the tree, for check 4's reason: a check that
 # learned its expected URLs from the file it checks would accept any URL.
 POLICY_TERMS="https://www.proxenos.systems/terms/"

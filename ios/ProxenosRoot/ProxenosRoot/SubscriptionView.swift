@@ -5,9 +5,10 @@ import StoreKit
 import SwiftUI
 
 /// The subscription pane (byzantion/10.4) — the app's second screen, and the
-/// only one that touches the network. It also hands the two pinned policy
-/// URLs to the system browser, the app's only URL hand-offs
-/// (invariants.md's bounded-egress bullet; assert-bounded-egress.sh check 6).
+/// only one that can touch the network, in a build that offers the
+/// subscription. It also hands the two pinned policy URLs to the system
+/// browser, the app's only URL hand-offs (invariants.md's bounded-egress
+/// bullet; assert-bounded-egress.sh check 6).
 ///
 /// The copy is deliberately honest about what is being sold and about the two
 /// ways to not buy it. A mesh that runs its own relay, or that stays on the
@@ -16,122 +17,59 @@ import SwiftUI
 /// paths are drawn side by side for that reason (T3, W5, the operator's words
 /// of 2026-10-12); a free Proxenos relay row joins them only when that tier
 /// exists.
+///
+/// A build that does not offer the subscription shows the other two paths and
+/// the policy links, and makes no store: nothing is looked up or watched.
 struct SubscriptionView: View {
     let rootExists: Bool
-    @State private var store = SubscriptionStore()
+    var offered = RelaySales.offered
+    /// Injectable so that a test sees whether a store is made.
+    var makeStore: @MainActor () -> SubscriptionStore = { SubscriptionStore() }
+
+    var body: some View {
+        if offered {
+            SubscriptionPage(rootExists: rootExists, store: makeStore())
+        } else {
+            Form {
+                RelayOptionsRows(offered: false)
+                Section { PolicyLinks() }
+            }
+            .navigationTitle(RelaySales.pageTitle(offered: false))
+        }
+    }
+}
+
+/// The main screen's way to the page.
+struct RelayPageLink: View {
+    let rootExists: Bool
+    var offered = RelaySales.offered
+
+    var body: some View {
+        NavigationLink {
+            SubscriptionView(rootExists: rootExists, offered: offered)
+        } label: {
+            Label(
+                RelaySales.pageTitle(offered: offered),
+                systemImage: "antenna.radiowaves.left.and.right")
+        }
+    }
+}
+
+private struct SubscriptionPage: View {
+    let rootExists: Bool
+    @State private var store: SubscriptionStore
     /// The failure the error sheet is showing: a swipe-dismissal clears
     /// only that one, never a newer failure that arrived during it.
     @State private var shownErrorID: UInt64?
 
+    init(rootExists: Bool, store: SubscriptionStore) {
+        self.rootExists = rootExists
+        _store = State(initialValue: store)
+    }
+
     var body: some View {
-        Form {
-            Section {
-                Text(
-                    """
-                    Chosen in a ceremony; you can authorize more than one. \
-                    Each seat can narrow the list in the desktop app.
-                    """
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                RelayPathRow(
-                    title: "Relay Subscription",
-                    detail: "For the mesh this phone roots, not this phone or an account",
-                    hub: "antenna.radiowaves.left.and.right", tint: .blue)
-                RelayPathRow(
-                    title: "Personal Relay", detail: "Free · authorize it in a ceremony",
-                    hub: "server.rack", tint: .primary)
-                RelayPathRow(
-                    title: "LAN-only", detail: "Free · machines on the same network; no relays",
-                    hub: nil, tint: .primary)
-                Text(
-                    """
-                    All three are fully supported; none is degraded. A \
-                    subscription buys relay transit run by us, nothing else.
-                    """
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text("Relay options")
-            }
-
-            if !rootExists {
-                Section {
-                    Label {
-                        Text(
-                            """
-                            Create the Secure Enclave root first. The purchase \
-                            is bound to a mesh root, so there is nothing to \
-                            bind it to yet.
-                            """
-                        )
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    }
-                    .font(.callout)
-                }
-            }
-
-            Section("Subscription") {
-                // A reserved slot rather than conditional insertion: status and
-                // failure text replace each other in place, so nothing already
-                // on screen shifts when one appears.
-                statusRow
-
-                if let failure = store.loadFailure {
-                    Text(failure)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-
-                ForEach(store.products, id: \.id) { product in
-                    productRow(product)
-                }
-
-                Button("Restore purchases") {
-                    Task { await store.restore() }
-                }
-                .disabled(store.busy || !rootExists)
-            }
-
-            Section {
-                Text(
-                    """
-                    Apple is never told which mesh this is, and we never learn \
-                    your name, email or Apple Account — your subscription is \
-                    tied only to this mesh's root public key. The two are \
-                    matched only here, on this phone, by a signature from the \
-                    mesh root — which is why Face ID is asked for once the \
-                    purchase completes.
-                    """
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-
-            // The purchase flow's policy links (App Review 3.1.2). Link
-            // hands the URL to the system, which opens it in Safari; the
-            // app itself fetches nothing.
-            Section {
-                Text(
-                    "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                Text(
-                    "Your subscription renews automatically unless you cancel at least 24 hours before the current period ends. Manage or cancel it in the subscription settings of your Apple Account."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                Link("Terms of Service", destination: URL(string: "https://www.proxenos.systems/terms/")!)
-                    .font(.footnote)
-                Link("Privacy Policy", destination: URL(string: "https://www.proxenos.systems/privacy/")!)
-                    .font(.footnote)
-            }
-        }
-        .navigationTitle("Relay subscription")
+        Form { SubscriptionRows(rootExists: rootExists, store: store) }
+        .navigationTitle(RelaySales.pageTitle(offered: true))
         .task {
             store.startObservingTransactions()
             await store.loadProducts()
@@ -149,6 +87,128 @@ struct SubscriptionView: View {
             }
             .ringBanner()
             .onAppear { shownErrorID = failure.id }
+        }
+    }
+}
+
+/// The ways two machines connect.
+struct RelayOptionsRows: View {
+    let offered: Bool
+
+    var body: some View {
+        Section {
+            Text(
+                """
+                Chosen in a ceremony; you can authorize more than one. \
+                Each seat can narrow the list in the desktop app.
+                """
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            if offered {
+                RelayPathRow(
+                    title: "Relay Subscription",
+                    detail: "For the mesh this phone roots, not this phone or an account",
+                    hub: "antenna.radiowaves.left.and.right", tint: .blue)
+            }
+            RelayPathRow(
+                title: "Personal Relay", detail: "Free · authorize it in a ceremony",
+                hub: "server.rack", tint: .primary)
+            RelayPathRow(
+                title: "LAN-only", detail: "Free · machines on the same network; no relays",
+                hub: nil, tint: .primary)
+            Text(
+                offered
+                    ? """
+                    All three are fully supported; none is degraded. A \
+                    subscription buys relay transit run by us, nothing else.
+                    """
+                    : "Both are fully supported; neither is degraded."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        } header: {
+            if offered { Text("Relay options") }
+        }
+    }
+}
+
+/// The page with the subscription: the ways two machines connect, then its
+/// state, price, purchase and terms.
+struct SubscriptionRows: View {
+    let rootExists: Bool
+    let store: SubscriptionStore
+
+    var body: some View {
+        RelayOptionsRows(offered: true)
+
+        if !rootExists {
+            Section {
+                Label {
+                    Text(
+                        """
+                        Create the Secure Enclave root first. The purchase \
+                        is bound to a mesh root, so there is nothing to \
+                        bind it to yet.
+                        """
+                    )
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+                .font(.callout)
+            }
+        }
+
+        Section("Subscription") {
+            // A reserved slot rather than conditional insertion: status and
+            // failure text replace each other in place, so nothing already
+            // on screen shifts when one appears.
+            statusRow
+
+            if let failure = store.loadFailure {
+                Text(failure)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
+            ForEach(store.products, id: \.id) { product in
+                productRow(product)
+            }
+
+            Button("Restore purchases") {
+                Task { await store.restore() }
+            }
+            .disabled(store.busy || !rootExists)
+        }
+
+        Section {
+            Text(
+                """
+                Apple is never told which mesh this is, and we never learn \
+                your name, email or Apple Account — your subscription is \
+                tied only to this mesh's root public key. The two are \
+                matched only here, on this phone, by a signature from the \
+                mesh root — which is why Face ID is asked for once the \
+                purchase completes.
+                """
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+
+        Section {
+            Text(
+                "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            Text(
+                "Your subscription renews automatically unless you cancel at least 24 hours before the current period ends. Manage or cancel it in the subscription settings of your Apple Account."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            PolicyLinks()
         }
     }
 
@@ -221,6 +281,18 @@ struct SubscriptionView: View {
         }
         return PeriodText.introLine(
             mode: mode, unit: unit, value: offer.period.value, eligible: eligible)
+    }
+}
+
+/// The policy links: App Review wants both in the purchase flow (3.1.2) and
+/// the privacy policy inside every app (5.1.1(i)). Link hands the URL to the
+/// system, which opens it in Safari; the app itself fetches nothing.
+private struct PolicyLinks: View {
+    var body: some View {
+        Link("Terms of Service", destination: URL(string: "https://www.proxenos.systems/terms/")!)
+            .font(.footnote)
+        Link("Privacy Policy", destination: URL(string: "https://www.proxenos.systems/privacy/")!)
+            .font(.footnote)
     }
 }
 

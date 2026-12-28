@@ -48,12 +48,21 @@ enum ApprovalChange: Equatable {
     }
 
     /// A change a plain renewal would not carry. A new member is not one:
-    /// adding a machine is what most file requests are for.
+    /// adding a machine is what most file requests are for. One with a key
+    /// that a member gave up earlier is; where this request takes the key from
+    /// its holder, that change has the warning.
     var checkWithSender: Bool {
         switch self {
         case .removedMember, .endpoint, .capabilityKey, .relayAdded, .relayRemoved, .relayMoved:
             return true
-        case .newMember, .grantRevoked, .grantReissued, .grantAdded, .grantChanged:
+        case .newMember(let row):
+            return (row.endpointHolders + row.capabilityKeyHolders).contains {
+                switch $0.standing {
+                case .removedEarlier, .changedEarlier: return true
+                case .removedHere, .changedHere: return false
+                }
+            }
+        case .grantRevoked, .grantReissued, .grantAdded, .grantChanged:
             return false
         }
     }
@@ -87,21 +96,37 @@ struct ChangeDetail: Equatable {
         + "ceremony, other machines also accept its connections."
 
     init?(_ change: ApprovalChange, model: CeremonyModel) {
+        let gap = model.diff?.recordGap
         switch change {
         case .newMember(let row):
-            let readd = ApprovalRows.endpointReadd(row, removed: model.diff?.removed ?? [])
-                .map { (name: model.displayName($0.member.name), change: $0.change) }
-            let prior = row.continuityOfUUID.map(model.displayName)
-            action = NewMemberSummary.heading(reenrollmentOf: prior, readdOf: readd?.name)
+            let prior = row.continuityOfUUID.map { model.distinctName($0) }
+            action = NewMemberSummary.heading(reenrollmentOf: prior, readdOf: row.readd.map { model.displayName($0) })
             if row.index < model.allocatedNewUUIDs.count {
                 facts += Self.identity(model.allocatedNewUUIDs[row.index])
             }
             facts += Self.keys(endpoint: row.endpointIDHex, capability: row.capabilityPubkeyHex)
             explanations.append(
                 prior.map { "Re-enrollment of \($0) — same keys, fresh identity" }
-                    ?? NewMemberCopy.newMachineHeading(isReadd: readd != nil))
-            if let readd {
-                explanations.append(NewMemberCopy.readdLine(readd.name, readd.change))
+                    ?? NewMemberCopy.newMachineHeading(row, gap: gap))
+            explanations += row.endpointHolders.map {
+                NewMemberCopy.holderLine(
+                    model.displayName($0, withID: true), $0, in: .endpoint,
+                    key: $0.slot == .endpoint ? row.keyChange : nil)
+            }
+            explanations += row.capabilityKeyHolders.map {
+                NewMemberCopy.holderLine(
+                    model.displayName($0, withID: true), $0, in: .capabilityKey)
+            }
+            // Either value without a holder: the endpoint, or a key that the
+            // endpoint's line does not call unchanged.
+            let unnamed =
+                row.endpointHolders.isEmpty
+                || !(row.capabilityPubkeyHex ?? "").isEmpty && row.capabilityKeyHolders.isEmpty
+                    && row.keyChange != .unchanged
+            if row.continuityOfUUID == nil, unnamed, let gap,
+                let late = NewMemberCopy.gapLine(gap)
+            {
+                explanations.append(late)
             }
             if (row.capabilityPubkeyHex ?? "").isEmpty {
                 explanations.append(NewMemberCopy.noCapabilityKey)
@@ -129,7 +154,9 @@ struct ChangeDetail: Equatable {
                 + Self.words(words.old)
             after = [Fact(label: "Endpoint", value: change.newEndpointIDHex)]
                 + Self.words(words.new)
-            explanations = [Self.endpointExplanation]
+            explanations =
+                [Self.endpointExplanation]
+                + Self.holders(change.holders, in: .endpoint, of: change.uuid, gap, model)
         case .capabilityKey(let change):
             let words = model.keyBindingWords(change.uuid)
             action = ApprovalShortCopy.action(
@@ -144,6 +171,8 @@ struct ChangeDetail: Equatable {
             after = [Fact(label: "Capability key", value: change.newCapabilityPubkeyHex)]
                 + Self.words(words.new)
             if change.isAddition { explanations = [Self.capabilityKeyAddedExplanation] }
+            explanations += Self.holders(
+                change.holders, in: .capabilityKey, of: change.uuid, gap, model)
         case .relayAdded(let relay):
             action = ApprovalShortCopy.action(relay.name, ApprovalShortCopy.relayAuthorized)
             facts = Self.relay(relay)
@@ -159,6 +188,25 @@ struct ChangeDetail: Equatable {
             explanations = [Self.relayExplanation]
         case .grantRevoked, .grantReissued, .grantAdded, .grantChanged:
             return nil
+        }
+    }
+
+    /// Who last held the value a member changes to, or what this phone cannot
+    /// compare it with.
+    private static func holders(
+        _ holders: [MembershipDiff.Holder], in slot: MembershipDiff.KeySlot, of uuid: String,
+        _ gap: MembershipDiff.RecordGap?, _ model: CeremonyModel
+    ) -> [String] {
+        guard !holders.isEmpty else {
+            return gap.flatMap { NewMemberCopy.gapLine($0) }.map { [$0] } ?? []
+        }
+        // Of two lines on the member itself either can be the older one, and
+        // another member can have held the value since that one.
+        return holders.map {
+            $0.uuid == uuid
+                ? NewMemberCopy.ownLine($0, in: slot, alone: holders.count == 1)
+                : NewMemberCopy.holderLine(
+                    model.displayName($0, withID: true), $0, in: slot)
         }
     }
 

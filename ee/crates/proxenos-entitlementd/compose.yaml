@@ -50,8 +50,13 @@ services:
       #   sudo chown 10001:10001 /srv/proxenos/asc.p8
       #   sudo chmod 0600        /srv/proxenos/asc.p8
       #
-      # `serve` never reads it; drop this line on a comp-only deployment.
+      # `serve` reads it at start once the App Store rail below is configured,
+      # and does not start without it. Drop this line on a comp-only deployment.
       - /srv/proxenos/asc.p8:/etc/proxenos/asc.p8:ro
+      # The BASIC issuer key, only for the free relay registration (the
+      # README's section of that name). A key of its own, from
+      # `keygen --tier basic`, with the same custody rule as the issuer key.
+      # - /srv/proxenos/basic-issuer.key:/etc/proxenos/basic-issuer.key:ro
       - entitlement-data:/var/lib/proxenos
 
     # Loopback-published on purpose: TLS is the front proxy's job (see below),
@@ -59,6 +64,10 @@ services:
     # an unencrypted billing endpoint on the internet.
     ports:
       - "127.0.0.1:8650:8650"
+      # The two daily totals (PROXENOS_ENTITLEMENT_METRICS_LISTEN below). They
+      # ask nobody who they are: publish them on a private address only, and
+      # never through the front proxy.
+      # - "<a private address>:8652:8652"
 
     environment:
       PROXENOS_ENTITLEMENT_LISTEN: "0.0.0.0:8650"
@@ -109,6 +118,14 @@ services:
       PROXENOS_ENTITLEMENT_ASC_KEY_ID: "<the key's kid, from App Store Connect>"
       PROXENOS_ENTITLEMENT_ASC_ISSUER_ID: "<the account issuer UUID>"
 
+      # --- the free relay registration ----------------------------------
+      # The key file is what MOUNTS /v1/basic/*; without it those routes do not
+      # exist. Uncomment it together with its mount above. The second line
+      # serves the two daily totals. Never leave it in without the first:
+      # `serve` then does not start, and the paid routes are down too.
+      # PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE: "/etc/proxenos/basic-issuer.key"
+      # PROXENOS_ENTITLEMENT_METRICS_LISTEN: "0.0.0.0:8652"
+
       # `info` logs no per-root identifier on any route (future/0189): no root
       # hash, no row id, no transaction id. `debug` is not that promise.
       RUST_LOG: "info"
@@ -151,9 +168,14 @@ volumes:
 #     iOS App Transport Security will not let Proxenos Root call one);
 #   * set X-Forwarded-For, appending or overwriting (see above);
 #   * forward at least POST /v1/voucher, /v1/subscribe, /v1/subscribe/nonce
-#     and /v1/appstore/notifications, and GET /healthz.
+#     and /v1/appstore/notifications, and GET /healthz;
+#   * with the free relay registration on, forward POST /v1/basic/nonce,
+#     /register, /renew, /delete and /voucher too, and keep no log of them.
+#     Caddy keeps no access log unless a `log` directive asks for one, but it
+#     logs its own errors of 500 and above with the caller's address. The lines
+#     that stop this are settled with T8.10, before any deployment.
 #
-# A Caddyfile that satisfies all three:
+# A Caddyfile that satisfies them, that last point excepted:
 #
 #   entitlement.example.com {
 #           reverse_proxy 127.0.0.1:8650 {

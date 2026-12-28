@@ -529,8 +529,8 @@ fn sign_requests_seen(rig: &G1Rig) -> usize {
 /// and the guest entrypoint writes it. The self-hosted guests embed this
 /// commit's guest and set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, so it runs
 /// there; `PROXENOS_REQUIRE_SSH_TOOLS` fails it rather than letting
-/// `host_tools_skip_reason` skip it on either runner kind; a hosted runner
-/// has no KVM, and the test skips through the launch's `unavailable`.
+/// `host_tools_skip_reason` skip it on either runner kind; a hosted runner's
+/// proxd embeds no guest, and the test skips through the launch's `unavailable`.
 /// By hand: a KVM
 /// host with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` and
 /// `PROXENOS_FIRECRACKER_BINARY` set (the M6.2 record names the run). The

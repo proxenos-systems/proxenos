@@ -46,6 +46,9 @@
 > reads certain plain files as links; a share inside another share, where a mount or a btrfs subvolume
 > lies between the outer root and the link; one folder that the host shows
 > under two device numbers. Current rule: `invariants.md`, "Symlink CREATION".
+> **Amended (decision 4, 2026-12-27):** a read-only Bind is served now, and
+> proxd refuses every change to it, a new link included (ADR 0026's note of the
+> same date).
 
 ## Context
 

@@ -702,6 +702,18 @@ extension CeremonyRequest: Codable {
                 throw CeremonyRequestError.duplicateCapabilityKey(member.label)
             }
         }
+        // One key in two roles is the same mix-and-match class, whichever
+        // members hold it: the endpoint's holder could sign as the other.
+        let slots =
+            existing.map { ($0.uuid, $0.endpointIDHex, $0.capabilityPubkeyHex) }
+            + new.map { ($0.label, $0.endpointIDHex, $0.capabilityPubkeyHex) }
+        for (label, _, key) in slots {
+            if let key = key?.lowercased(), endpoints.contains(key),
+                let holder = slots.first(where: { $0.1.lowercased() == key })
+            {
+                throw CeremonyRequestError.capabilityIsEndpoint(label, of: holder.0)
+            }
+        }
         // `relays` is REQUIRED and may be empty: a missing key is a stale
         // composer, refused loudly — never read as "no change" or
         // "no relays".
@@ -1483,6 +1495,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case badCapabilityKey(String)
     case capabilityEqualsEndpoint(String)
     case duplicateCapabilityKey(String)
+    /// One member's capability key is the endpoint of another.
+    case capabilityIsEndpoint(String, of: String)
     case missingRelays
     /// `(position, reason)`: the 1-based entry and mint's own refusal.
     case badRelayEntry(Int, String)
@@ -1581,6 +1595,9 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
                 + "the key slots must stay distinct."
         case .duplicateCapabilityKey(let label):
             return "Member “\(label)” repeats another member's capability_pubkey."
+        case .capabilityIsEndpoint(let label, let holder):
+            return "Member “\(label)” has the endpoint_id of member “\(holder)” as its "
+                + "capability_pubkey — one key cannot serve two members."
         case .missingRelays:
             return "The request carries no relays key — version "
                 + "\(CeremonyRequest.supportedVersion) requires it (an EMPTY list is the "

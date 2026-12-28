@@ -490,13 +490,10 @@ impl AgentBroker {
                         // gortyn/6.2: the capability site's refusal is a refusal
                         // like any other, so its notice lands before the FAILURE
                         // byte and the close; it carries the row's own reason.
-                        let line = notice::notice_for_row(
-                            time::OffsetDateTime::now_utc(),
-                            &denied.row,
-                            None,
-                        );
+                        let pending =
+                            notice::notice_for_row(&denied.row, None, |key| coverage.covers(key));
                         self.record_request(denied.actor, denied.row, started).await;
-                        publish_notice(notice, sandbox, line).await;
+                        publish_notice(notice, sandbox, pending).await;
                         let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
                         return denied.close_reason;
                     }
@@ -646,11 +643,11 @@ impl AgentBroker {
                 // tier's slot set. `None` for a served request (an `audit`
                 // advisory collapse included), so nothing is written. An ask's
                 // refusal carries the timeout its row records (gortyn/6.4c).
-                let line =
-                    notice::notice_for_row(time::OffsetDateTime::now_utc(), &row, timeout_secs);
+                let pending =
+                    notice::notice_for_row(&row, timeout_secs, |key| coverage.covers(key));
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
-                publish_notice(notice, sandbox, line).await;
+                publish_notice(notice, sandbox, pending).await;
                 if socket.write_all(&reply).await.is_err() {
                     // A caller the watch saw leave is the actor of this
                     // failure too (O1's close-row meaning), not the socket.
@@ -1094,11 +1091,15 @@ where
 /// failed write is a WARN, the previous notice stays, and the refusal is
 /// answered regardless.
 #[cfg_attr(windows, allow(dead_code))]
-async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<String>) {
-    let Some(line) = line else {
+async fn publish_notice(
+    notice: &RefusalNotice,
+    sandbox: SandboxId,
+    pending: Option<notice::PendingNotice>,
+) {
+    let Some(pending) = pending else {
         return;
     };
-    if let Err(error) = notice.publish(line).await {
+    if let Err(error) = notice.publish_with(|at| pending.line(at)).await {
         tracing::warn!(
             target: "agent",
             %sandbox,
@@ -1182,6 +1183,13 @@ struct DoorCoverage {
 }
 
 impl DoorCoverage {
+    /// Whether a standing record or an allowance covers `key`: the keys that
+    /// get lines of their own in the sandbox's refusal notice. None at `off`.
+    #[cfg_attr(windows, allow(dead_code))]
+    fn covers(&self, key: &Fingerprint) -> bool {
+        self.standing.contains(key) || self.allowance.contains(key)
+    }
+
     /// The broker's view, with the pointer a human-in-loop key's comment
     /// carries for this sandbox. The hook is ALWAYS filled — that is how the
     /// broker tells the local door from the tenant and the forwarding door

@@ -43,6 +43,9 @@ pair — the same rate, twice the rows. Neither makes the general gap worse
 at the rate it matters, and fixing the gap touches every sandbox-facing
 door, so the review kept it out of the phase.
 
+*2026-12-27 (`future/0214`):* each SSH refusal now also rewrites the sandbox's whole refusal
+notice, at most 270,062 bytes where it was one line, so the same request rate writes more.
+
 ## The shape it wants
 
 - **Backpressure, not refusal.** A per-sandbox rate at each sandbox-facing

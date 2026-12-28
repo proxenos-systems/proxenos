@@ -1416,7 +1416,7 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
 /// socket is the guest relay over the `v.sock_52007` mux and whose stanza
 /// + known_hosts arrived by the SshClientFiles frame. No
 /// pre-gate (the tier needs KVM + the firecracker binary + the embedded
-/// guest). A tier-less host (hosted: no KVM) skips
+/// guest). A tier-less host (hosted: no embedded guest) skips
 /// through the launch's `unavailable`; under
 /// `PROXENOS_REQUIRE_FIRECRACKER_TIER` (the self-hosted guests) that fails.
 #[cfg(target_os = "linux")]

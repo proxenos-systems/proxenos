@@ -9,6 +9,7 @@
 //! All logic lives in the library ([`proxenos_entitlementd`]); this shell
 //! parses, wires, and prints.
 
+use std::future::IntoFuture as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,12 +23,12 @@ use proxenos_entitlementd::appstore::liveness::LivenessCheck;
 use proxenos_entitlementd::appstore::model::{Environment, NotificationPayload};
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{
-    SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
+    SoftwareVoucherSigner, VoucherSigner, generate_key_file, write_public_key_file,
 };
 use proxenos_entitlementd::store::{
     LiveRows, RootDelete, SqliteSubscriptionRepo, SubscriptionStatus,
 };
-use proxenos_entitlementd::{comp, encode_hex, store};
+use proxenos_entitlementd::{basic_store, basic_totals, comp, encode_hex, store};
 
 /// The Proxenos entitlement service (the ee/ commercial tier,
 /// byzantion/10.3): mints relay vouchers for subscribed mesh roots.
@@ -41,7 +42,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Serve `/healthz` + `POST /v1/voucher`, plus `/v1/subscribe*` when the
-    /// App Store rail is configured.
+    /// App Store rail is configured and `/v1/basic/*` when a BASIC issuer key
+    /// is.
     Serve {
         /// Listen address (the default is a dev loopback; deployments set this).
         #[arg(
@@ -57,6 +59,21 @@ enum Cmd {
         /// Issuer seed file: 64 hex chars, mode 0600 (provision with `keygen`).
         #[arg(long, env = "PROXENOS_ENTITLEMENT_ISSUER_KEY_FILE")]
         issuer_key_file: PathBuf,
+        /// The BASIC issuer seed file (provision with `keygen --tier basic`).
+        /// Supplying it MOUNTS the free relay registration, `/v1/basic/*`;
+        /// without it those routes are absent entirely. Never the key above:
+        /// `serve` refuses to start on the same key twice.
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE")]
+        basic_issuer_key_file: Option<PathBuf>,
+        /// Serve two daily totals of the free relay registration at
+        /// `GET /metrics` on this address, for Prometheus; without it they are
+        /// not served. It asks nobody who they are: give it a private address.
+        #[arg(
+            long,
+            env = "PROXENOS_ENTITLEMENT_METRICS_LISTEN",
+            requires = "basic_issuer_key_file"
+        )]
+        metrics_listen: Option<SocketAddr>,
         /// Max `POST /v1/voucher` requests per source IP per window (0 disables).
         #[arg(long, env = "PROXENOS_ENTITLEMENT_RATE_LIMIT", default_value_t = 60)]
         rate_limit: u32,
@@ -145,6 +162,11 @@ enum Cmd {
         /// secret, and the relay usually runs as another user.
         #[arg(long)]
         pub_out: Option<PathBuf>,
+        /// Which vouchers the key is for: `premium` (the paid relays) or
+        /// `basic` (the free ones). The key is the same kind either way; what
+        /// changes is where its public half may be pinned.
+        #[arg(long, value_enum, default_value_t = KeyTier::Premium)]
+        tier: KeyTier,
     },
     /// Talk TO Apple: reconcile one subscription, or verify the notification
     /// URL is wired before a purchase depends on it. CLI-only by design —
@@ -172,6 +194,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AppStoreCmd,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum KeyTier {
+    Premium,
+    Basic,
 }
 
 #[derive(Subcommand)]
@@ -241,8 +269,9 @@ enum CompCmd {
 
 #[derive(Subcommand)]
 enum RootCmd {
-    /// Delete every subscription row of one mesh root, on both rails, and
-    /// every row under another root that holds the same Apple purchase.
+    /// Delete every subscription row of one mesh root, on both rails, its free
+    /// relay registration, and every row under another root that holds the same
+    /// Apple purchase.
     ///
     /// Without `--yes` it lists the rows and deletes nothing.
     Delete {
@@ -251,8 +280,9 @@ enum RootCmd {
         /// Delete the listed rows.
         #[arg(long)]
         yes: bool,
-        /// Also delete this root's rows that entitle right now. Deleting one
-        /// cancels nothing at Apple: see the refusal's text.
+        /// Also delete this root's rows that entitle right now, a live free
+        /// relay registration included. Deleting one cancels nothing at Apple:
+        /// see the refusal's text.
         #[arg(long, requires = "yes")]
         include_live: bool,
         /// Also delete rows under other roots that hold the same Apple
@@ -271,6 +301,8 @@ async fn main() -> anyhow::Result<()> {
             listen,
             db,
             issuer_key_file,
+            basic_issuer_key_file,
+            metrics_listen,
             rate_limit,
             rate_window_secs,
             trust_forwarded_for,
@@ -285,6 +317,8 @@ async fn main() -> anyhow::Result<()> {
                 listen,
                 db,
                 issuer_key_file,
+                basic_issuer_key_file,
+                metrics_listen,
                 rate_limit,
                 rate_window_secs,
                 trust_forwarded_for,
@@ -299,7 +333,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Comp { db, cmd } => run_comp(db, cmd).await,
         Cmd::Root { db, cmd } => run_root(db, cmd).await,
-        Cmd::Keygen { out, pub_out } => {
+        Cmd::Keygen { out, pub_out, tier } => {
             let signer = generate_key_file(&out)?;
             println!("issuer key written: {} (mode 0600)", out.display());
             println!("issuer_pub_sec1: {}", encode_hex(&signer.issuer_pub_sec1()));
@@ -307,10 +341,23 @@ async fn main() -> anyhow::Result<()> {
             if let Some(pub_out) = pub_out {
                 write_public_key_file(&pub_out, &signer.issuer_pub_sec1())
                     .with_context(|| format!("write {}", pub_out.display()))?;
+                match tier {
+                    KeyTier::Premium => println!(
+                        "issuer pub written: {} (65 raw bytes — pin THIS path in \
+                         [relay.entitlement] issuer_pubs)",
+                        pub_out.display()
+                    ),
+                    KeyTier::Basic => println!(
+                        "issuer pub written: {} (65 raw bytes, for free relays only)",
+                        pub_out.display()
+                    ),
+                }
+            }
+            if let KeyTier::Basic = tier {
                 println!(
-                    "issuer pub written: {} (65 raw bytes — pin THIS path in \
-                     [relay.entitlement] issuer_pubs)",
-                    pub_out.display()
+                    "BASIC issuer key: give it to `serve --basic-issuer-key-file`. NEVER pin its \
+                     public half on a paid relay: whoever got hold of this key could then sign \
+                     paid vouchers that the relay accepts."
                 );
             }
             Ok(())
@@ -344,6 +391,8 @@ struct ServeArgs {
     listen: SocketAddr,
     db: PathBuf,
     issuer_key_file: PathBuf,
+    basic_issuer_key_file: Option<PathBuf>,
+    metrics_listen: Option<SocketAddr>,
     rate_limit: u32,
     rate_window_secs: u64,
     trust_forwarded_for: bool,
@@ -360,6 +409,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         listen,
         db,
         issuer_key_file,
+        basic_issuer_key_file,
+        metrics_listen,
         rate_limit,
         rate_window_secs,
         trust_forwarded_for,
@@ -375,16 +426,88 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
+    // Whatever can refuse the start comes before the database is opened: opening
+    // migrates it, and an older build does not start on a migrated one.
+    let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
+    let basic_signer = basic_issuer_key_file
+        .map(|path| load_basic_signer(&path, &signer))
+        .transpose()?;
+
+    // The App Store rail mounts only when fully specified. A half-configured
+    // rail is refused at startup rather than served in a state where some
+    // purchases would bind and others silently would not.
+    let (app_store, probe) = match app_store_bundle_id {
+        Some(bundle_id) => {
+            anyhow::ensure!(
+                !app_store_product_ids.is_empty(),
+                "--app-store-bundle-id requires at least one --app-store-product-id"
+            );
+            let environment = parse_environment(&app_store_environment)?;
+            let anchors = anchors::configured()?;
+            // ONE environment value builds both the policy that admits a
+            // transaction and the client that asks Apple about it, so the host
+            // reached and the environment enforced cannot diverge. Apple's
+            // sandbox and production are different HOSTS; a fixed one would
+            // make every sandbox rehearsal bind fail closed against production.
+            let (liveness, probe) = liveness_for(
+                environment,
+                &bundle_id,
+                asc_key_id,
+                asc_issuer_id,
+                asc_key_file,
+                anchors.clone(),
+            )?;
+            tracing::info!(
+                bundle_id = %bundle_id,
+                products = ?app_store_product_ids,
+                environment = environment.as_str(),
+                "app store rail enabled"
+            );
+            let app_store = AppStoreConfig {
+                policy: AppStorePolicy {
+                    bundle_id,
+                    product_ids: app_store_product_ids,
+                    environment,
+                },
+                anchors,
+                liveness,
+            };
+            (Some(app_store), probe)
+        }
+        None => {
+            tracing::info!("app store rail not configured; /v1/subscribe is not mounted");
+            (None, None)
+        }
+    };
+
+    // Taken here and answered last: until then a caller waits.
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("bind --listen {listen}"))?;
+    let metrics_listener = match metrics_listen {
+        Some(address) => Some(
+            tokio::net::TcpListener::bind(address)
+                .await
+                .with_context(|| format!("bind --metrics-listen {address}"))?,
+        ),
+        None => None,
+    };
+
     let pool = store::open(&db).await?;
     let repo = SqliteSubscriptionRepo::new(pool);
     // owed/release-readiness/t13/67: ended rows are deleted 180 days after
-    // their period end. Detached, like the key probe: the listener never
-    // waits on a sweep.
+    // their period end. Detached, like the key probe: the first request waits
+    // only for the first clean-up of the free relay registrations, below.
     tokio::spawn(store::run_retention_sweeps(
         repo.clone(),
         store::RETENTION_SWEEP_INTERVAL,
     ));
-    let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
+    let (basic, _) = basic_store::start_basic_relays(
+        repo.clone(),
+        basic_signer,
+        basic_store::HOUSEKEEPING_INTERVAL,
+    )
+    .await;
     tracing::info!(
         %listen,
         issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
@@ -420,52 +543,23 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     )
     .trusting_forwarded_for(trust_forwarded_for);
 
-    // The App Store rail mounts only when fully specified. A half-configured
-    // rail is refused at startup rather than served in a state where some
-    // purchases would bind and others silently would not.
-    match app_store_bundle_id {
-        Some(bundle_id) => {
-            anyhow::ensure!(
-                !app_store_product_ids.is_empty(),
-                "--app-store-bundle-id requires at least one --app-store-product-id"
+    if let Some(basic) = basic {
+        if let Some(listener) = metrics_listener {
+            tracing::info!(address = %listener.local_addr()?, "daily totals served at /metrics");
+            // Beside the service and never part of its shutdown: a scrape
+            // under way holds nothing worth waiting for.
+            tokio::spawn(
+                axum::serve(listener, basic_totals::metrics_router(basic.clone())).into_future(),
             );
-            let environment = parse_environment(&app_store_environment)?;
-            let anchors = anchors::configured()?;
-            // ONE environment value builds both the policy that admits a
-            // transaction and the client that asks Apple about it, so the host
-            // reached and the environment enforced cannot diverge. Apple's
-            // sandbox and production are different HOSTS; a fixed one would
-            // make every sandbox rehearsal bind fail closed against production.
-            let (liveness, probe) = liveness_for(
-                environment,
-                &bundle_id,
-                asc_key_id,
-                asc_issuer_id,
-                asc_key_file,
-                anchors.clone(),
-            )?;
-            tracing::info!(
-                bundle_id = %bundle_id,
-                products = ?app_store_product_ids,
-                environment = environment.as_str(),
-                "app store rail enabled"
-            );
-            if let Some(probe) = probe {
-                spawn_asc_key_probe(probe);
-            }
-            state = state.with_app_store(AppStoreConfig {
-                policy: AppStorePolicy {
-                    bundle_id,
-                    product_ids: app_store_product_ids,
-                    environment,
-                },
-                anchors,
-                liveness,
-            });
         }
-        None => tracing::info!("app store rail not configured; /v1/subscribe is not mounted"),
+        state = state.with_basic_relays(basic);
     }
-    let listener = tokio::net::TcpListener::bind(listen).await?;
+    if let Some(app_store) = app_store {
+        state = state.with_app_store(app_store);
+    }
+    if let Some(probe) = probe {
+        spawn_asc_key_probe(probe);
+    }
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -475,6 +569,31 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+/// Load the BASIC issuer key and refuse it when it is the paid one. One key for
+/// both tiers would let whoever gets hold of the BASIC key sign paid vouchers
+/// too (ADR 0028 rule 13).
+fn load_basic_signer(
+    path: &Path,
+    paid: &SoftwareVoucherSigner,
+) -> anyhow::Result<Arc<dyn VoucherSigner>> {
+    // The loader's own advice is plain `keygen`, which says to pin the key on the
+    // paid relays.
+    let signer = SoftwareVoucherSigner::load(path).context(
+        "--basic-issuer-key-file takes a key of its own, made with `keygen --tier basic` and \
+         never pinned on a paid relay",
+    )?;
+    anyhow::ensure!(
+        signer.issuer_pub_sec1() != paid.issuer_pub_sec1(),
+        "--basic-issuer-key-file holds the same key as --issuer-key-file; the free relays need \
+         an issuer key of their own (`keygen --tier basic`)"
+    );
+    tracing::info!(
+        issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
+        "basic relay registration enabled"
+    );
+    Ok(Arc::new(signer))
 }
 
 /// Build the FIRST-bind liveness source for this deployment, and the client the
@@ -636,14 +755,14 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
 /// but the write-ahead log could not be emptied behind them.
 const WAL_NOT_EMPTIED: &str = "note: the write-ahead log could not be emptied (a reader held it, or \
      the checkpoint failed), so it may still hold deleted rows\' earlier bytes. A running \
-     service tries again at its next daily sweep; with no service running, run this command \
+     service tries again within the hour; with no service running, run this command \
      again";
 
 /// Why `root delete` refused: `this_root` and `other_roots` count the rows that
-/// `allow` does not cover ([`RootDelete::Refused`]). It names every flag the
-/// delete needs, those already given included, so the line can be typed as
-/// shown.
-fn refusal_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
+/// `allow` does not cover, and `basic` says whether the free relay registration
+/// is one more ([`RootDelete::Refused`]). It names every flag the delete needs,
+/// those already given included, so the line can be typed as shown.
+fn refusal_text(this_root: u64, other_roots: u64, basic: bool, allow: LiveRows) -> String {
     let mut counts = Vec::new();
     let mut other_mesh = "";
     if this_root > 0 {
@@ -659,20 +778,33 @@ fn refusal_text(this_root: u64, other_roots: u64, allow: LiveRows) -> String {
              row's period has ended, because Apple's renewal notice can still be on its way. To \
              delete only this root's rows, use the by-hand procedure that the README names under \
              \"Deleting a root's rows on request\"; the rows under other roots then keep the Apple \
-             id, and this command no longer finds them from this root.";
+             id, and this command no longer finds them from this root. Afterwards run this command \
+             again: it then reaches only this root's free relay registration, if it has one.";
+    }
+    let mut effects = String::new();
+    if this_root + other_roots > 0 {
+        effects.push_str(
+            " Deleting a live row cancels nothing: for an App Store subscription Apple keeps \
+             billing, the mesh loses its relay entitlement, and the row comes back when the \
+             phone next presents the purchase.",
+        );
+    }
+    if basic {
+        counts.push("this root's free relay registration is live".to_string());
+        effects.push_str(
+            " Without its registration the mesh loses the free relays when its last voucher ends, \
+             and it comes back when the phone registers the mesh again.",
+        );
     }
     let mut flags = "--yes".to_string();
-    if allow.this_root || this_root > 0 {
+    if allow.this_root || this_root > 0 || basic {
         flags.push_str(" --include-live");
     }
     if allow.other_roots || other_roots > 0 {
         flags.push_str(" --include-other-root-live");
     }
     format!(
-        "nothing deleted: {}.{other_mesh} Deleting a live \
-         row cancels nothing: for an App Store subscription Apple keeps billing, the \
-         mesh loses its relay entitlement, and the row comes back when the phone next \
-         presents the purchase. To delete them anyway, re-run with {flags}",
+        "nothing deleted: {}.{other_mesh}{effects} To delete anyway, re-run with {flags}",
         counts.join(" and "),
     )
 }
@@ -697,7 +829,8 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
 
     if !yes {
         let rows = repo.rows_for_deletion(&root).await?;
-        if rows.is_empty() {
+        let basic = repo.basic_registration(&root).await?;
+        if rows.is_empty() && basic.is_none() {
             println!("no rows for this root");
             return Ok(());
         }
@@ -725,9 +858,16 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
                 },
             );
         }
+        if let Some(end) = basic {
+            println!(
+                "free relay registration  until={}{}",
+                format_rfc3339(end),
+                if now < end { "  LIVE" } else { "" },
+            );
+        }
         anyhow::bail!(
             "nothing deleted: re-run with --yes to delete these {} row(s)",
-            rows.len()
+            rows.len() + usize::from(basic.is_some())
         );
     }
 
@@ -740,6 +880,7 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
             rows,
             live,
             other_roots,
+            basic_registration,
             wal_truncated,
         } => {
             if other_roots == 0 {
@@ -750,6 +891,9 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
                      other roots that held the same Apple purchase"
                 );
             }
+            if basic_registration {
+                println!("deleted this root's free relay registration");
+            }
             if !wal_truncated {
                 eprintln!("{WAL_NOT_EMPTIED}");
             }
@@ -758,7 +902,13 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
         RootDelete::Refused {
             this_root,
             other_roots,
-        } => anyhow::bail!(refusal_text(this_root, other_roots, allow)),
+            basic_registration,
+        } => anyhow::bail!(refusal_text(
+            this_root,
+            other_roots,
+            basic_registration,
+            allow
+        )),
     }
 }
 
