@@ -188,7 +188,8 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
 
         // Clients that leave with bytes unread leave nothing behind.
         let before = guest_threads(&mut rig).await?;
-        guest_part(&mut rig, "download").await?;
+        let connects = guest_part(&mut rig, "download").await?.stdout;
+        eprintln!("CLIENT-END {}", connects.trim_end());
         let mut after = guest_threads(&mut rig).await?;
         for _ in 0..20 {
             if after == before {

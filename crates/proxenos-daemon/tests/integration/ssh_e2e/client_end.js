@@ -7,7 +7,9 @@
 //             that end
 //   farewell  the destination answers, and closes first once the client has confirmed
 //             the answer; the client then stays open for another 8 s
-//   download  clients leave in the middle of a download, with bytes unread
+//   download  clients leave in the middle of a download, with bytes unread. Prints
+//             CONNECTS and how many ms each took to open its tunnel, "!" for one
+//             that got none
 //   linger    one such client, which stands still for 5 s first
 //   upload    the destination reads nothing. One tunnel measures how much the whole
 //             path holds; then `COUNT` tunnels send amounts around that, so that the
@@ -73,9 +75,16 @@ async function farewell() {
 // Each client reads a little, stands still until the path behind it is full, and
 // closes.
 async function download(count = COUNT, still = 1000) {
-  await Promise.all(
+  const took = [];
+  const clients = await Promise.allSettled(
     Array.from({ length: count }, async () => {
-      const socket = await open();
+      const from = performance.now();
+      const ms = () => Math.round(performance.now() - from);
+      const socket = await open().catch((error) => {
+        took.push(`${ms()}!`);
+        throw error;
+      });
+      took.push(ms());
       const first = new Promise((resolve) => socket.once("data", resolve));
       socket.write("download");
       await first;
@@ -84,6 +93,9 @@ async function download(count = COUNT, still = 1000) {
       socket.destroy();
     }),
   );
+  console.log(`CONNECTS ${took.join(" ")}`);
+  const failed = clients.find((client) => client.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 // What the two ends of my connection to the relay still hold, from the

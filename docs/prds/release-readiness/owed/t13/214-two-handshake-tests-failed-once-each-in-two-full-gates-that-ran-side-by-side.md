@@ -40,3 +40,4 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
   Not on a developer's Mac: each raw test endpoint also asks the local router for a port (t8/21).
 - If the lead holds: the forwarder takes its first datagram from its own dialer only, and the first test tells its own
   dials from a stranger's. No retry and no longer limit.
+- Since 2026-12-28 the third test says, when it fails, how many handshakes had started.

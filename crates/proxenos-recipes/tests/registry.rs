@@ -821,7 +821,7 @@ async fn a_stale_load_is_refused_with_no_write() {
 /// A client whose decode DROPPED a field it does not know (prost keeps no
 /// unknown fields) computes another hash and cannot write back the
 /// descriptor it saw — so a version-skewed client never silently resets a
-/// field (design §3.1: field 28 before PR 2 is exactly this case).
+/// field (design §3.1).
 #[tokio::test]
 async fn a_client_that_dropped_an_unknown_field_cannot_update() {
     let (_tmp, store, audit, reg, actor) = open_registry().await;
