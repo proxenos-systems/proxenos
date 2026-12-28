@@ -128,10 +128,7 @@ impl FleetPuller {
         // dialed (the dial already resolved the device UUID against the
         // installed set — a mismatched tag is a misbehaving peer).
         if reply.origin_device_uuid != peer.device_uuid {
-            return Err(format!(
-                "origin mismatch: dialed {} but the reply claims {}",
-                peer.device_uuid, reply.origin_device_uuid
-            ));
+            return Err("the reply names another device than the one that was asked".into());
         }
         // Row-wise decode, fail-closed: an undecodable row drops with a
         // warn and the rest of the slice still lands.

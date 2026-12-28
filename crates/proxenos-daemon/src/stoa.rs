@@ -435,17 +435,23 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
             limit,
             event_kind_filter,
         };
-        match self
+        let asked = peer_device_uuid.clone();
+        let result = self
             .client
             .query_peer_audit(peer_device_uuid, grant_payload, on_behalf_of, request)
             .await
-        {
-            Ok(result) => Ok(PeerAuditReply {
-                origin_device_uuid: result.origin_device_uuid,
-                entries: result.response.map(|r| r.entries).unwrap_or_default(),
-            }),
-            Err(e) => Err(map_call_error(e)),
+            .map_err(map_call_error)?;
+        // The name is the peer's own word, so it goes no further when it is wrong.
+        if result.origin_device_uuid != asked {
+            return Err(PeerAuditError::Internal(
+                "the answer names another device than the one that was asked, so it is not shown"
+                    .into(),
+            ));
         }
+        Ok(PeerAuditReply {
+            origin_device_uuid: asked,
+            entries: result.response.map(|r| r.entries).unwrap_or_default(),
+        })
     }
 }
 
@@ -676,6 +682,28 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> Seat {
+        seat_behind(
+            dir,
+            root,
+            snapshot,
+            cap_seed,
+            static_peers,
+            serve_inference,
+            |handler| handler,
+        )
+        .await
+    }
+
+    /// [`seat`], with its stoa handler put behind another one.
+    async fn seat_behind(
+        dir: &Path,
+        root: &MeshRoot,
+        snapshot: &[u8],
+        cap_seed: Option<[u8; 32]>,
+        static_peers: Vec<StaticPeer>,
+        serve_inference: bool,
+        behind: fn(Arc<dyn StoaHandler>) -> Arc<dyn StoaHandler>,
+    ) -> Seat {
         // The seat's files are read in custody (Astra review A8-02).
         crate::custody_dir(dir);
         let mesh_dir = dir.join("mesh");
@@ -729,11 +757,11 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            stoa_handler: Some(Arc::new(KernelStoaHandler::new(
+            stoa_handler: Some(behind(Arc::new(KernelStoaHandler::new(
                 kernel.clone(),
                 local_id,
                 serve_inference,
-            ))),
+            )))),
             advertise_inference: serve_inference,
             // The stoa-focused harness serves no inference plane; the 4.3
             // two-seat e2e (inference.rs tests) builds its own seats with a
@@ -1312,6 +1340,125 @@ mod tests {
 
         s.token.cancel();
         s.run.await.unwrap();
+    }
+
+    const ASKING: &str = "00000000-0000-4000-8000-0000000000da";
+    const ASKED: &str = "00000000-0000-4000-8000-0000000000db";
+
+    /// An asking seat and the one it asks, whose answers go through `behind`.
+    async fn two_seats(
+        dirs: &[tempfile::TempDir; 2],
+        behind: fn(Arc<dyn StoaHandler>) -> Arc<dyn StoaHandler>,
+    ) -> (Seat, Seat) {
+        let root = MeshRoot::generate();
+        let seeds = [[1u8; 32], [2u8; 32]];
+        let mut members = Vec::new();
+        for ((dir, seed), device) in dirs.iter().zip(&seeds).zip([ASKING, ASKED]) {
+            let key = load_or_create_transport_key(&dir.path().join("mesh/transport.key"));
+            let public = CapabilityKey::from_seed(seed).public_bytes().to_vec();
+            members.push(member_payload(key.unwrap().endpoint_id(), device, public));
+        }
+        let list = snapshot_bytes(&root, 1, &members);
+        let [asking, asked] = dirs;
+        let asked = seat_behind(
+            asked.path(),
+            &root,
+            &list,
+            Some(seeds[1]),
+            vec![],
+            true,
+            behind,
+        )
+        .await;
+        let peers = vec![StaticPeer {
+            id: asked.local_id,
+            relay_url: None,
+            hints: asked.bound.clone(),
+        }];
+        let asking = seat(asking.path(), &root, &list, Some(seeds[0]), peers, false).await;
+        (asking, asked)
+    }
+
+    async fn ask(
+        asking: &Seat,
+        since: Option<u64>,
+        kind: &str,
+    ) -> Result<PeerAuditReply, PeerAuditError> {
+        let grant = encode_delegated_grant(&CapabilityGrant::SystemMetadata).unwrap();
+        let session = uuid::Uuid::from_u128(42).to_string();
+        let ask =
+            asking
+                .dialer
+                .query_peer_audit(ASKED.into(), grant, session, since, 0, kind.into());
+        within("the answer", ask).await
+    }
+
+    /// Gives its seat's answers under another device's name.
+    struct OtherName(Arc<dyn StoaHandler>);
+
+    const CLAIMED: &str = "00000000-0000-4000-8000-0000000000ee";
+
+    #[async_trait::async_trait]
+    impl StoaHandler for OtherName {
+        async fn handle(
+            &self,
+            peer: MeshId,
+            set: AuthorizedSet,
+            request: StoaRequest,
+        ) -> StoaResponse {
+            let mut answer = self.0.handle(peer, set, request).await;
+            match &mut answer.body {
+                Some(stoa_response::Body::QueryAudit(r)) => r.origin_device_uuid = CLAIMED.into(),
+                Some(stoa_response::Body::QueryPools(r)) => r.origin_device_uuid = CLAIMED.into(),
+                other => panic!("the seat serves both reads, got {other:?}"),
+            }
+            answer
+        }
+    }
+
+    /// An answer that names another device than the one that was asked is not used, for
+    /// the log and for the pools, and the name that it claims is neither in the error
+    /// nor in this seat's log.
+    #[tokio::test]
+    async fn an_answer_in_another_devices_name_is_refused() {
+        let (log, _guard) = crate::keryx::tests::logged();
+        let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        let (asking, asked) = two_seats(&dirs, |handler| Arc::new(OtherName(handler))).await;
+
+        let Err(refused) = ask(&asking, None, "").await else {
+            panic!("the answer is refused");
+        };
+        assert!(
+            matches!(&refused, PeerAuditError::Internal(why) if why
+                == "the answer names another device than the one that was asked, so it is not shown"),
+            "{refused:?}"
+        );
+
+        let view = Arc::new(proxenos_pools::FleetView::new(Duration::from_secs(30)));
+        let mut puller = crate::fleet::FleetPuller::new(
+            asking.status.clone(),
+            asking.client.clone(),
+            view.clone(),
+            asking.kernel.audit.clone(),
+        );
+        let status = proxenos_mesh::PeerStatus {
+            device_uuid: ASKED.to_string(),
+            endpoint_id: asked.local_id,
+            present: true,
+            rtt_ms: None,
+            path_changes: 0,
+            advertises_inference: true,
+        };
+        within("the pull", puller.pass_over(vec![status])).await;
+        assert!(view.read(time::OffsetDateTime::now_utc()).is_empty());
+
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert!(logged.contains("fleet-view pull failed"), "{logged}");
+        assert!(!logged.contains(CLAIMED), "{logged}");
+        for seat in [asking, asked] {
+            seat.token.cancel();
+            seat.run.await.unwrap();
+        }
     }
 
     #[tokio::test]
