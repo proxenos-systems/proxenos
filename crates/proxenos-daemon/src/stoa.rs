@@ -27,7 +27,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_kernel::Kernel;
 use proxenos_kernel::stoa::{
@@ -38,13 +37,13 @@ use proxenos_mesh::stoa::{
     StoaClient, StoaHandler, StoaQueryAuditResult, StoaQueryPoolsResult, StoaRefused, StoaRequest,
     StoaResponse, stoa_request, stoa_response,
 };
-use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, MeshCallError, verify_envelope};
+use proxenos_mesh::{AuthorizedSet, MeshCallError, verify_envelope};
 use proxenos_pools::codec::{cross_node_view_to_proto, pool_cross_node_proto};
 use proxenos_pools::registry::PoolFilter;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{Requestor, SessionId};
 
-use crate::mesh::hex;
+use crate::mesh::{claimed_issuer, hex};
 
 /// The serving-side handler (see the module docs). Fail-closed everywhere:
 /// verification failures, clause-5 refusals, unexpected ops, and even an
@@ -90,8 +89,8 @@ impl KernelStoaHandler {
     /// Refuse + audit `mesh.envelope_denied` (all-`None` actors — a foreign
     /// principal that failed verification is attributed only by
     /// observation: the TLS-verified presenting endpoint + the CLAIMED
-    /// issuer when the payload decoded). An append failure here warns and
-    /// still refuses — the refusal is already the fail-closed outcome.
+    /// issuer, by the rule of [`claimed_issuer`]). An append failure here warns
+    /// and still refuses — the refusal is already the fail-closed outcome.
     async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> StoaResponse {
         if let Err(e) = self
             .kernel
@@ -134,22 +133,18 @@ fn now_unix() -> u64 {
 #[async_trait::async_trait]
 impl StoaHandler for KernelStoaHandler {
     async fn handle(&self, peer: MeshId, set: AuthorizedSet, request: StoaRequest) -> StoaResponse {
-        // The CLAIMED issuer for denial attribution — decoded, NOT verified
-        // ("" when the payload never decodes); the verified value replaces
-        // it the moment clauses 1–4 pass.
-        let issuer_claim = request
-            .envelope
-            .as_ref()
-            .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
-            .map(|p| p.issuer_device_uuid)
-            .unwrap_or_default();
         let Some(envelope) = request.envelope.as_ref() else {
             return self.deny(peer, "", "malformed").await;
         };
         // Clauses 1–4, fail-closed, against the CURRENT installed set.
         let verified = match verify_envelope(envelope, &self.local_endpoint_id, &set, now_unix()) {
             Ok(v) => v,
-            Err(e) => return self.deny(peer, &issuer_claim, e.reason()).await,
+            // Nothing is verified, so the row has the CLAIMED issuer. Every later
+            // refusal has the verified one.
+            Err(e) => {
+                let claimed = claimed_issuer(envelope);
+                return self.deny(peer, &claimed, e.reason()).await;
+            }
         };
         // The op decides clause 5's required grant (byzantion/4.2 — each
         // op's envelope must dominate the SAME grant the local gate for
@@ -234,7 +229,12 @@ impl KernelStoaHandler {
     ) -> StoaResponse {
         let response = match self
             .kernel
-            .query_audit_wire(query.since_sequence, query.limit, query.event_kind_filter)
+            .query_audit_wire(
+                query.since_sequence,
+                query.limit,
+                query.event_kind_filter,
+                proxenos_mesh::coord::MAX_FRAME_LEN as usize,
+            )
             .await
         {
             Ok(r) => r,
@@ -435,17 +435,25 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
             limit,
             event_kind_filter,
         };
-        match self
+        let asked = peer_device_uuid.clone();
+        let result = self
             .client
             .query_peer_audit(peer_device_uuid, grant_payload, on_behalf_of, request)
             .await
-        {
-            Ok(result) => Ok(PeerAuditReply {
-                origin_device_uuid: result.origin_device_uuid,
-                entries: result.response.map(|r| r.entries).unwrap_or_default(),
-            }),
-            Err(e) => Err(map_call_error(e)),
+            .map_err(map_call_error)?;
+        // The name is the peer's own word, so it goes no further when it is wrong.
+        if result.origin_device_uuid != asked {
+            return Err(PeerAuditError::Internal(
+                "the answer names another device than the one that was asked, so it is not shown"
+                    .into(),
+            ));
         }
+        let answer = result.response.unwrap_or_default();
+        Ok(PeerAuditReply {
+            origin_device_uuid: asked,
+            entries: answer.entries,
+            more: answer.more,
+        })
     }
 }
 
@@ -535,6 +543,7 @@ fn map_call_error(e: MeshCallError) -> PeerAuditError {
 mod tests {
     use super::*;
 
+    use prost::Message as _;
     use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog, build_event};
     use proxenos_capabilities::{
         CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, default_templates,
@@ -546,8 +555,8 @@ mod tests {
     use proxenos_mesh::coord::{read_frame, write_frame};
     use proxenos_mesh::stoa::stoa_response;
     use proxenos_mesh::{
-        KeepaliveConfig, MeshConfig, MeshSupervisor, StaticPeer, VerifierPolicy,
-        load_or_create_transport_key,
+        CapabilityEnvelopePayload, KeepaliveConfig, MeshConfig, MeshSupervisor, StaticPeer,
+        VerifierPolicy, load_or_create_transport_key,
     };
     use proxenos_mesh_cert::{
         CapabilityEnvelope, CapabilityKey, CertPayload, MeshRoot, SignedSnapshot, mint_envelope,
@@ -676,6 +685,28 @@ mod tests {
         static_peers: Vec<StaticPeer>,
         serve_inference: bool,
     ) -> Seat {
+        seat_behind(
+            dir,
+            root,
+            snapshot,
+            cap_seed,
+            static_peers,
+            serve_inference,
+            |handler| handler,
+        )
+        .await
+    }
+
+    /// [`seat`], with its stoa handler put behind another one.
+    async fn seat_behind(
+        dir: &Path,
+        root: &MeshRoot,
+        snapshot: &[u8],
+        cap_seed: Option<[u8; 32]>,
+        static_peers: Vec<StaticPeer>,
+        serve_inference: bool,
+        behind: fn(Arc<dyn StoaHandler>) -> Arc<dyn StoaHandler>,
+    ) -> Seat {
         // The seat's files are read in custody (Astra review A8-02).
         crate::custody_dir(dir);
         let mesh_dir = dir.join("mesh");
@@ -729,11 +760,11 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            stoa_handler: Some(Arc::new(KernelStoaHandler::new(
+            stoa_handler: Some(behind(Arc::new(KernelStoaHandler::new(
                 kernel.clone(),
                 local_id,
                 serve_inference,
-            ))),
+            )))),
             advertise_inference: serve_inference,
             // The stoa-focused harness serves no inference plane; the 4.3
             // two-seat e2e (inference.rs tests) builds its own seats with a
@@ -1314,6 +1345,198 @@ mod tests {
         s.run.await.unwrap();
     }
 
+    const ASKING: &str = "00000000-0000-4000-8000-0000000000da";
+    const ASKED: &str = "00000000-0000-4000-8000-0000000000db";
+
+    /// An asking seat and the one it asks, whose answers go through `behind`.
+    async fn two_seats(
+        dirs: &[tempfile::TempDir; 2],
+        behind: fn(Arc<dyn StoaHandler>) -> Arc<dyn StoaHandler>,
+    ) -> (Seat, Seat) {
+        let root = MeshRoot::generate();
+        let seeds = [[1u8; 32], [2u8; 32]];
+        let mut members = Vec::new();
+        for ((dir, seed), device) in dirs.iter().zip(&seeds).zip([ASKING, ASKED]) {
+            let key = load_or_create_transport_key(&dir.path().join("mesh/transport.key"));
+            let public = CapabilityKey::from_seed(seed).public_bytes().to_vec();
+            members.push(member_payload(key.unwrap().endpoint_id(), device, public));
+        }
+        let list = snapshot_bytes(&root, 1, &members);
+        let [asking, asked] = dirs;
+        let asked = seat_behind(
+            asked.path(),
+            &root,
+            &list,
+            Some(seeds[1]),
+            vec![],
+            true,
+            behind,
+        )
+        .await;
+        let peers = vec![StaticPeer {
+            id: asked.local_id,
+            relay_url: None,
+            hints: asked.bound.clone(),
+        }];
+        let asking = seat(asking.path(), &root, &list, Some(seeds[0]), peers, false).await;
+        (asking, asked)
+    }
+
+    async fn ask(
+        asking: &Seat,
+        since: Option<u64>,
+        kind: &str,
+    ) -> Result<PeerAuditReply, PeerAuditError> {
+        let grant = encode_delegated_grant(&CapabilityGrant::SystemMetadata).unwrap();
+        let session = uuid::Uuid::from_u128(42).to_string();
+        let ask =
+            asking
+                .dialer
+                .query_peer_audit(ASKED.into(), grant, session, since, 0, kind.into());
+        within("the answer", ask).await
+    }
+
+    /// Another device's log that is larger than one answer comes in parts, each entry
+    /// once and in order, with a kind filter and without. The serving seat records what
+    /// each answer held. An entry that no answer holds comes without its payload and
+    /// with its size, and the read goes on behind it.
+    #[tokio::test]
+    async fn a_peers_log_larger_than_one_answer_is_read_in_parts() {
+        const MIB: usize = 1024 * 1024;
+        let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        let (asking, asked) = two_seats(&dirs, |handler| handler).await;
+        let mut written = Vec::new();
+        for size in [MIB, MIB, MIB, MIB, 5 * MIB, 10] {
+            let event = proxenos_audit::AuditEvent {
+                kind: "a.test".into(),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+                payload: vec![7; size],
+            };
+            let entry = asked.kernel.audit.append(event).await.unwrap();
+            written.push((entry.sequence, size));
+        }
+
+        let mut sent = Vec::new();
+        for kind in ["a.test", ""] {
+            let (mut entries, mut since, mut answers) = (Vec::new(), None, 0);
+            loop {
+                answers += 1;
+                assert!(answers < 20, "{kind:?}: the read does not end");
+                let answer = ask(&asking, since, kind).await.unwrap();
+                assert_eq!(answer.origin_device_uuid, ASKED);
+                sent.push(answer.entries.len());
+                since = answer.entries.last().map(|last| last.sequence);
+                entries.extend(answer.entries);
+                if !answer.more.expect("this seat always says") {
+                    break;
+                }
+                assert!(since.is_some(), "{kind:?}: an empty answer leads nowhere");
+            }
+            assert!(answers > 1, "{kind:?}: one answer does not hold them");
+            assert!(
+                entries.is_sorted_by(|a, b| a.sequence < b.sequence),
+                "{kind:?}: each entry once, in order"
+            );
+            let read: Vec<_> = entries
+                .iter()
+                .filter(|e| e.event_kind == "a.test")
+                .map(|e| match e.payload_bytes_left_out {
+                    None => (e.sequence, e.payload.len()),
+                    Some(size) => {
+                        assert!(e.payload.is_empty(), "{kind:?}");
+                        assert_eq!(size as usize, 5 * MIB, "{kind:?}: only the largest");
+                        (e.sequence, size as usize)
+                    }
+                })
+                .collect();
+            assert_eq!(read, written, "{kind:?}");
+        }
+
+        let recorded: Vec<_> = full_chain(&asked.kernel)
+            .await
+            .iter()
+            .filter(|e| e.event_kind == "mesh.stoa_served")
+            .map(|e| audit_proto::MeshStoaServedPayload::decode(e.payload.as_slice()).unwrap())
+            .map(|served| served.entries_returned as usize)
+            .collect();
+        assert_eq!(recorded, sent, "the serving seat records what it sent");
+        for seat in [asking, asked] {
+            seat.token.cancel();
+            seat.run.await.unwrap();
+        }
+    }
+
+    /// Gives its seat's answers under another device's name.
+    struct OtherName(Arc<dyn StoaHandler>);
+
+    const CLAIMED: &str = "00000000-0000-4000-8000-0000000000ee";
+
+    #[async_trait::async_trait]
+    impl StoaHandler for OtherName {
+        async fn handle(
+            &self,
+            peer: MeshId,
+            set: AuthorizedSet,
+            request: StoaRequest,
+        ) -> StoaResponse {
+            let mut answer = self.0.handle(peer, set, request).await;
+            match &mut answer.body {
+                Some(stoa_response::Body::QueryAudit(r)) => r.origin_device_uuid = CLAIMED.into(),
+                Some(stoa_response::Body::QueryPools(r)) => r.origin_device_uuid = CLAIMED.into(),
+                other => panic!("the seat serves both reads, got {other:?}"),
+            }
+            answer
+        }
+    }
+
+    /// An answer that names another device than the one that was asked is not used, for
+    /// the log and for the pools, and the name that it claims is neither in the error
+    /// nor in this seat's log.
+    #[tokio::test]
+    async fn an_answer_in_another_devices_name_is_refused() {
+        let (log, _guard) = crate::keryx::tests::logged();
+        let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        let (asking, asked) = two_seats(&dirs, |handler| Arc::new(OtherName(handler))).await;
+
+        let Err(refused) = ask(&asking, None, "").await else {
+            panic!("the answer is refused");
+        };
+        assert!(
+            matches!(&refused, PeerAuditError::Internal(why) if why
+                == "the answer names another device than the one that was asked, so it is not shown"),
+            "{refused:?}"
+        );
+
+        let view = Arc::new(proxenos_pools::FleetView::new(Duration::from_secs(30)));
+        let mut puller = crate::fleet::FleetPuller::new(
+            asking.status.clone(),
+            asking.client.clone(),
+            view.clone(),
+            asking.kernel.audit.clone(),
+        );
+        let status = proxenos_mesh::PeerStatus {
+            device_uuid: ASKED.to_string(),
+            endpoint_id: asked.local_id,
+            present: true,
+            rtt_ms: None,
+            path_changes: 0,
+            advertises_inference: true,
+        };
+        within("the pull", puller.pass_over(vec![status])).await;
+        assert!(view.read(time::OffsetDateTime::now_utc()).is_empty());
+
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert!(logged.contains("fleet-view pull failed"), "{logged}");
+        assert!(!logged.contains(CLAIMED), "{logged}");
+        for seat in [asking, asked] {
+            seat.token.cancel();
+            seat.run.await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn a2a_two_seat_end_to_end() {
         let root = MeshRoot::generate();
@@ -1798,6 +2021,31 @@ mod tests {
         env.sig[0] ^= 0xff;
         let resp = present(&c_conn, Some(env), query_op()).await;
         assert_eq!(refused_reason(&resp), "bad_signature");
+
+        // An issuer that is no device uuid: refused, and its row does not hold the text.
+        let claim = "x".repeat(100_000);
+        let env = mint(
+            &a_key,
+            &claim,
+            "00000000-0000-4000-8000-0000000000db",
+            grant.clone(),
+            now - 60,
+            now + 3600,
+        );
+        let resp = present(&c_conn, Some(env), query_op()).await;
+        assert_eq!(refused_reason(&resp), "unknown_issuer");
+        let rows = full_chain(&b.kernel).await;
+        let row = rows.last().unwrap();
+        assert_eq!(row.event_kind, "mesh.envelope_denied");
+        assert_eq!(
+            audit_proto::MeshEnvelopeDeniedPayload::decode(row.payload.as_slice()).unwrap(),
+            audit_proto::MeshEnvelopeDeniedPayload {
+                reason: "unknown_issuer".into(),
+                presenting_endpoint_id: hex(&id_c),
+                issuer_device_uuid: String::new(),
+                suppressed: 0,
+            }
+        );
 
         // clause 5, insufficient: cross-variant grants never dominate.
         let other = encode_delegated_grant(&CapabilityGrant::TaskManage).unwrap();

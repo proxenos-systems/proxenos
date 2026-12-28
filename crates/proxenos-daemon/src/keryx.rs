@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use prost::Message as _;
 use proxenos_audit::{AuditLog, build_event};
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_ipc::MeshId;
@@ -20,9 +19,7 @@ use proxenos_kernel::seat_states::Outcome;
 use proxenos_kernel::stoa::{encode_delegated_grant, enforce_envelope_grant};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh::keryx::{Artifact, HandedSet, Heard, Posture, SetToGive, Standing, State};
-use proxenos_mesh::{
-    AuthorizedSet, CapabilityEnvelopePayload, KeryxHandler, SavedList, verify_envelope,
-};
+use proxenos_mesh::{AuthorizedSet, KeryxHandler, SavedList, verify_envelope};
 use proxenos_mesh_cert::CapabilityEnvelope;
 use proxenos_proto::audit as audit_proto;
 use tokio::sync::mpsc;
@@ -30,7 +27,7 @@ use tokio::sync::mpsc;
 use crate::grants::SetRecord;
 use crate::grants::refusal_budget::{RefusalBudget, RowVerdict};
 use crate::keryx_task::{Asked, answered};
-use crate::mesh::hex;
+use crate::mesh::{claimed_issuer, hex};
 
 /// Rows for one seat's refused proofs in [`REFUSAL_WINDOW_SECS`]: enough to show that
 /// the reason changed, and a seat that dials in a loop cannot fill the chain.
@@ -133,13 +130,10 @@ impl KernelKeryxHandler {
             return;
         };
         tracing::warn!(target: "mesh", peer = %hex(&peer), reason, suppressed, "keryx proof refused");
-        let claimed = CapabilityEnvelopePayload::decode(envelope.payload.as_slice())
-            .map(|payload| payload.issuer_device_uuid)
-            .unwrap_or_default();
         let row = audit_proto::MeshEnvelopeDeniedPayload {
             reason: reason.to_owned(),
             presenting_endpoint_id: hex(&peer),
-            issuer_device_uuid: claimed,
+            issuer_device_uuid: claimed_issuer(envelope),
             suppressed,
         };
         let event = build_event(row, None, None, None, None);

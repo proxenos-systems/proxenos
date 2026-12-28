@@ -178,8 +178,8 @@ impl DaemonSession {
     /// daemon answers oddly (a wire error, an odd frame) reports CONNECTED,
     /// with a WARN: the session stays in the slot, so the frontend must keep
     /// showing it — an error here would read as disconnected there
-    /// (`transition`'s catch) and clear the jobs list while the job watchers
-    /// keep polling the kept session.
+    /// (`transition`'s catch) and hide the jobs while the job watchers keep
+    /// polling the kept session.
     fn status_after(&self, ping: Result<proto::server_frame::Body, AppError>) -> DaemonStatus {
         match ping {
             Ok(_) => self.status(),
@@ -899,7 +899,7 @@ mod tests {
 
     /// ...and a ping a live daemon answers oddly keeps the session AND reports
     /// it connected. An error here would read as disconnected in the
-    /// frontend (`transition`'s catch clears the jobs list) while the slot
+    /// frontend (`transition`'s catch, which hides the jobs) while the slot
     /// kept the session and its job watchers kept polling it.
     #[tokio::test]
     async fn a_status_ping_answered_oddly_keeps_the_live_session() {

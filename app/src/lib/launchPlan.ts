@@ -43,3 +43,13 @@ export function unknownScratchNotes(roles: LaunchRoleView[]): string[] {
     .filter((x) => !x.known && x.temporary)
     .map((x) => `${x.guest_path} starts empty and is lost when the sandbox ends.`);
 }
+
+/** The line of a launch that runs: how long it has taken and, for a recipe
+ * with a setup step, why the first one takes a while. */
+export function startingLine(elapsedMs: number, hasSetup: boolean): string {
+  const secs = Math.max(0, Math.floor(elapsedMs / 1000));
+  const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+  return hasSetup
+    ? `Starting, ${clock}. The first launch may download the agent, which can take a few minutes.`
+    : `Starting, ${clock}.`;
+}

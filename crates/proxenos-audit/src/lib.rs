@@ -133,6 +133,72 @@ pub struct AuditQuery {
     pub actor_sandbox: Option<SandboxId>,
 }
 
+/// The most that an entry takes on the wire beside its kind and its payload: the ids,
+/// the sequence, the time, the actors, and the tags and lengths around them. The
+/// kernel, which builds the wire form, checks it.
+pub const ENTRY_FRAME_BYTES: usize = 320;
+
+/// The first part of a query's entries, as much as one answer holds.
+#[derive(Debug, Clone, Default)]
+pub struct AuditPage {
+    /// The entries, in order.
+    pub rows: Vec<AuditPageRow>,
+    /// Whether matching entries stand after the last row, as of the same read.
+    pub more: bool,
+}
+
+/// One entry of an [`AuditPage`].
+#[derive(Debug, Clone)]
+pub struct AuditPageRow {
+    /// The entry as it is in the log, except for a payload that was left out.
+    pub entry: AuditEntry,
+    /// The payload's size, when it alone is too large for one answer. The entry's
+    /// payload is empty then.
+    pub payload_bytes_left_out: Option<u64>,
+}
+
+/// Fills an [`AuditPage`] up to its two bounds.
+struct PageCut {
+    page: AuditPage,
+    max_rows: usize,
+    bytes_left: usize,
+    max_bytes: usize,
+}
+
+impl PageCut {
+    fn new(max_rows: u32, max_bytes: usize) -> Self {
+        Self {
+            page: AuditPage::default(),
+            max_rows: max_rows as usize,
+            bytes_left: max_bytes,
+            max_bytes,
+        }
+    }
+
+    /// Take the next entry. `false`: the page is full, and this entry is not in it.
+    /// An entry that would not fit an empty page either comes without its payload, so
+    /// a reader always gets past it.
+    fn take(&mut self, mut entry: AuditEntry) -> bool {
+        let mut size = ENTRY_FRAME_BYTES + entry.event_kind.len() + entry.payload.len();
+        let mut left_out = None;
+        if size > self.max_bytes {
+            size -= entry.payload.len();
+            left_out = Some(entry.payload.len() as u64);
+            entry.payload = Vec::new();
+        }
+        if self.page.rows.len() == self.max_rows || size > self.bytes_left {
+            self.page.more = true;
+            return false;
+        }
+        self.bytes_left -= size;
+        self.page.rows.push(AuditPageRow {
+            entry,
+            payload_bytes_left_out: left_out,
+        });
+        true
+    }
+}
+
 /// Outcome of [`AuditLog::verify_chain`].
 #[derive(Debug, Clone)]
 pub struct ChainVerification {
@@ -175,6 +241,28 @@ pub trait AuditLog: Send + Sync {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError>;
     /// Query entries with the given filter.
     async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError>;
+    /// The first entries of `filter`, at most its `limit` (none: every one) and at most
+    /// `max_bytes` on the wire, each counted with [`ENTRY_FRAME_BYTES`].
+    /// [`SqliteAuditLog`] takes no entry after the first that does not fit; SQLx may have
+    /// fetched some more rows by then. This default, for a test fake, asks its `query`
+    /// for all of them first.
+    async fn query_page(
+        &self,
+        filter: AuditQuery,
+        max_bytes: usize,
+    ) -> Result<AuditPage, AuditError> {
+        let mut cut = PageCut::new(filter.limit.unwrap_or(u32::MAX), max_bytes);
+        let one_more = AuditQuery {
+            limit: filter.limit.map(|limit| limit.saturating_add(1)),
+            ..filter
+        };
+        for entry in self.query(one_more).await? {
+            if !cut.take(entry) {
+                break;
+            }
+        }
+        Ok(cut.page)
+    }
     /// Walk the chain and confirm every entry's `prev_hash` and
     /// `entry_hash` are consistent. With `fast = true`, only the last
     /// 1000 entries are checked (plus the boundary entry before them).

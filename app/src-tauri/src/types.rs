@@ -223,7 +223,8 @@ pub struct RouteDecision {
     pub target: String,
     /// `"alias"` | `"model"` | `"unresolved"`.
     pub resolution: String,
-    /// `"decided"` | `"no_eligible"` | `"unresolved"`.
+    /// `"decided"` | `"no_eligible"` | `"unresolved"`; `"—"` when the payload
+    /// was left out.
     pub outcome: String,
     /// The selected pool; `None` unless decided.
     pub selected_pool_id: Option<String>,
@@ -232,7 +233,7 @@ pub struct RouteDecision {
     /// Chain length (decided) / near-miss count (no_eligible) / 0.
     pub candidate_count: u32,
     /// Structural attribution: `"host-loopback"` / `"sandbox:<id>"`;
-    /// `None` for a dry-run.
+    /// `None` for a dry-run; `"—"` when the payload was left out.
     pub requestor_context: Option<String>,
 }
 

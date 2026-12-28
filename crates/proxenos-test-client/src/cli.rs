@@ -39,12 +39,15 @@ pub enum Command {
     OpenSession,
     /// Open a session, call `GetIdentity`, print the response, then close.
     GetIdentity,
-    /// Open a session, query the audit log, print the entries, then close.
+    /// Open a session, query the audit log, print the entries, then close. When
+    /// more entries may follow, a line on stderr says where to go on. The exit
+    /// status is 3 when the daemon ended the answer before `--limit` entries.
     QueryAudit {
         /// Return entries with `sequence > since`.
         #[arg(long)]
         since: Option<u64>,
-        /// Cap the number of entries returned (server also caps at 10_000).
+        /// Cap the number of entries returned (the server also caps at 10_000,
+        /// and at what fits one answer).
         #[arg(long, default_value_t = 100)]
         limit: u32,
         /// Filter by `event_kind`. Empty string means no filter.
@@ -153,8 +156,9 @@ pub enum PeerCommand {
         /// Return entries with `sequence > since`.
         #[arg(long)]
         since: Option<u64>,
-        /// Cap the number of entries returned (the serving seat also caps
-        /// at 10_000).
+        /// Cap the number of entries returned (the serving seat also caps at
+        /// 10_000, and at what fits one answer; `more` says whether entries
+        /// follow, `null` when an older seat does not say).
         #[arg(long, default_value_t = 100)]
         limit: u32,
         /// Filter by `event_kind`. Empty string means no filter.

@@ -8,14 +8,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
+use prost::Message as _;
 use proxenos_audit::{
     AuditEntry, AuditError, AuditEvent, AuditQuery, ChainVerification, SqliteAuditLog,
 };
 use proxenos_capabilities::codec::encode_grant;
 use proxenos_grants::{DEFAULT_MAX_SET_STALENESS_SECS, GrantLedger, LedgerError};
 use proxenos_mesh::{
-    KeepaliveConfig, KeryxClient, KeryxError, MeshConfig, MeshSupervisor, StaticPeer,
-    VerifierPolicy, load_or_create_transport_key,
+    CapabilityEnvelopePayload, KeepaliveConfig, KeryxClient, KeryxError, MeshConfig,
+    MeshSupervisor, StaticPeer, VerifierPolicy, load_or_create_transport_key,
 };
 use proxenos_mesh_cert::{
     CapabilityKey, CertPayload, DeviceCert, GRANT_SET_PROFILE_V1, GrantSet, MeshRoot,
@@ -319,6 +320,13 @@ async fn a_proof_is_the_peers_own_and_for_this_protocol() {
             rig.envelope(1, STRANGER, SEAT, &Keryx),
             "unknown_issuer",
             STRANGER,
+        ),
+        (
+            "an issuer that is no device uuid",
+            2,
+            rig.envelope(1, &"x".repeat(1000), SEAT, &Keryx),
+            "unknown_issuer",
+            "",
         ),
         (
             "the audit read's grant",

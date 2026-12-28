@@ -911,7 +911,7 @@ async fn a_shutdown_mid_setup_still_answers_a_setup_that_failed() {
     match answer.body {
         Some(proto::server_frame::Body::Error(e)) => {
             assert!(
-                e.message.contains("setup command failed in sandbox"),
+                e.message.contains("is still running: destroy it before"),
                 "{e:?}"
             );
         }

@@ -3,12 +3,13 @@
 
 import SwiftUI
 
-/// Every glyph the review draws, one case per meaning. Rows, the status
-/// header and the icon guide take a glyph by value, so a row cannot show a
-/// glyph the guide does not list without an edit here. A symbol with two
-/// meanings is two cases, and the guide shows each with its own example.
-/// No scanner enforces this: a row file could still call
-/// `Image(systemName:)` with a literal, and review is what catches it.
+/// Every glyph the review and the main screen's Renew button draw, one case
+/// per meaning. Rows, the status header, that button and the icon guide take
+/// a glyph by value, so a row cannot show a glyph the guide does not list
+/// without an edit here. A symbol with two meanings is two cases, and the
+/// guide shows each with its own example. No scanner enforces this: a row
+/// file could still call `Image(systemName:)` with a literal, and review is
+/// what catches it.
 enum ApprovalGlyph: CaseIterable {
     case signingBlocked
     case grantsRevoked
@@ -23,6 +24,7 @@ enum ApprovalGlyph: CaseIterable {
     case nameAlreadyUsed
     case details
     case sign
+    case renew
     case recordsIntact
     case recordsRecovered
     case recordsLost
@@ -41,6 +43,7 @@ enum ApprovalGlyph: CaseIterable {
         case .nameAlreadyUsed: return "person.crop.circle.badge.questionmark"
         case .details: return "info.circle"
         case .sign: return "signature"
+        case .renew: return "calendar.badge.clock"
         case .recordsIntact: return "checkmark.shield.fill"
         case .recordsLost: return "xmark.shield.fill"
         case .restoreCheck: return "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90"
@@ -65,6 +68,7 @@ enum ApprovalGlyph: CaseIterable {
         case .nameAlreadyUsed: return "Local name already used"
         case .details: return "Details"
         case .sign: return "Sign the whole request"
+        case .renew: return ApprovalShortCopy.renew
         case .recordsIntact: return "Records intact"
         case .recordsRecovered: return "Records recovered"
         case .recordsLost: return "Records lost or unreadable"
@@ -94,6 +98,7 @@ enum ApprovalGlyph: CaseIterable {
         case .nameAlreadyUsed: return "Name “workstation” is already used"
         case .details: return "the button beside a change"
         case .sign: return GrantDiff.approveTitle(epoch: 5, diff: nil)
+        case .renew: return "the button on the main screen"
         case .recordsIntact: return "Baseline intact"
         case .recordsRecovered: return "Baseline recovered"
         case .recordsLost: return "Baseline lost"

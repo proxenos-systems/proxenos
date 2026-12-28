@@ -67,11 +67,17 @@ async fn run() -> anyhow::Result<std::process::ExitCode> {
     };
 
     let open_resp = open_session(&mut conn).await?;
+    let mut cut_short = false;
     let result: Value = match &args.command {
         cli::Command::OpenSession => open_session_to_json(&open_resp),
         cli::Command::GetIdentity => get_identity(&mut conn).await?,
         cli::Command::QueryAudit { since, limit, kind } => {
-            query_audit(&mut conn, *since, *limit, kind).await?
+            let answer = query_audit(&mut conn, *since, *limit, kind).await?;
+            if let Some(hint) = more_hint(&answer) {
+                eprintln!("{hint}");
+            }
+            cut_short = ended_before_the_limit(&answer, *limit);
+            Value::Array(answer.entries.iter().map(audit_entry_to_json).collect())
         }
         cli::Command::Cap(cmd) => cap_dispatch(&mut conn, cmd).await?,
         cli::Command::Cred(cmd) => cred_dispatch(&mut conn, cmd).await?,
@@ -112,6 +118,9 @@ async fn run() -> anyhow::Result<std::process::ExitCode> {
         eprintln!("{record}");
     } else {
         println!("{record}");
+    }
+    if cut_short {
+        return Ok(std::process::ExitCode::from(CUT_SHORT_STATUS));
     }
     // The commands that report a run rather than a value: the exec
     // driver's verdict, and an attach's program status, ride the exit
@@ -196,12 +205,30 @@ async fn get_identity(conn: &mut Connection) -> anyhow::Result<Value> {
     }
 }
 
+/// `query-audit`'s exit status when the daemon ended the answer before `--limit`
+/// rows: the rows on stdout are not all that match, and a script must not take
+/// them for all.
+const CUT_SHORT_STATUS: u8 = 3;
+
+/// The line for stderr when rows may follow the answer. An older daemon does not
+/// say, so it gets the line too.
+fn more_hint(answer: &proto::QueryAuditLogResponse) -> Option<String> {
+    let last = answer.entries.last()?.sequence;
+    (answer.more != Some(false)).then(|| format!("there may be more: go on with --since {last}"))
+}
+
+/// Whether the daemon says that rows follow although `limit` was not reached. `0` is
+/// the server's own cap, never the caller's wish.
+fn ended_before_the_limit(answer: &proto::QueryAuditLogResponse, limit: u32) -> bool {
+    answer.more == Some(true) && (limit == 0 || answer.entries.len() < limit as usize)
+}
+
 async fn query_audit(
     conn: &mut Connection,
     since: Option<u64>,
     limit: u32,
     kind: &str,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<proto::QueryAuditLogResponse> {
     let frame = proto::ClientFrame {
         request_id: 3,
         body: Some(proto::client_frame::Body::QueryAudit(
@@ -215,9 +242,7 @@ async fn query_audit(
     conn.send(&frame).await.context("send QueryAudit")?;
     let resp: proto::ServerFrame = recv_or_eof(conn, "QueryAudit").await?;
     match resp.body {
-        Some(proto::server_frame::Body::QueryAudit(q)) => Ok(Value::Array(
-            q.entries.iter().map(audit_entry_to_json).collect(),
-        )),
+        Some(proto::server_frame::Body::QueryAudit(q)) => Ok(q),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to QueryAudit: {other:?}")),
     }
@@ -249,31 +274,35 @@ async fn peer_dispatch(conn: &mut Connection, cmd: &cli::PeerCommand) -> anyhow:
             conn.send(&frame).await.context("send QueryPeerAudit")?;
             let resp: proto::ServerFrame = recv_or_eof(conn, "QueryPeerAudit").await?;
             match resp.body {
-                Some(proto::server_frame::Body::QueryPeerAudit(q)) => {
-                    let entries: Vec<Value> = q
-                        .entries
-                        .iter()
-                        .map(|e| {
-                            let mut v = audit_entry_to_json(e);
-                            if let Value::Object(map) = &mut v {
-                                map.insert(
-                                    "origin_device_uuid".to_string(),
-                                    Value::String(q.origin_device_uuid.clone()),
-                                );
-                            }
-                            v
-                        })
-                        .collect();
-                    Ok(json!({
-                        "origin_device_uuid": q.origin_device_uuid,
-                        "entries": entries,
-                    }))
-                }
+                Some(proto::server_frame::Body::QueryPeerAudit(q)) => Ok(peer_audit_to_json(&q)),
                 Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
                 other => Err(anyhow!("unexpected response to QueryPeerAudit: {other:?}")),
             }
         }
     }
+}
+
+/// `more` is `null` when the serving seat does not say.
+fn peer_audit_to_json(q: &proto::QueryPeerAuditLogResponse) -> Value {
+    let entries: Vec<Value> = q
+        .entries
+        .iter()
+        .map(|e| {
+            let mut v = audit_entry_to_json(e);
+            if let Value::Object(map) = &mut v {
+                map.insert(
+                    "origin_device_uuid".to_string(),
+                    Value::String(q.origin_device_uuid.clone()),
+                );
+            }
+            v
+        })
+        .collect();
+    json!({
+        "origin_device_uuid": q.origin_device_uuid,
+        "entries": entries,
+        "more": q.more,
+    })
 }
 
 /// The fleet-view read (byzantion/4.2, tag 97): THIS seat's RAM view,
@@ -542,7 +571,10 @@ fn open_session_to_json(r: &proto::OpenSessionResponse) -> Value {
 }
 
 fn audit_entry_to_json(e: &proto::AuditEntry) -> Value {
-    let payload = decode_payload(&e.event_kind, &e.payload);
+    let payload = match e.payload_bytes_left_out {
+        None => decode_payload(&e.event_kind, &e.payload),
+        Some(size) => json!({ "payload_bytes_left_out": size }),
+    };
     json!({
         "id": e.id,
         "sequence": e.sequence,
@@ -5856,6 +5888,61 @@ mod audit_payload_tests {
     //! would be unreadable on the fleet again, the 2.3 gap this closes.
 
     use super::*;
+
+    fn answer(rows: u64, more: Option<bool>) -> proto::QueryAuditLogResponse {
+        proto::QueryAuditLogResponse {
+            entries: (1..=rows)
+                .map(|sequence| proto::AuditEntry {
+                    sequence,
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+        }
+    }
+
+    /// `query-audit` prints an array, so it says on stderr that entries may follow, and
+    /// has its own exit status when the daemon, not `--limit`, ended the answer.
+    #[test]
+    fn query_audit_says_when_entries_may_follow() {
+        let hint = Some("there may be more: go on with --since 2".to_string());
+        for (rows, more, limit, says, cut) in [
+            (2, Some(true), 2, &hint, false),
+            (2, Some(true), 3, &hint, true),
+            (2, Some(true), 0, &hint, true),
+            (2, Some(false), 2, &None, false),
+            (2, None, 3, &hint, false),
+            (0, None, 3, &None, false),
+        ] {
+            let answer = answer(rows, more);
+            assert_eq!(&more_hint(&answer), says, "{rows} {more:?}");
+            let ended = ended_before_the_limit(&answer, limit);
+            assert_eq!(ended, cut, "{rows} {more:?} {limit}");
+        }
+    }
+
+    /// `peer audit` prints `more` as it came, `null` when the serving seat did not say,
+    /// and the size of a payload that was left out in the payload's place.
+    #[test]
+    fn peer_audit_prints_more_and_the_size_of_a_payload_left_out() {
+        for (more, printed) in [
+            (Some(true), json!(true)),
+            (Some(false), json!(false)),
+            (None, Value::Null),
+        ] {
+            let mut entries = answer(1, None).entries;
+            entries[0].payload_bytes_left_out = Some(9_000_000);
+            let v = peer_audit_to_json(&proto::QueryPeerAuditLogResponse {
+                origin_device_uuid: "a-device".into(),
+                entries,
+                more,
+            });
+            assert_eq!(v["more"], printed);
+            assert_eq!(v["entries"][0]["origin_device_uuid"], "a-device");
+            let payload = json!({ "payload_bytes_left_out": 9_000_000 });
+            assert_eq!(v["entries"][0]["payload"], payload);
+        }
+    }
 
     #[test]
     fn decode_payload_renders_the_fleet_evidence_kinds_field_by_field() {

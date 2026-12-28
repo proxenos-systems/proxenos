@@ -86,6 +86,16 @@ comes back gets one connection for all of them
 agent leg still dials in parallel there, so the accepted residual above is now the
 agent leg's alone.
 
+*Since 2026-12-28 (release-readiness):* both legs look a request's device up at the same two
+points. When the shared dial has failed, an agent request that waited for it looks its device
+up again, as the ssh one does. And when a request's own dial registers its connection, the
+loop looks once more: if the device has moved to another endpoint by then, the request ends as
+unreachable with no stream opened, and the connection stays for the device that is there now.
+A list that comes while the stream is being opened, at most 30 s, is still not seen by that
+request. Pinned by `a_parked_agent_request_follows_its_device_to_another_endpoint`,
+`a_parked_agent_request_ends_when_its_device_has_left_the_member_list` and
+`a_dial_opens_no_stream_when_its_device_moved_meanwhile`.
+
 **A known limit.** While that shared second attempt runs, a new SSH session waits for
 it, up to 30 seconds, also when the machine is already back through another relay.
 Before, it dialed there at once: the first new session did, and a second one waited

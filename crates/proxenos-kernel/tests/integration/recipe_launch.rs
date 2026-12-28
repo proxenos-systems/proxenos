@@ -3420,7 +3420,8 @@ async fn a_failed_setup_keeps_the_folder_and_says_so() {
         panic!("expected SetupCommandFailed, got {err}");
     };
     assert!(
-        err.to_string().contains("destroy it before relaunching"),
+        err.to_string()
+            .contains("destroy it before you launch this recipe again"),
         "{err}"
     );
     let again = recipe_launch(&h.kernel, h.user, h.session, id, params())

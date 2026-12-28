@@ -309,6 +309,20 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
         ("re-mint, nothing changed",
          model(diff: emptyDiff(unchanged: [seatMember])),
          { !($0.diff?.hasChanges ?? true) }),
+        ("a renewal prepared here",
+         {
+             let m = CeremonyModel(
+                store: InMemoryBaselineStore(
+                    baseline: Baseline(
+                        lastSignedEpoch: 3, members: [seatMember, wordsMember],
+                        signedRequestDigests: [:], relays: [fsn1, beta],
+                        petnames: [seat: longName], keyHistory: .whole)),
+                files: .temporary(),
+                root: RootKey(stored: { _ in nil }, loadOrCreate: { _ in SoftwareSigner() }))
+             m.renew()
+             return m
+         }(),
+         { $0.origin == .thisPhone && $0.diff?.unchanged.count == 2 }),
         ("refusal banner",
          model(
             existing: [.init(uuid: fixtureUUID("ghost"), endpointIDHex: endpoint(9))],
@@ -571,9 +585,14 @@ struct ApprovalScreenGlyphs {
             for size in sizes {
                 let at = "\(Int(width)) pt, \(size)"
                 expectWhole(counted(IconGuideRows(), size, phoneWidth: width), "icon guide, \(at)")
-                expectWhole(
-                    counted(ReviewHeader(pendingEpoch: .max), size, phoneWidth: width),
-                    "header, \(at)")
+                for origin in [RequestOrigin.file, .thisPhone] {
+                    expectWhole(
+                        counted(
+                            ReviewHeader(origin: origin, pendingEpoch: .max), size,
+                            phoneWidth: width),
+                        "header, \(origin), \(at)")
+                }
+                expectWhole(counted(RenewRows {}, size, phoneWidth: width), "renew, \(at)")
             }
         }
         for (name, model, shows) in cases() {
@@ -663,7 +682,7 @@ func drawnLengths(of rows: some View) -> [Int] {
 }
 
 @MainActor
-private func drawnTexts(of rows: some View) -> [DrawnText] {
+func drawnTexts(of rows: some View) -> [DrawnText] {
     let record = DrawnLengths()
     let renderer = ImageRenderer(
         content: VStack(alignment: .leading) { rows }

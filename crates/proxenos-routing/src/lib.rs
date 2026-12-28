@@ -56,7 +56,8 @@ pub use state::{InFlightGuard, RouterState};
 pub use types::{
     AliasTarget, ApiFlavor, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, RemoteOrigin,
     Resolution, ResolvedKind, RouteAlias, RouteCandidate, RouteDecision, RouteExplanation,
-    RouteRequest, flavor_admits_kind, policy_preset_from_str, policy_preset_str, resolve,
+    RouteRequest, TARGET_MAX_BYTES, TARGET_TOO_LONG, flavor_admits_kind, policy_preset_from_str,
+    policy_preset_str, resolve,
 };
 // Re-export the pool-registry types that appear in routing's public API so
 // downstream crates import them from one place.

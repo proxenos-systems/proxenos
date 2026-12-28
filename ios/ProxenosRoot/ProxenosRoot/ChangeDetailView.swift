@@ -290,7 +290,7 @@ struct ChangeDetailRows: View {
                     GrantChangeHeader(change: change, set: set)
                     GrantChangeCard(model: model, change: change, set: set)
                 }
-                Text(verbatim: ApprovalShortCopy.fromAFile)
+                Text(verbatim: model.origin.words)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 step("Previous", to: index - 1, in: changes)

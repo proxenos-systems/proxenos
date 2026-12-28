@@ -15,10 +15,13 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use anyhow::Context;
+use prost::Message as _;
 use proxenos_audit::{AuditEvent, AuditLog, build_event};
 use proxenos_mesh::{
-    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, StaticPeer, VerifierPolicy,
+    CapabilityEnvelopePayload, CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, StaticPeer,
+    VerifierPolicy,
 };
+use proxenos_mesh_cert::{CapabilityEnvelope, is_canonical_device_uuid};
 use proxenos_proto::audit as audit_proto;
 
 use crate::config::MeshFileConfig;
@@ -288,6 +291,18 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
 }
 
 pub(crate) use proxenos_types::hex;
+
+/// The issuer that a refused envelope claims, for the refusal's audit row: `""` when it
+/// has no readable payload, or claims something that is no device uuid. Nothing is
+/// verified here. The sender chooses that text and the row is permanent, so only the one
+/// form that a member's uuid has goes in.
+pub(crate) fn claimed_issuer(envelope: &CapabilityEnvelope) -> String {
+    CapabilityEnvelopePayload::decode(envelope.payload.as_slice())
+        .map(|payload| payload.issuer_device_uuid)
+        .ok()
+        .filter(|claim| is_canonical_device_uuid(claim))
+        .unwrap_or_default()
+}
 
 fn decode_hex32(s: &str) -> Option<[u8; 32]> {
     // Every character a hex digit: `from_str_radix` alone takes a leading `+`.

@@ -13,6 +13,7 @@
 use crate::handshake::{
     Harness, HarnessSeams, expect_error, find_seeded_cap, open_session, recv_frame,
 };
+use proxenos_audit::AuditQuery;
 use proxenos_kernel::error_codes;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::routing as routing_proto;
@@ -391,6 +392,46 @@ async fn dry_run_decides_filters_and_resolves_aliases() {
     match dry_run_outcome(&mut conn, 7, &cap, "fast", 0).await {
         proto::route_dry_run_response::Outcome::Decided(_) => {}
         other => panic!("the alias resolves to its model: {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The dry run has the endpoint's limit on a model name: 4,096 bytes are routed and
+/// logged, one more is a `bad_request` without a row, in wide characters too.
+#[tokio::test]
+async fn dry_run_refuses_a_model_name_over_the_limit() {
+    let h = Harness::start_with_seams(HarnessSeams {
+        pool_registry: true,
+        route_alias_registry: true,
+        ..Default::default()
+    })
+    .await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "pool_manage").await;
+    let rows = async || {
+        let query = AuditQuery {
+            event_kind: Some("route.decided".into()),
+            ..Default::default()
+        };
+        h.kernel.audit.query(query).await.unwrap().len()
+    };
+
+    let longest = "m".repeat(4096);
+    match dry_run_outcome(&mut conn, 3, &cap, &longest, 0).await {
+        proto::route_dry_run_response::Outcome::Unresolved(u) => assert_eq!(u.target, longest),
+        other => panic!("expected Unresolved, got {other:?}"),
+    }
+    assert_eq!(rows().await, 1);
+
+    for (id, over) in [(4, "m".repeat(4097)), (5, "\u{e9}".repeat(2049))] {
+        let over = dry_run_frame(id, &cap, &over, 0);
+        conn.send(&over).await.unwrap();
+        let msg = expect_error(&mut conn, id, error_codes::BAD_REQUEST).await;
+        assert_eq!(msg, "the model name is longer than 4096 bytes");
+        assert_eq!(rows().await, 1);
     }
 
     drop(conn);
