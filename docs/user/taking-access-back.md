@@ -10,8 +10,15 @@ it.
    normally within seconds. A removed machine is cut off. SSH sessions that lost
    only their permission are closed too, but not on a machine whose enforcement
    is set to `audit`.
-3. On that machine, open the app: **Grants**, **Other machines**. It shows who
-   has the new ones. A machine that is off gets them when it is back and another
+3. On that machine, open the app and check that it took the new files. **Fleet**
+   shows the number of its member list ("Installed epoch"). **Grants** shows the
+   number of its grant set ("Sequence"); press **Refresh** first. They must be the
+   numbers that the phone showed on its button when you signed. If the phone
+   showed no grant set number, the grant set did not change. If a number is
+   lower, copy that file again. If it stays lower, proxd's log says why. If the
+   log says nothing, the file is not where proxd reads it.
+4. Then look at **Grants**, **Other machines**. It shows who has the same files
+   as this machine. A machine that is off gets them when it is back and another
    one is on. Until then the old permission can still work **there**.
 
 ## What the app says, and what to do

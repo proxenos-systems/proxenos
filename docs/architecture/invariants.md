@@ -6778,8 +6778,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   gated because it needs two artifacts only a mesh seat has: the pinned root
   anchor to verify against, and a snapshot-bound `device_uuid` to scope-verify
   with.
-- **Install is install-iff-STRICTLY-greater on `seq`, and equal counts as a
-  rollback** (ADR 0029 decision 4). Revocation is by omission, so two different
+- **Install is install-iff-STRICTLY-greater on `seq`, and an equal one never
+  installs** (ADR 0029 decision 4). Revocation is by omission, so two different
   sets sharing a sequence are two different answers to "what is authorized
   here", and honouring the second would undo a revocation without ever going
   backwards. A refused candidate leaves the installed set standing. Byte-
