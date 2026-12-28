@@ -9,6 +9,9 @@
 /// version. Never change it back once a version has sold: a person with a
 /// running subscription would lose Restore, and the watch that binds their
 /// renewals. Ending a sale must hide the purchase button only.
+///
+/// No test sees the beta value: the suite builds the production app only.
+/// Check it by eye when you change these lines.
 enum RelaySales {
 #if PROXENOS_RING_BETA
     static let offered = true

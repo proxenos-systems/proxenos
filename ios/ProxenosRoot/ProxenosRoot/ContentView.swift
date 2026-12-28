@@ -127,9 +127,11 @@ struct ContentView: View {
                     }
                 }
 
-                // The app's ONE network-bearing surface (byzantion/10.4), kept
-                // a navigation push away from the ceremony flow rather than
-                // folded into it: nothing on this screen gained an origin.
+                // The app's ONE surface that can reach the network
+                // (byzantion/10.4), and only in a build that offers the
+                // subscription. It is kept a navigation push away from the
+                // ceremony flow rather than folded into it: nothing on this
+                // screen gained an origin.
                 Section("Relays") {
                     RelayPageLink(rootExists: model.rootExists)
                 }

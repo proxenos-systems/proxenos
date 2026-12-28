@@ -42,7 +42,7 @@
 #   5. the product ids are pinned per ring the same way, and agree with each
 #      ring's compose file and with Proxenos.storekit;
 #   6. the app hands the system EXACTLY two URLs, the pinned policy links
-#      (App Review 3.1.2), and only from SubscriptionView.swift — checked over
+#      (App Review 3.1.2 and 5.1.1(i)), and only from SubscriptionView.swift — checked over
 #      EVERY .swift file under the target for the idioms that give a URL to
 #      Safari, a web view or another app: a hand-off opens no app-level
 #      socket, so check 1 cannot see one, yet it is still the app sending the
@@ -847,7 +847,7 @@ fi
 # the app opens no socket, so checks 1 and 4 cannot see it, and without
 # this check any view could start sending the user to a new origin with CI
 # green. The rule: SubscriptionView.swift's two policy links (App Review
-# 3.1.2) are the only hand-offs, and they name exactly the URLs below.
+# 3.1.2 and 5.1.1(i)) are the only hand-offs, and they name exactly the URLs below.
 # Pinned here, not read from the tree, for check 4's reason: a check that
 # learned its expected URLs from the file it checks would accept any URL.
 POLICY_TERMS="https://www.proxenos.systems/terms/"
