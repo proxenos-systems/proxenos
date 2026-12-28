@@ -24,6 +24,10 @@
 //!
 //! The wait for the old endpoint to be out reads the gate of this box's own
 //! relay, so it sees only that relay.
+//!
+//! For each endpoint the log says when it has not reached the box's own
+//! relay ([`report_until_on_own_relay`]). That only writes lines: it ends no
+//! serving and sets off no replacement.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -58,10 +62,26 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 pub const BIND_RETRY_PAUSE_FIRST: Duration = Duration::from_secs(1);
 /// The longest pause between two tries of a failed bind.
 pub const BIND_RETRY_PAUSE_MAX: Duration = Duration::from_secs(30);
+/// How long after its bind the coordinator's endpoint may take to reach the
+/// box's own relay before [`report_until_on_own_relay`] says so. A choice.
+pub const ON_OWN_RELAY_WITHIN: Duration = Duration::from_secs(30);
+/// How often that line is repeated while it stays true.
+pub const ON_OWN_RELAY_REPEAT: Duration = Duration::from_secs(300);
 
-/// When the endpoint is replaced, and how long a replacement waits for the
-/// old endpoint to be out. [`Policy::HOSTED`] is what agora runs with; the
-/// tests pass smaller values.
+/// The bounds of the check that an endpoint reaches the box's own relay
+/// ([`report_until_on_own_relay`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnOwnRelay {
+    /// How long an endpoint may take before the log says so.
+    pub within: Duration,
+    /// How often that line is repeated while it stays true.
+    pub repeat: Duration,
+}
+
+/// When the endpoint is replaced, how long a replacement waits for the old
+/// endpoint to be out, and the check that each endpoint reaches the box's
+/// own relay. [`Policy::hosted`] is what agora runs with; the tests pass
+/// smaller values.
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     /// Replace once this many arrivals are counted.
@@ -70,15 +90,38 @@ pub struct Policy {
     pub min_gap: Duration,
     /// How long each of the two waits for the old endpoint to be out lasts.
     pub old_endpoint_out: Duration,
+    /// The check that each endpoint reaches the box's own relay. `None`
+    /// when the coordinator is given no relay address: it is then on no
+    /// relay, and nothing is checked or written.
+    pub on_own_relay: Option<OnOwnRelay>,
 }
 
 impl Policy {
-    /// The values a hosted relay runs with.
+    /// The values a hosted relay runs with when its coordinator is given a
+    /// relay address.
     pub const HOSTED: Self = Self {
         after_arrivals: REPLACE_AFTER_ARRIVALS,
         min_gap: REPLACE_MIN_GAP,
         old_endpoint_out: OLD_ENDPOINT_OUT_BOUND,
+        on_own_relay: Some(OnOwnRelay {
+            within: ON_OWN_RELAY_WITHIN,
+            repeat: ON_OWN_RELAY_REPEAT,
+        }),
     };
+
+    /// The values a hosted relay runs with, for a coordinator that
+    /// `[coordinator] relay_urls` gives `relays_named` addresses: with none,
+    /// [`Policy::HOSTED`] without the check.
+    pub const fn hosted(relays_named: usize) -> Self {
+        if relays_named == 0 {
+            Self {
+                on_own_relay: None,
+                ..Self::HOSTED
+            }
+        } else {
+            Self::HOSTED
+        }
+    }
 }
 
 /// Whether a replacement is due.
@@ -134,12 +177,26 @@ pub async fn serve_hosted<B, F>(
     // Admitted relay connections that had ended when the current endpoint
     // was bound: every other admitted one can reach it.
     let mut ended_at_bind = 0u64;
+    // The coordinator's own admissions counted before the current endpoint's
+    // bind was tried: a later one is this endpoint's, or that of an old one
+    // that the relay still held then.
+    let mut own_before_bind = 0u64;
     let mut bound_at = Instant::now();
     loop {
         let counted = transport.transport().clone();
         let serving = shutdown.child_token();
         let serve = crate::coord::serve_hosted(registry.clone(), transport, serving.clone());
         tokio::pin!(serve);
+        // Polled beside the serving and dropped with it: each endpoint gets
+        // a check of its own, which only writes lines.
+        let on_relay = report_until_on_own_relay(
+            gate.clone(),
+            policy.on_own_relay,
+            own_before_bind,
+            serving.clone(),
+        );
+        tokio::pin!(on_relay);
+        let mut on_relay_ended = false;
         let mut check = tokio::time::interval(CHECK_EVERY);
         check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut said_it_waits = false;
@@ -147,6 +204,7 @@ pub async fn serve_hosted<B, F>(
             tokio::select! {
                 biased;
                 () = &mut serve => break false,
+                () = &mut on_relay, if !on_relay_ended => on_relay_ended = true,
                 _ = check.tick() => {
                     let count = arrivals
                         .admitted()
@@ -194,10 +252,13 @@ pub async fn serve_hosted<B, F>(
         let mut pause = BIND_RETRY_PAUSE_FIRST;
         let mut failed = 0u64;
         transport = loop {
-            // Read before each try, not after it. A connection that has
+            // Both read before each try, not after it. A connection that has
             // ended by now cannot reach the endpoint this try binds, also one
-            // that came and went while earlier tries failed.
+            // that came and went while earlier tries failed; and the new
+            // endpoint's own connection can be admitted before its bind
+            // returns.
             let ended = arrivals.ended();
+            let own_before = arrivals.own_coordinator_admitted();
             let tried = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
@@ -206,6 +267,7 @@ pub async fn serve_hosted<B, F>(
             match tried {
                 Ok(transport) => {
                     ended_at_bind = ended;
+                    own_before_bind = own_before;
                     break transport;
                 }
                 Err(e) => {
@@ -290,6 +352,53 @@ async fn old_endpoint_out(
         Out::Yes
     } else {
         Out::StillHeld
+    }
+}
+
+/// Say in the log when a coordinator endpoint has not reached the box's own
+/// relay: one error line once `check.within` has passed with no connection
+/// admitted under the coordinator's id, repeated every `check.repeat`, and
+/// one line when it is admitted after all. It only writes lines. An
+/// admission counts when the gate's total of them
+/// ([`Arrivals::own_coordinator_admitted`]) has passed `admitted_before`,
+/// its value before this endpoint's bind was tried: one that an earlier
+/// endpoint got before that does not count. With no `check` nothing is
+/// checked or written.
+pub async fn report_until_on_own_relay(
+    gate: Arc<MeshAccessControl>,
+    check: Option<OnOwnRelay>,
+    admitted_before: u64,
+    shutdown: CancellationToken,
+) {
+    let Some(OnOwnRelay { within, repeat }) = check else {
+        return;
+    };
+    let started = Instant::now();
+    let mut next_line = within;
+    let mut said = false;
+    loop {
+        if gate.arrivals().own_coordinator_admitted() > admitted_before {
+            if said {
+                tracing::info!(
+                    target: "agora",
+                    "the coordinator's endpoint has reached this box's relay"
+                );
+            }
+            return;
+        }
+        if started.elapsed() >= next_line {
+            said = true;
+            next_line += repeat;
+            tracing::error!(
+                target: "agora",
+                "the coordinator's endpoint has not reached this box's relay: check that `[coordinator] relay_urls` names this box's own relay and that the relay answers there"
+            );
+        }
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return,
+            () = tokio::time::sleep(CHECK_EVERY) => {}
+        }
     }
 }
 

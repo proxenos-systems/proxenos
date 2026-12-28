@@ -21,10 +21,14 @@ use iroh_relay::client::{Client, ClientBuilder};
 use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
 use iroh_relay::server::{Access, AccessControl as _, ClientRequest};
 use iroh_relay::tls::CaTlsConfig;
-use proxenos_agora::replace::{self, Policy};
+use proxenos_agora::access::MeshAccessControl;
+use proxenos_agora::events::EventLog;
+use proxenos_agora::replace::{self, OnOwnRelay, Policy};
+use proxenos_agora::slots::SlotRegistry;
 use proxenos_agora::store::InstallOutcome;
 use proxenos_ipc::{IrohTransport, MembershipView, MeshError, RegistrationExemption, SourceCap};
 use proxenos_mesh::{COORD_ALPN, MeshStartError};
+use proxenos_mesh_cert::VerifierPolicy;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +42,7 @@ const QUICK: Policy = Policy {
     after_arrivals: 4,
     min_gap: Duration::from_secs(4),
     old_endpoint_out: Duration::from_secs(2),
+    on_own_relay: None,
 };
 
 /// The rig's relay and gate, with its coordinator served by the replacing
@@ -52,6 +57,10 @@ struct Replacing {
     failing: Arc<AtomicUsize>,
     /// The next binds never return.
     hanging: Arc<AtomicBool>,
+    /// The next binds are on no relay.
+    off_relay: Arc<AtomicBool>,
+    /// The next binds return only once their endpoint is on the relay.
+    settled: Arc<AtomicBool>,
     started: Instant,
     stop: CancellationToken,
     task: tokio::task::JoinHandle<()>,
@@ -70,13 +79,17 @@ impl Replacing {
         let tried = Arc::new(Mutex::new(Vec::new()));
         let failing = Arc::new(AtomicUsize::new(0));
         let hanging = Arc::new(AtomicBool::new(false));
+        let off_relay = Arc::new(AtomicBool::new(false));
+        let settled = Arc::new(AtomicBool::new(false));
         let bind = {
             let (url, registry) = (rig.url.clone(), rig.registry.clone());
             let (bound, tried, failing) = (bound.clone(), tried.clone(), failing.clone());
+            let (off_relay, settled) = (off_relay.clone(), settled.clone());
             let hanging = hanging.clone();
             move || {
                 let (url, registry) = (url.clone(), registry.clone());
                 let (bound, tried, failing) = (bound.clone(), tried.clone(), failing.clone());
+                let (off_relay, settled) = (off_relay.clone(), settled.clone());
                 let (hanging, cap) = (hanging.clone(), cap.clone());
                 async move {
                     tried.lock().expect("tried lock").push(Instant::now());
@@ -90,16 +103,20 @@ impl Replacing {
                         std::future::pending::<()>().await;
                     }
                     let view: Arc<dyn MembershipView> = registry;
+                    let relay = (!off_relay.load(Ordering::SeqCst)).then_some(url.as_str());
                     let exempt = IrohTransport::bind_exempt(
                         RegistrationExemption::HostedCoordinator,
                         secret(COORD_SEED),
-                        relay_mode(Some(&url), None),
+                        relay_mode(relay, None),
                         view,
                         proxenos_ipc::BindAddr::LoopbackOnly,
                         None,
                         cap,
                     )
                     .await?;
+                    if settled.load(Ordering::SeqCst) {
+                        on_relay(exempt.transport()).await;
+                    }
                     bound
                         .lock()
                         .expect("bound lock")
@@ -132,6 +149,8 @@ impl Replacing {
             tried,
             failing,
             hanging,
+            off_relay,
+            settled,
             started,
             stop,
             task,
@@ -495,6 +514,7 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
         after_arrivals: u64::MAX,
         min_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(2),
+        on_own_relay: None,
     };
     /// Long enough for a connection that is made late to be counted.
     const LATER: Duration = Duration::from_secs(5);
@@ -605,6 +625,7 @@ async fn connections_open_at_a_replacement_count_for_the_next_one() {
         after_arrivals: 4,
         min_gap: Duration::from_secs(8),
         old_endpoint_out: Duration::from_secs(2),
+        on_own_relay: None,
     };
     let captured = Captured::default();
     let _guard = captured.install();
@@ -976,6 +997,7 @@ async fn a_replacement_frees_every_handshake_place() {
         after_arrivals: 4,
         min_gap: Duration::from_secs(8),
         old_endpoint_out: Duration::from_secs(2),
+        on_own_relay: None,
     };
     // 1: the coordinator's own. 2 and 3: two that stay open.
     let served = Replacing::start(SLOW).await;
@@ -1080,6 +1102,7 @@ async fn a_stop_ends_a_replacement_that_waits_for_the_old_endpoint() {
         after_arrivals: 4,
         min_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(120),
+        on_own_relay: None,
     };
     // 1: the coordinator's own. 2: one whose end never comes. 3 and 4.
     let served = Replacing::start(PATIENT).await;
@@ -1093,4 +1116,203 @@ async fn a_stop_ends_a_replacement_that_waits_for_the_old_endpoint() {
     assert_eq!(served.binds(), 1, "rig: the replacement waits");
     let stopped = tokio::time::timeout(Duration::from_secs(5), served.stop()).await;
     assert!(stopped.is_ok(), "the stop did not end the wait");
+}
+
+/// A hosted gate with no relay around it, for the start check.
+fn lone_gate() -> Arc<MeshAccessControl> {
+    let events = Arc::new(EventLog::new(None));
+    let registry = Arc::new(SlotRegistry::new(
+        VerifierPolicy::AllowDevSoftware,
+        120,
+        86_400,
+        events.clone(),
+    ));
+    Arc::new(MeshAccessControl::with_entitlement(
+        events,
+        registry,
+        vec![issuer().public_sec1()],
+        120,
+        id(COORD_SEED),
+    ))
+}
+
+const NOT_ON_IT: &str = "has not reached this box's relay";
+const ON_IT: &str = "has reached this box's relay";
+/// The end of the error line: it names both things to check.
+const BOTH_CAUSES: &str = "names this box's own relay and that the relay answers there";
+const WITHIN: Duration = Duration::from_secs(30);
+const REPEAT: Duration = Duration::from_secs(300);
+const CHECK: Option<OnOwnRelay> = Some(OnOwnRelay {
+    within: WITHIN,
+    repeat: REPEAT,
+});
+
+/// A coordinator that does not reach the box's own relay is said so after
+/// the bound and again at each repeat, and agora goes on: the check ends
+/// only when the gate admits the coordinator, with one line that it has.
+#[tokio::test(start_paused = true)]
+async fn a_coordinator_off_its_own_relay_is_said_and_agora_goes_on() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let gate = lone_gate();
+    let check = tokio::spawn(replace::report_until_on_own_relay(
+        gate.clone(),
+        CHECK,
+        0,
+        CancellationToken::new(),
+    ));
+    let said = |what: &str| journal_lines(&captured, what).len();
+    tokio::time::sleep(WITHIN - Duration::from_secs(2)).await;
+    assert_eq!(said(NOT_ON_IT), 0, "said before the bound");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(said(NOT_ON_IT), 1, "not said at the bound");
+    assert_eq!(said(BOTH_CAUSES), 1, "the line does not name both causes");
+    tokio::time::sleep(REPEAT).await;
+    assert_eq!(said(NOT_ON_IT), 2, "not said again");
+    assert!(!check.is_finished(), "the check gave up");
+
+    assert!(matches!(
+        gate.on_connect(&own_request()).await,
+        Access::Allow
+    ));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!((said(NOT_ON_IT), said(ON_IT)), (2, 1));
+    assert!(check.is_finished(), "the check went on");
+}
+
+/// A coordinator that reaches its relay within the bound is not written
+/// about at all.
+#[tokio::test(start_paused = true)]
+async fn a_coordinator_on_its_own_relay_in_time_writes_no_line() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let gate = lone_gate();
+    let check = tokio::spawn(replace::report_until_on_own_relay(
+        gate.clone(),
+        CHECK,
+        0,
+        CancellationToken::new(),
+    ));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!check.is_finished(), "the check ended before the admission");
+    assert!(matches!(
+        gate.on_connect(&own_request()).await,
+        Access::Allow
+    ));
+    tokio::time::sleep(WITHIN + REPEAT).await;
+    assert!(check.is_finished(), "the check went on");
+    let lines = journal_lines(&captured, "this box's relay");
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+/// With no relay named, the coordinator is on none: nothing is checked and
+/// nothing is written.
+#[tokio::test(start_paused = true)]
+async fn with_no_relay_named_nothing_is_checked() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let check = tokio::spawn(replace::report_until_on_own_relay(
+        lone_gate(),
+        None,
+        0,
+        CancellationToken::new(),
+    ));
+    tokio::time::sleep(WITHIN + REPEAT).await;
+    assert!(check.is_finished(), "the check went on");
+    let lines = journal_lines(&captured, "this box's relay");
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+/// An admission that an earlier endpoint got does not count for a later one:
+/// the check is told the total from before its endpoint's bind, and only an
+/// admission past that ends it.
+#[tokio::test(start_paused = true)]
+async fn an_earlier_endpoints_admission_does_not_count_for_a_later_one() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let gate = lone_gate();
+    // The earlier endpoint's.
+    assert!(matches!(
+        gate.on_connect(&own_request()).await,
+        Access::Allow
+    ));
+    let before = gate.arrivals().own_coordinator_admitted();
+    let check = tokio::spawn(replace::report_until_on_own_relay(
+        gate.clone(),
+        CHECK,
+        before,
+        CancellationToken::new(),
+    ));
+    let said = |what: &str| journal_lines(&captured, what).len();
+    tokio::time::sleep(WITHIN + Duration::from_secs(2)).await;
+    assert_eq!(said(NOT_ON_IT), 1, "the earlier admission was counted");
+    assert!(!check.is_finished(), "the check ended on it");
+
+    assert!(matches!(
+        gate.on_connect(&own_request()).await,
+        Access::Allow
+    ));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!((said(NOT_ON_IT), said(ON_IT)), (1, 1));
+    assert!(check.is_finished(), "the check went on");
+}
+
+/// More than an endpoint's own relay connection takes in this rig.
+const ON_RELAY_WITHIN: Duration = Duration::from_secs(8);
+
+/// Replaced after four arrivals, at most every four seconds, each endpoint
+/// checked to be on the relay within [`ON_RELAY_WITHIN`].
+const CHECKED: Policy = Policy {
+    after_arrivals: 4,
+    min_gap: Duration::from_secs(4),
+    old_endpoint_out: Duration::from_secs(2),
+    on_own_relay: Some(OnOwnRelay {
+        within: ON_RELAY_WITHIN,
+        repeat: Duration::from_secs(300),
+    }),
+};
+
+/// An endpoint that a replacement binds off the relay is said so, though the
+/// endpoint before it was admitted: the first one gets no line.
+#[tokio::test]
+async fn a_replacement_bound_off_the_relay_is_said() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let said = || journal_lines(&captured, NOT_ON_IT).len();
+    // 1: the coordinator's own, on the relay. 2 to 4.
+    let served = Replacing::start(CHECKED).await;
+    served.off_relay.store(true, Ordering::SeqCst);
+    let _arrived = arrive(&served.rig, MEMBER_SEED, 3).await;
+    assert!(
+        comes(|| served.binds() >= 2).await,
+        "not replaced at the count"
+    );
+    assert_eq!(said(), 0, "said of the first endpoint, or before the bound");
+    assert!(
+        comes(|| said() >= 1).await,
+        "an endpoint off the relay was not said"
+    );
+    served.stop().await;
+}
+
+/// An ordinary replacement writes no line about the relay, also when the new
+/// endpoint's own connection is admitted before its bind returns. One of the
+/// arrivals ends first, so that the second endpoint stays past the bound.
+#[tokio::test]
+async fn an_ordinary_replacement_writes_no_line_about_the_relay() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    // 1: the coordinator's own. 2 to 4: three, of which one ends at once.
+    let served = Replacing::start(CHECKED).await;
+    served.settled.store(true, Ordering::SeqCst);
+    let mut open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    drop(open.pop());
+    let arrivals = served.rig.gate.arrivals();
+    until("rig: the relay reported the end", || arrivals.ended() >= 1).await;
+    assert!(served.has_bound(2).await, "not replaced at the count");
+    tokio::time::sleep(ON_RELAY_WITHIN + Duration::from_secs(2)).await;
+    assert_eq!(served.binds(), 2, "rig: the second endpoint stays");
+    let lines = journal_lines(&captured, "this box's relay");
+    assert!(lines.is_empty(), "{lines:?}");
+    served.stop().await;
 }

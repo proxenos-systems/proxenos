@@ -8,14 +8,15 @@
 use std::time::Duration;
 
 use proxenos_agora::replace::{
-    BIND_RETRY_PAUSE_FIRST, Due, OLD_ENDPOINT_OUT_BOUND, Policy, REPLACE_AFTER_ARRIVALS,
-    REPLACE_MIN_GAP, due, next_bind_retry_pause,
+    BIND_RETRY_PAUSE_FIRST, Due, OLD_ENDPOINT_OUT_BOUND, ON_OWN_RELAY_REPEAT, ON_OWN_RELAY_WITHIN,
+    OnOwnRelay, Policy, REPLACE_AFTER_ARRIVALS, REPLACE_MIN_GAP, due, next_bind_retry_pause,
 };
 
 const POLICY: Policy = Policy {
     after_arrivals: 8,
     min_gap: Duration::from_secs(10),
     old_endpoint_out: Duration::from_secs(1),
+    on_own_relay: None,
 };
 
 /// Not due below the count, however long ago the last replacement was; at
@@ -64,6 +65,36 @@ fn a_hosted_relay_replaces_by_the_named_constants() {
     assert_eq!(REPLACE_AFTER_ARRIVALS, 450_000);
     assert_eq!(REPLACE_MIN_GAP, Duration::from_secs(120));
     assert_eq!(OLD_ENDPOINT_OUT_BOUND, Duration::from_secs(5));
+}
+
+/// A hosted relay checks that its coordinator's endpoint reaches the box's
+/// own relay, by the named constants, when the coordinator is given a relay
+/// address; with none it checks nothing. Everything else is the same.
+#[test]
+fn a_hosted_relay_with_no_relay_named_has_no_relay_check() {
+    let checked = Some(OnOwnRelay {
+        within: ON_OWN_RELAY_WITHIN,
+        repeat: ON_OWN_RELAY_REPEAT,
+    });
+    assert_eq!(ON_OWN_RELAY_WITHIN, Duration::from_secs(30));
+    assert_eq!(ON_OWN_RELAY_REPEAT, Duration::from_secs(300));
+    for (relays_named, want) in [(0, None), (1, checked), (2, checked)] {
+        let policy = Policy::hosted(relays_named);
+        assert_eq!(policy.on_own_relay, want, "{relays_named} named");
+        assert_eq!(
+            (
+                policy.after_arrivals,
+                policy.min_gap,
+                policy.old_endpoint_out
+            ),
+            (
+                REPLACE_AFTER_ARRIVALS,
+                REPLACE_MIN_GAP,
+                OLD_ENDPOINT_OUT_BOUND
+            ),
+            "{relays_named} named"
+        );
+    }
 }
 
 /// The pause between two tries of a failed bind doubles from one second and

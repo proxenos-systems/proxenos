@@ -682,7 +682,7 @@ mod run_loop {
             relay_service.clients().clone(),
             transport,
             bind_coordinator,
-            crate::replace::Policy::HOSTED,
+            crate::replace::Policy::hosted(coord_section.relay_urls.len()),
             shutdown.child_token(),
         ));
         // The relay and the coordinator are up: the door serves.
@@ -1441,7 +1441,7 @@ mod run_loop {
                 "            relay_service.clients().clone(),\n",
                 "            transport,\n",
                 "            bind_coordinator,\n",
-                "            crate::replace::Policy::HOSTED,\n",
+                "            crate::replace::Policy::hosted(coord_section.relay_urls.len()),\n",
                 "            shutdown.child_token(),\n",
                 "        ));\n",
             );
