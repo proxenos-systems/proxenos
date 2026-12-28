@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/66 — a hosted relay's coordinator holds state for every stranger it refuses
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD (the operator's ruling, rr-t9-66-gate-1).
 > **Filed:** 2026-11-17 — rr-join-r2b, measured during the relay door build (heap v5, H4 and H7); number assigned by proxenos-cf
+> **Fixed:** PR #1148 (2026-12-28) — shipped crates/proxenos-agora/src/replace.rs::serve_hosted; deviation the bound is the coordinator's part only, a replacement of its endpoint after a count of arrivals, which frees what that endpoint kept for past arrivals (measured in live bytes on macOS and Linux, the records kept outside the repository), the size that the system shows for the process need not fall with it and on Linux still grew over many replacements, its cause is not established and nothing was measured at the shipped count, so that size stays open in owed t9/182 and is decided again before the public launch, the relay's key cache is bounded by its fixed size and no replacement frees it, the box-level memory ceiling with restart is the operator's setting on the box (docs/beta/operator-runbook.md) and nothing here sets it, and the door's rebuild, a seat's endpoint and a long idle are owed t9/182 too; pin proxenos-agora::the_coordinator_is_replaced_at_the_count_and_serves_its_member_again; run 20261228-192902Z-44412-000000 MET 0/1; applies when agora runs as a hosted relay
 
 ## The gap
 
