@@ -131,11 +131,7 @@ struct ContentView: View {
                 // a navigation push away from the ceremony flow rather than
                 // folded into it: nothing on this screen gained an origin.
                 Section("Relays") {
-                    NavigationLink {
-                        SubscriptionView(rootExists: model.rootExists)
-                    } label: {
-                        Label("Relay subscription", systemImage: "antenna.radiowaves.left.and.right")
-                    }
+                    RelayPageLink(rootExists: model.rootExists)
                 }
 
                 Section {
