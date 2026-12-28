@@ -125,6 +125,7 @@ mod run_loop {
             // Also checked at load; here too, so a `Config` built any
             // other way is refused before anything binds.
             config.refuse_a_door_at_port_0()?;
+            config.refuse_a_second_hosted_relay_address()?;
             return run_hosted(config, policy, root_pub).await;
         }
         if config.transport.is_some() {
