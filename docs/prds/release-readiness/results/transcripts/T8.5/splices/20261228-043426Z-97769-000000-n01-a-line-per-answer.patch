@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..a9cbbad0b 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -213,6 +213,7 @@ struct VoucherResponse {
+ }
+ 
+ fn done(outcome: &'static str, expires_at: Option<i64>) -> Response {
++    tracing::trace!(outcome);
+     let answer = ActionResponse {
+         outcome,
+         expires_at,

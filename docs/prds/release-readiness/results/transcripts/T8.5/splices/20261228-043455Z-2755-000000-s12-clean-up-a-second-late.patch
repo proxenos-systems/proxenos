@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..7fdb8c781 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -195,7 +195,7 @@ impl SqliteSubscriptionRepo {
+     /// registers the mesh again.
+     pub async fn sweep_basic_registrations(&self, now_unix: i64) -> Result<bool, StoreError> {
+         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+-        sqlx::query("DELETE FROM basic_registrations WHERE expires_at <= ?")
++        sqlx::query("DELETE FROM basic_registrations WHERE expires_at < ?")
+             .bind(now_unix)
+             .execute(&mut *tx)
+             .await?;

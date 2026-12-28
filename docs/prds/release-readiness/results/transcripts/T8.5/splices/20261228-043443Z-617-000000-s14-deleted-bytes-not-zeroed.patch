@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/store.rs b/ee/crates/proxenos-entitlementd/src/store.rs
+index 3f4a8fc07..c471d0774 100644
+--- a/ee/crates/proxenos-entitlementd/src/store.rs
++++ b/ee/crates/proxenos-entitlementd/src/store.rs
+@@ -628,7 +628,7 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
+         // the database file, not left in a free cell. Per connection, so it is
+         // set here, on the one door every pooled connection comes through.
+         // The write-ahead log is the other copy: see `truncate_wal`.
+-        .pragma("secure_delete", "ON")
++        .pragma("secure_delete", "OFF")
+         // sqlx logs each statement at `debug`, and at `warn`, which a
+         // deployment shows, one that takes a second. Such a line on a free
+         // relay registration is a time beside a sign-up ([`crate::basic`]). The
