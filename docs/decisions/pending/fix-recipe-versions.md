@@ -5,6 +5,7 @@
 | rr-operator-3289 | 2026-12-28 | Operator: the built-in Claude Code recipe sets a placeholder token, so that it starts without a key. [§](#rr-operator-3289--a-placeholder-token-for-claude-code) |
 | rr-operator-3276 | 2026-12-28 | Operator: the first release waits until Pi and OpenCode answer when opened from the app. [§](#rr-operator-3276--the-release-waits-for-pi-and-opencode) |
 | rr-operator-3336 | 2026-12-28 | Operator: the launch adds Claude Code's placeholder token, only where no real key is; the recipe does not hold it. [§](#rr-operator-3336--the-launch-adds-claude-codes-placeholder-token) |
+| rr-operator-3398 | 2026-12-28 | Operator: the Linux guest's system-call list allows the four inotify calls. [§](#rr-operator-3398--the-linux-guest-allows-inotify) |
 
 ### rr-operator-3264 — the version as a minimum
 
@@ -55,3 +56,13 @@
 - **Decision:** From the launch, only for a recipe that uses our own endpoint and has no real key. The recipe does not hold it. With a test and one more short terminal round of Claude Code.
 - **Why:** What was shown: Claude Code may use a placeholder beside a real key instead of the key. From the launch it goes only where no key is, and it also reaches recipes that are already stored.
 - **Supersedes:** rr-operator-3289, as far as the recipe itself sets the token
+
+### rr-operator-3398 — the Linux guest allows inotify
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** OpenCode 2 watches its files and gives no answer in a Linux sandbox, because the guest's system-call list refuses inotify. May the list allow it?
+- **Decision:** Yes, for `inotify_init`, `inotify_init1`, `inotify_add_watch` and `inotify_rm_watch`, in the Linux guest only. Not part of it: any other call, `fanotify`, and the guests on macOS and Windows.
+- **Why:** What was shown: a watch needs only read permission on the path and no capability, it stays inside the sandbox's own virtual machine, and the default profiles of Docker and Podman allow the same four calls.
+- **Supersedes:** none

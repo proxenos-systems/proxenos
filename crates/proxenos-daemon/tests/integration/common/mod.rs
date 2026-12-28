@@ -4549,6 +4549,9 @@ struct TtyHardening {
     pts_options: String,
     /// `TIOCSTI`, `TIOCCONS`, `TIOCLINUX`: 0 or the errno.
     tty_ioctls: String,
+    /// `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch`,
+    /// `inotify_init`: 0 or the errno.
+    inotify: String,
 }
 
 /// The PTY hardening drive (#459's review fixes), backend-neutral like
@@ -4559,7 +4562,9 @@ struct TtyHardening {
 ///   memory (`minimal_limits`: 256 MiB, so 128 MiB);
 /// - the devpts instance is `nosuid,noexec`;
 /// - `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM (the Firecracker
-///   in-guest seccomp filter).
+///   in-guest seccomp filter);
+/// - the four inotify calls work under that same filter: a coding tool
+///   watches its files with them.
 ///
 /// A host without the tier skips with the reason ([`defer_firecracker_tier`]).
 pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) -> Result<()> {
@@ -4604,8 +4609,9 @@ pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) 
     let seen = outcome?;
     destroyed?;
     eprintln!(
-        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}",
-        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls
+        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}; \
+         inotify errno {:?}",
+        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls, seen.inotify
     );
     anyhow::ensure!(
         seen.dev_tty == "ok",
@@ -4632,6 +4638,12 @@ pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) 
         seen.tty_ioctls == "1,1,1",
         "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
         seen.tty_ioctls
+    );
+    anyhow::ensure!(
+        seen.inotify == "0,0,0,0",
+        "inotify_init1, inotify_add_watch, inotify_rm_watch and inotify_init must each \
+         work (0): {:?}",
+        seen.inotify
     );
     eprintln!("{test_name}: PASS on {expected_kind}");
     Ok(())
@@ -4678,6 +4690,18 @@ async fn tty_hardening_steps(
     )
     .await?;
     let tty_ioctls = attach_read_field(&mut a, "IOCTLS").await?;
+    // By number (x86_64, the tier's only architecture), since perl-base has
+    // no module for them: 294, 254 with IN_CREATE, 255, 253.
+    attach_stdin(
+        &mut a,
+        b"perl -e '$f = syscall(294, 0); @e = ($f < 0 ? $!+0 : 0); $p = \"/tmp\"; \
+          $w = syscall(254, $f+0, $p, 0x100); push @e, ($w < 0 ? $!+0 : 0); \
+          $r = syscall(255, $f+0, $w+0); push @e, ($r < 0 ? $!+0 : 0); \
+          $o = syscall(253); push @e, ($o < 0 ? $!+0 : 0); \
+          print \"INO\", \"TIFY=\", join(\",\", @e), \";\\n\"'\n",
+    )
+    .await?;
+    let inotify = attach_read_field(&mut a, "INOTIFY").await?;
     attach_stdin(&mut a, b"exit 0\n").await?;
     let _ = attach_read_exit(&mut a, Duration::from_secs(30)).await;
     Ok(TtyHardening {
@@ -4685,6 +4709,7 @@ async fn tty_hardening_steps(
         tmp_options,
         pts_options,
         tty_ioctls,
+        inotify,
     })
 }
 
