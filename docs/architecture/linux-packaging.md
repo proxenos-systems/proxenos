@@ -189,41 +189,6 @@ executable and never from `PATH` (gortyn/phase-7's decision 3), so
 `<state_dir>/bin/proxenos-factor` with the VMM, by the same rule
 (`BUNDLED_SIBLINGS`), and removes a stale one when the bundle carries none.
 
-### The AppArmor profile (Ubuntu 24.04+)
-
-**Nobody needs to load this profile any more:** it is for container sandboxes, and proxd
-starts none ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). The
-AppImage still carries it; it goes with the rest of the container's code. As built:
-
-Under `kernel.apparmor_restrict_unprivileged_userns=1` an unprofiled proxd
-cannot use the user namespace a rootless container sandbox needs
-(`docs/future/0278`). The AppImage carries a profile template
-(`usr/share/proxenos/apparmor/proxd`, from `assets/apparmor/proxd`), and
-`deploy_unit` writes it to `<state_dir>/apparmor/proxd`, on a first install or a
-Refresh (when it installs the bundle's files), with the stable proxd's
-own resolved path filled in, but only for a path made of `[A-Za-z0-9/._+- ]`, since
-AppArmor reads `,`, `{`, `*` and others as globbing even inside quotes. Another
-path gets no file, and a stale one is removed; a failure here logs one warning
-and never stops the deploy. The user loads it once:
-
-```
-sudo install -m 0644 <state_dir>/apparmor/proxd /etc/apparmor.d/proxd
-sudo apparmor_parser -r /etc/apparmor.d/proxd
-```
-
-then restarts proxd. The file is writable by anything running as you: read it
-before loading it (one profile, `proxd`, with your stable proxd's path
-appended). It is narrower than the sysctl: it lifts the restriction for this
-proxd and the programs it starts, not for other users' processes; code running
-as you can still use it by replacing the binary at that path. On a host with more
-than one Proxenos user, add each further user's
-`@{proxd_paths}+="<their stable proxd>"` line to the installed
-`/etc/apparmor.d/proxd` instead of re-running the install line, which would
-replace the first user's profile. An installed `/etc` copy does not update when
-a later release changes the profile: re-run the two lines. An external proxd
-uses `assets/apparmor/proxd`, which covers `/usr{,/local}/bin/proxd`; another
-path is added by hand.
-
 ## The updater + the Linux daemon-refresh (decision 4)
 
 AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`
@@ -297,11 +262,8 @@ Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 
 **Sandbox-capable mode (0.10.6).** By default the dogfood `build()` uses the
 empty-guest-image hatch (routing-only — the offload tools need only inference),
-exactly as the CI `linux-app-build` job does. Setting `SELFHOST_BASE_IMAGE` to a
-real base image (staged outside `target/` — build.rs's `copy_prebuilt` truncates a
-same-tree source to 0 bytes) is required on Linux: `proxd` does not start without that
-image, though no sandbox runs it any more (ADR 0039). To launch agents in sandboxes,
-`proxd` also needs the Firecracker guest, which the build takes from
+exactly as the CI `linux-app-build` job does. To launch agents in sandboxes,
+`proxd` needs the Firecracker guest, which the build takes from
 `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` in its environment (selfhost does not set
 it), a `firecracker` binary and `/dev/kvm`. A bundle (`--from latest`) carries the guest
 and the binary. The macOS analog is
@@ -345,8 +307,7 @@ the user's keyring.
 not root) and Linux 5.10 or later with `pidfd_open` allowed. Linux binds a Unix socket at a
 path of at most 107 bytes, so a state directory of more than 54 bytes leaves no room for a
 micro-VM's sockets and there is no sandbox; the startup line and `proxenos-doctor
-virtualization` say so. `proxd` itself does not start without `libseccomp.so.2`, as long as
-the container's code is linked into it.
+virtualization` say so.
 
 **What it uses from the user's session.** Each micro-VM gets a scope of `systemd --user`
 with a memory limit, asked for over the session bus. Without systemd, its bus or the
@@ -492,8 +453,8 @@ AppImage stays the right vehicle for *this* app even on a Flatpak-first distro.
   `linux-app-build` builds the AppImage and uploads none. Both use the documented
   **empty base-image hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file)
   so `proxd` links without podman/musl — the jobs prove the desktop compile +
-  the bundle structure, not the sandbox runtime (the real base image is a
-  devbox/release concern, mirroring the `macos` job's guest-image hatch). On
+  the bundle structure, not the sandbox runtime (`proxd` does not hold
+  that image any more, ADR 0039; the build still makes it). On
   every run but a push to main (PRs, the merge queue) the AppImage is built
   **unoptimized**: the workspace crates at opt-level 0, every dependency as
   optimized as main builds it (`PROXENOS_APPIMAGE_UNOPTIMIZED=1`; the script

@@ -2,9 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Per-HCS-UVM supervisor task — the Windows analog of
-//! `super::vm_supervisor_task` (macOS/AVF) and `super::supervisor_task`
-//! (Linux/youki); both of those are `cfg`-gated off Windows, so the references
-//! here are plain text rather than intra-doc links. Coordinates the wall-clock
+//! `super::vm_supervisor_task` (macOS/AVF), which is `cfg`-gated off Windows,
+//! so the reference is plain text rather than an intra-doc link. Coordinates the wall-clock
 //! lifetime cap against `destroy()`'s cleanup path through the shared
 //! [`crate::backend::gate::ExitGate`], decides the
 //! [`crate::sandbox::TerminationReason`], and walks back the per-sandbox state
@@ -88,8 +87,8 @@ pub(super) struct Context {
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
     /// Pending credential resolutions deferred to post-handshake
     /// delivery. Cleared here so an unobserved exit leaves none behind
-    /// (R20) — before this, only `destroy()` cleared them, on any of
-    /// the four backends.
+    /// (R20) — before this, only `destroy()` cleared them, on every
+    /// backend.
     pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// Egress proxy, when wired. The sandbox's policy registration is
     /// removed here so an unobserved exit does not leak it — the three
@@ -134,7 +133,7 @@ pub(super) fn spawn_with_backoff(
 }
 
 /// future/0118: the wall clock is ENFORCED until a stop is observed, not fired
-/// once (the native-Linux arm's rule). An attempt whose helper call fails
+/// once. An attempt whose helper call fails
 /// records nothing and releases nothing; it is retried after a backoff, and a
 /// `destroy()` in between is the ordinary call.
 async fn run(ctx: Context, backoff: fn(u32) -> Duration) {

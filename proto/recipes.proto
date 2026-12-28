@@ -38,8 +38,8 @@ import "sandbox.proto";
 // minted per-issuance, at launch) — so the recipe names the CREDENTIAL and
 // the operation, and `recipe_launch` issues a fresh handle for it, then
 // injects an `EnvValue::Credential` entry at `env_name` into the sandbox
-// spec (the foundation split_env -> CredentialEnv path resolves it
-// post-handshake, unchanged).
+// spec (the backend holds it back from the command line, and it is resolved
+// post-handshake into the CredentialEnv frame).
 message CredentialHandleRefProto {
   string credential_id = 1;        // CredentialId UUID string
   proxenos.capabilities.v1.CredentialOperationProto operation = 2;

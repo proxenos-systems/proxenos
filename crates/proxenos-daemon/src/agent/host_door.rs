@@ -831,11 +831,11 @@ fn chmod_and_verify(path: &Path, daemon_uid: u32) -> anyhow::Result<(u64, u64)> 
 ///
 /// What uid equality CAN distinguish: another user's process from this one's.
 /// What it CANNOT: one process at this uid from another — and that includes a
-/// process inside a Linux container-tier sandbox. There the user namespace and
-/// its id mapping are unconditional, so container-root IS this uid, and a
+/// process inside a sandbox of the former Linux container tier (ADR 0039). There the
+/// user namespace and its id mapping were unconditional, so container-root WAS this uid, and a
 /// socket inode seen through a bind mount is the host's live listener: the
 /// class needs BOTH a tier that shares the host kernel AND container-root
-/// mapped to the daemon's uid, and only that tier has either. Such a peer
+/// mapped to the daemon's uid, and only that tier had either. Such a peer
 /// genuinely presents this uid; comparing uids harder cannot tell it apart,
 /// and classifying the peer at accept (pid, cgroup, namespace) is the
 /// detect-and-reject shape ADR 0007 D1 rejected by name. So this gate is NOT

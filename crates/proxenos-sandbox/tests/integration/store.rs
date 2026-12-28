@@ -354,7 +354,6 @@ async fn sandboxes_and_modules_list_in_the_order_of_their_time_not_of_its_text()
         }
     };
     for kind in [
-        SandboxKind::NativeLinux,
         SandboxKind::NativeLinuxVm,
         SandboxKind::NativeMacOsVm,
         SandboxKind::NativeWindowsVm,
@@ -367,7 +366,6 @@ async fn sandboxes_and_modules_list_in_the_order_of_their_time_not_of_its_text()
             sstore.insert_sandbox(&record).await.unwrap();
         }
         let active = match kind {
-            SandboxKind::NativeLinux => sstore.list_active_native().await,
             SandboxKind::NativeLinuxVm => sstore.list_active_native_linux_vm().await,
             SandboxKind::NativeMacOsVm => sstore.list_active_native_macos().await,
             _ => sstore.list_active_native_windows().await,
@@ -375,7 +373,7 @@ async fn sandboxes_and_modules_list_in_the_order_of_their_time_not_of_its_text()
         .unwrap();
         let times = active.iter().map(|r| r.sandbox.created_at);
         check(format!("active {kind:?}"), times.collect());
-        if kind == SandboxKind::NativeLinux {
+        if kind == SandboxKind::NativeLinuxVm {
             for all in [true, false] {
                 let listed = sstore.list_sandboxes(owner, all).await.unwrap();
                 let times = listed.iter().map(|r| r.sandbox.created_at);

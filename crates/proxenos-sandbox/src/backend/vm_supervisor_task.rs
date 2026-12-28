@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Per-AVF-VM supervisor task — macOS analog of
-//! `super::supervisor_task` (the latter is
-//! `cfg(target_os = "linux")` and not reachable as an intra-doc
-//! link on darwin builds). Polls [`proxenos_avf::Vm::state`]
+//! Per-AVF-VM supervisor task. Polls [`proxenos_avf::Vm::state`]
 //! every 100ms, races against a wall-clock sleep, and decides
 //! [`crate::sandbox::TerminationReason`] when the VM enters a
 //! terminal state.
@@ -55,7 +52,7 @@
 //!    timed out and then returned `Ok` (`late_sent`, set by the attempt's own
 //!    task when the queue un-sticks), or the handler answering this attempt;
 //! 4. else `Killed { signal: 9 }` if an unconfirmed `destroy()` SENT its stop
-//!    (`gate.destroy_signalled`, the native-Linux hint: set by destroy on a
+//!    (`gate.destroy_signalled`, the reason hint: set by destroy on a
 //!    sent failure, or by its late-returning dispatch);
 //! 5. else `Graceful`.
 //!
@@ -78,7 +75,7 @@
 //!
 //! The VM entering `Paused` starts a stop, as the wall clock does. An
 //! unconfirmed stop records and releases nothing and is retried on the shared
-//! backoff (future/0118, the native-Linux arm's rule); `Paused` is not
+//! backoff (future/0118); `Paused` is not
 //! terminal while a stop is enforced, so the poll keeps its pace.
 //!
 //! No memory-limit / OOM branch: AVF doesn't expose the guest's
@@ -108,10 +105,7 @@ use tokio::sync::RwLock;
 /// site at `NativeMacOsVmBackend::create()` readable.
 ///
 /// `pub(super)` rather than `pub`: only the sibling
-/// [`super::native_macos_vm`] module constructs it. Mirrors the
-/// shape of `super::supervisor_task::SupervisorContext` (plain
-/// text — the latter is `cfg(target_os = "linux")` and not an
-/// intra-doc link target on darwin builds).
+/// [`super::native_macos_vm`] module constructs it.
 pub(super) struct Context {
     /// Sandbox ID the task is responsible for.
     pub sandbox_id: SandboxId,
@@ -147,8 +141,8 @@ pub(super) struct Context {
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
     /// Pending credential resolutions deferred to post-handshake
     /// delivery. Cleared here so an unobserved exit leaves none behind
-    /// (R20) — before this, only `destroy()` cleared them, on any of
-    /// the four backends.
+    /// (R20) — before this, only `destroy()` cleared them, on every
+    /// backend.
     pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// The VM tier's queued SSH client files (gortyn/3.3), cleared with the
     /// credentials so an unobserved exit before the handshake leaves none.
@@ -225,7 +219,7 @@ pub(super) fn spawn(ctx: Context, vm: Arc<Vm>) -> tokio::task::JoinHandle<()> {
 }
 
 /// [`spawn`] over an injected state source, stop, retry schedule and
-/// late-dispatch flag — the native-Linux `spawn_with_stop` pattern: AVF
+/// late-dispatch flag: AVF
 /// builds no VM in an unsigned test binary, so the hermetic tests hand in
 /// the VM's states and the stops' outcomes, and the loop, the gate and
 /// the recording stay the production code. `state` answers at once; the

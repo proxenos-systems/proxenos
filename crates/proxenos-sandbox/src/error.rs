@@ -41,8 +41,8 @@ pub enum SandboxError {
     #[error("capability denied")]
     CapabilityDenied(#[from] proxenos_capabilities::CapabilityError),
     /// The host platform or kernel version cannot satisfy the
-    /// requested feature (e.g., a `NativeLinux` request on macOS,
-    /// a kernel feature unavailable below the supported floor).
+    /// requested feature (e.g., a harness image on a tier that attaches
+    /// none, a kernel feature unavailable below the supported floor).
     /// Non-degrading: callers must treat this as a hard error
     /// rather than fall back silently.
     #[error("feature not supported on this platform: {0}")]
@@ -64,7 +64,7 @@ pub enum SandboxError {
     #[error("invalid sandbox spec: {0}")]
     InvalidSpec(String),
     /// A backend implementation reported a host-side error
-    /// (libcontainer create-failure, virtualization-framework
+    /// (a VMM that did not start, virtualization-framework
     /// allocation failure, Wasmtime trap, etc.). The string is
     /// opaque; structured backend errors will be added in later
     /// milestones if dispatch needs to discriminate.
@@ -92,8 +92,8 @@ pub enum SandboxError {
     /// floor on a host where the separate-kernel tier is absent. The
     /// string names the missing prerequisite (no KVM, no firecracker
     /// binary, a version outside the pinned line or below its floor)
-    /// and the remedy. A typed refusal by design — never a silent
-    /// container downgrade (ADR 0008: degraded hosts are observable).
+    /// and the remedy. A typed refusal by design, never a sandbox
+    /// of a lesser kind (ADR 0008: degraded hosts are observable).
     /// Maps to the `unavailable` wire code, unlike [`FeatureUnsupported`].
     ///
     /// [`FeatureUnsupported`]: SandboxError::FeatureUnsupported

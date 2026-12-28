@@ -620,7 +620,7 @@ pub async fn recipe_launch_until(
         };
         // A live backend's exec resolves through the in-sandbox control
         // channel, which reports `NotFound` until the entrypoint completes
-        // its handshake (a VM boot on AVF, a container start on Linux).
+        // its handshake (a VM boot).
         // Right after a successful create the id is known-good, so
         // `NotFound` here means "not ready yet" — poll bounded. (Found by
         // the 4.7 live AVF e2e; the fake-registry kernel tests are ready

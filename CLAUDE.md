@@ -224,7 +224,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - The interactive-broker recipe is the ONE scoped exception to "a brokered
   recipe takes no credential" (`future/0030`); `claude_code_variant` still
   refuses a credential on a normal brokered recipe.
-- Credential bytes never reach the OCI spec env / kernel cmdline: routed via
+- Credential bytes never reach the guest's kernel cmdline: routed via
   the post-handshake `CredentialEnv` control frame, enqueued before the channel
   is exposed to `exec_in`.
 
@@ -244,16 +244,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   that reach its listeners (the dir, an ancestor, or a listener socket;
   read-only included) WARN at create (N12), never refuse; lexical, on the path as
   given and as resolved. Owner-authority listeners live in the runtime dir only.
-- A container starts only when its init is in the sandbox's own cgroup, read
-  between create and start; another or an unreadable one: killed, and the create
-  refused (`unavailable`).
 - A bind's host path holds no link: the create core follows root's own links in
   root's folders and refuses any other, its target named (every link on Windows);
   looked at only at create.
-- A container sandbox's bind source is a directory or a regular file; a socket,
-  pipe or device node, or a path proxd cannot check, is refused at create. That
-  is the tier's own rule: N12 still only warns, so a single listener socket is
-  warned about and then refused there.
 - Every guest mount path is validated at create (registry + each backend door;
   recipes at register, update and launch): absolute, normal form, not `/` nor at
   or under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
@@ -274,19 +267,19 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   whitespace, control, `"`, or character whose UTF-8 holds a byte the guest
   kernel's `isspace` accepts (0xA0 included) — refused `bad_request` at
   create; non-ASCII rides whole on every VM tier, Firecracker included.
-- The seccomp profile is allow-list; adding a syscall is security-sensitive.
+- The Firecracker guest's seccomp filter is allow-list; adding a syscall is
+  security-sensitive.
 - On Linux every sandbox is a Firecracker micro-VM (ADR 0039). A kind that does not exist
   is refused `bad_request`, never made a VM. A host without a prerequisite (`/dev/kvm`,
   x86-64) refuses create `unavailable` + the reason, named at startup (WARN): never a silent
   unconfined run. proxd runs as the user (ADR 0008); root is unsupported.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
-  on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
-  destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
-- `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; native-Linux
-  kills are cgroup-scoped AND the cgroup is identity-checked (Firecracker:
-  `.claude/rules/vm-backends.md`) — never a raw `kill(pid)` (bar an init refused at
-  or before its start), nor a path merely derived from a possibly-recycled PID.
+  `destroy()` and the AVF and HCS wall-clock arms close a row only on an
+  observation (unconfirmed is NOT death: ACTIVE; destroy Errs, the arms retry);
+  one HCS exception, `future/0249`.
+- `reconcile_at_startup` orphans every Firecracker and AVF row that an earlier proxd
+  left, HCS rows only once every survivor's stop is confirmed; Firecracker's kill is
+  identity-checked, never a raw `kill(pid)` (`.claude/rules/vm-backends.md`).
 - `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - proxd writes no literal environment variable into a sandbox's row, neither its
   name nor its value.
@@ -295,7 +288,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
   outside; other backend-specific awaited cleanup remains inside, including
   Windows helper shutdown (`docs/future/0090`).
-- Every Unix accept loop (IPC, per-sandbox, per-VM mux, shared egress, the host
+- Every Unix accept loop (IPC, per-VM mux, the host
   agent door) holds one spare descriptor across `accept(2)` — best effort, never
   a guarantee — absorbs transient/exhaustion faults, and ends only on a fatal
   one (WARN or above) or, for a 9p share, with its one mount (invariants.md).
@@ -323,7 +316,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   head and `RESOLVE_DEADLINE` on the name's resolution (its lookup keeps the
   connection's permit until the OS resolver gives up).
 - Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
-  in every accept loop (all four backends), held for the connection's whole life; a
+  in every accept loop (all three backends), held for the connection's whole life; a
   `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1) and
   per target seat (16).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
@@ -332,9 +325,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - AVF: spec mounts → virtio-fs + guest tmpfs via cmdline tokens; RO comes from
   `EROFS`, not in-guest landlock/seccomp; the guest image is unpacked again when
   its SHA-256 changes.
-- Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
-  registry pins (`=0.7.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
-  ONE Virtualization.framework edge, `proxenos-avf`) are each a security review.
+- The `objc2-virtualization` pin (`=0.3.2`, proxd's ONE Virtualization.framework
+  edge, `proxenos-avf`) is a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
@@ -379,7 +371,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   mutation; NO mid-stream failover; `RouterState` counters balance on every
   exit path.
 - The per-sandbox inference channel exists iff the recipe targets `proxenos://broker`
-  (fail-closed on both backends); the host listener is loopback-only, gated by the
+  (fail-closed on every backend); the host listener is loopback-only, gated by the
   Origin/Host allow-list, then by one key that only the operator can read (on by default;
   every route but `/healthz`; `future/0179`); NO_PROXY is injected, never assumed.
 - One sandbox's inference channel holds at most 256 open requests, 256 MiB of

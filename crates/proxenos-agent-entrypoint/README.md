@@ -1,8 +1,7 @@
 # proxenos-agent-entrypoint
 
-PID 1 of every native sandbox. The daemon launches this static binary
-inside the sandbox (the Linux container on the native-Linux backend, the
-guest VM on the macOS AVF backend — both boot Linux), where it applies
+PID 1 of every native sandbox. The daemon's guest images carry this static
+binary, and the guest boots it (every guest boots Linux), where it applies
 in-guest confinement, connects back to the daemon over the per-sandbox
 control channel, and either serves `exec_in` requests or one-shot-execs a
 command. It is `#[cfg(target_os = "linux")]`: a sandbox-internal program
@@ -11,8 +10,7 @@ green on macOS).
 
 > Defining property: **the entrypoint runs INSIDE the sandbox boundary
 > with no daemon authority** — its only byte-path to the daemon is the
-> per-sandbox control-channel listener (vsock on AVF, the bind-mounted UDS
-> on Linux), never a daemon session; credentials reach it only
+> per-sandbox control-channel listener (vsock, or HvSocket on Windows), never a daemon session; credentials reach it only
 > post-handshake (never baked into env/cmdline at rest); and it applies
 > confinement (mounts, then landlock) before any workload code runs.
 
@@ -77,8 +75,7 @@ This README is the per-crate quickstart.
   - `mount_shares_from_cmdline()` — realizes the AVF backend's virtio-fs
     binds + tmpfs scratch from `proxenos.mount.<i>` / `proxenos.tmpfs.<i>`
     cmdline tokens, as PID 1, before any exec. Gated on
-    `transport=vsock`, so it is a strict no-op on the Linux container
-    path (libcontainer sets up that backend's mounts). In an HCS guest
+    `transport=vsock`. In an HCS guest
     with shared folders it runs after the hello (see `run()`).
 
 The binary is built **static-musl PIE** (`{x86_64,aarch64}-unknown-linux-musl`
@@ -96,9 +93,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
 2. **Fail closed on confinement.** `apply_landlock_from_env` refuses to
    proceed (returns `Err` → exit 64) if the ruleset is `NotEnforced` AND
    the rootfs is writable — a sandbox with neither layer would otherwise
-   serve execs unconfined — or the daemon set `PROXENOS_LANDLOCK_REQUIRED=1`
-   (a rootless container: its rootfs is read-only, docs/future/0277, but its
-   writable mounts rest on landlock). A mount failure likewise aborts.
+   serve execs unconfined.A mount failure likewise aborts.
    Never widen the boundary by treating a setup error as best-effort.
 3. **No credential bytes in env or cmdline at rest.** Credentials arrive
    ONLY via the post-handshake `CredentialEnv` control frame (tag 12),

@@ -382,9 +382,8 @@ fn the_egress_refusal_notice_has_one_file_name_on_every_tier() {
     );
 }
 
-/// The refusal notice's ONE file name on every tier: the daemon's (the
-/// container tier's control directory) and the entrypoint's (a VM guest's
-/// `/run/proxenos`).
+/// The refusal notice's ONE file name on every tier: the daemon's constant and
+/// the entrypoint's, which writes the file in the guest's `/run/proxenos`.
 #[test]
 fn the_refusal_notice_has_one_file_name_on_every_tier() {
     assert_eq!(

@@ -27,10 +27,10 @@
 //! On non-macOS targets, [`MACOS_GUEST_IMAGE_TARBALL`] is empty and
 //! [`unpack_if_needed`] returns
 //! [`crate::UnpackOutcome::NotApplicable`]. The Linux
-//! daemon uses the libcontainer base image (see [`crate::base_image`])
+//! daemon boots its own guest image (see [`crate::firecracker_guest_image`])
 //! and never consumes this archive.
 //!
-//! Permissions discipline mirrors [`crate::base_image`]:
+//! Permissions:
 //!
 //! - `${state_dir}/macos-guest/` directory: `0o700`.
 //! - Files inside: `0o644` (the kernel, initrd, and rootdisk are
@@ -132,7 +132,7 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     }
 
     let dir = state_dir.join("macos-guest");
-    // Wipe-and-recreate semantics: same as base_image. We never
+    // Wipe-and-recreate semantics: we never
     // partially merge a new image over an old one — old files
     // stale, new files appear, and AVF always sees a coherent
     // triple. The wipe is best-effort (ENOENT is fine).
@@ -145,8 +145,7 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     set_mode(&dir, 0o700)?;
 
     // Stream-decode through zstd then tar; the decoder does not
-    // need the whole archive in memory. Same shape as
-    // base_image::unpack_if_needed.
+    // need the whole archive in memory.
     let zstd_decoder = zstd::Decoder::new(MACOS_GUEST_IMAGE_TARBALL)
         .map_err(|e| SandboxError::Backend(format!("zstd decoder init: {e}")))?;
     let mut archive = tar::Archive::new(zstd_decoder);

@@ -3,8 +3,8 @@
 
 //! [`FirecrackerBackend`] — the Linux micro-VM sandbox backend
 //! (byzantion/8.1, ADR 0023): one Firecracker micro-VM per sandbox,
-//! the fourth structural twin beside `native_linux` (youki),
-//! `native_macos_vm` (AVF), and `native_windows_vm` (HCS).
+//! the structural twin of `native_macos_vm` (AVF) and
+//! `native_windows_vm` (HCS).
 //!
 //! The VMM is an **external process** driven over its Unix-socket JSON
 //! API — process spawn + UDS + serde_json, all safe Rust (ADR 0023
@@ -382,7 +382,7 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
 /// kill primitive of every site that owns the un-`wait()`ed child (the
 /// wall-clock arm, the create rollbacks before the sandbox is registered) and
 /// of reconcile — never a raw
-/// `kill(pid)` (the youki idiom, applied to the VMM process; ledger 8).
+/// `kill(pid)` (ledger 8).
 /// `destroy` signals through the VMM's pidfd instead (R16). Safe rustix
 /// wrapper, no `unsafe`.
 pub(super) fn killpg_sigkill(pgid: i32) -> rustix::io::Result<()> {
@@ -610,10 +610,8 @@ pub struct FirecrackerBackendDeps {
     /// sandbox without its socket (the AVF shape).
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// The operator's SSH trust stores a `DnsAllowList` sandbox's
-    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
-    /// the container backend's `operator_known_hosts` verbatim; the
-    /// derived files ride the `SshClientFiles` control frame instead of
-    /// the control-directory bind.
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3); the
+    /// derived files ride the `SshClientFiles` control frame.
     pub operator_known_hosts: Vec<PathBuf>,
     /// The host's pin store, read per declared fleet seat at create
     /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
@@ -883,9 +881,8 @@ impl FirecrackerBackend {
         // (`available()`) and a RESOLVED presence capability; both refuse
         // `unavailable`, typed, before the sandbox id is allocated (no VMM,
         // no row). No `DaemonSocket` precondition: the guest's
-        // `/run/proxenos` is this backend's own tmpfs, not the
-        // control-directory bind.
-        let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
+        // `/run/proxenos` is this backend's own tmpfs.
+        let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref())?;
 
         // Each writable Bind: (share index, host root). Bound + served after
         // the socket dir exists, below; the guest mountpoint is consumed into
@@ -893,8 +890,7 @@ impl FirecrackerBackend {
         // spec's (gortyn/3.3): every VM sandbox gets `/run/proxenos` as its
         // own tmpfs, mounted by the prelude before landlock arms (its RW grant
         // is in the landlock env). The agent socket is bound there and the
-        // client files land there. Then `/tmp`, this tier's twin of the
-        // container tier's `/tmp` tmpfs (where `attach --tmux` keeps its
+        // client files land there. Then `/tmp` (where `attach --tmux` keeps its
         // socket), unless a spec mount is at or under `/tmp`.
         // release-readiness harness image: open (or create), check and lock
         // the recipe's image before anything else exists, so a held or a
@@ -957,8 +953,8 @@ impl FirecrackerBackend {
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
 
         // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
-        // stanza + the derived known_hosts, the container tier's
-        // `plan_plumbing` byte for byte (`DnsAllowList` only;
+        // stanza + the derived known_hosts
+        // (`plan_plumbing`; `DnsAllowList` only;
         // `IdentityAgent` iff the agent channel), bounded by the control
         // frame cap HERE (typed, before the VMM exists), and queued for the
         // post-handshake `SshClientFiles` frame at the registration below.
@@ -1023,7 +1019,7 @@ impl FirecrackerBackend {
             let _ = std::fs::remove_file(&path);
             let listener = UnixListener::bind(&path)
                 .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))?;
-            // The owner's only, as the container tier's is: a second guard under
+            // The owner's only: a second guard under
             // the state folder, which proxd sets to 0700 at every start.
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(
                 |e| SandboxError::Backend(format!("restrict mux {}: {e}", path.display())),
@@ -1531,10 +1527,8 @@ impl FirecrackerBackend {
             _ => accept.spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
         }
         // gortyn/3.3 (P3-30b): open the per-sandbox agent channel and serve
-        // the `_52007` mux with the SHARED Linux accept loop — the mux is a
-        // `UnixListener`, exactly what the container tier's `agent.sock`
-        // loop takes, so the refusal posture (queue full ⇒ the guest reads
-        // EOF, WARN once then debug) is one code path on both Linux tiers.
+        // the `_52007` mux with the accept loop in `agent.rs` (queue full ⇒ the
+        // guest reads EOF, WARN once then debug).
         // The `sandboxes` row exists (inserted above), so every request's
         // audit row can carry its FK; the `AgentScope` is fixed HERE, by
         // this listener — the one production constructor on this tier,
@@ -1622,7 +1616,7 @@ impl FirecrackerBackend {
     /// there is no `sandbox.created` for it to close. The supervisor still
     /// owns the reap, as on every destroy. Returns the error `create` returns:
     /// the audit error, naming the sandbox as possibly still running while its
-    /// entry survives the close (the other three tiers' words).
+    /// entry survives the close (the other two tiers' words).
     async fn roll_back_failed_append(
         &self,
         sandbox_id: SandboxId,
@@ -1635,7 +1629,7 @@ impl FirecrackerBackend {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
         self.forfeit_pending_handshake(sandbox_id).await;
-        let Err(close) = self.close_vm(sandbox_id, None).await else {
+        let Err(close) = self.close_vm(sandbox_id, None, vmm_ended).await else {
             return SandboxError::Backend(format!("audit append: {audit_err}"));
         };
         // An Unconfirmed stop (nothing claimed: the supervisor and the wall
@@ -1649,7 +1643,7 @@ impl FirecrackerBackend {
         );
         // The caller never learns this id; say what may be left. An
         // Unconfirmed stop keeps the entry; a confirmed stop whose row write
-        // failed released it. The other three tiers' words.
+        // failed released it. The other two tiers' words.
         if self.active_vms.read().await.contains_key(&sandbox_id) {
             return SandboxError::Backend(format!(
                 "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
@@ -1829,8 +1823,27 @@ impl FirecrackerBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        self.destroy_observing(pass, sandbox_id, reason, vmm_ended)
+            .await
+    }
+
+    /// [`Self::destroy`] over an injected look for the VMM's end: a test cannot
+    /// make a process that outlives a delivered SIGKILL.
+    async fn destroy_observing<F>(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+        ended: impl FnOnce(Arc<OwnedFd>) -> F,
+    ) -> Result<(), SandboxError>
+    where
+        F: Future<Output = std::io::Result<bool>>,
+    {
         let record = DestroyRecord::new(&pass, reason);
-        if !self.close_vm(sandbox_id, Some(record.clone())).await? {
+        if !self
+            .close_vm(sandbox_id, Some(record.clone()), ended)
+            .await?
+        {
             return Ok(());
         }
 
@@ -1864,11 +1877,17 @@ impl FirecrackerBackend {
     ///
     /// `record` is left on the gate when the signal is delivered, for a
     /// supervisor that outlives this call's bound; the rollback has none.
-    async fn close_vm(
+    ///
+    /// `ended` looks for the VMM's end after the signal ([`vmm_ended`]).
+    async fn close_vm<F>(
         &self,
         sandbox_id: SandboxId,
         record: Option<DestroyRecord>,
-    ) -> Result<bool, SandboxError> {
+        ended: impl FnOnce(Arc<OwnedFd>) -> F,
+    ) -> Result<bool, SandboxError>
+    where
+        F: Future<Output = std::io::Result<bool>>,
+    {
         let (gate, harness_image) = match self
             .active_vms
             .read()
@@ -1954,25 +1973,7 @@ impl FirecrackerBackend {
         }
         // OBSERVE before claiming anything: a pidfd turns readable when its
         // process exits, zombie or reaped. No observation is never death.
-        // tokio 1.53.3 deprecates `with_interest` for the unsafe
-        // `register_with_interest` (RUSTSEC-2026-0386), but this backend's
-        // only `unsafe` is the one `pre_exec` (.claude/rules/vm-backends.md),
-        // so it keeps the safe constructor. The register contract still
-        // holds: the AsyncFd owns an `Arc` clone of the pidfd's `OwnedFd`,
-        // so the fd stays open and names the same file description for the
-        // AsyncFd's whole life. The allow covers this one constructor call
-        // only, so no other deprecation in the observation is silenced.
-        #[allow(deprecated)]
-        let registered =
-            tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE);
-        let observed = match registered {
-            Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await {
-                Ok(Ok(_exited)) => Ok(true),
-                Ok(Err(error)) => Err(error),
-                Err(_elapsed) => Ok(false),
-            },
-            Err(error) => Err(error),
-        };
+        let observed = ended(pidfd).await;
         if !observed.map_err(|error| {
             SandboxError::Backend(format!(
                 "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"
@@ -2021,7 +2022,7 @@ impl FirecrackerBackend {
         let _ = std::fs::remove_dir_all(&active.sandbox_dir);
 
         let when = OffsetDateTime::now_utc();
-        // As on the container tier: observed, released, and a retry finds no
+        // Observed, released, and a retry finds no
         // entry (future/0238); reconcile closes the row at next start.
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
@@ -2038,7 +2039,7 @@ impl FirecrackerBackend {
     /// matching group is `killpg(SIGKILL)`ed before the shared orphan
     /// body marks the rows `Orphaned`/`daemon_restart`.
     /// Identity-mismatch or already-dead goes straight to orphan —
-    /// never a kill at a recycled PID (the youki idiom). The same goes for
+    /// never a kill at a recycled PID. The same goes for
     /// a VMM that only the record in its folder names; it has no row to
     /// close. A folder stays until its VMM was seen to end.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
@@ -2264,6 +2265,29 @@ impl PeerAttribution for FirecrackerBackend {
             Some(cid) => self.attribution.lookup_vsock(cid).await,
             None => None,
         }
+    }
+}
+
+/// Whether the VMM behind `pidfd` was seen to end within `DESTROY_KILL_BOUND`:
+/// a pidfd turns readable when its process exits.
+async fn vmm_ended(pidfd: Arc<OwnedFd>) -> std::io::Result<bool> {
+    // tokio 1.53.3 deprecates `with_interest` for the unsafe
+    // `register_with_interest` (RUSTSEC-2026-0386), but this backend's
+    // only `unsafe` is the one `pre_exec` (.claude/rules/vm-backends.md),
+    // so it keeps the safe constructor. The register contract still
+    // holds: the AsyncFd owns an `Arc` clone of the pidfd's `OwnedFd`,
+    // so the fd stays open and names the same file description for the
+    // AsyncFd's whole life. The allow covers this one constructor call
+    // only, so no other deprecation in the observation is silenced.
+    #[allow(deprecated)]
+    let registered = tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE);
+    match registered {
+        Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await {
+            Ok(Ok(_exited)) => Ok(true),
+            Ok(Err(error)) => Err(error),
+            Err(_elapsed) => Ok(false),
+        },
+        Err(error) => Err(error),
     }
 }
 
@@ -2817,6 +2841,77 @@ mod tests {
             assert!(self.dir.exists());
         }
 
+        /// Give the sandbox an egress policy and a control channel, so that a
+        /// test can read whether a close released them.
+        async fn wire(&self) {
+            let capability = self.pass.as_ref().unwrap().capability_id();
+            let egress = self.backend.egress.as_ref().expect("a rig with egress");
+            egress
+                .register_sandbox_policy(
+                    self.id,
+                    ssh_to_github(),
+                    crate::EgressCapabilities {
+                        network_policy: Some(capability),
+                        ssh_dial: None,
+                    },
+                    self.user,
+                    self.session,
+                    None,
+                    crate::egress::EgressNotice::slot().0,
+                )
+                .await;
+            let _ = crate::test_support::LoopEnd::watch(&self.backend.control, None, self.id).await;
+            assert_eq!(self.wired().await, (true, true));
+        }
+
+        /// Whether the sandbox still has its policy and its control channel.
+        async fn wired(&self) -> (bool, bool) {
+            let policy = self
+                .backend
+                .egress
+                .as_ref()
+                .expect("a rig with egress")
+                .is_registered(self.id)
+                .await;
+            let channels = self.backend.control.live_control_channels.read().await;
+            (policy, channels.contains_key(&self.id))
+        }
+
+        /// A pass for a second destroy under the capability of the first.
+        async fn retry_pass(
+            &self,
+            capability: proxenos_types::CapabilityId,
+        ) -> CapabilityCheckPass {
+            use proxenos_capabilities::{
+                CapabilityEngine as _, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+            };
+            let pool = self.backend.store.pool_for_test().clone();
+            CapabilityEngineImpl::new(pool, self.backend.audit.clone())
+                .check(
+                    capability,
+                    &CapabilityGrant::sandbox_lifecycle_all(),
+                    CheckContext {
+                        calling_task: None,
+                        calling_session: Some(self.session),
+                        calling_sandbox: None,
+                        operation_summary: "test.destroy-retry".into(),
+                    },
+                )
+                .await
+                .unwrap()
+        }
+
+        /// Wait until the supervisor has collected this fixture's child.
+        async fn await_the_reap(&self) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while read_proc_stat(self.pid).unwrap().is_some() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the supervisor collects its child");
+        }
+
         /// Signal only this fixture's child, independently of destroy.
         fn sigkill(&self) {
             rustix::process::kill_process(
@@ -2970,7 +3065,6 @@ mod tests {
             Arc::new(EgressProxy::new(
                 capabilities.clone(),
                 audit.clone(),
-                attribution.clone(),
                 store.clone(),
             ))
         });
@@ -3007,13 +3101,18 @@ mod tests {
     /// `egress`: the rig's backend and the supervisor share a real
     /// [`EgressProxy`] (see [`backend_rig_with`]).
     async fn destroy_fixture_with(egress: bool) -> DestroyFixture {
-        destroy_fixture_in(egress, None).await
+        destroy_fixture_in(egress, None, Duration::from_secs(60), None).await
     }
 
     /// `vmm_cgroup`: the cgroup that the supervisor reads when the child ends.
+    /// `wall_time`: when the supervisor stops the child. `killed`: the process
+    /// group that this stop hits in place of the child's, so that the child
+    /// lives on after it.
     async fn destroy_fixture_in(
         egress: bool,
         vmm_cgroup: Option<super::super::fc_cgroup::VmmCgroup>,
+        wall_time: Duration,
+        killed: Option<i32>,
     ) -> DestroyFixture {
         let BackendRig {
             backend,
@@ -3048,8 +3147,8 @@ mod tests {
             super::super::fc_supervisor_task::Context {
                 sandbox_id,
                 child,
-                pgid: pid,
-                wall_time: Duration::from_secs(60),
+                pgid: killed.unwrap_or(pid),
+                wall_time,
                 gate: gate.clone(),
                 store: backend.store.clone(),
                 audit: backend.audit.clone(),
@@ -3118,7 +3217,7 @@ mod tests {
         )
         .unwrap();
         let cgroup = super::super::fc_cgroup::tests::placed_at(slice.path().to_path_buf());
-        let fixture = destroy_fixture_in(false, Some(cgroup)).await;
+        let fixture = destroy_fixture_in(false, Some(cgroup), Duration::from_secs(60), None).await;
 
         let held = fixture.gate.cleanup_in_progress.lock().await;
         // A thread of its own: a write that nobody reads must not hold up the
@@ -3829,6 +3928,283 @@ mod tests {
         );
     }
 
+    /// A process of its own group, killed when dropped, and its pidfd.
+    fn decoy() -> (tokio::process::Child, i32, OwnedFd) {
+        let mut command = tokio::process::Command::new("sleep");
+        let child = command
+            .arg("30")
+            .kill_on_drop(true)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap() as i32;
+        (child, pid, pidfd_of(pid))
+    }
+
+    fn pidfd_of(pid: i32) -> OwnedFd {
+        rustix::process::pidfd_open(
+            rustix::process::Pid::from_raw(pid).unwrap(),
+            rustix::process::PidfdFlags::NONBLOCK,
+        )
+        .unwrap()
+    }
+
+    /// future/0088: a destroy whose signal was delivered, and which did not see
+    /// the VMM end, is an error that keeps the row, the entry, the egress policy
+    /// and the control channel. Its retry sees the end, closes the row, and is
+    /// audited with its own record, not the first one's. The first signal goes
+    /// to a decoy, so the VMM stand-in outlives it.
+    ///
+    /// Discrimination: with "not seen" taken as an end, the first destroy
+    /// returns `Ok`.
+    #[tokio::test]
+    async fn an_unconfirmed_destroy_keeps_the_sandbox_and_its_retry_closes_it() {
+        let mut fixture = destroy_fixture_with(true).await;
+        fixture.wire().await;
+        let first = fixture.pass.take().unwrap();
+        let capability = first.capability_id();
+        let (_decoy, _, decoy_pidfd) = decoy();
+        fixture.replace_pidfd(decoy_pidfd).await;
+        let result = fixture
+            .backend
+            .destroy_observing(first, fixture.id, "first".into(), |_| {
+                std::future::ready(Ok(false))
+            })
+            .await;
+        assert!(
+            matches!(&result, Err(SandboxError::Backend(e)) if e.contains("SIGKILL issued")),
+            "{result:?}"
+        );
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert!(fixture.terminal_events().await.is_empty());
+        assert!(fixture.gate.destroy_signalled.load(Ordering::Acquire));
+        assert!(!fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert!(
+            fixture
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&fixture.id)
+        );
+        assert!(fixture.dir.exists());
+        assert_eq!(fixture.wired().await, (true, true), "nothing released");
+
+        fixture.replace_pidfd(pidfd_of(fixture.pid)).await;
+        let retry = fixture.retry_pass(capability).await;
+        let record = DestroyRecord::new(&retry, "retry".into());
+        fixture
+            .backend
+            .destroy(retry, fixture.id, "retry".into())
+            .await
+            .expect("the retry sees the VMM end");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(fixture.wired().await, (false, false), "both released");
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert_eq!(
+            super::super::destroyed_records(&fixture.backend.audit).await,
+            vec![record]
+        );
+    }
+
+    /// The end of the VMM is what closes a row, not the answer to the signal: a
+    /// refused signal (the pipe of
+    /// `a_refused_signal_does_not_label_a_later_exit_as_destroyed`) with the end
+    /// seen is a confirmed destroy.
+    #[tokio::test]
+    async fn a_refused_signal_with_the_end_seen_closes_the_row() {
+        let mut fixture = destroy_fixture().await;
+        let (read_end, _write_end) = rustix::pipe::pipe().unwrap();
+        fixture.replace_pidfd(read_end).await;
+        let pass = fixture.pass.take().unwrap();
+        fixture
+            .backend
+            .destroy_observing(pass, fixture.id, "test".into(), |_| {
+                std::future::ready(Ok(true))
+            })
+            .await
+            .unwrap();
+        assert!(!fixture.gate.destroy_signalled.load(Ordering::Acquire));
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        fixture.sigkill();
+        fixture.await_the_reap().await;
+        // The supervisor would append a second event only after the reap.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+    }
+
+    /// future/0118: the wall clock has killed and saw no end (its signal goes to
+    /// a decoy). The row, the policy and the channel stay, and a destroy that
+    /// sees the end closes the row as its own, with the one event.
+    ///
+    /// Discrimination: with the row closed at the wall clock's signal, it reads
+    /// `WallClockExceeded` before the destroy.
+    #[tokio::test]
+    async fn a_destroy_after_a_wall_clock_stop_without_an_end_owns_the_row() {
+        let (mut decoy, decoy_pid, _pidfd) = decoy();
+        let mut fixture =
+            destroy_fixture_in(true, None, Duration::from_secs(2), Some(decoy_pid)).await;
+        fixture.wire().await;
+        tokio::time::timeout(Duration::from_secs(10), decoy.wait())
+            .await
+            .expect("the wall clock signals its group")
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fixture.assert_active().await;
+        assert_eq!(fixture.wired().await, (true, true), "nothing released");
+
+        let pass = fixture.pass.take().unwrap();
+        let record = DestroyRecord::new(&pass, "after the wall clock".into());
+        fixture
+            .backend
+            .destroy(pass, fixture.id, "after the wall clock".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(fixture.wired().await, (false, false));
+        fixture.await_the_reap().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(fixture.terminal_events().await, vec!["sandbox.destroyed"]);
+        assert_eq!(
+            super::super::destroyed_records(&fixture.backend.audit).await,
+            vec![record]
+        );
+    }
+
+    /// future/0118, the other order: a destroy that neither signalled nor saw an
+    /// end leaves everything to the wall clock, which then closes the row.
+    ///
+    /// Discrimination: with that destroy claiming the row, the supervisor ends
+    /// silently and no terminal event comes.
+    #[tokio::test]
+    async fn a_vmm_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row() {
+        let mut fixture = destroy_fixture_in(true, None, Duration::from_secs(2), None).await;
+        fixture.wire().await;
+        let (read_end, _write_end) = rustix::pipe::pipe().unwrap();
+        fixture.replace_pidfd(read_end).await;
+        let pass = fixture.pass.take().unwrap();
+        let result = fixture
+            .backend
+            .destroy_observing(pass, fixture.id, "test".into(), |_| {
+                std::future::ready(Ok(false))
+            })
+            .await;
+        assert!(
+            matches!(&result, Err(SandboxError::Backend(e)) if e.contains("SIGKILL failed")),
+            "{result:?}"
+        );
+        fixture.assert_active().await;
+        assert_eq!(fixture.wired().await, (true, true), "nothing released");
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while fixture.terminal_events().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the wall clock closes the row");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert_eq!(fixture.wired().await, (false, false));
+        assert_eq!(
+            fixture.terminal_events().await,
+            vec!["sandbox.unexpected_termination"]
+        );
+    }
+
+    /// future/0088: a destroy and an exit that both wait at the gate close the
+    /// row once, with one event, whichever of them takes the gate first. The
+    /// exit is the supervisor's to record in both orders: the destroy finds the
+    /// VMM collected.
+    #[tokio::test]
+    async fn a_destroy_and_an_exit_at_the_gate_write_one_end() {
+        for destroy_first in [true, false] {
+            let mut fixture = destroy_fixture().await;
+            let gate = Arc::clone(&fixture.gate);
+            let held = gate.cleanup_in_progress.lock().await;
+            if !destroy_first {
+                fixture.sigkill();
+                fixture.await_the_reap().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let backend = Arc::clone(&fixture.backend);
+            let (pass, id) = (fixture.pass.take().unwrap(), fixture.id);
+            let destroy =
+                tokio::spawn(async move { backend.destroy(pass, id, "race".into()).await });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if destroy_first {
+                fixture.sigkill();
+                fixture.await_the_reap().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(!destroy.is_finished(), "destroy_first: {destroy_first}");
+            assert_eq!(fixture.reason().await, None, "no end without the gate");
+            assert!(fixture.terminal_events().await.is_empty());
+
+            drop(held);
+            destroy.await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while fixture.reason().await.is_none() || fixture.terminal_events().await.is_empty()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the end is recorded");
+            assert_eq!(
+                fixture.terminal_events().await,
+                vec!["sandbox.unexpected_termination"],
+                "destroy_first: {destroy_first}"
+            );
+        }
+    }
+
+    /// future/0155: a create's rollback says only what failed, when it closed
+    /// the row itself and when the supervisor had closed it before; there it
+    /// adds no event of its own.
+    #[tokio::test]
+    async fn a_create_rollback_says_only_what_failed_and_adds_no_event() {
+        for supervisor_first in [false, true] {
+            let fixture = destroy_fixture().await;
+            let mut events = Vec::new();
+            if supervisor_first {
+                fixture.sigkill_and_await_the_supervisor().await;
+                events.push("sandbox.unexpected_termination".to_string());
+            }
+            let error = fixture
+                .backend
+                .roll_back_failed_append(fixture.id, "injected")
+                .await;
+            assert!(
+                matches!(&error, SandboxError::Backend(e) if e == "audit append: injected"),
+                "supervisor_first {supervisor_first}: {error:?}"
+            );
+            let reason = fixture.reason().await;
+            if supervisor_first {
+                assert!(
+                    matches!(reason, Some(TerminationReason::BackendError(_))),
+                    "{reason:?}"
+                );
+            } else {
+                assert_eq!(reason, Some(TerminationReason::Killed { signal: 9 }));
+            }
+            fixture.await_the_reap().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(fixture.terminal_events().await, events);
+        }
+    }
+
     /// owed/release-readiness/t11/06: a kill that lands after its destroy gave
     /// up is audited as that destroy, by the real supervisor: one
     /// `sandbox.destroyed` with its capability and reason. The retry finds no
@@ -3972,12 +4348,88 @@ mod tests {
         .expect("the probe thread")
     }
 
+    /// owed/release-readiness/t11/03: a create that cannot open the VMM's pidfd
+    /// fails, because a VMM without one could not be stopped safely. It leaves
+    /// no process, row, entry, folder or pending credential, and one
+    /// `sandbox.create_failed`.
+    ///
+    /// Discrimination: without the rollback in that arm, the VMM still runs.
+    #[test]
+    fn a_create_without_the_vmms_pidfd_leaves_nothing_behind() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping: the look for a child needs nextest process isolation");
+            return;
+        }
+        with_blocked_call(Some(libc::SYS_pidfd_open), || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let rig = backend_rig().await;
+                let backend = &rig.backend;
+                let mut spec = vm_spec(vec![]);
+                spec.env.push(crate::spec::EnvEntry {
+                    name: "API_TOKEN".into(),
+                    value: crate::spec::EnvValue::Credential {
+                        handle_id: proxenos_types::HandleId(Uuid::new_v4()),
+                        operation: proxenos_capabilities::CredentialOperation::EnvInject(
+                            "API_TOKEN".into(),
+                        ),
+                    },
+                });
+                let cid = backend.next_cid.load(Ordering::Relaxed);
+                let result = backend
+                    .create(
+                        rig.pass,
+                        spec,
+                        rig.user,
+                        None,
+                        rig.session,
+                        crate::EgressCapabilities::default(),
+                    )
+                    .await;
+                assert!(
+                    matches!(&result, Err(SandboxError::Backend(e))
+                        if e.contains("pidfd_open for the firecracker VMM")),
+                    "{result:?}"
+                );
+                // A running child reads `Ok(None)` here, none at all `ECHILD`.
+                let child = rustix::process::waitid(
+                    rustix::process::WaitId::All,
+                    rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOHANG,
+                );
+                assert!(
+                    matches!(child, Err(rustix::io::Errno::CHILD)),
+                    "the VMM was left: {child:?}"
+                );
+                assert!(backend.active_vms.read().await.is_empty());
+                assert!(backend.attribution.lookup_vsock(cid).await.is_none());
+                assert!(backend.control.pending_nonces.read().await.is_empty());
+                assert!(backend.control.pending_credentials.read().await.is_empty());
+                let rows = backend.store.list_sandboxes(rig.user, true).await.unwrap();
+                assert!(rows.is_empty(), "{rows:?}");
+                let folders = std::fs::read_dir(rig.tmp.path().join("fc")).unwrap();
+                assert_eq!(folders.count(), 0);
+                let events = backend
+                    .audit
+                    .query(proxenos_audit::AuditQuery::default())
+                    .await
+                    .unwrap();
+                let failed = events
+                    .iter()
+                    .filter(|e| e.event_kind == "sandbox.create_failed");
+                assert_eq!(failed.count(), 1);
+            });
+        });
+    }
+
     /// owed/release-readiness/t11/03 and t11/04: each pidfd call a tier
     /// depends on fails its probe when the host blocks it, and the error
     /// names that call.
     #[test]
     fn the_pidfd_probes_name_the_blocked_call() {
-        // (the blocked call, the container probe fails, the VMM probe fails)
+        // (the blocked call, opening a pidfd fails, the VMM probe fails)
         let rows = [
             ("none", None, false, false),
             ("pidfd_open", Some(libc::SYS_pidfd_open), true, true),
@@ -3989,14 +4441,14 @@ mod tests {
                 true,
             ),
         ];
-        for (name, blocked, container_fails, vmm_fails) in rows {
+        for (name, blocked, own_fails, vmm_fails) in rows {
             let (own, vmm) = with_blocked_call(blocked, || {
                 (
                     host_posture::probe::own_pidfd().map(drop),
                     host_posture::probe::vmm_pidfd(),
                 )
             });
-            for (probe, got, fails) in [("own", own, container_fails), ("vmm", vmm, vmm_fails)] {
+            for (probe, got, fails) in [("own", own, own_fails), ("vmm", vmm, vmm_fails)] {
                 match got {
                     Ok(()) => assert!(!fails, "{name} blocked: the {probe} probe passed"),
                     Err(e) => assert!(
@@ -4005,16 +4457,6 @@ mod tests {
                     ),
                 }
             }
-        }
-    }
-
-    /// owed/release-readiness/t11/03: the container tier's facts carry what
-    /// the probe found, so a host that blocks `pidfd_open` is refused.
-    #[test]
-    fn host_facts_reads_the_pidfd_probe() {
-        for (blocked, want) in [(None, true), (Some(libc::SYS_pidfd_open), false)] {
-            let facts = with_blocked_call(blocked, || host_posture::probe::host_facts(false));
-            assert_eq!(facts.pidfd, want, "blocked: {blocked:?}");
         }
     }
 
@@ -4138,7 +4580,11 @@ mod tests {
                 .contains_key(&fixture.id)
         );
         assert!(
-            !fixture.backend.close_vm(fixture.id, None).await.unwrap(),
+            !fixture
+                .backend
+                .close_vm(fixture.id, None, vmm_ended)
+                .await
+                .unwrap(),
             "future/0238 residual: the retry's close reads no entry"
         );
         assert_eq!(fixture.reason().await, None);
@@ -4948,7 +5394,7 @@ mod tests {
     }
 
     /// future/0089 (T1): the per-VM inference mux loop survives descriptor
-    /// exhaustion the way the native-Linux inference loop does — the spare
+    /// exhaustion — the spare
     /// descriptor admits the first queued peer, the second waits through the
     /// backoff instead of being lost with the listener, one freed descriptor
     /// recovers it, and a fresh peer is served afterwards. Pre-fix the loop
@@ -5169,6 +5615,218 @@ mod tests {
         assert_eq!(
             events.snapshot(),
             [(tracing::Level::WARN, sandbox_id.to_string())],
+            "the fatal exit must be logged at WARN, not below the daemon's default level"
+        );
+    }
+
+    /// The control mux survives a shortage of descriptors before the guest's
+    /// hello. The descriptors are gone BEFORE the loop starts, so it has no
+    /// spare and its first accept meets `EMFILE`; a loop that ended there would
+    /// leave the VM without its only door. One freed descriptor admits the peer
+    /// that was queued, whose oversized length prefix is refused, and on the
+    /// same listener a good hello then completes the handshake.
+    #[tokio::test]
+    async fn control_mux_recovers_descriptor_exhaustion_before_the_entrypoint_hello() {
+        use std::io::Write as _;
+        use tokio::io::AsyncReadExt as _;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!(
+                "skipping control mux descriptor exhaustion: needs nextest process isolation"
+            );
+            return;
+        }
+        let rig = backend_rig().await;
+        let id = SandboxId(Uuid::new_v4());
+        let nonce = [0x5au8; 32];
+        let control = &rig.backend.control;
+        control.pending_nonces.write().await.insert(id, nonce);
+        rig.backend.attribution.register_vsock(42, id).await;
+        let path = rig.tmp.path().join("v.sock_52000");
+        let listener = UnixListener::bind(&path).unwrap();
+
+        // Queued before the shortage: a synchronous connect does not yield.
+        let mut queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        queued.write_all(&u32::MAX.to_be_bytes()).unwrap();
+        queued.set_nonblocking(true).unwrap();
+        let mut queued = UnixStream::from_std(queued).unwrap();
+
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+        let task = tokio::spawn(run_control_accept_loop(
+            listener,
+            rig.backend.clone(),
+            id,
+            42,
+        ));
+        // Two backoffs' worth of `EMFILE` on the first accept.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(
+            !task.is_finished(),
+            "EMFILE on the first accept must not end the control mux"
+        );
+
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        let mut byte = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(5), queued.read(&mut byte))
+            .await
+            .expect("the recovered mux reaches the queued peer");
+        assert_eq!(read.unwrap(), 0, "the refused peer reads the end");
+        assert!(control.pending_nonces.read().await.contains_key(&id));
+        assert!(control.live_control_channels.read().await.is_empty());
+
+        drop(hogs);
+        drop(restore);
+        let mut conn = Connection::connect(&path).await.unwrap();
+        conn.send(&proxenos_proto::ipc::ClientFrame {
+            request_id: 1,
+            body: Some(
+                proxenos_proto::ipc::client_frame::Body::SandboxControlHello(
+                    proxenos_proto::ipc::SandboxControlHello {
+                        sandbox_id_bytes: id.0.as_bytes().to_vec(),
+                        nonce: nonce.to_vec(),
+                    },
+                ),
+            ),
+        })
+        .await
+        .unwrap();
+        let answer: proxenos_proto::ipc::ServerFrame =
+            tokio::time::timeout(Duration::from_secs(5), conn.recv())
+                .await
+                .expect("the recovered mux answers the hello")
+                .unwrap()
+                .unwrap();
+        assert!(
+            matches!(
+                answer.body,
+                Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_))
+            ),
+            "{:?}",
+            answer.body
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !control.live_control_channels.read().await.contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the handshake installs the control channel");
+        task.abort();
+    }
+
+    /// The per-VM egress mux survives a shortage of descriptors: the spare
+    /// admits the first queued peer, the second waits, one freed descriptor
+    /// admits it, and a fresh peer is served afterwards. Every admitted peer
+    /// gets the proxy's own answer, so none was dropped with the listener.
+    #[tokio::test]
+    async fn egress_mux_recovers_descriptor_exhaustion_and_serves_the_queued_peer() {
+        use std::io::Write as _;
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping egress mux descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let rig = backend_rig_with(true, None, |audit| audit).await;
+        let egress = rig.backend.egress.clone().unwrap();
+        let id = SandboxId(Uuid::new_v4());
+        egress
+            .register_sandbox_policy(
+                id,
+                ssh_to_github(),
+                crate::EgressCapabilities {
+                    network_policy: Some(rig.pass.capability_id()),
+                    ssh_dial: None,
+                },
+                rig.user,
+                rig.session,
+                None,
+                crate::egress::EgressNotice::slot().0,
+            )
+            .await;
+        let path = rig.tmp.path().join("v.sock_52001");
+        let listener = UnixListener::bind(&path).unwrap();
+        let task = tokio::spawn(run_egress_accept_loop(
+            listener,
+            egress,
+            id,
+            DataPorts::new(id),
+        ));
+        tokio::task::yield_now().await;
+
+        // The relay's greeting, then one CONNECT to a host outside the policy.
+        let request = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n";
+        let mut dial = b"\0\x11proxenos-pieces/1".to_vec();
+        dial.extend((request.len() as u16).to_be_bytes());
+        dial.extend(request.as_bytes());
+        let connect = || {
+            let mut peer = std::os::unix::net::UnixStream::connect(&path).unwrap();
+            peer.write_all(&dial).unwrap();
+            peer.set_nonblocking(true).unwrap();
+            UnixStream::from_std(peer).unwrap()
+        };
+        async fn refused_by_the_proxy(mut peer: UnixStream, what: &str) {
+            use tokio::io::AsyncReadExt as _;
+            let mut answer = [0u8; 12];
+            tokio::time::timeout(Duration::from_secs(5), peer.read_exact(&mut answer))
+                .await
+                .expect(what)
+                .expect(what);
+            assert_eq!(&answer, b"HTTP/1.1 403", "{what}");
+        }
+
+        let first = connect();
+        let mut second = connect();
+        let (mut hogs, restore) = crate::test_support::exhaust_descriptors();
+        refused_by_the_proxy(first, "the spare admits the first queued peer").await;
+        let mut byte = [0u8; 1];
+        let early = tokio::time::timeout(
+            Duration::from_millis(250),
+            tokio::io::AsyncReadExt::read(&mut second, &mut byte),
+        )
+        .await;
+        drop(hogs.pop().expect("at least one descriptor was consumed"));
+        assert!(!task.is_finished(), "EMFILE must not end the egress mux");
+        // The first peer's end may have freed the descriptor for the second one.
+        match early {
+            Err(_) => {
+                refused_by_the_proxy(second, "a free descriptor admits the second peer").await;
+            }
+            Ok(read) => assert_eq!((read.unwrap(), byte), (1, *b"H"), "answered, not dropped"),
+        }
+        drop(hogs);
+        drop(restore);
+        refused_by_the_proxy(connect(), "a fresh peer is served after recovery").await;
+        assert!(!task.is_finished());
+        task.abort();
+    }
+
+    /// A FATAL accept fault ends the per-VM egress mux, and the exit is a WARN
+    /// (`test_support::fatal_listener`).
+    #[tokio::test]
+    async fn egress_mux_ends_on_a_fatal_accept_fault_with_a_warn() {
+        use std::io::Write as _;
+        use tracing::instrument::WithSubscriber as _;
+        let rig = backend_rig_with(true, None, |audit| audit).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let (listener, mut peer) = crate::test_support::fatal_listener();
+        let id = SandboxId(Uuid::new_v4());
+        let task = tokio::spawn(
+            run_egress_accept_loop(
+                listener,
+                rig.backend.egress.clone().unwrap(),
+                id,
+                DataPorts::new(id),
+            )
+            .with_subscriber(events.clone()),
+        );
+        peer.write_all(b"x").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("a fatal accept fault must end the loop")
+            .unwrap();
+        assert_eq!(
+            events.snapshot(),
+            [(tracing::Level::WARN, id.to_string())],
             "the fatal exit must be logged at WARN, not below the daemon's default level"
         );
     }

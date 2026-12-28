@@ -42,7 +42,7 @@ pub struct SandboxRecord {
     /// Backend-specific identifier the supervisor needs at
     /// reconcile-time. PID for native, instance UUID for WASM,
     /// VM identifier for macOS. `None` until the backend binds it
-    /// (`youki create` / `vz` allocation / `wasmtime::Instance`
+    /// (the VMM's spawn / `vz` allocation / `wasmtime::Instance`
     /// construction).
     pub backend_handle: Option<String>,
     /// CPU millicores the backend actually allocates. May differ

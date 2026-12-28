@@ -457,8 +457,8 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
 /// `"image"` (release-readiness harness image; `host_path` the image file).
 /// `DaemonSocket`/`InferenceSocket`/`AgentSocket` are channels, not
 /// filesystem mounts — skipped (so are the gortyn/3.2 ssh_config and
-/// known_hosts files, which are config riding the control-directory
-/// bind, not workspace). `role` stays empty here: roles exist only at
+/// known_hosts files, which are config sent over the control channel,
+/// not workspace). `role` stays empty here: roles exist only at
 /// the recipe layer, so `recipe.launched` fills them.
 pub fn mount_records(
     mounts: &[Mount],

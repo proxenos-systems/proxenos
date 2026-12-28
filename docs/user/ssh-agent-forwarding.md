@@ -83,10 +83,10 @@ Three ways to learn the exact path on a seat:
 
 3. `proxenos-ssh enable --identity-agent` prints the path it wrote.
 
-Why there, measured on a Linux seat: with the door under the state directory,
-a probe inside a container-tier sandbox holding a READ-ONLY bind of that
-directory reached the door and was admitted; with the door in the runtime
-directory, the same probe finds no door through that bind. The observation is
+Why there, measured on a Linux seat when its sandboxes were still containers:
+with the door under the state directory, a probe inside a sandbox holding a
+READ-ONLY bind of that directory reached the door and was admitted; with the door
+in the runtime directory, the same probe found no door through that bind. The observation is
 in
 [`docs/prds/gortyn/results/M4.4-door-location.md`](../prds/gortyn/results/M4.4-door-location.md).
 

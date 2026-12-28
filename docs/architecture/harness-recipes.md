@@ -70,10 +70,9 @@ is a pure function from a recipe + launch params + a caller-computed
   path and is never read-only, and the kernel derives the image's path from the
   recipe id.
   After the role mounts, resolution appends `Mount::DaemonSocket` — the control
-  channel is platform plumbing a recipe never declares: native-Linux realizes
-  it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
-  `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
-  without it every recipe-launched youki guest died at `--daemon` connect.
+  channel is platform plumbing a recipe never declares. No backend mounts
+  anything for it: every guest reaches the control channel over vsock (HvSocket
+  on Windows).
   Iff the recipe declares `agent_brokering`, resolution also appends
   `Mount::AgentSocket { capability_id }` (gortyn/3.2) — the one channel a
   recipe DOES declare: the presence is recipe content, the path

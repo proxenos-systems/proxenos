@@ -5,8 +5,8 @@
 //! decision 9): the `ssh_config` stanza that routes every OpenSSH client
 //! through the egress proxy, and a `known_hosts` DERIVED from the
 //! operator's own trust store, filtered to the recipe's declared
-//! `(host, port)`s. Both are written into a `DnsAllowList` sandbox's
-//! control directory, which the guest sees read-only at `/run/proxenos`.
+//! `(host, port)`s. Both reach a `DnsAllowList` sandbox over the control
+//! channel, and the guest's entrypoint writes them under `/run/proxenos`.
 //!
 //! Convenience for the unmodified client, load-bearing for nothing: the
 //! egress proxy (host + port under the declared protocol) and the signing
@@ -61,25 +61,10 @@ use sha1::Sha1;
 use crate::spec::NetworkingMode;
 use proxenos_types::SandboxId;
 
-/// The stanza's file name inside the per-sandbox control directory (the
-/// container tier writes it there; the VM tiers deliver the same bytes
-/// over the control channel and the guest names the file).
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "the container tier's writer")
-)]
-pub(crate) const SSH_CONFIG_FILENAME: &str = "ssh_config";
-/// The derived trust store's file name inside the control directory.
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "the container tier's writer")
-)]
-pub(crate) const KNOWN_HOSTS_FILENAME: &str = "known_hosts";
-/// Where the guest sees the derived trust store (the control-directory
-/// bind); the stanza's `GlobalKnownHostsFile`.
+/// Where the guest sees the derived trust store; the stanza's `GlobalKnownHostsFile`.
 const GUEST_KNOWN_HOSTS: &str = "/run/proxenos/known_hosts";
-/// The helper the stanza's `ProxyCommand` runs (the base image's install
-/// path; `--egress-connect` is its ssh ProxyCommand mode).
+/// The helper the stanza's `ProxyCommand` runs (its path in every guest
+/// image; `--egress-connect` is its ssh ProxyCommand mode).
 const GUEST_ENTRYPOINT: &str = "/usr/local/bin/proxenos-agent-entrypoint";
 
 /// OpenSSH's `match_pattern_list` subpattern buffer is 1024 bytes; a
@@ -988,35 +973,8 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-/// Write the planned files into `control_dir`, world-readable (the guest
-/// runs as uid 0 in its user namespace; the directory bind is `ro`). The
-/// container tier's delivery; the VM tiers send the same bytes as the
-/// `SshClientFiles` control frame (`PendingClientFiles`, gortyn/3.3) and
-/// the guest writes them.
-#[cfg(unix)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "the container tier's writer")
-)]
-pub(crate) fn write_plumbing(
-    control_dir: &std::path::Path,
-    plumbing: &Plumbing,
-) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    for (name, content) in [
-        (SSH_CONFIG_FILENAME, &plumbing.ssh_config),
-        (KNOWN_HOSTS_FILENAME, &plumbing.known_hosts),
-    ] {
-        let path = control_dir.join(name);
-        std::fs::write(&path, content)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
-    }
-    Ok(())
-}
-
 /// The create-time log of ONE sandbox's derivation — the same lines on
-/// every tier (gortyn/3.3: the container backend writes the files into
-/// the control directory; the VM backends queue them for the control
+/// every tier (gortyn/3.3: the backends queue the files for the control
 /// channel): a WARN per gap the derivation reported, each naming what the
 /// operator can do about it, then the headline — the vouching counts, or
 /// the empty-store WARN (ssh on the injected defaults fails closed). The
@@ -2466,26 +2424,6 @@ mod tests {
             plan_plumbing(&NetworkingMode::DnsAllowList(policy), false, &sources, None).unwrap();
         assert!(!without_agent.ssh_config.contains("IdentityAgent"));
         assert_eq!(without_agent.known_hosts, with_agent.known_hosts);
-
-        // Written files are world-readable and carry the planned bytes.
-        let control = dir.path().join("control");
-        std::fs::create_dir(&control).unwrap();
-        write_plumbing(&control, &with_agent).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(control.join(SSH_CONFIG_FILENAME)).unwrap(),
-            with_agent.ssh_config
-        );
-        assert_eq!(
-            std::fs::read_to_string(control.join(KNOWN_HOSTS_FILENAME)).unwrap(),
-            with_agent.known_hosts
-        );
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(control.join(KNOWN_HOSTS_FILENAME))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o644);
     }
 
     // =========================================================================

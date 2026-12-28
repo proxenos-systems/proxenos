@@ -739,8 +739,8 @@ pub struct AppPrefsView {
 pub struct SandboxView {
     /// Sandbox id (UUID).
     pub id: String,
-    /// `kind_str` discriminant (`"native_linux"` | `"native_macos_vm"`
-    /// | `"wasm_instance"`).
+    /// `kind_str` discriminant (`"native_linux_vm"` | `"native_macos_vm"`
+    /// | `"native_windows_vm"` | `"wasm_instance"`).
     pub kind: String,
     /// Backend-assigned name (the exec/attach scope key).
     pub name: String,

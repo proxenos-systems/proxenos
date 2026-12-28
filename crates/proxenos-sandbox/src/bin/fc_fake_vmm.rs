@@ -37,6 +37,9 @@
 //! sandbox ID to `fc-fake-vmm-refused-sandbox` there, outside the directory
 //! rollback removes, so the test can inspect cleanup of that exact ID.
 //!
+//! Once started, it exits 0 when a file `fc-fake-vmm-exit` appears beside its API
+//! socket: a guest that powered itself off.
+//!
 //! `--leader-exits` (Linux) ends the main thread and leaves another one
 //! running: `/proc/<pid>/stat` then says zombie, and the process is there.
 
@@ -117,6 +120,13 @@ fn main() {
                     serde_json::to_vec(&observation).unwrap(),
                 )
                 .expect("record the mux state before acknowledging InstanceStart");
+                let exit = dir.join("fc-fake-vmm-exit");
+                std::thread::spawn(move || {
+                    while !exit.exists() {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    std::process::exit(0);
+                });
                 if let Some(state_dir) = std::path::Path::new(api_sock).ancestors().nth(3)
                     && state_dir.join("fc-fake-vmm-refuse-start").exists()
                 {

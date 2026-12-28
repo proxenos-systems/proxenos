@@ -26,27 +26,17 @@
 
 /// The canonical in-guest seccomp allow-list, by syscall NAME.
 ///
-/// This is the single source of truth for the allow-list *names* on the
-/// entrypoint side of the boundary. Two lockstep tests keep it honest:
+/// This is the single source of truth for the allow-list *names*. This
+/// crate's `seccomp_filter` tests (Linux-only) assert that the
+/// x86_64-resolvable subset plus the known-x86_64-absent names together
+/// account for exactly this list — so a name added here is either given a
+/// `libc::SYS_*` number or explicitly classified as x86_64-absent.
 ///
-/// - `proxenos-sandbox`'s `seccomp::tests` asserts this set equals the
-///   OCI-path allow-list `seccomp::allowed_syscalls()` — so the container
-///   tier (libseccomp via the OCI spec) and the micro-VM tier (this crate's
-///   in-guest `seccomp_filter`) can never drift apart.
-/// - This crate's own `seccomp_filter` tests (Linux-only) assert that the
-///   x86_64-resolvable subset plus the known-x86_64-absent names together
-///   account for exactly this list — so a name added here is either given a
-///   `libc::SYS_*` number or explicitly classified as x86_64-absent.
-///
-/// The names mirror `crates/proxenos-sandbox/src/backend/seccomp.rs`'s
-/// `allowed_syscalls()` verbatim (a name leaves only by a recorded
-/// tightening: future/0159 moved `clone` to the conditional rule both
-/// filters give it, keyed on [`CLONE_NAMESPACE_FLAGS`]; the lockstep test is
-/// the guard). The entrypoint applies this same allow-list itself inside a
-/// Firecracker micro-VM guest, where there is no OCI runtime to install the
-/// filter (byzantion/8.2, ADR 0023 decision 5 — the full in-guest MAC
-/// stack). On the container tier libcontainer/youki applies the equivalent
-/// filter from the OCI spec, so the entrypoint does NOT self-apply there.
+/// `clone` is not a name here: it has a conditional rule of its own, keyed on
+/// [`CLONE_NAMESPACE_FLAGS`] (future/0159). The entrypoint applies the list
+/// itself inside a Firecracker micro-VM guest, where there is no OCI runtime
+/// to install the filter (byzantion/8.2, ADR 0023 decision 5 — the full
+/// in-guest MAC stack).
 pub const SECCOMP_ALLOWLIST: &[&str] = &[
     "execve",
     "execveat",

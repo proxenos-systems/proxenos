@@ -374,9 +374,8 @@ jobs:
       # deletes IGNORED files, i.e. target/. On a persistent runner that would
       # discard the warm build cache on every single run, which is the entire
       # reason for moving the job. .gitignore:4 is a bare `target`, matching
-      # `target`, `ee/target`, `spikes/iroh-mesh/target` AND
-      # crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target, so the
-      # reset below drops stale untracked files while preserving all four.
+      # `target`, `ee/target` AND `spikes/iroh-mesh/target`, so the reset
+      # below drops stale untracked files while preserving all three.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
@@ -443,9 +442,8 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
-        # libseccomp-dev provides the shared object the daemon
-        # links against (4.4b enabled the libseccomp feature on
-        # libcontainer; without it the daemon binary won't run).
+        # libseccomp-dev is a leftover: no crate in the lock links
+        # libseccomp since the container backend left (ADR 0039).
         # libdbus-1-dev is required by libdbus-sys, transitively
         # pulled in via secret-service -> keyring for the Linux
         # credential backend (proxenos-credentials Phase 3).
@@ -463,13 +461,12 @@ jobs:
       - name: Allow unprivileged user namespaces
         # Ubuntu 24.04 ships
         # kernel.apparmor_restrict_unprivileged_userns=1 which
-        # blocks the user-namespace setup the integration tests
-        # rely on. Flip the sysctl so 4.4 native_linux tests can
-        # actually exercise libcontainer rather than skipping.
+        # blocks the user namespaces that some tests make for
+        # themselves. Flip the sysctl so that they run rather than
+        # skip (startup_log.rs's start as root is one).
         #
         # Hosted only: an Ubuntu AppArmor concern that Fedora does not share —
-        # frigg reports user.max_user_namespaces=127484 out of the box, and the
-        # privileged suite is verified to run there (151/151, 0 skipped).
+        # frigg reports user.max_user_namespaces=127484 out of the box.
         if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build this commit's Firecracker guest image (self-hosted only)
@@ -680,18 +677,11 @@ jobs:
         # fail-open stayed green for a phase. These runners demonstrably enforce
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
-        # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
-        # tests (native_linux's `defer_probe`): every
-        # way they give up without running the probe (its build, the kernel
-        # checks, create, exec) fails instead. They are what proves the
-        # seccomp and landlock denials, and they run in full here today.
-        # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
+        # PROXENOS_REQUIRE_LIVE_SANDBOX does the same for every live-sandbox
         # give-up in proxd's integration suites that is no missing tier
-        # (`require_live_sandbox`: a failed create, a failed recipe launch), and
-        # to a host-posture refusal in proxenos-sandbox's native_linux suite
-        # (`should_skip`).
-        # Their bare "skipping" exits let a hosted run whose creates all
-        # failed pass everything but the two probe tests. On the guests the
+        # (`require_live_sandbox`: a failed create, a failed recipe launch).
+        # Their bare "skipping" exits once let a hosted run whose creates all
+        # failed pass almost everything. On the guests the
         # embed step above adds PROXENOS_REQUIRE_FIRECRACKER_TIER for the
         # micro-VM tier's give-ups; a hosted proxd embeds no guest, so it is
         # not set here.
@@ -707,7 +697,6 @@ jobs:
         # the sandbox's start values out of it.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
-          PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
           PROXENOS_REQUIRE_SSH_TOOLS: "1"
           PROXENOS_TEST_PROXD_LOG: "warn,proxenos_sandbox::backend::firecracker=info"

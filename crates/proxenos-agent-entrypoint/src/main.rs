@@ -6,11 +6,11 @@
 //! Real logic lives in the crate's library (`lib.rs` → `linux.rs`); this
 //! binary is a thin shim so `cargo build --workspace` produces the
 //! sandbox-internal executable while the library target stays available
-//! for the `proxenos-sandbox` lockstep test (see
-//! [`proxenos_agent_entrypoint::SECCOMP_ALLOWLIST`]).
+//! for the `proxenos-sandbox` tests that hold the two crates' constants
+//! together.
 //!
-//! Statically linked via `--target x86_64-unknown-linux-musl` (Linux
-//! container base image + the Firecracker micro-VM guest) or
+//! Statically linked via `--target x86_64-unknown-linux-musl` (the
+//! Firecracker and Windows micro-VM guests) or
 //! `--target aarch64-unknown-linux-musl` (macOS AVF guest image) plus the
 //! `+crt-static` rustflag in this crate's `.cargo/config.toml`. macOS
 //! sandboxes run this binary only *inside* their Linux guest VM, never on

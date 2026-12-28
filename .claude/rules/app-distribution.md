@@ -41,15 +41,14 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   `--workspace` gate stays types-only) and never regresses macOS.
 - `proxd` resolution is installed-then-bundled; a bundled `proxd` is copied to
   `<state_dir>/bin/proxd` — the unit never ExecStart's the `$APPDIR` FUSE
-  mount; the AppArmor profile template lands filled in at
-  `<state_dir>/apparmor/proxd`, never under /etc.
+  mount.
 - Linux `proxd` bundles and the release AppImage embed the REAL Firecracker
   guest built from the same commit (a producer refuses a missing/empty one;
   only the self-hosted `linux` lane's tests set the hatch, sharing one unpack
   per guest hash) and carry the sha256-pinned `firecracker`
   VMM beside `proxd`, never the jailer; the VMM resolves env ▸ config ▸
   beside-the-executable ▸ PATH in the daemon and the doctor alike.
-- The container-tier image a release embeds is built in the Firecracker guest's
+- The former container's image, which a release still builds, is built in the Firecracker guest's
   job, not in the AppImage's job, so its package manifest reaches the source
   archives.
 - The shipped AppImage is REPACKED to exclude bundled

@@ -78,11 +78,11 @@ This makes preemption tolerable (you can interrupt an agent without losing its c
 
 ## 7. Containment is the defense for code the daemon doesn't fully trust
 
-> **v1.0 framing (per [Amendment 05](amendments/05-capability-framework-as-foundation.md) and [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md)):** Containment is the defense for *any code the daemon doesn't fully trust*, not just agent-written code. In v1.0, this primarily means **agentic harnesses themselves** (Claude Code, OpenCode, Open WebUI, …) running inside libcontainer-managed Linux containers or Apple Virtualization Framework VMs. In v3+ when agent-task work resumes, the same infrastructure also contains agent-written scripts. Same mechanism, broader threat model.
+> **v1.0 framing (per [Amendment 05](amendments/05-capability-framework-as-foundation.md) and [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md)):** Containment is the defense for *any code the daemon doesn't fully trust*, not just agent-written code. In v1.0, this primarily means **agentic harnesses themselves** (Claude Code, OpenCode, Open WebUI, …) each running inside a virtual machine of its own ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). In v3+ when agent-task work resumes, the same infrastructure also contains agent-written scripts. Same mechanism, broader threat model.
 
 The syscall gateway can validate kernel-issued commands (argv-as-array, never shell strings). It cannot introspect the contents of a script that an agent wrote and then executed — that script's contents are partly model output, and model output can be influenced by tainted input the agent read earlier. The same logic applies to third-party harnesses: the daemon cannot fully audit what a harness does inside its own process, only what it asks the daemon to do at the IPC boundary.
 
-The defense is containment, not validation: untrusted code runs in a sandbox with no credentials in ambient scope, no network access except through policy, and no filesystem access outside the configured project directory. The container or VM is *the* defense; the syscall gateway alone is insufficient.
+The defense is containment, not validation: untrusted code runs in a sandbox with no credentials in ambient scope, no network access except through policy, and no filesystem access outside the configured project directory. The VM is *the* defense; the syscall gateway alone is insufficient.
 
 ## 8. Secret material lives in the OS keychain, behind opaque handles
 

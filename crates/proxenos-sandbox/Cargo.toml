@@ -7,10 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[[bin]]
-name = "tmpfs-socket-smoke"
-path = "src/bin/tmpfs_socket_smoke.rs"
-
 # byzantion/8.1: a stand-in `firecracker` binary for the Firecracker
 # backend's hermetic integration tests (no KVM, no real VMM). The test
 # locates it via CARGO_BIN_EXE_fc-fake-vmm.
@@ -52,27 +48,17 @@ uuid.workspace = true
 zeroize.workspace = true
 zstd.workspace = true
 
-# `mount` enables the namespaced mount-syscall wrappers, `thread`
-# enables the `unshare_unsafe` namespace primitive, and `system` is
-# read by the smoke binary to capture `uname.release()` for the
-# kernel-floor record. `fs` and `process` are inherited via the
-# workspace default feature set in Cargo.toml at the workspace root.
-# `pipe` is added in 4.4 for the supervisor-task pidfd wait path.
-rustix = { workspace = true, features = ["mount", "thread", "system", "pipe"] }
+# `thread` enables `set_no_new_privs`, which the 9p server's threads need
+# before Landlock (`backend/fc_shares.rs`). The unit tests use it too, for a
+# user namespace, and only they use `mount` and `pipe`. `fs`, `net` and
+# `process` are inherited via the workspace default feature set in Cargo.toml
+# at the workspace root.
+rustix = { workspace = true, features = ["mount", "thread", "pipe"] }
 
-# Phase 4.4: native Linux backend. These crates are gated to Linux
-# targets — macOS daemons (4.5) bring AVF, not libcontainer. The
-# `cfg(target_os = "linux")` arms in `src/backend/native_linux.rs`
-# rely on these being absent on macOS at compile time.
-#
-# `libc` is needed for the seccomp profile's `EPERM` constant
-# (4.4b) and for the entrypoint's `prctl(PR_GET_NO_NEW_PRIVS)`
-# defense check.
+# The Linux backend (`src/backend/firecracker.rs`). These crates are gated to
+# Linux targets and absent on macOS and Windows at compile time.
 [target.'cfg(target_os = "linux")'.dependencies]
-libcontainer.workspace = true
-libcgroups.workspace = true
 dbus.workspace = true
-oci-spec.workspace = true
 landlock.workspace = true
 getrandom.workspace = true
 libc.workspace = true
@@ -122,16 +108,13 @@ getrandom.workspace = true
 proxenos-hcs-helper = { workspace = true, features = ["test-seams"] }
 
 [dev-dependencies]
-# owed/release-readiness/t11/03: this crate's own integration binary needs its
-# `test-seams` (the live pidfd-rollback pin). A self dev-dependency is Cargo's
+# This crate's own integration binary needs its `test-seams` (`egress_uds`). A self dev-dependency is Cargo's
 # way to light a crate's feature for its own tests; it never enters a build.
 proxenos-sandbox = { path = ".", features = ["test-seams"] }
 proxenos-identity.workspace = true
-# byzantion/8.2: test-only edge to the agent entrypoint's all-targets
-# `SECCOMP_ALLOWLIST` const, for the lockstep test in `backend::seccomp`
-# that keeps the container-tier OCI allow-list (`allowed_syscalls()`) and
-# the micro-VM-tier in-guest allow-list in sync. Dev-only — never enters
-# `cargo build`; on Linux the test build pulls the entrypoint's Linux deps
+# Test-only edge to the agent entrypoint's all-targets constants, for the
+# tests that hold the two crates' values together (the egress relay's address,
+# the refusal files' names). Dev-only — never enters `cargo build`; on Linux the test build pulls the entrypoint's Linux deps
 # (landlock/seccompiler/prost), which is acceptable for a test binary.
 # gortyn/phase-6 (the security review's S8): on Linux the same edge reaches
 # the entrypoint's `/run/proxenos` writer, which the guest run dir's sizing
@@ -168,12 +151,10 @@ tracing-subscriber.workspace = true
 seccompiler.workspace = true
 
 [features]
-# gortyn/6.2: test seams a DEPENDENT crate's tests need, never a production
-# build — the broker's `generators` idiom. Today two: holding a container
-# refusal notice's writer (`RefusalNotice::hold_writer`), for the daemon's
-# door-order pin (P6-9); and failing native Linux's `pidfd_open` after the
-# row (`NativeLinuxBackend::fail_pidfd_open_for_tests`, owed t11/03). Enabled
-# only from [dev-dependencies] (proxenos-daemon's, and this crate's own);
+# Test seams a DEPENDENT crate's tests need, never a production build — the
+# broker's `generators` idiom. Today one: handing a connection to the egress
+# proxy as a VM's own listener does (`EgressProxy::accept_for_tests`). Enabled
+# only from [dev-dependencies] (proxenos-kernel's, and this crate's own);
 # resolver 3 keeps it out of every non-test build.
 test-seams = []
 

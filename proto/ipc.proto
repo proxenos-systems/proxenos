@@ -913,11 +913,9 @@ message RevokeHandleResponse {}
 // =============================================================================
 
 // Sent by `proxenos-agent-entrypoint` as the first frame on a fresh
-// connection to the bind-mounted daemon socket. The daemon verifies
-// the nonce against the per-sandbox table populated by
-// `NativeLinuxBackend::create`, and verifies the connection's
-// peer-cred PID maps to the same sandbox via the attribution
-// table. On success, the daemon responds with `SandboxControlReady`
+// connection to its VM's control listener. The daemon verifies
+// the nonce against the per-sandbox table populated by the backend's
+// `create`, and that the listener belongs to the same sandbox. On success, the daemon responds with `SandboxControlReady`
 // and switches the connection to the post-handshake
 // `SandboxControlFrame` protocol (in `proto/sandbox_control.proto`).
 //
@@ -1026,7 +1024,7 @@ message SandboxCreateRequest {
 }
 message SandboxCreateResponse {
   string sandbox_id = 1;
-  string kind = 2;                       // kind_str: native_linux | native_macos_vm | wasm_instance
+  string kind = 2;                       // kind_str: native_linux_vm | native_macos_vm | native_windows_vm
   uint32 effective_cpu_millicores = 3;
 }
 

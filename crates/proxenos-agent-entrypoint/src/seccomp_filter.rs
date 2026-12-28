@@ -406,10 +406,8 @@ const ABSENT_ON_X86_64: &[&str] = &[
 /// `seccompiler::apply_filter` also sets NNP itself — but landlock runs
 /// first (see `linux::run`), so the entrypoint sets NNP explicitly here so
 /// the landlock pass finds it already set. Inherited across `execve`, so no
-/// exec'd child can regain privileges via a set-uid binary. This is the
-/// FIRST `PR_SET_NO_NEW_PRIVS` call site in the tree — the container tier
-/// gets NNP from the OCI spec (`oci_spec.rs`, `no_new_privileges(true)`);
-/// the micro-VM guest has no OCI runtime, so the entrypoint sets it.
+/// exec'd child can regain privileges via a set-uid binary. The
+/// micro-VM guest has no OCI runtime that would set it, so the entrypoint does.
 pub fn set_no_new_privs() -> Result<(), String> {
     // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) takes only scalar
     // arguments (no pointers) and is a one-way latch. Returns 0 on success.
@@ -432,14 +430,12 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// namespace flag) returns `EPERM`.
 ///
 /// **Why two stacked filters.** `seccompiler` is a strict two-action model
-/// (one match + one mismatch action per filter), but the container tier —
-/// which this must match exactly — gives `clone3` a THIRD outcome: `ENOSYS`,
-/// not the `EPERM` default. That distinction is load-bearing: glibc ≥ 2.34
+/// (one match + one mismatch action per filter), but `clone3` needs a THIRD
+/// outcome: `ENOSYS`, not the `EPERM` default. That distinction is load-bearing: glibc ≥ 2.34
 /// `pthread_create` / `posix_spawn` probe `clone3` FIRST and fall back to the
 /// allow-listed `clone` ONLY on `ENOSYS` (on `EPERM` they abort), so a Node /
 /// Claude Code / git harness (all glibc, Debian-trixie) would fail to spawn
-/// threads under a plain `EPERM` default (`seccomp.rs::default_profile` gives
-/// `clone3` an explicit `ScmpActErrno(ENOSYS)` rule for this reason). Since
+/// threads under a plain `EPERM` default. Since
 /// one seccompiler filter can't express three actions, we stack two.
 ///
 /// **Order is load-bearing** (seccomp(2): all installed filters run in

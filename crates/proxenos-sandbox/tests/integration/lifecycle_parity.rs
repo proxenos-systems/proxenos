@@ -5,12 +5,11 @@
 //! M6 acceptance).
 //!
 //! **This module holds ZERO backend `#[test]` functions, deliberately.**
-//! `.config/nextest.toml` serializes the real-container and real-VM suites by
-//! TEST-NAME PREFIX (`^native_linux::`, `^firecracker::`, `native_macos_vm`),
+//! `.config/nextest.toml` serializes the real-VM suites by
+//! TEST-NAME PREFIX (`^firecracker::`, `native_macos_vm`),
 //! so a test named `lifecycle_parity::…` would match NEITHER the
-//! `serial-sandboxes` group nor `avf-vms` — it would boot a real container
-//! outside the serial group and reintroduce the 1-in-6 rootless-dbus wedge
-//! (docs/future/0009). The four parity assertions therefore live in their
+//! `serial-sandboxes` group nor `avf-vms` — it would boot a real micro-VM
+//! outside the serial group (docs/future/0009). The parity assertions therefore live in their
 //! EXISTING per-backend modules and call in here. That also keeps the
 //! integration binary count at one (docs/future/0024). The one `#[test]` here
 //! pins the task-count instrument itself; it opens a sqlite pool and boots
@@ -19,7 +18,7 @@
 //! What it asserts: after `destroy`, a backend holds NOTHING for the sandbox —
 //! no runtime entry (which owns the accept-loop task handles), no live control
 //! channel, no pending nonce, no pending credentials or SSH client files, and
-//! no registered egress policy. Four separate drifts between the four
+//! no registered egress policy. Four separate drifts between the
 //! backends' teardown paths were found in this effort (R17, R19, R20, R22);
 //! this is the assertion that keeps
 //! a fifth from being invisible.
@@ -187,9 +186,9 @@ impl TaskBaseline {
 
 /// The settle keeps a pool's return task out of the baseline. Read right after
 /// a database write, an unsettled count usually includes it, and the
-/// native_linux arm failed on hosted CI when a capture missed it and a later
-/// pool added one. Hermetic (a pool, no sandbox), so it runs in every lane,
-/// unlike the four backend arms.
+/// former container arm failed on hosted CI when a capture missed it and a
+/// later pool added one. Hermetic (a pool, no sandbox), so it runs in every lane,
+/// unlike the backend arms.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_settles_past_a_pool_return_task() {
     let tmp = tempfile::TempDir::new().unwrap();

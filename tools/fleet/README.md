@@ -1,6 +1,6 @@
 # tools/fleet — run the real Linux gate from a non-Linux host
 
-On macOS the privileged sandbox tests (youki/`libcontainer`, landlock, cgroup-v2,
+On macOS the Linux sandbox tests (Firecracker, landlock, cgroup-v2,
 seccomp) **cfg-out and false-pass** — a green `scripts/gate.sh` on the Mac does
 *not* mean the Linux substrate is green. `remote-gate` closes that gap: it rsyncs
 your working tree (uncommitted changes included) to a native-Linux devbox and runs
@@ -30,9 +30,9 @@ delete `tools/fleet/` and nothing else breaks.
 
 3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
    on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;
-   the privileged-test path runs host-native, no container nesting):
+   the sandbox tests run host-native, no container nesting):
    ```sh
-   brew install rust cargo-nextest protobuf z3 libseccomp dbus
+   brew install rust cargo-nextest protobuf z3 dbus
    ```
    Then write the file named by `FLEET_TOOLCHAIN_ENV` (e.g. `~/.fleet-toolchain-env`).
    remote-gate sources it over a NON-interactive ssh, which doesn't load the login
@@ -104,7 +104,7 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
 - **`PROXENOS_REQUIRE_*` switches travel with the gate.** ssh carries no local
   environment, so remote-gate exports every `PROXENOS_REQUIRE_*` variable set
   where you run it (e.g. `PROXENOS_REQUIRE_LANDLOCK=1
-  PROXENOS_REQUIRE_SECCOMP_PROBE=1 tools/fleet/remote-gate`) into the remote
+  PROXENOS_REQUIRE_LIVE_SANDBOX=1 tools/fleet/remote-gate`) into the remote
   gate, quoted. That includes an assignment in the sourced `fleet.env`,
   exported or not, so a switch left there applies to EVERY later gate. Most
   consumers test presence (`var_os(..).is_some()`), so an empty value or `0`
@@ -115,14 +115,12 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   pins the forwarding; its fake ssh strips them as real ssh would.
 - **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its
   own dir, distinct from any native checkout), so its **in-tree `target/`** is already
-  isolated. remote-gate sets **no `CARGO_TARGET_DIR` override** — one would redirect
-  fixture builds (the musl `seccomp-probe`) away from the in-tree path the tests look
-  for, silently skipping the landlock/seccomp/memory enforcement tests. rsync excludes
+  isolated. remote-gate sets **no `CARGO_TARGET_DIR` override**: it is not needed, and
+  a test that looks for a build under the in-tree `target/` would not find it. rsync excludes
   `target/`, so `--delete` never wipes it and rebuilds stay warm.
-- **Privileged container tests need a rootfs.** The youki create/exec/landlock/seccomp
-  tests self-skip without a base image. Set `FLEET_BASE_IMAGE` (passed through as
-  `PROXENOS_PREBUILT_BASE_IMAGE`) to a **current** one on the devbox — stale → false
-  results; rebuild (`assets/base-image/build.sh`, needs podman) when unsure.
+- **`FLEET_BASE_IMAGE` only saves a build.** On Linux `build.rs` still builds the former
+  container's image (`assets/base-image/build.sh`, needs podman). The variable (passed
+  through as `PROXENOS_PREBUILT_BASE_IMAGE`) names a file to take instead; no test reads it.
 - **A Firecracker build embeds whatever guest image you name.**
   `crates/proxenos-sandbox/build.rs` copies
   `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` into proxd as is. It reruns when
@@ -145,9 +143,7 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
     at the commit you build is stale. A newer mtime proves nothing: a copy
     can reset it, and a build can come from an older checkout.
 - **Where each gate class runs:** the full gate runs on the **host shell**
-  (rootless, no sudo — cgroup-v2 + unprivileged userns are on by default on
-  Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default
-  rootless distrobox. fmt/clippy/doc can run in a distrobox; the base-image rebuild
+  (rootless, no sudo). fmt/clippy/doc can run in a distrobox; the base-image rebuild
   needs the host + podman.
 - **The app tier on an atomic box.** The full gate's `app (…)` steps build
   `proxenos-app --features desktop`, which needs the GTK/webkit `-devel`

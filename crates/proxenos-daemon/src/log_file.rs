@@ -83,13 +83,8 @@ impl LogFile {
 
 /// `tracing_subscriber` hands over each line whole, in one write.
 ///
-/// A forked child's line goes to stderr, which needs no lock. On Linux
-/// libcontainer clones proxd to make a container, and logs in the clone: there
-/// a thread that was not cloned may hold the lock for ever, and the path may
-/// lead into the sandbox. Some of those lines are the only word of why a
-/// container ended, a failed `execvp` for one. macOS and Windows clone nothing.
-/// A limit: where proxd itself is PID 1 in a container, the clone can have the
-/// same number and is not told apart.
+/// A forked child's line goes to stderr, which needs no lock: in the child a
+/// thread that was not copied may hold the lock for ever.
 impl io::Write for &LogFile {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
         if std::process::id() == self.process {
