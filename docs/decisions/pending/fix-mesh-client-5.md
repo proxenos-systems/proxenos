@@ -1,19 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-keryx-4 | 2026-12-27 | Operator: the form and the words of the app's Grants pane for the other machines, for this machine's setting and for the reference table. [§](#rr-keryx-4--the-grants-pane-in-the-app) |
+| rr-keryx-4 | 2026-12-27 | Operator: the form and the words of the app's Grants pane for the other machines, for this machine's setting and for the reference table; and the user guide that goes with it. [§](#rr-keryx-4--the-grants-pane-and-its-guide) |
 | rr-keryx-3 | 2026-12-27 | Partly superseded by rr-keryx-4. Operator: how seats hand each other the member list and the grant set, and the texts that say so, in the specs and for people. [§](#rr-keryx-3--the-texts-of-the-hand-over-in-the-specs-and-for-people) |
 | rr-keryx-2 | 2026-12-24 | Operator: the normative texts of the grant kind `keryx`, and the comments on the audit rows of the hand-over. [§](#rr-keryx-2--the-texts-of-the-grant-kind-and-of-the-audit-rows) |
 | rr-keryx-1 | 2026-12-23 | Operator: the permanent names of the way in which seats hand each other the member list and the grant set. [§](#rr-keryx-1--the-names-of-the-hand-over-between-seats) |
 
-### rr-keryx-4 — the Grants pane in the app
+### rr-keryx-4 — the Grants pane and its guide
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** How does the Grants pane show what the other machines have and enforce, what this machine's setting blocks, and what each setting does?
-- **Decision:** Approved on pages with made-up answers, after six versions. In the table "Other machines" a cell holds one word, and what is longer stands in full under the table as notes. A column shows each machine's enforcement setting, green at on and amber at audit and off. This machine's setting stands at the top with a short text on what it blocks. The matrix of the settings is a reference table below the live one, without colours, in plainer words. The words are in the app's sources and, for the matrix, in `docs/prds/release-readiness/ux.md` (D5).
-- **Why:** The operator wanted short warnings, rows of one height at normal window widths, and live data that cannot be mistaken for the reference table.
-- **Supersedes:** rr-keryx-3 (in part: the texts of the app's section "Other machines")
+- **Question:** How does the Grants pane show what the other machines have and enforce, what this machine's setting blocks, and what each setting does? And with which words does the user guide follow it?
+- **Decision:** Approved on pages with made-up answers, after six versions. In the table "Other machines" a cell holds one word, and what is longer stands in full under the table as notes. A column shows each machine's enforcement setting, green at on and amber at audit and off. This machine's setting stands at the top with a short text on what it blocks. The matrix of the settings is a reference table below the live one, without colours, in plainer words. The words are in the app's sources and, for the matrix, in `docs/prds/release-readiness/ux.md` (D5). The user guide was approved word for word, old beside new, under a new title, "Removing a machine or a permission from your mesh"; its file name stays. The changelog entry opens with the same words.
+- **Why:** The operator wanted short warnings, rows of one height at normal window widths, and live data that cannot be mistaken for the reference table. They also wanted the guide's title to name the mesh.
+- **Supersedes:** rr-keryx-3 (in part: the texts of the app's section "Other machines", the user guide and the first words of the changelog entry)
 
 ### rr-keryx-3 — the texts of the hand-over, in the specs and for people
 
