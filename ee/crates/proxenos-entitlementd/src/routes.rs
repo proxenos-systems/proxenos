@@ -549,7 +549,7 @@ async fn voucher(
     // 65 bytes is the load-bearing gate (a 33-byte compressed key parses as a
     // point but hashes to a DIFFERENT root_pub_hash — mesh-cert's rule);
     // point validity is re-checked by the mint path.
-    let root_pub_sec1 = match crate::decode_hex(&request.root_pub_sec1) {
+    let root_pub_sec1 = match hex::decode(&request.root_pub_sec1).ok() {
         Some(bytes) if bytes.len() == 65 => bytes,
         _ => return refusal(StatusCode::BAD_REQUEST, "malformed_root_key"),
     };

@@ -3,12 +3,12 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # Hermetic table for the release mode of the guest images (assets/guest-release.sh,
-# assets/guest-apt-snapshot.sh, scripts/rebuild-guest-image.sh, owed
-# release-readiness t9/163). A real build takes
+# assets/guest-apt-snapshot.sh, scripts/rebuild-guest-image.sh,
+# scripts/check-guest-snapshot-age.sh, owed release-readiness t9/163). A real build takes
 # minutes and is whole, so the refusals fire only here. It runs the real build.sh
 # and build-kernel.sh of the macOS, Firecracker and Windows guests from a copy of
-# the tree, with the container engines, `cargo`, `apt-get` and the packing tools
-# replaced by fakes first on PATH.
+# the tree, with the container engines, `cargo`, `apt-get`, `curl` and the packing
+# tools replaced by fakes first on PATH.
 #
 # It does not show what a real container does with these scripts: only a real build
 # does.
@@ -45,7 +45,7 @@ for a in "$@"; do
         debian:trixie-slim@*) image=kernel ;;
     esac
 done
-[ -z "${FAKE_BROKEN:-}" ] || exit 1
+case $all in *"${FAKE_BROKEN:-nothing is broken}"*) exit 1 ;; esac
 [ "$verb" = run ] || exit 0
 case $all in *" -i "*) cat >"$CALLS.stdin" ;; esac
 echo "vmlinuz=1 initrd=1 rootfs_kb=1"
@@ -64,6 +64,7 @@ cp "$tmp/bin/docker" "$tmp/bin/podman"
 cat >"$tmp/bin/cargo" <<'FAKE'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$CALLS"
+[ -z "${FAKE_CARGO:-}" ] || exit "$FAKE_CARGO"
 while [ $# -gt 0 ]; do
     case $1 in --target) t=$2 ;; --target-dir) d=$2 ;; esac
     shift
@@ -95,6 +96,13 @@ export REAL_SUM
 cat >"$tmp/bin/sha256sum" <<'FAKE'
 #!/usr/bin/env bash
 case ${1:-} in --strict) exec $REAL_SUM "$@" ;; */vmlinux | */bzImage) echo "${KERNEL_SUM:-0000}  $1" ;; *) printf '%064d  %s\n' 1 "${1:--}" ;; esac
+FAKE
+# A release's list, or no such release.
+cat >"$tmp/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+echo "curl $*" >>"$CALLS"
+[ -n "${FAKE_SUMS:-}" ] || exit 22
+printf '%b' "$FAKE_SUMS"
 FAKE
 chmod +x "$tmp"/bin/* || instrument "no fakes"
 # With all but an engine, for the row without one.
@@ -208,6 +216,15 @@ for g in firecracker windows; do
     if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-gets-the-script" ""
     else verdict "$g-kernel-gets-the-script" "another stdin"; fi
 done
+# A compile that fails, or whose container cannot be built, leaves nothing behind.
+empty_folder() { [ -z "$(/bin/ls -A "$OUT_DIR")" ]; }
+for g in macos firecracker windows; do
+    fresh; FAKE_BROKEN='cargo build' row "$g-failed-compile" 1 'compiling proxenos-agent-entrypoint' guest "$g"
+    called "$g-failed-compile-drops-the-container-image" '^docker rmi -f proxenos-guest-tools-'
+    row "$g-failed-compile-leaves-no-file" 0 '' empty_folder
+    fresh; FAKE_BROKEN=/guest-tools-context/ row "$g-failed-compiler-container" 1 'compiling proxenos-agent-entrypoint' guest "$g"
+    row "$g-failed-compiler-container-leaves-no-file" 0 '' empty_folder
+done
 # Each of a guest's builds, the one that writes out the root file system included.
 # Not the `node` stage, which only names an image by its digest.
 all_without_cache() {
@@ -229,11 +246,17 @@ for g in macos firecracker windows; do
     called "$g-ordinary-checks-the-root-file-system" 'finish /.* sbin/proxenos-init'
     called "$g-ordinary-disk-takes-no-host-labels" "$no_labels"
 done
+# These two choose their engine after the compile, so a failed one has none to call.
+for g in firecracker windows; do
+    fresh; FAKE_CARGO=101 row "$g-ordinary-failed-compile" 101 'compiling proxenos-agent-entrypoint' guest "$g"
+    uncalled "$g-ordinary-failed-compile-calls-no-engine" '^(docker|podman) '
+done
 # The advice is printed, not run.
 fresh; row macos-ordinary-without-an-engine 1 "or \`brew install colima docker && colima start\`" \
     env PATH="$tmp/no-engine" bash "$tmp/tree/assets/macos-guest/build.sh"
 fresh; row an-ordinary-build-takes-another-kernel 0 'sha256 = 0000' kernel firecracker
-# As in the archive of the kernel's sources: build-kernel.sh without our other files.
+# As in the archive of the kernel's sources: build-kernel.sh without our other files,
+# and, as a release publishes it, with the three of the release mode beside it.
 for g in firecracker windows; do
     fresh; rm -rf "${tmp:?}/alone" && mkdir "$tmp/alone" \
         && cp "$tmp/tree/assets/$g-guest/build-kernel.sh" "$tmp/alone/" || instrument "no lone script"
@@ -242,6 +265,12 @@ for g in firecracker windows; do
     : >"$CALLS"
     PROXENOS_GUEST_RELEASE=1 row "$g-kernel-script-alone-is-no-release" 1 'guest-release.sh' bash "$tmp/alone/build-kernel.sh"
     uncalled "$g-kernel-script-alone-starts-no-release" ' run '
+    fresh; cp "$tmp"/tree/assets/{guest-release.sh,guest-apt-snapshot.sh,guest-snapshot} "$tmp/alone/" || instrument "no three files"
+    PROXENOS_GUEST_RELEASE=1 KERNEL_SUM="$(expected "$g")" row "$g-kernel-script-from-a-release-builds" 0 "sha256 = $(expected "$g")" \
+        bash "$tmp/alone/build-kernel.sh"
+    called "$g-kernel-script-from-a-release-takes-the-date" "^docker run .*-e DEBIAN_SNAPSHOT=$day"
+    if cmp -s "$CALLS.stdin" "$here/../assets/guest-apt-snapshot.sh"; then verdict "$g-kernel-script-from-a-release-gets-the-script" ""
+    else verdict "$g-kernel-script-from-a-release-gets-the-script" "another stdin"; fi
     fresh; PROXENOS_GUEST_RELEASE=yes row "$g-kernel-another-value" 1 "is 'yes'; set it to 1" kernel "$g"
 done
 
@@ -322,7 +351,7 @@ for g in firecracker windows; do
     KERNEL_SUM="$(expected "$g")" row "the-command-matches-$image" 0 MATCHES rebuild "$image" --expect "$same"
     row "another-kernel-is-no-mismatch-$image" 2 'nothing was compared' rebuild "$image" --expect "$same"
 done
-FAKE_BROKEN=1 row a-failed-build-is-no-mismatch 2 'nothing was compared' rebuild macos --expect "$other"
+FAKE_BROKEN=build row a-failed-build-is-no-mismatch 2 'nothing was compared' rebuild macos --expect "$other"
 row an-unknown-image 2 'usage:' rebuild container
 row no-image 2 'usage:' rebuild
 row an-unknown-option 2 'usage:' rebuild macos --expected "$same"
@@ -333,6 +362,35 @@ git -C "$tmp/tree" config status.showUntrackedFiles no || instrument "no git set
 row a-file-that-git-is-told-to-hide 2 'the checkout has changes' rebuild macos
 checkout; echo "# changed" >>"$tmp/tree/rust-toolchain.toml"
 row a-changed-file 2 'the checkout has changes' rebuild macos
+
+# At a release's tag the hash comes from the release.
+checkout; git -C "$tmp/tree" -c tag.gpgsign=false tag v9.9.9 || instrument "no tag"
+listed="$same  proxenos-macos-guest.tar.zst\n$same  proxenos-firecracker-guest.tar.zst\n"
+FAKE_SUMS=$listed row the-releases-hash 0 MATCHES rebuild macos
+called the-list-of-this-tag "^curl .*/releases/download/v9\.9\.9/guest-images\.sha256$"
+FAKE_SUMS="$other  proxenos-macos-guest.tar.zst\n$same  proxenos-firecracker-guest.tar.zst\n" \
+    row another-hash-than-the-releases 1 'DOES NOT MATCH' rebuild macos
+: >"$CALLS"; KERNEL_SUM="$(expected windows)" row the-windows-guest-at-a-tag 0 'NOTHING COMPARED' rebuild windows
+uncalled the-windows-guest-asks-no-release '^curl '
+: >"$CALLS"; row a-release-without-a-list 2 'guest-images.sha256; give the expected sha256 with --expect' rebuild macos
+uncalled a-release-without-a-list-builds-nothing '^docker build'
+: >"$CALLS"; FAKE_SUMS="Not Found\n" row a-list-without-the-guest 2 'does not name proxenos-macos-guest.tar.zst' rebuild macos
+uncalled a-list-without-the-guest-builds-nothing '^docker build'
+: >"$CALLS"; row a-given-hash-at-a-tag 0 MATCHES rebuild macos --expect "$same"
+uncalled a-given-hash-asks-no-release '^curl '
+
+# --- A release's package day: scripts/check-guest-snapshot-age.sh ---
+ago() { date -u -d "$1 days ago" +%Y%m%d 2>/dev/null || date -u -v"-$1d" +%Y%m%d; }
+tomorrow="$(date -u -d tomorrow +%Y%m%d 2>/dev/null || date -u -v+1d +%Y%m%d)"
+age() { echo "$1T000000Z" >"$tmp/tree/assets/guest-snapshot"; bash "$tmp/tree/scripts/check-guest-snapshot-age.sh"; }
+cp "$here/check-guest-snapshot-age.sh" "$tmp/tree/scripts/" || instrument "no age script"
+row a-package-day-of-today 0 'not older than 14 days' age "$(ago 0)"
+row a-package-day-14-days-ago 0 'not older than 14 days' age "$(ago 14)"
+row a-package-day-15-days-ago 1 'more than 14 days ago' age "$(ago 15)"
+row a-package-day-of-tomorrow 1 'still to come' age "$tomorrow"
+row a-package-day-that-is-no-date 1 'holds no date like' age 2026-12-26
+rm "$tmp/tree/assets/guest-snapshot"
+row no-package-day 1 'no assets/guest-snapshot' bash "$tmp/tree/scripts/check-guest-snapshot-age.sh"
 
 if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
     printf '{"run": %d, "failed": %d}\n' "$run" "$failed" >"$PANOPTEST_COUNTS_FILE" || instrument "counts not written"

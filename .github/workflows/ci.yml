@@ -4061,9 +4061,9 @@ jobs:
         # fakes for the servers and the download tools, no container.
         run: scripts/test-source-archive.sh
       - name: guest release refusal table (scripts/test-guest-release.sh)
-        # No job builds a guest image in its release mode yet, and a real build
-        # is whole, so the refusals fire only here. Hermetic: fakes for the
-        # container engines, cargo and apt-get.
+        # Only a tag and the weekly run build a guest image in its release mode, and
+        # a real build is whole, so on a pull request the refusals fire only here.
+        # Hermetic: fakes for the container engines, cargo, curl and apt-get.
         run: scripts/test-guest-release.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a

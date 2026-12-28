@@ -1347,7 +1347,7 @@ def tag_policy_rows(root):
 # (docs/build/ci-runners.md; read 2026-12-11: 7 repository runners, 0
 # organization runners, none of the `ubuntu-`, `windows-`, `macos-` form), and
 # CI's token cannot read the runner list, so that rule is the operator's.
-HOSTED_IMAGES = frozenset({"ubuntu-latest", "ubuntu-22.04", "windows-latest", "macos-15", "macos-26"})
+HOSTED_IMAGES = frozenset({"ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04-arm", "windows-latest", "macos-15", "macos-26"})
 
 def runs_on_problem(name, block, allowed=None):
     """An allow-list: exactly one one-line runs-on, a hosted image name or the job's own LEVERS string."""

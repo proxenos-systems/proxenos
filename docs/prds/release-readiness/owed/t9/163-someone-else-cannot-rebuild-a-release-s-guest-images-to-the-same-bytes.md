@@ -23,24 +23,24 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
 ## Bounds
 
 - No sandbox works worse for it. It matters to someone who wants to check a release.
-- Measured on 2026-12-22 with a draft of the fix, Docker on both sides and one package date: the macOS guest came out
-  equal on a Mac and on a hosted arm64 runner, and the Linux and Windows guests on a Mac and on a hosted x86_64 runner.
-  For those the Mac reused Debian layers that it had built earlier that day.
+- Measured on 2026-12-27, before any tag (run 52206888840): with Docker and one package date, all three guests came out
+  equal on a Mac and on two hosted runners each, and the two that a release ships booted. The hashes and what was not
+  tried are in t9/03.
 - With podman 5.7.0 three images differed, so the promise names Docker. Not measured: a second Mac, and, but
   for the macOS guest (equal after three days on the same Mac), a build days later with the same package date.
 - For Windows the kernel and the raw disk are compared: the finished `.vhdx` carries random ids and never matches. No
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
 - Not covered: the signed macOS app, `proxd` and every other binary.
-- The release text needs no line on a differing Mac build: no release is made before this is done. Its two sentences on a
-  rebuild stand until this item's PR changes them with the operator's words (rr-release-guest-hashes-1 stays in force).
+- The release text names the command below and no longer podman (`rr-t9-163-snapshot-2`). Its paragraph on the old
+  container image stands only as long as a release carries that image, and goes with it.
 
 ## Candidate fix
 
 Plan approved by the operator on 2026-12-22, for the macOS, Firecracker and Windows guests since 2026-12-26
 (`rr-operator-guest-rebuild-three-1`).
-**Shipped so far:** the switch and the command, with their refusals under test (`docs/build/base-image.md`, "Rebuilding
-a guest image"). No release uses them yet. Left: the release's jobs, its list of hashes, and what keeps it true.
+**Shipped so far:** all of the below (`docs/build/base-image.md`, "Rebuilding a guest image"; `docs/build/release.md`).
+**Left:** no tag has run it, so this stays open until a rehearsal tag has made a draft with the list.
 
 - **One switch** for the three build scripts, `PROXENOS_GUEST_RELEASE=1`: the guest's program is compiled and the image
   packed in one container that we define, with packages from snapshot.debian.org at one committed date. Without the
