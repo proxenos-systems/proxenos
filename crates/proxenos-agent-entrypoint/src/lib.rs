@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Proxenos agent entrypoint: PID 1 of every native-Linux sandbox.
+//! Proxenos agent entrypoint: PID 1 of every sandbox's Linux guest.
 //!
 //! The real logic lives in the `linux` module (Linux-only); `main.rs`
 //! is a thin shim that calls `run` (cfg-gated with the module, so no
@@ -325,7 +325,7 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 
 /// The seven `CLONE_NEW*` flags of legacy `clone(2)`: `NEWNS` (0x0002_0000),
 /// `NEWCGROUP`, `NEWUTS`, `NEWIPC`, `NEWUSER`, `NEWPID` and `NEWNET`
-/// (0x0200_0000 through 0x4000_0000). Both Linux seccomp filters allow
+/// (0x0200_0000 through 0x4000_0000). The in-guest seccomp filter allows
 /// `clone` only when its flags word has none of these bits, so `clone`
 /// cannot create a namespace where `unshare` and `setns` are already denied
 /// (future/0159; the mask moby's default profile applies to callers without
@@ -341,9 +341,7 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 /// A literal, because this item is all-targets and the crate's `libc`
 /// dependency is Linux-only; the in-guest filter's tests assert it equals
 /// the OR of the seven `libc::CLONE_NEW*` constants. The in-guest filter
-/// reads it; the container tier's OCI profile repeats it as a literal
-/// (`proxenos-sandbox` reaches this crate only through a dev edge), and the
-/// profile's tests bind that literal to this constant.
+/// reads it.
 pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
 
 /// The in-sandbox address of the egress relay — the loopback listener
@@ -357,16 +355,14 @@ pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
 pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
 /// The refusal notice's file name under the guest's `/run/proxenos`
-/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame on the
-/// VM tiers. The container tier's daemon writes the same name into the
-/// sandbox's control directory as `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`;
-/// the lockstep test there keeps the two from drifting.
+/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame in
+/// every guest. The daemon side defines the same name as
+/// `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`; the lockstep test there keeps the two from drifting.
 pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 
 /// The egress refusal notice's file name under the guest's `/run/proxenos`
-/// (`future/0214`): the entrypoint writes it there from a tag-21 frame on the
-/// VM tiers. The container tier's daemon writes the same name into the
-/// sandbox's control directory as
+/// (`future/0214`): the entrypoint writes it there from a tag-21 frame in
+/// every guest. The daemon side defines the same name as
 /// `proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME`; the lockstep test
 /// there keeps the two from drifting. Never the SSH notice's file.
 pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";

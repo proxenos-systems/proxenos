@@ -920,8 +920,8 @@ message RevokeHandleResponse {}
 // `SandboxControlFrame` protocol (in `proto/sandbox_control.proto`).
 //
 // `sandbox_id_bytes` is the 16-byte UUID; `nonce` is 32 bytes from
-// `getrandom` injected as `PROXENOS_SANDBOX_NONCE` env var at
-// create-time. The daemon NEVER persists the nonce — a daemon
+// `getrandom`, put on the guest's kernel command line
+// (`proxenos.nonce=`) at create-time. The daemon NEVER persists the nonce — a daemon
 // crash mid-sandbox lets reconciliation tear the orphan down.
 message SandboxControlHello {
   bytes sandbox_id_bytes = 1;

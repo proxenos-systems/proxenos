@@ -9,8 +9,6 @@
 //!    and serve `exec_in` requests over the control channel.
 //! 2. `proxenos-agent-entrypoint <cmd> [args...]` — `exec`s the
 //!    requested command, replacing the entrypoint's process image.
-//!    Used by the OCI spec's one-shot path that the native-Linux
-//!    backend wires up in 4.4.
 //!
 //! Plus the pre-prelude helper modes, dispatched before any PID-1 setup
 //! because they run as ordinary children inside an already-set-up
@@ -23,23 +21,15 @@
 //! line for any failure before the tunnel exists (the other modes use
 //! 64 / 2 / 1 / 127 as documented at each site).
 //!
-//! Two identity sources — the container path and the kernel-cmdline
-//! VM path (shared by both VM backends):
-//!
-//! - **Linux container path** (4.4): identity from env
-//!   (`PROXENOS_SANDBOX_ID` + `PROXENOS_SANDBOX_NONCE`), daemon
-//!   socket is a bind-mounted Unix socket at
-//!   `/run/proxenos/daemon.sock`. The native-Linux backend's
-//!   libcontainer spec passes these env vars and the bind mount.
-//! - **VM path** — identity from `/proc/cmdline` tokens
-//!   (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon socket is
-//!   `AF_VSOCK` CID=2 port=52000. Two backends share it, dispatched
-//!   by `proxenos.transport` in `/proc/cmdline`: **macOS AVF**
-//!   (`=vsock`, 4.5d) over virtio-vsock, and **Windows HCS**
-//!   (`=hvsock`, v1.0/phase-12) over Hyper-V `hv_sock` — which
-//!   presents the same `AF_VSOCK` ABI, so the dial and handshake are
-//!   identical and only the token string differs. Each backend bakes
-//!   these tokens into the kernel command line at VM-create time.
+//! Identity comes from `/proc/cmdline` tokens (`proxenos.sandbox_id=` +
+//! `proxenos.nonce=`), and the daemon's control channel is `AF_VSOCK`
+//! CID=2 port=52000. Every backend shares both, named by
+//! `proxenos.transport` in `/proc/cmdline`: **macOS AVF** and
+//! **Firecracker** (`=vsock`) over virtio-vsock, and **Windows HCS**
+//! (`=hvsock`, v1.0/phase-12) over Hyper-V `hv_sock` — which presents the
+//! same `AF_VSOCK` ABI, so the dial and handshake are identical and only
+//! the token string differs. Each backend bakes these tokens into the
+//! kernel command line at VM-create time.
 //!
 //! No-args dispatch: if invoked with no argv (the kernel's
 //! `init=`/`rdinit=/sbin/proxenos-init` path, which calls init
@@ -98,8 +88,8 @@ pub fn run() {
     }
     // Realize the per-sandbox virtio-fs / tmpfs mounts the AVF backend
     // declared on the kernel cmdline, BEFORE landlock (so a ruleset
-    // could constrain the mounted paths) and before any exec. No-op on
-    // the Linux container path. A mount failure aborts (exit 64) rather
+    // could constrain the mounted paths) and before any exec. No-op
+    // without a VM transport token. A mount failure aborts (exit 64) rather
     // than serve a workload missing its workspace.
     // The one exception is an HCS guest with shared folders: it mounts after
     // proxd's answer to its hello (`daemon_main`).
@@ -112,7 +102,7 @@ pub fn run() {
     // initramfs boot (run-init constructs its own env), so the tokens
     // are namespaced like the mount plan and applied here — before the
     // control loop, while the process is still single-threaded. No-op
-    // on the Linux container path (libcontainer carries the OCI env).
+    // without a VM transport token.
     if let Err(e) = apply_env_from_cmdline(&read_proc_cmdline()) {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
@@ -124,13 +114,12 @@ pub fn run() {
     apply_exec_cgroup_from_cmdline();
     // byzantion/8.2: the Firecracker micro-VM guest arms the FULL in-guest
     // MAC stack itself — there is no OCI runtime inside the VM to install
-    // no_new_privs + seccomp the way libcontainer does on the container
-    // tier. The backend signals this with the `proxenos.seccomp=allowlist`
+    // no_new_privs + seccomp. The backend signals this with the `proxenos.seccomp=allowlist`
     // cmdline token; the AVF (macOS) and HCS (Windows) backends never emit
     // it, so their VM-boundary-only posture (no in-guest seccomp) is
     // unchanged (`docs/future/0011`). NO_NEW_PRIVS is set here, BEFORE the
     // landlock pass — an unprivileged `landlock_restrict_self` requires it,
-    // and on this path (unlike the container tier) nothing else has set it —
+    // and nothing else has set it —
     // and the seccomp filter itself is installed AFTER landlock (so the
     // landlock_* syscalls, which the allow-list permits, are not needed to
     // build the ruleset first). Still single-threaded here, so the filter
@@ -185,9 +174,9 @@ pub fn run() {
 
 /// The standard OCI default device nodes (the default `linux.devices`
 /// set every container runtime provisions): world-rw character devices
-/// libcontainer sets up in every sandbox's `/dev`. They sit under `/`,
+/// that the guest's `/dev` has too. They sit under `/`,
 /// which the landlock ruleset grants **read-only** — so without an
-/// explicit rule a rootless sandbox can READ them but not WRITE them,
+/// explicit rule a sandbox can READ them but not WRITE them,
 /// and any program that opens one `O_RDWR` fails with `EACCES`. `git`
 /// opens `/dev/null` `O_RDWR` at startup and aborts otherwise, and
 /// `cmd > /dev/null` (the single most common `/dev/null` use) opens it
@@ -203,8 +192,8 @@ pub fn run() {
 /// `/dev/tty` is what ssh, git and less open `O_RDWR` to prompt on the
 /// terminal of an attach. Its rule needs an `O_PATH` descriptor
 /// ([`landlock_path_fd`]): PID 1 has no controlling terminal, so a real
-/// open of `/dev/tty` fails `ENXIO`, and the grant was silently skipped on
-/// both Linux tiers until #459's review.
+/// open of `/dev/tty` fails `ENXIO`, and the grant was silently skipped
+/// until #459's review.
 ///
 /// `/dev/pts` is the one DIRECTORY in the set (the guest's own devpts
 /// instance). PTY
@@ -215,8 +204,7 @@ pub fn run() {
 /// applied (landlock evaluates the path hierarchy at open time). Without
 /// it, `openpty` fails `EACCES`/`EPERM` under the RO `/` rule (the open
 /// is write-denied; the ioctls are device-ioctl-denied on ABI 5) — both
-/// live-found at the youki PTY twin (the AVF guest needs no landlock, so
-/// only the container path hit it). The subtree holds only pty devices,
+/// found live (the AVF guest needs no landlock). The subtree holds only pty devices,
 /// so the grant widens nothing beyond the terminal the client attached.
 const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
     "/dev/null",
@@ -253,9 +241,8 @@ fn apply_landlock_from_env() -> Result<(), String> {
     let rw = std::env::var("PROXENOS_LANDLOCK_RW_PATHS").unwrap_or_default();
     if ro.is_empty() && rw.is_empty() {
         // No env => caller opts out (development / non-sandboxed
-        // direct runs, and the macOS AVF VM path). The seccomp
-        // profile + masked paths still apply via libcontainer on
-        // the Linux path; the VM boundary applies on the macOS path.
+        // direct runs, and the macOS AVF VM path, where the VM boundary
+        // applies).
         return Ok(());
     }
 
@@ -296,7 +283,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // TIOCSPTLCK / TIOCGPTN / TIOCSWINSZ (and the child claims the slave
     // as its controlling terminal via TIOCSCTTY); an interactive shell
     // ioctls its terminal. Without IoctlDev the `open` succeeds but the
-    // first ioctl `EPERM`s (live-found at the youki PTY twin). All four
+    // first ioctl `EPERM`s (found live). All four
     // are file-applicable (the crate's ACCESS_FILE set, no directory
     // rights), so the rule is valid on a char-device fd AND cascades over
     // the /dev/pts directory subtree — covering the slaves the kernel
@@ -328,7 +315,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     }
     // Grant file-RW on the standard /dev nodes so ordinary tools (git
     // opens /dev/null O_RDWR; everything redirects to it) work in a
-    // rootless sandbox where the RO `/` rule otherwise blocks the write.
+    // sandbox where the RO `/` rule otherwise blocks the write.
     // A node the runtime didn't provide is skipped, never fatal — these
     // are best-effort runtime constants, not spec-required mounts. Any
     // other failure is still a skip, but loud: it is a grant that should
@@ -380,8 +367,8 @@ fn refuses_unenforced_landlock(not_enforced: bool, rootfs_ro: bool) -> bool {
 
 /// The rights a `PROXENOS_LANDLOCK_RW_PATHS` entry gets: every right `abi`
 /// handles except `MakeChar` and `MakeBlock`. No tier can create a device
-/// node anyway (`mknod`/`mknodat` are outside both seccomp allow-lists, and
-/// a container exec has no `CAP_MKNOD`), and the VM tmpfs mounts are
+/// node anyway (`mknod`/`mknodat` are outside the seccomp allow-list, and
+/// a Firecracker exec has no `CAP_MKNOD`), and the tmpfs mounts are
 /// `nodev`; leaving the two rights out keeps a writable path from ever
 /// holding one, should the allow-list change.
 fn rw_path_access(abi: landlock::ABI) -> landlock::BitFlags<landlock::AccessFs> {
@@ -414,7 +401,7 @@ fn landlock_path_fd(path: &str) -> io::Result<std::os::fd::OwnedFd> {
 
 /// True if `/` is mounted read-only — the rootfs-RO backstop. Used by
 /// [`apply_landlock_from_env`] to decide whether a non-enforced landlock
-/// ruleset is acceptable where the daemon does not require landlock.
+/// ruleset is acceptable.
 fn rootfs_is_read_only() -> bool {
     // SAFETY: `statvfs` fills a zeroed struct from a valid C path; we only
     // read the resulting `f_flag` bitfield on success.
@@ -440,19 +427,14 @@ fn mount_shares_or_exit() {
 /// Mount the virtio-fs shares + tmpfs scratch declared on the kernel
 /// command line (AVF VM path only).
 ///
-/// The macOS AVF backend has no libcontainer to apply the bind mounts
-/// an OCI spec would carry, so it emits the per-sandbox mount plan as
-/// kernel-cmdline tokens — `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`
+/// The backend emits the per-sandbox mount plan as kernel-cmdline tokens — `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`
 /// for virtio-fs binds and `proxenos.tmpfs.<i>=<guest>:<size_bytes>`
 /// for tmpfs scratch — which this realizes as PID 1, before any
 /// `ExecRequest`. The mount points are pre-provisioned empty dirs baked
 /// into the guest image (`/workspace`, `/scratch`), so `mount` overlays
 /// them even though the rootdisk is mounted read-only.
 ///
-/// No-op on the Linux container path: libcontainer sets up that
-/// backend's mounts and the cmdline carries no `proxenos.mount.*`
-/// tokens (identity is env-based), so the `transport=vsock` gate
-/// returns early.
+/// No-op without a VM transport token.
 fn mount_shares_from_cmdline() -> Result<(), String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
@@ -861,9 +843,7 @@ fn run_tool(program: &str, args: &[&str], ok: &[i32]) -> Result<(), String> {
 /// these tokens instead. Sorted by index; later entries win on a
 /// duplicate name (`set_var` overwrites).
 ///
-/// No-op on the Linux container path (no `proxenos.transport=vsock`):
-/// libcontainer delivers that backend's env through the OCI process
-/// spec.
+/// No-op without a VM transport token.
 fn apply_env_from_cmdline(cmdline: &str) -> Result<(), String> {
     let toks = parse_cmdline(cmdline);
     if !is_vm_transport(&toks) {
@@ -894,8 +874,7 @@ fn apply_env_from_cmdline(cmdline: &str) -> Result<(), String> {
 /// passed `proxenos.pids_max=<n>`, over the execs and everything they fork.
 /// PID 1 and its own threads stay outside it, so a process tree that holds
 /// the limit cannot stop the next exec from being spawned (a fork is refused
-/// at the limit, a migration into the cgroup is not), which the container
-/// tier, where init shares the cgroup, cannot say.
+/// at the limit, a migration into the cgroup is not).
 ///
 /// Enforced on Firecracker only. There an exec has no capability (future/0182)
 /// and the in-guest landlock leaves `/sys` read-only, so it can neither raise
@@ -932,8 +911,8 @@ fn exec_memory_ceiling(total: u64) -> u64 {
 /// ([`join_exec_cgroup`]). cgroup v2 checks a migration against the
 /// credentials the file was OPENED with (kernel 5.16+), so the write still
 /// works after the Firecracker capability drop. Set at most once, in the
-/// single-threaded prelude; unset means no exec cgroup (the HCS guest, the
-/// container tier, or a guest whose kernel has neither controller).
+/// single-threaded prelude; unset means no exec cgroup (the HCS guest, or a
+/// guest whose kernel has neither controller).
 static EXEC_CGROUP_PROCS: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// Set up the exec cgroup on the Firecracker and macOS guests (transport
@@ -1448,7 +1427,7 @@ extern "C" fn on_termination_signal(_sig: libc::c_int) {
 }
 
 /// Install [`on_termination_signal`] for SIGTERM and SIGINT so the
-/// container init actually stops when signalled (see `daemon_main`).
+/// guest's init actually stops when signalled (see `daemon_main`).
 fn install_termination_handlers() {
     // Use `sigaction` (not `signal`) for a well-defined handler install
     // with no SA_RESTART surprises. SAFETY: registering an
@@ -1467,29 +1446,22 @@ fn install_termination_handlers() {
 /// Real `--daemon` body: discover identity, connect, handshake,
 /// dispatch frames. Transport-agnostic over [`DaemonStream`].
 fn daemon_main() -> Result<(), String> {
-    // As the container's PID 1, install SIGTERM/SIGINT handlers. The
-    // kernel silently DROPS un-handled signals sent to a PID-namespace
-    // init (other than SIGKILL/SIGSTOP from an ancestor), so without a
-    // handler the daemon's graceful wall-clock / destroy SIGTERM is a
-    // no-op and only the SIGKILL escalation — after a multi-second grace
-    // — actually stops us. The handler exits immediately; the kernel then
-    // tears down the rest of the PID namespace. Installed before anything
-    // else so a kill that races startup still lands.
+    // As PID 1, install SIGTERM/SIGINT handlers: the kernel silently DROPS
+    // un-handled signals sent to an init. The handler exits immediately.
+    // Installed before anything else so a kill that races startup still lands.
     install_termination_handlers();
 
     let identity = discover_identity()?;
 
-    // Start the in-sandbox loopback relays the daemon wired (egress —
-    // v1.0/3.4 Linux UDS, v1.0/3.5 macOS vsock — and/or the inference pump,
-    // v1.0/phase-7). Independent of the control connection below: they
-    // forward to their data-plane endpoints (egress.sock / vsock 52001;
-    // inference.sock / vsock 52002), never the daemon control path.
+    // Start the in-sandbox loopback relays the daemon wired (egress,
+    // v1.0/3.5, and/or the inference pump, v1.0/phase-7). Independent of the
+    // control connection below: they forward to their data-plane endpoints
+    // (vsock 52001 and 52002), never the daemon control path.
     // Long-lived (`--daemon`) sandboxes only; one-shot exec never reaches
     // here. Started after identity discovery so they know the transport —
-    // and so the Linux-only cap-drop runs while still single-threaded,
+    // and so the Firecracker guest's cap-drop runs while still single-threaded,
     // before the control connection spawns anything.
-    // future/0182: the Firecracker guest's PID 1 serves capless, as the
-    // container tier's init does. The FC signal is the in-guest MAC token,
+    // future/0182: the Firecracker guest's PID 1 serves capless. The FC signal is the in-guest MAC token,
     // never an env var; AVF and HCS keep their posture (future/0011).
     #[cfg(target_arch = "x86_64")]
     let armed_guest = seccomp_allowlist_requested();
@@ -1569,10 +1541,9 @@ fn say_hello<S: Read + Write>(
 }
 
 /// Where the guest keeps the SSH client plumbing a VM backend delivers
-/// by [`write_ssh_client_files`]: the same directory the container tier
-/// sees its control-directory bind at, so the stanza's own paths
+/// by [`write_ssh_client_files`]; the stanza's own paths
 /// (`GlobalKnownHostsFile /run/proxenos/known_hosts`, the agent socket)
-/// are byte-identical on every tier. On a VM this is a tmpfs the backend
+/// name it. It is a tmpfs the backend
 /// mounts through the `proxenos.tmpfs.<i>` prelude token. The refusal
 /// notice (tag 18, gortyn/6.2; [`crate::AGENT_REFUSAL_FILENAME`]) and the
 /// egress refusal notice (tag 21, `future/0214`;
@@ -1689,8 +1660,7 @@ fn control_loop(
             Some(ScfBody::CredentialEnv(ce)) => {
                 // H.3 of v1-prelim-housekeeping: the daemon ships
                 // credential-derived env vars on the control channel
-                // instead of baking them into the OCI spec / kernel
-                // cmdline. Apply each entry via `setenv` so children
+                // instead of baking them into the kernel cmdline. Apply each entry via `setenv` so children
                 // spawned through subsequent `ExecRequest` frames
                 // inherit the credentials. The entrypoint
                 // process and its setenv-resident bytes live inside
@@ -1890,11 +1860,7 @@ struct Identity {
 
 #[derive(Debug, Clone, Copy)]
 enum Transport {
-    /// Bind-mounted Unix socket at `DAEMON_UDS_PATH`. Linux
-    /// container backend (4.4).
-    Uds,
-    /// AF_VSOCK connect to `(cid, port)`. macOS AVF VM backend
-    /// (4.5d).
+    /// AF_VSOCK connect to `(cid, port)`, on every VM backend.
     Vsock {
         cid: u32,
         port: u32,
@@ -1904,12 +1870,6 @@ enum Transport {
     },
 }
 
-const DAEMON_UDS_PATH: &str = "/run/proxenos/daemon.sock";
-/// Bind-mounted daemon egress-proxy socket (v1.0/3.4). The
-/// in-sandbox relay forwards harness HTTP-proxy connections here; the
-/// daemon-side proxy parses `CONNECT`, checks policy + capability, and
-/// tunnels to the real destination.
-const EGRESS_SOCKET_PATH: &str = "/run/proxenos/egress.sock";
 /// AVF host-side default CID. The host (macOS daemon) listens
 /// here per `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`.
 const DAEMON_VSOCK_CID: u32 = 2;
@@ -1918,16 +1878,13 @@ const DAEMON_VSOCK_CID: u32 = 2;
 const DAEMON_VSOCK_PORT: u32 = 52000;
 /// Per-VM egress vsock listener port (v1.0/3.5). The macOS AVF guest's
 /// egress relay dials this to tunnel a harness `CONNECT` to the daemon
-/// egress proxy. Mirrors `NativeMacOsVmBackend::EGRESS_VSOCK_PORT`.
+/// egress proxy, which parses it, checks policy + capability, and tunnels to
+/// the real destination. Mirrors `NativeMacOsVmBackend::EGRESS_VSOCK_PORT`.
 const EGRESS_VSOCK_PORT: u32 = 52001;
-/// Bind-mounted daemon inference-channel socket (v1.0/phase-7). The
-/// in-sandbox inference pump forwards harness HTTP connections here; the
-/// daemon-side endpoint routes, rewrites the model, and forwards to the
-/// selected backend. Surfaces via the same `/run/proxenos` control-dir
-/// bind as `daemon.sock`/`egress.sock`.
-const INFERENCE_SOCKET_PATH: &str = "/run/proxenos/inference.sock";
 /// Per-VM inference vsock listener port (v1.0/phase-7) — the third
-/// per-VM port after control + egress. Mirrors
+/// per-VM port after control + egress. The in-sandbox inference pump forwards
+/// harness HTTP connections here; the daemon-side endpoint routes, rewrites
+/// the model, and forwards to the selected backend. Mirrors
 /// `NativeMacOsVmBackend::INFERENCE_VSOCK_PORT`
 /// (`proxenos_sandbox::inference::INFERENCE_PORT`).
 const INFERENCE_VSOCK_PORT: u32 = 52002;
@@ -1957,9 +1914,9 @@ fn discover_identity() -> Result<Identity, String> {
     match toks.get("proxenos.transport").copied() {
         Some(t) if VM_TRANSPORTS.contains(&t) => identity_from_cmdline(&toks),
         Some(other) => Err(format!(
-            "unsupported proxenos.transport={other:?}; only \"vsock\", \"hvsock\", or unset is accepted"
+            "unsupported proxenos.transport={other:?}; only \"vsock\" or \"hvsock\" is accepted"
         )),
-        None => identity_from_env(),
+        None => Err("proxenos.transport missing from /proc/cmdline".to_string()),
     }
 }
 
@@ -1992,22 +1949,6 @@ fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String>
             port: DAEMON_VSOCK_PORT,
             data_pieces,
         },
-    })
-}
-
-fn identity_from_env() -> Result<Identity, String> {
-    let sid = std::env::var("PROXENOS_SANDBOX_ID").map_err(|_| {
-        "neither /proc/cmdline (proxenos.transport=vsock) nor PROXENOS_SANDBOX_ID env var \
-         provided sandbox identity"
-            .to_string()
-    })?;
-    let nonce = std::env::var("PROXENOS_SANDBOX_NONCE").map_err(|_| {
-        "PROXENOS_SANDBOX_NONCE env var not set (paired with PROXENOS_SANDBOX_ID)".to_string()
-    })?;
-    Ok(Identity {
-        sandbox_id: parse_sandbox_id(&sid)?,
-        nonce: parse_nonce_hex(&nonce)?,
-        transport: Transport::Uds,
     })
 }
 
@@ -2056,8 +1997,8 @@ fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
 const VM_TRANSPORTS: [&str; 2] = ["vsock", "hvsock"];
 
 /// Whether `/proc/cmdline` puts us on a kernel-cmdline VM path (vsock or
-/// hvsock) — i.e. identity, env, and mounts ride cmdline tokens rather than the
-/// Linux-container env/UDS path.
+/// hvsock) — i.e. identity, env, and mounts ride cmdline tokens. False outside
+/// a guest, where this binary runs only as a plain command.
 fn is_vm_transport(toks: &HashMap<&str, &str>) -> bool {
     toks.get("proxenos.transport")
         .is_some_and(|t| VM_TRANSPORTS.contains(t))
@@ -2102,11 +2043,12 @@ fn seccomp_allowlist_requested() -> bool {
 /// [`Read`] + [`Write`] so the rest of the entrypoint is
 /// transport-agnostic.
 enum DaemonStream {
-    /// Bind-mounted Unix socket (Linux container backend).
+    /// The tests' stand-in for a vsock connection.
+    #[cfg(test)]
     Unix(UnixStream),
-    /// AF_VSOCK SOCK_STREAM fd wrapped in [`std::fs::File`]
-    /// (macOS AVF VM backend). `File` is just the most convenient
-    /// owning fd wrapper that already implements `Read`/`Write`
+    /// AF_VSOCK SOCK_STREAM fd wrapped in [`std::fs::File`]. `File` is
+    /// just the most convenient owning fd wrapper that already implements
+    /// `Read`/`Write`
     /// over the raw read(2)/write(2) syscalls; nothing about the
     /// underlying fd is filesystem-related.
     Vsock(std::fs::File),
@@ -2126,14 +2068,8 @@ fn send_piece(mut vsock: &std::fs::File, bytes: &[u8]) -> io::Result<()> {
 
 impl DaemonStream {
     fn connect(transport: Transport) -> Result<Self, String> {
-        match transport {
-            Transport::Uds => {
-                let s = UnixStream::connect(DAEMON_UDS_PATH)
-                    .map_err(|e| format!("connect {DAEMON_UDS_PATH}: {e}"))?;
-                Ok(Self::Unix(s))
-            }
-            Transport::Vsock { cid, port, .. } => Ok(Self::Vsock(connect_vsock(cid, port)?)),
-        }
+        let Transport::Vsock { cid, port, .. } = transport;
+        Ok(Self::Vsock(connect_vsock(cid, port)?))
     }
 
     /// A connection to one of the data ports, in the format proxd asked for.
@@ -2153,6 +2089,7 @@ impl DaemonStream {
 
     fn try_clone(&self) -> Result<Self, String> {
         match self {
+            #[cfg(test)]
             Self::Unix(s) => s
                 .try_clone()
                 .map(Self::Unix)
@@ -2175,6 +2112,7 @@ impl DaemonStream {
     /// only the empty piece reaches proxd; no write may follow it.
     fn shutdown_write(&self) -> io::Result<()> {
         match self {
+            #[cfg(test)]
             Self::Unix(s) => s.shutdown(std::net::Shutdown::Write),
             Self::Pieces(f) => send_piece(f, &[]),
             Self::Vsock(f) => {
@@ -2194,6 +2132,7 @@ impl DaemonStream {
 impl Read for DaemonStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
+            #[cfg(test)]
             Self::Unix(s) => s.read(buf),
             Self::Vsock(f) | Self::Pieces(f) => f.read(buf),
         }
@@ -2203,6 +2142,7 @@ impl Read for DaemonStream {
 impl Write for DaemonStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
+            #[cfg(test)]
             Self::Unix(s) => s.write(buf),
             Self::Vsock(f) => f.write(buf),
             // An empty piece is the end, so an empty write sends nothing.
@@ -2215,6 +2155,7 @@ impl Write for DaemonStream {
     }
     fn flush(&mut self) -> io::Result<()> {
         match self {
+            #[cfg(test)]
             Self::Unix(s) => s.flush(),
             Self::Vsock(f) | Self::Pieces(f) => f.flush(),
         }
@@ -3071,20 +3012,13 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// Bring the loopback interface (`lo`) UP in the current network
 /// namespace — the in-namespace equivalent of `ip link set lo up`.
 ///
-/// A fresh sandbox netns has `lo` present but administratively DOWN on
-/// both backends — youki 0.6.0 (unlike runc) doesn't bring it up in the
-/// Linux container netns, and the fresh AVF guest has no init to bring it
-/// up either — so the egress relay's loopback address (`127.0.0.2:3128`)
+/// A fresh guest has `lo` present but administratively DOWN, with no other
+/// init to bring it up — so the egress relay's loopback address (`127.0.0.2:3128`)
 /// is otherwise unbindable / undialable (`ENETUNREACH`). We `SIOCGIFFLAGS`
 /// to read the current flags, OR in `IFF_UP`, and `SIOCSIFFLAGS` to apply
 /// (`IFF_RUNNING` is kernel-managed for `lo` — setting it is unnecessary).
 ///
-/// Requires `CAP_NET_ADMIN`, sourced differently per backend: on the
-/// **Linux container** path the daemon grants it to a relay-wired init
-/// (egress and/or inference) for exactly this bring-up (every unwired
-/// sandbox stays capless) and the caller drops it immediately afterward
-/// ([`drop_all_capabilities`], gated in [`start_relays`]); on the **VM
-/// guests** the entrypoint is VM-root and already holds it — no grant. The
+/// Requires `CAP_NET_ADMIN`, which the entrypoint holds as VM-root. The
 /// Firecracker guest drops every capability right after (future/0182); the
 /// AVF and HCS guests keep them (the VM boundary is the isolation;
 /// `docs/future/0011`).
@@ -3145,24 +3079,18 @@ fn bring_up_loopback() -> io::Result<()> {
 /// Drop ALL capabilities from this (single-threaded) process: clear the
 /// calling thread's effective / permitted / inheritable sets via `capset`.
 ///
-/// Called from [`start_relays`] only. The **Linux container** relay path
-/// calls it right after [`bring_up_loopback`] so the `CAP_NET_ADMIN` the
-/// daemon granted a relay-wired init to bring `lo` up is not retained for
-/// the init's serving life — the init needs no caps to pump relay bytes or
-/// dispatch the control channel. The **Firecracker guest** calls it on
-/// every boot, after [`drop_bounding_and_ambient_capabilities`]
-/// (future/0182). The AVF and HCS guests do NOT: they are VM-root by
-/// design, and the VM boundary is the isolation (`docs/future/0011`).
+/// The **Firecracker guest** calls it on every boot, from [`start_relays`],
+/// after [`drop_bounding_and_ambient_capabilities`] (future/0182): the init
+/// needs no caps to pump relay bytes or dispatch the control channel. The AVF
+/// and HCS guests do NOT: they are VM-root by design, and the VM boundary is
+/// the isolation (`docs/future/0011`).
 ///
 /// A thread may always shrink its own cap sets (no `CAP_SETPCAP` needed),
 /// and `no_new_privileges` does not block *dropping* caps. We clear
 /// permitted, so the cap can never be re-raised into effective (that would
 /// need it in permitted, or `CAP_SETPCAP` to add it — neither of which we
 /// have); even a later user-namespace escape finds an empty
-/// effective+permitted set. On the container tier the bounding set is left
-/// as the daemon set it (`{CAP_NET_ADMIN}`): emptying it needs
-/// `CAP_SETPCAP`, and it is inert anyway — with NNP set, file caps can't
-/// elevate an exec, and a cleared permitted set can't be re-grown. Being single-threaded here, clearing
+/// effective+permitted set. Being single-threaded here, clearing
 /// this thread's sets means every thread/child spawned afterward inherits
 /// the empty set.
 fn drop_all_capabilities() -> io::Result<()> {
@@ -3249,8 +3177,8 @@ fn own_thread_count() -> Option<usize> {
 }
 
 /// Start the in-sandbox relays the daemon wired: the egress relay
-/// (v1.0/3.4), the inference pump (v1.0/phase-7), and — on the VM
-/// transports only — the SSH-agent relay (gortyn/3.3).
+/// (v1.0/3.4), the inference pump (v1.0/phase-7), and the SSH-agent relay
+/// (gortyn/3.3).
 ///
 /// Each is gated on its env var — `PROXENOS_EGRESS_PROXY` carries the
 /// loopback address the egress relay binds (e.g. `127.0.0.2:3128`,
@@ -3261,13 +3189,11 @@ fn own_thread_count() -> Option<usize> {
 /// the guest-local Unix socket the agent arm binds (what the backend's
 /// `SSH_AUTH_SOCK` names, see [`agent_listen_path`]). All three are
 /// **dumb byte pumps**: each accepted connection is spliced to the
-/// matching daemon channel — egress to the daemon egress proxy (UDS
-/// `/run/proxenos/egress.sock` / vsock [`EGRESS_VSOCK_PORT`]), inference
-/// to the daemon endpoint (UDS [`INFERENCE_SOCKET_PATH`] / vsock
+/// matching daemon channel — egress to the daemon egress proxy (vsock
+/// [`EGRESS_VSOCK_PORT`]), inference to the daemon endpoint (vsock
 /// [`INFERENCE_VSOCK_PORT`]), the agent to the daemon's agent door (vsock
 /// [`AGENT_VSOCK_PORT`]). No protocol parsing here; the daemon attributes
-/// each connection structurally (the per-sandbox socket / per-VM listener
-/// IS the identity).
+/// each connection structurally (the per-VM listener IS the identity).
 ///
 /// Best-effort: missing env vars (nothing wired) or a bind failure
 /// return quietly — the harness then lacks that path (fail-closed). Each
@@ -3275,29 +3201,21 @@ fn own_thread_count() -> Option<usize> {
 fn start_relays(transport: Transport, armed_guest: bool) {
     let egress_addr = std::env::var("PROXENOS_EGRESS_PROXY").ok();
     let inference_addr = std::env::var("PROXENOS_INFERENCE_LISTEN").ok();
-    let agent_path = agent_listen_path(transport, std::env::var("PROXENOS_AGENT_LISTEN").ok());
+    let agent_path = agent_listen_path(std::env::var("PROXENOS_AGENT_LISTEN").ok());
     let tcp_relays = egress_addr.is_some() || inference_addr.is_some();
-    // The sandbox `lo` is administratively DOWN on every backend — youki
-    // 0.6.0 leaves the container netns `lo` down (unlike runc), and a fresh
-    // VM guest has no init to bring it up — so dialing any loopback relay
-    // address fails ENETUNREACH. Bring `lo` up before binding (and, on both
-    // Linux tiers, before the capability drop below takes CAP_NET_ADMIN).
+    // The guest's `lo` is administratively DOWN, with no other init to bring
+    // it up, so dialing any loopback relay address fails ENETUNREACH. Bring
+    // `lo` up before binding (and, on Firecracker, before the capability drop
+    // below takes CAP_NET_ADMIN).
     // Best-effort: log and continue on failure — that yields fail-closed
     // relays (unreachable), not a retained capability. Only the two TCP
     // relays need it; the agent arm is a filesystem socket.
     if tcp_relays && let Err(e) = bring_up_loopback() {
         eprintln!("proxenos-agent-entrypoint: bring up lo for relays: {e}");
     }
-    // Which inits drop, and why the gate is the transport and the FC
-    // signal, NEVER the env vars (the VM backends set them too):
+    // Which inits drop, and why the gate is the FC signal, NEVER the env
+    // vars (every backend sets them):
     //
-    // - Linux container (`Transport::Uds`): the relay env vars are set
-    //   exactly when the daemon wired the channel(s), which is exactly when
-    //   `capabilities_for` granted this init a transient `CAP_NET_ADMIN` for
-    //   the `lo` bring-up above (the grant condition is egress-wired OR
-    //   inference-wired; `agent_path` is `None` on this transport by
-    //   construction) — so drop ALL caps now and the init serves its whole
-    //   life at zero caps (matching the unwired lockdown).
     // - Firecracker guest (`armed_guest`, future/0182): PID 1 is guest root
     //   with the full set and no daemon grant. After the prelude (mounts,
     //   the pids cgroup, `lo`) nothing it does needs one, so it ALWAYS drops,
@@ -3308,11 +3226,7 @@ fn start_relays(transport: Transport, armed_guest: bool) {
     // - AVF and HCS guests: real root in the VM, the VM boundary is the
     //   isolation, and in-guest hardening is the deferred docs/future/0011
     //   decision — no drop.
-    let drop_caps = match transport {
-        Transport::Uds => tcp_relays,
-        Transport::Vsock { .. } => armed_guest,
-    };
-    if drop_caps {
+    if armed_guest {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
@@ -3335,7 +3249,7 @@ fn start_relays(transport: Transport, armed_guest: bool) {
         // holding capabilities, so abort rather than continue. The bounding
         // set first: emptying it needs CAP_SETPCAP, which the capset below
         // takes away.
-        if armed_guest && let Err(e) = drop_bounding_and_ambient_capabilities() {
+        if let Err(e) = drop_bounding_and_ambient_capabilities() {
             eprintln!("proxenos-agent-entrypoint: drop bounding/ambient caps: {e}");
             std::process::exit(64);
         }
@@ -3356,19 +3270,11 @@ fn start_relays(transport: Transport, armed_guest: bool) {
 }
 
 /// The agent relay arm's gate (gortyn/3.3 P3-29a): `PROXENOS_AGENT_LISTEN`
-/// names the guest-local socket the arm binds, and it is honoured on the
-/// VM transports ONLY. On the container transport `SSH_AUTH_SOCK` names
-/// the daemon's bind-mounted listener directly and the backend sets no
-/// gate; were the variable to reach a container init anyway (a recipe's
-/// literal env), the arm must still not exist there — the transport, not
-/// the variable, is the gate, exactly like the cap-drop above. Pure over
-/// its inputs so the table test pins the predicate without touching the
+/// names the guest-local socket the arm binds; an empty value is no gate.
+/// Pure over its input so the test pins the predicate without touching the
 /// process environment.
-fn agent_listen_path(transport: Transport, configured: Option<String>) -> Option<String> {
-    match transport {
-        Transport::Vsock { .. } => configured.filter(|p| !p.is_empty()),
-        Transport::Uds => None,
-    }
+fn agent_listen_path(configured: Option<String>) -> Option<String> {
+    configured.filter(|p| !p.is_empty())
 }
 
 /// Bind the guest-local SSH-agent socket at `path` and serve its accept
@@ -3489,21 +3395,12 @@ fn try_spawn(
 }
 
 /// Connect the agent relay's upstream: vsock [`AGENT_VSOCK_PORT`] on the
-/// host CID, on either VM tier. The container transport has no upstream
-/// here by design — there `SSH_AUTH_SOCK` IS the daemon's bind-mounted
-/// listener — and [`agent_listen_path`] never starts the arm on it, so
-/// this arm is unreachable; it refuses rather than dials anything.
+/// host CID.
 fn connect_agent_upstream(transport: Transport) -> Result<DaemonStream, String> {
-    match transport {
-        Transport::Uds => Err(
-            "the agent relay has no upstream on the container transport (SSH_AUTH_SOCK \
-             names the bind-mounted daemon listener there)"
-                .to_string(),
-        ),
-        Transport::Vsock {
-            cid, data_pieces, ..
-        } => DaemonStream::connect_data_port(cid, AGENT_VSOCK_PORT, data_pieces),
-    }
+    let Transport::Vsock {
+        cid, data_pieces, ..
+    } = transport;
+    DaemonStream::connect_data_port(cid, AGENT_VSOCK_PORT, data_pieces)
 }
 
 /// Bind `addr` and serve its accept loop on a detached thread, splicing
@@ -3539,42 +3436,31 @@ fn spawn_relay_listener(
     });
 }
 
-/// Connect the egress relay's upstream to the daemon egress endpoint:
-/// the bind-mounted UDS (Linux container) or vsock [`EGRESS_VSOCK_PORT`]
-/// (macOS AVF guest). Reuses [`DaemonStream`]'s Uds/Vsock byte-stream
+/// Connect the egress relay's upstream to the daemon egress endpoint,
+/// vsock [`EGRESS_VSOCK_PORT`]. Reuses [`DaemonStream`]'s byte-stream
 /// wrapper so the pump in [`relay_one`] is transport-agnostic.
 fn connect_egress_upstream(transport: Transport) -> Result<DaemonStream, String> {
-    match transport {
-        Transport::Uds => UnixStream::connect(EGRESS_SOCKET_PATH)
-            .map(DaemonStream::Unix)
-            .map_err(|e| format!("connect {EGRESS_SOCKET_PATH}: {e}")),
-        Transport::Vsock {
-            cid, data_pieces, ..
-        } => DaemonStream::connect_data_port(cid, EGRESS_VSOCK_PORT, data_pieces),
-    }
+    let Transport::Vsock {
+        cid, data_pieces, ..
+    } = transport;
+    DaemonStream::connect_data_port(cid, EGRESS_VSOCK_PORT, data_pieces)
 }
 
 /// Connect the inference pump's upstream to the daemon inference channel
-/// (v1.0/phase-7): the per-sandbox UDS surfacing at
-/// [`INFERENCE_SOCKET_PATH`] (Linux container) or vsock
-/// [`INFERENCE_VSOCK_PORT`] (macOS AVF guest). The egress analogue is
+/// (v1.0/phase-7), vsock [`INFERENCE_VSOCK_PORT`]. The egress analogue is
 /// [`connect_egress_upstream`].
 fn connect_inference_upstream(transport: Transport) -> Result<DaemonStream, String> {
-    match transport {
-        Transport::Uds => UnixStream::connect(INFERENCE_SOCKET_PATH)
-            .map(DaemonStream::Unix)
-            .map_err(|e| format!("connect {INFERENCE_SOCKET_PATH}: {e}")),
-        Transport::Vsock {
-            cid, data_pieces, ..
-        } => DaemonStream::connect_data_port(cid, INFERENCE_VSOCK_PORT, data_pieces),
-    }
+    let Transport::Vsock {
+        cid, data_pieces, ..
+    } = transport;
+    DaemonStream::connect_data_port(cid, INFERENCE_VSOCK_PORT, data_pieces)
 }
 
 /// Splice one accepted TCP client to a daemon channel, copying bytes in
 /// both directions until either side closes. Each direction owns an
 /// independent `try_clone`d fd so the two copy loops don't contend on a
 /// single handle. `connect` selects the upstream (egress proxy or
-/// inference channel) over `transport` (UDS / vsock).
+/// inference channel) over `transport`.
 fn relay_one(
     label: &'static str,
     client: std::net::TcpStream,
@@ -4234,11 +4120,22 @@ mod tests {
         }
     }
 
+    /// Outside a guest the kernel's command line names no transport, and then
+    /// there is no identity: nothing else, such as the environment, gives one.
+    #[test]
+    fn without_a_transport_token_there_is_no_identity() {
+        let refused = discover_identity().map(|_| ()).unwrap_err();
+        assert!(
+            refused.contains("proxenos.transport missing"),
+            "got: {refused}"
+        );
+    }
+
     #[test]
     fn is_vm_transport_accepts_vsock_and_hvsock_only() {
         // The kernel-cmdline VM paths (AVF vsock + HCS hvsock) gate identity,
-        // env, and mounts on cmdline tokens; the container path (UDS / no
-        // transport token) must not.
+        // env, and mounts on cmdline tokens; any other value and no token
+        // at all must not.
         assert!(is_vm_transport(&parse_cmdline("proxenos.transport=vsock")));
         assert!(is_vm_transport(&parse_cmdline("proxenos.transport=hvsock")));
         assert!(!is_vm_transport(&parse_cmdline("proxenos.transport=uds")));
@@ -4347,23 +4244,15 @@ mod tests {
         dir
     }
 
-    /// The agent arm's gate is the TRANSPORT, never the variable alone:
-    /// the container tier's `SSH_AUTH_SOCK` names the bind-mounted daemon
-    /// listener, so a `PROXENOS_AGENT_LISTEN` that reaches a container init
-    /// (a recipe's literal env) starts nothing there; on a VM transport the
-    /// configured path is the socket, and an empty value is no gate.
+    /// The agent arm's gate: the configured path is the socket, and an empty
+    /// value is no gate. The name is from when a sandbox could be a container,
+    /// where the arm did not exist.
     #[test]
     fn agent_listen_path_is_honoured_on_vm_transports_only() {
-        let vsock = Transport::Vsock {
-            cid: DAEMON_VSOCK_CID,
-            port: DAEMON_VSOCK_PORT,
-            data_pieces: false,
-        };
         let path = Some("/run/proxenos/agent.sock".to_string());
-        assert_eq!(agent_listen_path(vsock, path.clone()), path);
-        assert_eq!(agent_listen_path(Transport::Uds, path), None);
-        assert_eq!(agent_listen_path(vsock, None), None);
-        assert_eq!(agent_listen_path(vsock, Some(String::new())), None);
+        assert_eq!(agent_listen_path(path.clone()), path);
+        assert_eq!(agent_listen_path(None), None);
+        assert_eq!(agent_listen_path(Some(String::new())), None);
     }
 
     /// The `relay_forwards_bytes_both_directions` template with the agent

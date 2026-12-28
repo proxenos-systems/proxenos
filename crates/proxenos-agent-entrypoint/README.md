@@ -50,12 +50,9 @@ This README is the per-crate quickstart.
     failure before the tunnel is ONE `proxenos-agent-entrypoint:` stderr
     line and exit `255` (the `proxenos-ssh` ProxyCommand contract);
     exit 0 once the tunnel was established, whichever side ends it.
-  - **Two transports / identity sources:** the **Linux** path takes
-    identity from env (`PROXENOS_SANDBOX_ID` / `_NONCE`) and connects to
-    the bind-mounted UDS `/run/proxenos/daemon.sock`; the **macOS AVF**
-    path takes identity from `/proc/cmdline` (`proxenos.sandbox_id=` /
-    `proxenos.nonce=`) and connects over `AF_VSOCK` to `(CID=2,
-    port=52000)`.
+  - **Identity and transport:** identity comes from `/proc/cmdline`
+    (`proxenos.sandbox_id=` / `proxenos.nonce=`), and the control channel is
+    `AF_VSOCK` to `(CID=2, port=52000)`.
   - `run_daemon()` — the control handshake (`SandboxControlHello` →
     `…Ready`, then `EntrypointHello`) and the inbound frame loop:
     `ExecRequest` (spawn a child + stream output), `SignalRequest`,
@@ -64,7 +61,7 @@ This README is the per-crate quickstart.
     `SshClientFiles` (tag 17, gortyn/3.3 — the VM tiers' `ssh_config`
     stanza + derived `known_hosts`, written under `/run/proxenos`:
     `known_hosts` FIRST, temp+rename at 0644, stop at the first failure).
-    On the VM transports `start_relays` also runs the SSH-agent relay arm
+    `start_relays` also runs the SSH-agent relay arm
     (`PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock` ↔ vsock 52007, the
     `AGENT_VSOCK_PORT` mirror of the daemon's `AGENT_PORT`) beside the
     egress and inference relays.
@@ -93,7 +90,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
 2. **Fail closed on confinement.** `apply_landlock_from_env` refuses to
    proceed (returns `Err` → exit 64) if the ruleset is `NotEnforced` AND
    the rootfs is writable — a sandbox with neither layer would otherwise
-   serve execs unconfined.A mount failure likewise aborts.
+   serve execs unconfined. A mount failure likewise aborts.
    Never widen the boundary by treating a setup error as best-effort.
 3. **No credential bytes in env or cmdline at rest.** Credentials arrive
    ONLY via the post-handshake `CredentialEnv` control frame (tag 12),

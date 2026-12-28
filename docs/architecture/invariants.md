@@ -2908,8 +2908,7 @@ See also `docs/architecture/sandboxing.md`,
   for every AVF VM it spawns (4.5d), alongside `proxenos.sandbox_id=` and
   `proxenos.nonce=`. The entrypoint dispatches on it: token present → AF_VSOCK
   connect to (CID=2, port=52000) with identity from cmdline; token absent →
-  env-driven UDS connect to `/run/proxenos/daemon.sock`, which no backend uses since
-  ADR 0039. Any
+  no identity, and the entrypoint exits with an error. Any
   value but `vsock` and `hvsock` (HCS) is reserved for future use and causes the entrypoint to
   error at startup. New transports extend the token's enum domain rather than
   introducing implicit-fallback inference.

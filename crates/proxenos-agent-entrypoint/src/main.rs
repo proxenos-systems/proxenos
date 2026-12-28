@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Proxenos agent entrypoint: PID 1 of every native-Linux sandbox.
+//! Proxenos agent entrypoint: PID 1 of every sandbox's Linux guest.
 //!
 //! Real logic lives in the crate's library (`lib.rs` → `linux.rs`); this
 //! binary is a thin shim so `cargo build --workspace` produces the
