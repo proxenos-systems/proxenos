@@ -654,6 +654,38 @@ mod tests {
         assert_eq!(logged(), 1, "a refusal logged a line");
     }
 
+    /// The cheap checks come before the turn (future/0190 §11): whoever holds it,
+    /// a bad proof and a caller over the limit are refused without a wait. On the
+    /// paused clock a route that waited would answer `busy` five seconds later.
+    #[tokio::test]
+    async fn a_held_turn_delays_no_refusal() {
+        let (_dir, repo) = repo().await;
+        let basic = Arc::new(BasicRelays::new(signer(), &repo));
+        let router = unlimited(repo, &basic);
+        let _turn = basic.take_turn().await.expect("free");
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+
+        for (n, (path, _)) in ACTIONS.into_iter().enumerate() {
+            let (_, another) = ACTIONS[(n + 1) % ACTIONS.len()];
+            let answer = ask(&router, signed_action(&basic, path, another)).await;
+            let bad_proof = (StatusCode::UNAUTHORIZED, "bad_pop_signature".to_owned());
+            assert_eq!(answer, bad_proof, "{path}");
+        }
+
+        // Spent in the window to come, in which a request of now is counted
+        // too: the turn of an hour gives nothing back.
+        let next_window = crate::routes::now_unix() + crate::basic::RATE_WINDOW_SECS;
+        let caller = std::net::IpAddr::from([192, 0, 2, 1]);
+        while basic.limiter.admit_action(caller, next_window) {}
+        for (path, action) in ACTIONS {
+            let answer = ask(&router, signed_action(&basic, path, action)).await;
+            let limited = (StatusCode::TOO_MANY_REQUESTS, "rate_limited".to_owned());
+            assert_eq!(answer, limited, "{path}");
+        }
+        assert_eq!(started.elapsed(), Duration::ZERO, "a refusal waited");
+    }
+
     /// The memory is cleaned within a minute, long before the table's turn: no
     /// nonce and no caller's address stays because nobody asked again.
     #[tokio::test]
