@@ -448,11 +448,9 @@ AppImage stays the right vehicle for *this* app even on a Flatpak-first distro.
   glibc floor; one job until 2026-10-08, split so the checks run beside the
   bundle build rather than in front of it): both install webkit2gtk-4.1 + the
   link deps; `linux-app-check` runs the desktop clippy/test/doc gates and
-  `linux-app-build` builds the AppImage and uploads none. Both use the documented
-  **empty base-image hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file)
-  so `proxd` links without podman/musl — the jobs prove the desktop compile +
-  the bundle structure, not the sandbox runtime (`proxd` does not hold
-  that image any more, ADR 0039; the build still makes it). On
+  `linux-app-build` builds the AppImage and uploads none. Neither names a guest
+  image, so `proxd` links with an empty placeholder — the jobs prove the desktop
+  compile + the bundle structure, not the sandbox runtime. On
   every run but a push to main (PRs, the merge queue) the AppImage is built
   **unoptimized**: the workspace crates at opt-level 0, every dependency as
   optimized as main builds it (`PROXENOS_APPIMAGE_UNOPTIMIZED=1`; the script

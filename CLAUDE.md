@@ -328,7 +328,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - The `objc2-virtualization` pin (`=0.3.2`, proxd's ONE Virtualization.framework
   edge, `proxenos-avf`) is a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
-  digest in lockstep with `assets/base-image/`.
+  digest in lockstep with the Firecracker and Windows guests.
 
 ### Backends, pools & recipes
 (Full text: invariants.md §Sandboxing pool/adapter/recipe bullets; deep-dives

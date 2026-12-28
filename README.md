@@ -336,10 +336,10 @@ be free for testers); a signed, notarized app or published bundles; and the
   Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
   from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
   instead (CI's 22.04 app-build lane does the same).
-- **A container engine** — Podman or Docker on Linux; Docker, Podman or Colima on
-  macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
-  ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
-  pinned toolchain.
+- **A container engine** (macOS only: Docker, Podman or Colima) — for the sandbox guest
+  image the `proxenos-sandbox` build script builds there
+  ([Sandbox images](#sandbox-images)). On Linux you need one only to build a guest image
+  by hand. The musl targets those builds need come with the pinned toolchain.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
@@ -406,8 +406,6 @@ on Fedora); without it the ask proceeds with no banner.
 Each sandbox tier runs a Linux guest image that ships inside `proxd`:
 
 - **macOS** (the AVF guest): built by `cargo build` itself, through the container engine.
-  On Linux `cargo build` still builds the former container's base image the same way;
-  nothing uses it any more.
 - **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
   with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
   Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the

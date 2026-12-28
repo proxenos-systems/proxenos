@@ -41,6 +41,9 @@ list. Re-check both at the refresh.
 | `rsa` (via `ssh-key`; in three lockfiles also via `sqlx-mysql`, not built) | `rsa` 0.9.10, `ssh-key` 0.6.7, `sqlx` 0.8.6 | `ssh-key` 0.7.0, which takes the patched `rsa` 0.10.0 (both stable, read from crates.io's index 2026-12-19); `sqlx` 0.9.1 or later for the lockfiles (`owed/release-readiness/t9/143`; Rust 1.94; our MSRV is 1.92) | the broker's verification path, with the RSA host-key window of `future/0106` re-measured | RUSTSEC-2023-0071, and RUSTSEC-2026-0387 (`owed/release-readiness/t9/30`): `ssh-key` 0.7.0 requires the 0.14 curve crates. Expected, not measured | the broker verifies host-key signatures only; `future/0106` (the RSA window); `owed/release-readiness/t9/142` (`ssh-key` 0.7.0's `ed25519` feature requires `ed25519-dalek` 3); `owed/release-readiness/t9/143` (`sqlx`) |
 | `netwatch` (via iroh) | 0.20.3, on `netlink-packet-core` 0.9.0 (2026-12-23) | done: it came with iroh 1.7.0 | none of ours | its half of RUSTSEC-2024-0436 (0.9.0 drops `paste`). The other half went with `libcontainer` (ADR 0039, 2026-12-27) | `iroh` row |
 
+The guest's start program (`proxenos-agent-entrypoint`) still has its old mode `<cmd> [args]`,
+which only the former container used. It goes with the next change of that program.
+
 ## What done means
 
 Each row is bumped or carries a new written reason, and `deny.toml`'s mask

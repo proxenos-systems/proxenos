@@ -1718,10 +1718,10 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
 
 ## Guest images
 
-Both guest images carry **Node.js LTS** (v1.0/4.4): a digest-pinned
+Every guest image carries **Node.js LTS** (v1.0/4.4): a digest-pinned
 `node:24-trixie-slim` donor stage feeds `COPY --from` of the node binary + the
-npm/corepack tree into the Linux base image and the macOS AVF guest — one
-multi-arch index digest pins both; bump in lockstep
+npm/corepack tree into the macOS, Firecracker and Windows guests — one
+multi-arch index digest pins all three; bump in lockstep
 (`docs/build/base-image.md`). This reversed the pre-phase-4 "Node deliberately
 not here" stance (design-notes decision 4); the leaner-base/per-harness-layer
 refinement stays tracked in `docs/future/0015`.

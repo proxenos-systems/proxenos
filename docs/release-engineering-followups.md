@@ -897,7 +897,7 @@ links here rather than carrying the detail inline.
   exists. It surfaced as the red `ee` job on #235, where
   `clippy::result_large_err` tripped on a file byte-identical to `main`.
   Proxenos ships signed binaries and carries vendored `unsafe`, and
-  `assets/base-image/build.sh` already ties artifact bytes to the rustc
+  the guests' `build.sh` scripts already tie artifact bytes to the rustc
   version, so the compiler is a declared input. The file now carries the
   channel, the components **and** both musl targets, and is the *single*
   declared toolchain input: CI reads it instead of installing its own (the 11
