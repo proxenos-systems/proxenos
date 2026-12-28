@@ -161,8 +161,9 @@ from the record; one `.userPresence` evaluation still covers the batch.
 
 ### Disclosure
 
-Each build PR adds a changelog fragment: B1 for the review's new shape, B2 for "LLM Root
-composes a renewal", B3 for the relay add. B3 also updates the tester notice's "Joining"
+Each build PR adds a changelog fragment: B1 for the review's new shape, B2 for "LLM Root can
+renew your machines' certificates without a request from a computer. Grants keep their own end
+dates.", B3 for the relay add. B3 also updates the tester notice's "Joining"
 section and the build's "What to Test" note, as the phone-compose PRD's §Disclosure
 proposed. The privacy rows do not change, because the composer sends nothing.
 
@@ -321,3 +322,36 @@ milestone (Q1); slice A returns as its own plan round. Sizes are estimates, unme
 **Notes for the record, not acted on:** `docs/prds/android/README.md`'s S3 note (lines
 308-325) still says S3 is based on `release-readiness/beta-2`. That branch merged into main
 as #759 on 2026-12-09 and no longer exists on origin. This plan does not edit that file.
+
+## As built: Renew (B2)
+
+"Renew certificates" is a button on LLM Root's main screen, under "Import ceremony request".
+It opens the review that a file opens, which says "Prepared here". Three things differ from the
+plan above:
+
+- **No shared definition (Q4, rr-operator-3272).** The prepared request never leaves the phone,
+  and nobody compares its bytes. So `proxenos-root-ceremony` holds nothing for it, and there are
+  no vectors.
+- **No emitter was written.** `CeremonyRequest` can encode itself. `Renewal.swift` builds the
+  value, encodes it and decodes it in memory, so the checks of an imported file run on it.
+- **A refusal opens no review.** It does not end in the review's record-problem state: the tap
+  says why.
+
+An Android app that composes a renewal follows these rules:
+
+1. `existing` holds every member of the phone's own record, with the keys on record; a member
+   without a capability key stays without one. `new` is empty.
+2. `relays` is the record's list, as it is, an empty one too. A record WITHOUT a list refuses: it
+   is never read as "no relays", because the signing would take every relay away.
+3. `grants` is the op `none`. A renewal never moves a grant or its end date.
+4. `installed_epoch` is the epoch that this phone last signed. It proves nothing about the
+   machines; a restored phone still asks for both installed numbers.
+5. `ceremony_id` is new each time.
+6. The request passes the same validation as one from a file before the review opens. A record
+   that fails it (an old name in the place of an id, one key in two roles) refuses with the same
+   words.
+7. A record that is missing, unreadable or went backwards refuses, and so does one without
+   members. A refusal leaves no request open, an earlier one from a file neither.
+8. The review says where its request came from. It goes by what this phone last signed: a change
+   that was signed and never installed is renewed with the rest, and the review shows no row for
+   it. The line under the button says "this phone's last list".
