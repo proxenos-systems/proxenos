@@ -73,6 +73,10 @@ Firecracker in-guest allow-list: traced on x86_64, the three it touches that
 neither list allows (`rseq`, and ncurses' `setfsuid`/`setfsgid` around its
 terminfo opens) are denied with EPERM and tmux carries on.
 
+**2026-12-28.** The Linux container tier and its base image are gone (ADR 0039). tmux ships in the
+two Unix guests that are left, the macOS and the Firecracker one. What this section says of the
+container tier, its image, its `/tmp`, its live test and its syscall profile, is a record.
+
 **What remains.**
 - The Windows HCS guest (`assets/windows-guest/`) ships no tmux, and the
   client refuses `--tmux` there before minting anything. Not ruled a

@@ -97,9 +97,9 @@ built without xattrs, and two Odin builds are identical).*
 2. Prove the fix: two builds of one commit give byte-identical entrypoints,
    `rootdisk.ext4` files and archive shas.
 3. Then re-capture the rootdisk and archive baselines. CI's summary rows
-   become stable, and a seat unpacks only when the guest really changed. The
-   base image (`assets/base-image/build.sh`) uses the same entrypoint
-   recipe, so it likely shares the cause.
+   become stable, and a seat unpacks only when the guest really changed. (The
+   Linux container's base image used the same entrypoint recipe. It has not
+   been built since 2026-12-28.)
 
 ## As measured (release-readiness/T9, 2026-10-17)
 

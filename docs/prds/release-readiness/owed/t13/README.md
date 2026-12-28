@@ -271,7 +271,7 @@
 
 **[134](./134-the-docs-and-one-code-comment-say-cache-none-refuses-the-mmap-an-exec-needs.md)** The docs and one code comment say `cache=none` refuses the mmap an exec needs — Owed · defect · trivial · later-phase.
 
-**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Owed · defect · trivial · later-phase.
+**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Fixed · defect · trivial · later-phase. Fixed: PR #1151 (2026-12-28) — shipped docs/build/base-image.md::descoped; deviation none; pin none a dated comment in a document, which no test can pin; run none; applies when always
 
 **[136](./136-the-self-hosted-runner-doc-times-the-writable-bind-live-test-with-its-old-s8.md)** The self-hosted runner doc times the writable-bind live test with its old S8 — Owed · defect · trivial · later-phase.
 

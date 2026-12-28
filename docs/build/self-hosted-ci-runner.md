@@ -171,7 +171,7 @@ changes. Audit kinds stay **51**. This is CI infrastructure only.
 
 **None to the Rust workspace.** Host-side tooling on frigg only, via the
 existing `homebrew_packages` convention: `cargo-nextest`, `cargo-sweep`,
-`protobuf`, `z3`, `libseccomp`, `dbus`, **`gcc`** (plus
+`protobuf`, `z3`, `dbus`, **`gcc`** (plus
 `btop`/`htop`/`iftop`/`vim`). Rust itself comes from **rustup**, not Homebrew —
 see the toolchain split below.
 

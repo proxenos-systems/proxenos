@@ -265,8 +265,9 @@ There are no published builds yet (no Homebrew Cask, AppImage download or signed
 so a clone and a source build is the way in. Roughly:
 
 1. **Install the build prerequisites** for your platform
-   ([Building from source](#building-from-source), below), including a container engine:
-   the sandbox guest images are built with one.
+   ([Building from source](#building-from-source), below). On macOS they include a container
+   engine, which builds the sandbox guest image. On Linux you need one only to build the
+   guest image yourself.
 2. **Build:** `cargo build --workspace`. On macOS, sign `proxd` with the virtualization
    entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
    an ad-hoc signature is enough). On Linux, every sandbox also needs the

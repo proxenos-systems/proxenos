@@ -964,7 +964,7 @@ in. The guest login is a separate grant; the host's stays as it is.
 - Toolchains install into the `harness` folder as userland — rustup (hosts
   `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
   `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
-  C toolchain, `protoc`, z3, libseccomp, dbus, Python and rsync (tmux is in
+  C toolchain, `protoc`, z3, dbus, Python and rsync (tmux is in
   the macOS guest image). The pixi route is unverified.
 - Closing the terminal pane ends the running `claude` (no PTY reattach,
   `docs/future/0019`), but the conversation survives: attach again and
