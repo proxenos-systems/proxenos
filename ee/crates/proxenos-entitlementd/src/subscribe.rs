@@ -350,13 +350,13 @@ pub async fn subscribe(
     };
 
     // --- decode the wire fields --------------------------------------------
-    let root_pub_sec1 = match crate::decode_hex(&request.root_pub_sec1) {
+    let root_pub_sec1 = match hex::decode(&request.root_pub_sec1).ok() {
         Some(bytes) if bytes.len() == 65 => bytes,
         _ => return refusal(StatusCode::BAD_REQUEST, "malformed_root_key"),
     };
     let (Some(nonce), Some(pop_sig)) = (
-        crate::decode_hex(&request.nonce),
-        crate::decode_hex(&request.pop_sig),
+        hex::decode(&request.nonce).ok(),
+        hex::decode(&request.pop_sig).ok(),
     ) else {
         return refusal(StatusCode::BAD_REQUEST, "malformed_request");
     };

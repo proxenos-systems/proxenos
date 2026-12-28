@@ -246,7 +246,8 @@ fn decode<T: DeserializeOwned>(body: &Bytes) -> Result<T, Refusal> {
 /// 65 bytes, for the reason on `/v1/voucher`: a compressed key is a valid point
 /// that hashes to another root.
 fn decode_root(hex: &str) -> Result<Vec<u8>, Refusal> {
-    crate::decode_hex(hex)
+    hex::decode(hex)
+        .ok()
         .filter(|root| root.len() == 65)
         .ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "malformed_root_key"))
 }
@@ -275,8 +276,8 @@ fn prove(
     let request: ActionRequest = decode(&body)?;
     let root_pub_sec1 = decode_root(&request.root_pub_sec1)?;
     let (Some(nonce), Some(pop_sig)) = (
-        crate::decode_hex(&request.nonce),
-        crate::decode_hex(&request.pop_sig),
+        hex::decode(&request.nonce).ok(),
+        hex::decode(&request.pop_sig).ok(),
     ) else {
         return Err(refuse(StatusCode::BAD_REQUEST, "malformed_request"));
     };

@@ -49,48 +49,8 @@ pub mod signer;
 pub mod store;
 pub mod subscribe;
 
-/// Lowercase-hex encode (the root workspace's `proxenos_types::hex` shape,
-/// hand-rolled here — a five-line helper is not worth a cross-workspace dep).
+/// Lowercase hex, as every caller of the service writes it. Reading goes through
+/// `hex::decode`; for SECRET material use the zeroizing decoder in [`signer`].
 pub fn encode_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
-}
-
-/// Decode a hex string of any even length (case-insensitive). `None` on odd
-/// length or a non-hex byte. For SECRET material use the zeroizing decoder in
-/// [`signer`] instead — this one allocates an ordinary `Vec`.
-pub(crate) fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) || !s.is_ascii() {
-        return None;
-    }
-    s.as_bytes()
-        .chunks(2)
-        .map(|chunk| u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_round_trips() {
-        let bytes = [0x00u8, 0x01, 0xab, 0xff];
-        let s = encode_hex(&bytes);
-        assert_eq!(s, "0001abff");
-        assert_eq!(decode_hex(&s).as_deref(), Some(&bytes[..]));
-        assert_eq!(decode_hex("0001ABFF").as_deref(), Some(&bytes[..]));
-    }
-
-    #[test]
-    fn decode_hex_refuses_junk() {
-        assert_eq!(decode_hex("abc"), None); // odd length
-        assert_eq!(decode_hex("zz"), None); // non-hex
-        assert_eq!(decode_hex("ａｂ"), None); // non-ascii
-    }
+    hex::encode(bytes)
 }
