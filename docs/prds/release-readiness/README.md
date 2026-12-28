@@ -3428,6 +3428,8 @@ reserved) and the merge held for the 0268 switch (D2).*
 *Note (2026-11-03): t4/10's reservation is released. t4/14 absorbs it (the
 operator, after #804's security review). The AVF items above are carried by
 #804, with the switch off.*
+*Note (2026-12-28): #701 merged on 2026-10-21, and the wipe at the 0268 switch (D2) is no
+longer a condition (rr-recipe-kinds-list-1).*
 
 *Close texts (2026-11-04, release-readiness/HarnessImageAvf — the referenced
 form, as T9's block above: the items below are indexed by

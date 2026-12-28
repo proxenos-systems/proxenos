@@ -40,8 +40,8 @@ re-registered. No migration, no dual-read.
 
 *Changed 2026-12-28 (operator): the wipe is no longer a condition. Nothing had been
 released, so no user holds an old recipe, and proxd does not depend on it: an old
-recipe that asks for a container is listed, does not launch, and can be changed or
-removed. There is still no migration and no dual-read.*
+recipe that asks for a container is listed, does not launch, and can be removed.
+There is still no migration and no dual-read.*
 
 ## What is keyed by name today (read at `origin/main` `ff4206e4`)
 
@@ -128,3 +128,10 @@ was edited since the launch; the id names the recipe, the content hash names its
 revision. A disabled recipe keeps its folder and its id. The lease of `future/0250`
 would lie in the recipe's folder, which the id names. The last point went with the
 wipe (2026-12-28).*
+
+*The tests of the five runs (2026-12-28), in the order of the head, each failing as predicted:
+`an_update_keeps_the_id_and_records_the_diff` and `a_stale_load_is_refused_with_no_write` (0 of 2
+passed); the first of them again (0 of 1); `an_omitted_harness_path_binds_the_managed_folder`
+(0 of 1); `a_launch_refuses_any_role_inside_or_containing_the_collection` (0 of 1);
+`a_stored_recipe_whose_kind_does_not_exist_hides_no_other` and
+`a_recipe_whose_kind_does_not_exist_refuses_before_any_mint` (0 of 2).*

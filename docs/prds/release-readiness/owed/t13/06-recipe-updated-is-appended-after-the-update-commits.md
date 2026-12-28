@@ -4,8 +4,8 @@
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** after 1.0: A crash or a failed append between a recipe update's commit and its
-> `recipe.updated` row loses the trace of that edit. The window is stated in invariants.md and the
-> caller is told. The fix touches every audited write (rr-owed-bulk-1117-1).
+> `recipe.updated` row loses the trace of that edit. On a failed append the caller is told. The fix
+> touches every audited write (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness T13 / 0268 PR 1 builder (the design's label `t13/03`; the operator's 2026-10-19 Q4 (a) answer)
 
 ## The gap
@@ -20,8 +20,7 @@ write failed". The compare-and-swap delete has the same window for
 
 ## Bounds
 
-Q4 (a) kept the window and states it (`docs/architecture/invariants.md`, the
-recipe-kinds bullet). It loses the trace of an ordinary edit.
+Q4 (a) kept the window. It loses the trace of an ordinary edit.
 
 ## The candidate fix
 

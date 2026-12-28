@@ -18,7 +18,7 @@
 
 - **Date:** 2026-12-23
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-recipe-kinds-list-1
 - **Question:** The items in `docs/future/` that were made blocking in October or later were read again against the code. Which of them still block a beta or the release? Four parts were asked: close two that are done; take the gate off four; take Gate RELEASE off `future/0102` and the unbuilt part of `future/0268` as accepted risks; and say "after 1.0", or no gate, for seven that name only a track.
 - **Decision:** Yes to the first, second and fourth part, no to the third.
   - Closed: `future/0141`, and `future/0067` with its limits stated (no older program version, no relay rollback).
