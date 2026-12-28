@@ -73,7 +73,7 @@ proxenos-mesh = { path = "../../crates/proxenos-mesh", features = ["mesh"] }
 
 # byzantion/2.2: the m22 aggregator reads seat audit chains offline from the
 # collected `<state_dir>/state.db` files (spike-only dep; evidence reader).
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 # byzantion/3.4: the m34 raw refusal arms wrap the PRODUCTION grant encoding
 # (`codec::encode_grant` — clause-5 evidence must present the shipped bytes,

@@ -43,7 +43,7 @@ proptest! {
                 .connect("sqlite::memory:")
                 .await
                 .unwrap();
-            sqlx::query_as(&format!("SELECT {key} < {key}, {key} = {key}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {key} < {key}, {key} = {key}")))
                 .bind(&x)
                 .bind(&y)
                 .bind(&x)

@@ -568,17 +568,17 @@ async fn a_clean_up_that_does_not_finish_changes_nothing() {
         ("refuse", "RAISE(ABORT, 'refused')"),
         ("skip", "RAISE(IGNORE)"),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER {name} BEFORE INSERT ON basic_registrations \
              WHEN NEW.root_pub_hash = '{}' BEGIN SELECT {stop}; END",
             hashes[700]
-        ))
+        )))
         .execute(repo.pool())
         .await
         .expect("trigger");
         assert!(repo.sweep_basic_registrations(NOW).await.is_err(), "{stop}");
         assert_eq!(rows().await, before, "{stop}");
-        sqlx::query(&format!("DROP TRIGGER {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER {name}")))
             .execute(repo.pool())
             .await
             .expect("drop");

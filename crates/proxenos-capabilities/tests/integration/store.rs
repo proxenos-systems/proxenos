@@ -615,9 +615,9 @@ async fn malformed_uuid_columns_report_their_own_context() {
             .execute(&mut *conn)
             .await
             .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE capabilities SET {column} = 'not-a-uuid' WHERE id = ?"
-        ))
+        )))
         .bind(id.0.to_string())
         .execute(&mut *conn)
         .await

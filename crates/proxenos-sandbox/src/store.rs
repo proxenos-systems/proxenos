@@ -205,7 +205,7 @@ impl SandboxStore {
              ORDER BY {by_time}"
             )
         };
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(owner.0.to_string())
             .fetch_all(&self.pool)
             .await?;
@@ -222,7 +222,7 @@ impl SandboxStore {
     /// `fc_<pid>_<starttime>` handle and kills the group before
     /// orphaning (ledger 8).
     pub async fn list_active_native_linux_vm(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -232,7 +232,7 @@ impl SandboxStore {
              WHERE kind = 'native_linux_vm' AND terminated_at IS NULL \
              ORDER BY {}",
             time_sort_key("created_at")
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -246,7 +246,7 @@ impl SandboxStore {
     /// restart, so every row this query returns is, by definition,
     /// an orphan that reconcile will mark `Orphaned`.
     pub async fn list_active_native_macos(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -256,7 +256,7 @@ impl SandboxStore {
              WHERE kind = 'native_macos_vm' AND terminated_at IS NULL \
              ORDER BY {}",
             time_sort_key("created_at")
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -272,7 +272,7 @@ impl SandboxStore {
     /// `cfg`): only the Windows backend calls it, exactly as the macOS query is
     /// macOS-only by its sole caller.
     pub async fn list_active_native_windows(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
@@ -282,7 +282,7 @@ impl SandboxStore {
              WHERE kind = 'native_windows_vm' AND terminated_at IS NULL \
              ORDER BY {}",
             time_sort_key("created_at")
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(row_to_sandbox_record).collect()
@@ -386,7 +386,7 @@ impl SandboxStore {
              ORDER BY {by_time}"
             )
         };
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(owner.0.to_string())
             .fetch_all(&self.pool)
             .await?;
@@ -528,7 +528,7 @@ impl SandboxStore {
             // Newest page (no cursor). Bind order: owner, sandbox,
             // sandbox, limit.
             None => {
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
                             nc.destination_port, nc.protocol, nc.decision, nc.reason, \
                             nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
@@ -538,7 +538,7 @@ impl SandboxStore {
                        AND (? IS NULL OR nc.sandbox_id = ?) \
                      ORDER BY {by_time} DESC, nc.id DESC \
                      LIMIT ?",
-                ))
+                )))
                 .bind(owner.as_str())
                 .bind(sandbox.as_deref())
                 .bind(sandbox.as_deref())
@@ -567,7 +567,7 @@ impl SandboxStore {
                 // Bind order: owner, sandbox, sandbox, started_at,
                 // started_at, after, limit.
                 let cursor_time = time_sort_key("?");
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
                             nc.destination_port, nc.protocol, nc.decision, nc.reason, \
                             nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
@@ -579,7 +579,7 @@ impl SandboxStore {
                           OR ( {by_time} = {cursor_time} AND nc.id < ? ) ) \
                      ORDER BY {by_time} DESC, nc.id DESC \
                      LIMIT ?",
-                ))
+                )))
                 .bind(owner.as_str())
                 .bind(sandbox.as_deref())
                 .bind(sandbox.as_deref())

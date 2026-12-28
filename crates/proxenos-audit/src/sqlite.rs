@@ -140,9 +140,9 @@ impl AuditLog for SqliteAuditLog {
         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
         // this future is dropped mid-append — task abort, select! losing arm —
         // Drop queues a ROLLBACK, so the next borrower finds no transaction.
-        // Dropped inside `begin_with` itself, before there is a guard, the
-        // transaction can stay open: the store's pool then closes the
-        // connection (`Store::open`'s `after_release`).
+        // sqlx makes the guard before it sends the BEGIN, so that holds inside
+        // `begin_with` too. Were a transaction left open all the same, the
+        // store's pool closes the connection (`Store::open`'s `after_release`).
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         // Keep append_inner's Err path distinct from commit/rollback so we
@@ -242,7 +242,7 @@ impl AuditLog for SqliteAuditLog {
         let sql = format!(
             "SELECT {SELECT_COLUMNS} FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC"
         );
-        let rows: Vec<AuditRow> = sqlx::query_as(&sql)
+        let rows: Vec<AuditRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(start_seq as i64)
             .fetch_all(&self.pool)
             .await?;
@@ -781,13 +781,14 @@ mod tests {
     }
 
     /// The other place a cancelled append can stop: inside `begin_with`, its
-    /// BEGIN run and acknowledged but no `Transaction` returned yet, so nothing
-    /// rolls it back on drop. The store's pool must not keep that connection:
-    /// left there, it holds the write lock and every later append fails.
-    /// `proxenos-store`'s `pool_transaction` tests pin the pool itself. They say
-    /// why the probe keeps the write lock through a poll, why the last poll
-    /// always stops there, and which late wake can still make this test pass
-    /// without testing the pool. The steps here are the same.
+    /// BEGIN run but no `Transaction` returned yet. Were the transaction left
+    /// open, it would hold the write lock and every later append would fail.
+    ///
+    /// This pins the outcome, not what brings it about: with either sqlx's own
+    /// rollback or the check of the store's pool broken, it stays green.
+    /// `proxenos-store`'s `pool_transaction` tests pin the check, and say why
+    /// the probe keeps the write lock through a poll. The steps here are the
+    /// same.
     #[tokio::test]
     async fn an_append_dropped_inside_its_begin_leaves_the_log_writable() {
         use sqlx::Connection;
@@ -832,31 +833,18 @@ mod tests {
             let waker = Waker::from(wakes.clone());
             let mut cx = Context::from_waker(&waker);
             let mut append = std::pin::pin!(log.append(sample_event("dropped")));
-            let (mut seen, mut given_back) = (0, 0);
+            let mut seen = 0;
             loop {
-                // The BEGIN has run once the probe cannot take the write lock.
-                // Until then the probe keeps the lock through the poll, so that
-                // no poll goes past the BEGIN unseen.
-                let begun = match sqlx::query("BEGIN IMMEDIATE").execute(&mut probe).await {
-                    Ok(_) => false,
-                    Err(e) => {
-                        assert!(e.to_string().contains("database is locked"), "{e}");
-                        true
-                    }
-                };
-                if begun {
-                    // Its acknowledgement: the BEGIN ran after this count.
-                    wakes.past(given_back).await;
-                }
-                let pending = append.as_mut().poll(&mut cx).is_pending();
-                if !begun {
-                    given_back = wakes.count();
-                    sqlx::query("ROLLBACK").execute(&mut probe).await.unwrap();
-                }
-                assert!(pending, "the append finished before it could be dropped");
-                if begun {
+                // The BEGIN has run once the probe cannot take the write lock:
+                // the append is dropped there. Until then the probe keeps the
+                // lock through the poll, so that no poll goes past the BEGIN.
+                if let Err(e) = sqlx::query("BEGIN IMMEDIATE").execute(&mut probe).await {
+                    assert!(e.to_string().contains("database is locked"), "{e}");
                     break;
                 }
+                let pending = append.as_mut().poll(&mut cx).is_pending();
+                sqlx::query("ROLLBACK").execute(&mut probe).await.unwrap();
+                assert!(pending, "the append finished before it could be dropped");
                 seen = wakes.past(seen).await;
             }
         }

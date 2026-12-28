@@ -63,7 +63,9 @@ impl RecipeStore {
         } else {
             format!("SELECT descriptor_blob FROM recipes WHERE enabled = 1 ORDER BY {by_time}")
         };
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&sql).fetch_all(&self.pool).await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(|(b,)| decode_recipe(&b)).collect()
     }
 

@@ -19,8 +19,7 @@ use sqlx::migrate::{Migration, MigrationSource, Migrator};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
-use sqlx::{Connection, SqlitePool};
-use std::borrow::Cow;
+use sqlx::{AssertSqlSafe, Connection, SqlSafeStr, SqlitePool};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -475,7 +474,7 @@ impl Store {
     ///
     /// A migration's checksum is computed over its SQL with every carriage
     /// return dropped, so it never depends on the checkout's line endings
-    /// (sqlx 0.9's `ignored-chars = ["\r"]`, built here on 0.8). Before the
+    /// (what sqlx's `ignored-chars = ["\r"]` does, built here). Before the
     /// migrations run, a recorded checksum that a CRLF checkout's raw hash
     /// produced (any Windows bundle built before this) is healed to that value,
     /// with one WARN naming the versions. The heal is all or nothing, and an
@@ -576,17 +575,18 @@ impl Store {
 /// fails every other connection's writes until this one is closed: without this
 /// check, when sqlx retires the connection or proxd restarts.
 ///
-/// How one stays open in sqlx 0.8: `begin_with` is dropped after its BEGIN was
-/// acknowledged and before it returns the `Transaction` whose drop would roll
-/// back. sqlx counts the depth before it acknowledges, so the first read here
-/// always sees it. An ordinary dropped `Transaction` can still read as open,
-/// because its rollback is only queued; the ping waits for that to run.
+/// How one stays open: its `Transaction` is never dropped, so no rollback is
+/// queued, or the rollback fails. Before sqlx 0.9 a `begin_with` dropped at the
+/// wrong moment did it too. sqlx counts the depth before it acknowledges a
+/// BEGIN, so the first read here always sees it. An ordinary dropped
+/// `Transaction` can still read as open, because its rollback is only queued;
+/// the ping waits for that to run.
 ///
-/// The count can also outlive the transaction: when SQLite itself rolls back
-/// on an error (a full disk), sqlx's ROLLBACK then fails and the count stays.
-/// Closing is right there too, since sqlx refuses every later `begin_with` on
-/// that connection. A BEGIN run as a plain query is never counted, so this
-/// does not see it.
+/// When SQLite itself rolls back on an error (a full disk), the count stays
+/// until sqlx next handles a BEGIN, COMMIT or ROLLBACK there: since 0.9 it then
+/// sees that no transaction is open and sets the count to zero. So a dropped
+/// `Transaction` costs no connection there either. A BEGIN run as a plain query
+/// is never counted, so this does not see it.
 async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
     if !conn.is_in_transaction() {
         return Ok(true);
@@ -834,11 +834,11 @@ mod windows_custody {
 /// The embedded migrations, each with its checksum recomputed over its SQL with
 /// every `\r` dropped; the SQL that runs is unchanged.
 ///
-/// sqlx 0.8 checksums the embedded bytes, so a CRLF checkout (an autocrlf
-/// Windows clone) and an LF one stamp different checksums for the same SQL and
-/// refuse each other's stores. This is the semantics of sqlx 0.9's
-/// `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade changes
-/// no recorded checksum. For LF SQL, every store this repo has ever stamped
+/// sqlx checksums the embedded bytes unless told to leave some out, so a CRLF
+/// checkout (an autocrlf Windows clone) and an LF one stamp different checksums
+/// for the same SQL and refuse each other's stores. This is the semantics of
+/// sqlx's `[migrate] ignored-chars = ["\r"]`, so adopting that changes no
+/// recorded checksum. For LF SQL, every store this repo has ever stamped
 /// outside a CRLF checkout, the value is unchanged. The digest is sqlx's own
 /// `Migration::new`, so it cannot drift from the algorithm sqlx compares.
 fn checksummed_without_cr<'m>(embedded: impl IntoIterator<Item = &'m Migration>) -> Vec<Migration> {
@@ -849,7 +849,7 @@ fn checksummed_without_cr<'m>(embedded: impl IntoIterator<Item = &'m Migration>)
                 m.version,
                 m.description.clone(),
                 m.migration_type,
-                Cow::Owned(m.sql.replace('\r', "")),
+                AssertSqlSafe(m.sql.as_str().replace('\r', "")).into_sql_str(),
                 m.no_tx,
             )
             .checksum,
@@ -947,17 +947,17 @@ async fn heal_crlf_checksums(
     Ok(to_heal.iter().map(|m| m.version).collect())
 }
 
-/// The checksum sqlx 0.8 stamped for `m` from a CRLF checkout: `Sha384` of its
+/// The checksum sqlx stamped for `m` from a CRLF checkout: `Sha384` of its
 /// SQL with every line ending CRLF. The migrations hold no bare CR (they are LF
 /// in the index under `*.sql text eol=lf`), so this is exactly the autocrlf
 /// smudge of the committed bytes, whichever form this build embedded.
 fn crlf_checksum(m: &Migration) -> Vec<u8> {
-    let crlf = m.sql.replace('\r', "").replace('\n', "\r\n");
+    let crlf = m.sql.as_str().replace('\r', "").replace('\n', "\r\n");
     Migration::new(
         m.version,
         m.description.clone(),
         m.migration_type,
-        Cow::Owned(crlf),
+        AssertSqlSafe(crlf).into_sql_str(),
         m.no_tx,
     )
     .checksum
@@ -1797,12 +1797,12 @@ mod tests {
         embedded()
             .into_iter()
             .map(|m| {
-                let sql = m.sql.replace('\r', "").replace('\n', eol);
+                let sql = m.sql.as_str().replace('\r', "").replace('\n', eol);
                 Migration::new(
                     m.version,
                     m.description,
                     m.migration_type,
-                    Cow::Owned(sql),
+                    AssertSqlSafe(sql).into_sql_str(),
                     m.no_tx,
                 )
             })
@@ -1948,7 +1948,7 @@ mod tests {
     fn no_migration_breaks_a_line_inside_a_string_literal() {
         for m in embedded() {
             assert_eq!(
-                literal_line_breaks(&m.sql),
+                literal_line_breaks(m.sql.as_str()),
                 Vec::<usize>::new(),
                 "migration {} breaks a line inside a string literal",
                 m.version
@@ -1968,9 +1968,9 @@ mod tests {
         let later = checksummed_without_cr(
             [Migration::new(
                 ours.last().unwrap().version + 1,
-                Cow::Borrowed("added after the change"),
+                "added after the change".into(),
                 sqlx::migrate::MigrationType::Simple,
-                Cow::Borrowed("SELECT 1;\nSELECT 2;\n"),
+                "SELECT 1;\nSELECT 2;\n".into_sql_str(),
                 false,
             )]
             .iter(),
