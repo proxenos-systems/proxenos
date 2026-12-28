@@ -15,8 +15,14 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
-  import { noWorkspaceLine, unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
+  import {
+    noWorkspaceLine,
+    startingLine,
+    unknownRoleRefusal,
+    unknownScratchNotes,
+  } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
+  import { errors } from "../launchErrors.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { openTerminal } from "../attach.svelte";
@@ -72,7 +78,6 @@
    * vocabulary; a recipe stores hosts, never a group. Each recipe's own
    * presence arrives in its view (`egress_presence`). */
   let groups: EgressGroupView[] = $state([]);
-  let error: string | null = $state(null);
   /** The remove sheet's recipe, and the harness home it names (D6, the
    * operator's 2026-10-13 ruling: the ruled sentence plus the path). */
   let removeEl: HTMLDialogElement | undefined;
@@ -210,7 +215,7 @@
    * session `listSession` names. A failed read leaves the previous list AND
    * its session, so nothing older is ever written against a newer session. */
   async function load(): Promise<boolean> {
-    error = null;
+    errors.reload();
     const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
       [recipes, sandboxes, launches] = await Promise.all([
@@ -226,7 +231,7 @@
       if (groups.length === 0) groups = await egressGroups().catch(() => []);
       return true;
     } catch (e) {
-      error = describeError(e);
+      errors.page = describeError(e);
       return false;
     }
   }
@@ -250,10 +255,22 @@
     return () => clearInterval(t);
   });
 
+  /** The running launches' clock: a second a step, only while one runs. */
+  let launchClock = $state(Date.now());
+  $effect(() => {
+    if (runningLaunches.length === 0) return;
+    launchClock = Date.now();
+    const t = setInterval(() => (launchClock = Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+  const hasSetup = (id: string) =>
+    (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
+
   /** Launch jobs that should auto-attach on completion (the
-   * launch-and-attach flow). Plain Set: the effect below re-runs on
-   * job-map changes anyway. */
-  const attachAfter = new Set<string>();
+   * launch-and-attach flow), each with its recipe's entrypoint: a launch can
+   * end while no session shows, and the list is empty then. Plain Map: the
+   * effect below re-runs on job-map changes anyway. */
+  const attachAfter = new Map<string, string[]>();
 
   // A launch job reaching a terminal state: drop its tracking,
   // re-read the sandbox/launch lists (the new sandbox appears, or the
@@ -264,24 +281,21 @@
       const job = jobs.byId[jobId];
       if (!job || job.state === "running") continue;
       untrackLaunch(jobId);
-      if (job.state === "failed") {
-        attachAfter.delete(jobId);
-        error = `launch of ${t.name} failed: ${job.error_message ?? "unknown"} (${job.error_code ?? "?"})`;
-      } else if (
-        attachAfter.delete(jobId) &&
+      errors.launchEnded(t, job);
+      const argv = attachAfter.get(jobId);
+      attachAfter.delete(jobId);
+      if (
+        argv &&
+        job.state !== "failed" &&
         job.result?.kind === "recipe_launch"
       ) {
-        const sandboxId = job.result.sandbox_id;
-        const entrypoint =
-          recipes.find((r) => r.id === t.recipeId)?.entrypoint ?? [];
-        void attachTo(sandboxId, t.name, entrypoint);
+        void attachTo(job.result.sandbox_id, t.name, argv);
       }
       void load();
     }
   });
 
   async function attachTo(sandboxId: string, title: string, argv: string[]) {
-    error = null;
     try {
       await openTerminal(
         sandboxId,
@@ -290,7 +304,7 @@
       );
       ui.active = "Terminal";
     } catch (e) {
-      error = `attach failed: ${describeError(e)}`;
+      errors.attachFailed(sandboxId, describeError(e));
     }
   }
 
@@ -458,12 +472,12 @@
   }
 
   async function toggleEnabled(r: RecipeView) {
-    error = null;
+    errors.page = null;
     try {
       await recipeSetEnabled(r.id, !r.enabled, listSession ?? "");
       await load();
     } catch (e) {
-      error = describeError(e);
+      errors.page = describeError(e);
     }
   }
 
@@ -484,20 +498,20 @@
     const r = removing;
     if (!r) return;
     removeEl?.close();
-    error = null;
+    errors.page = null;
     try {
       await recipeRemove(r.id);
       await load();
       // Retention per the data inventory: removal through the app forgets
       // the remembered workspace. The memory is keyed by the recipe's id
       // (release-readiness T13), which a removal ends for good. The harness
-      // home itself is kept. After the re-read, whose `error = null` would
+      // home itself is kept. After the re-read, whose `errors.reload()` would
       // otherwise wipe this line.
       await prefsSetWorkspace(r.id, null).catch((e) => {
-        error = `the remembered workspace was not cleared: ${describeError(e)}`;
+        errors.page = `the remembered workspace was not cleared: ${describeError(e)}`;
       });
     } catch (e) {
-      error = describeError(e);
+      errors.page = describeError(e);
     }
   }
 
@@ -641,6 +655,7 @@
     if (!launching) return;
     busy = true;
     dialogError = null;
+    const refused = errors.startAfresh();
     // The workspace is the only folder sent: the app core supplies the
     // harness home itself, and refuses one sent from here.
     const ws = workspaceRole;
@@ -649,7 +664,7 @@
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
-      if (thenAttach) attachAfter.add(jobId);
+      if (thenAttach) attachAfter.set(jobId, launching.entrypoint);
       const recipeId = launching.id;
       const chosen = workspacePath;
       const cleared = workspaceCleared;
@@ -660,10 +675,11 @@
       // never because a remembered folder is missing today.
       if (ws && (chosen !== null || cleared)) {
         void prefsSetWorkspace(recipeId, chosen).catch((e) => {
-          error = `the workspace folder was not remembered: ${describeError(e)}`;
+          errors.workspaceNotRemembered(describeError(e));
         });
       }
     } catch (e) {
+      refused();
       dialogError = describeError(e);
     } finally {
       busy = false;
@@ -679,12 +695,13 @@
       return;
     }
     confirmDestroy = null;
-    error = null;
+    errors.page = null;
     try {
       await sandboxDestroy(s.id, "destroyed from the control plane");
+      errors.destroyed(s.id);
       await load();
     } catch (e) {
-      error = describeError(e);
+      errors.page = describeError(e);
     }
   }
 
@@ -1009,7 +1026,15 @@
   <h1>Sandboxes</h1>
   {#if daemon.status.connected}
     <div class="head-actions">
-      <button class="btn" onclick={() => load()}>Refresh</button>
+      <button
+        class="btn"
+        onclick={() => {
+          errors.startAfresh();
+          void load();
+        }}
+      >
+        Refresh
+      </button>
       <button class="btn primary" onclick={() => openEditor(null)}>
         New recipe
       </button>
@@ -1038,9 +1063,12 @@
     Connect
   </button>
 {:else}
-  {#if error}
-    <p class="error">{error}</p>
+  {#if errors.page}
+    <p class="error">{errors.page}</p>
   {/if}
+  {#each errors.launch as e}
+    <p class="error">{e.text}</p>
+  {/each}
 
   {#if recipes.length === 0}
     <p class="muted">
@@ -1139,8 +1167,7 @@
           <tr>
             <td class="mono">{l.name}</td>
             <td class="muted" colspan="4">
-              launching — creating the sandbox and running setup (a VM
-              boot plus npm install can take a minute)…
+              {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
             </td>
             <td></td>
           </tr>
@@ -1157,6 +1184,7 @@
                 class="btn small primary"
                 title="Open a terminal in this sandbox (the recipe's harness, or a shell)"
                 onclick={() => {
+                  errors.startAfresh();
                   const recipeName = sandboxRecipeName.get(s.id);
                   const entrypoint =
                     recipes.find((r) => r.name === recipeName)?.entrypoint ??

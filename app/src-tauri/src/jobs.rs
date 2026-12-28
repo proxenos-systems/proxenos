@@ -9,9 +9,9 @@
 //! Tauri event on every observed state change, so panes update without
 //! polling the daemon themselves. Jobs are session-scoped daemon-side
 //! (8.2): a disconnect ends every watch — the poll surfaces the wire
-//! error and the watcher exits; the frontend clears its job state on
-//! disconnect for the same reason. No new authority: the submit doors
-//! run the sync internals' gates verbatim, daemon-side.
+//! error and the watcher exits; the frontend clears its job state with
+//! the next session for the same reason. No new authority: the submit
+//! doors run the sync internals' gates verbatim, daemon-side.
 
 use crate::daemon::DaemonState;
 use crate::types::{AppError, JobResultView, JobView};
