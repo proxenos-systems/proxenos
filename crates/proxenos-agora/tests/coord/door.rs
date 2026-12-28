@@ -163,6 +163,8 @@ pub(crate) fn bounds() -> DoorBounds {
 pub(crate) struct Rig {
     pub(crate) server: Server,
     pub(crate) registry: Arc<SlotRegistry>,
+    /// The relay's gate.
+    pub(crate) gate: Arc<MeshAccessControl>,
     pub(crate) root: MeshRoot,
     pub(crate) url: String,
     pub(crate) token: String,
@@ -206,19 +208,19 @@ impl Rig {
             ),
             InstallOutcome::Installed { members: 2, .. }
         ));
-        let gate = MeshAccessControl::with_entitlement(
+        let gate = Arc::new(MeshAccessControl::with_entitlement(
             events,
             registry.clone(),
             vec![issuer().public_sec1()],
             WARMING_SECS,
             id(COORD_SEED),
-        );
+        ));
         let section = RelaySection {
             http_bind: "127.0.0.1:0".parse().unwrap(),
             tls: None,
             entitlement: None,
         };
-        let server = proxenos_agora::relay::spawn(&section, Arc::new(gate))
+        let server = proxenos_agora::relay::spawn(&section, gate.clone())
             .await
             .expect("relay spawns");
         let url = format!("http://{}", server.http_addr().expect("http listener"));
@@ -226,6 +228,7 @@ impl Rig {
         Self {
             server,
             registry,
+            gate,
             root,
             url,
             token,

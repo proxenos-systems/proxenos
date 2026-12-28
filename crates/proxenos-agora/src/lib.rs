@@ -60,6 +60,8 @@ pub mod logging;
 #[cfg(feature = "mesh")]
 pub mod relay;
 #[cfg(feature = "mesh")]
+pub mod replace;
+#[cfg(feature = "mesh")]
 pub mod slots;
 #[cfg(feature = "mesh")]
 pub mod store;
@@ -630,19 +632,34 @@ mod run_loop {
             .clone();
 
         // The coordinator half — admission over the registry view (any slot ∪
-        // warming), served via the slot-resolving router.
-        let view: Arc<dyn MembershipView> = registry.clone();
-        let transport = match proxenos_mesh::endpoint::bind_endpoint_view(
-            proxenos_ipc::RegistrationExemption::HostedCoordinator,
-            &key,
-            &coord_section.relay_urls,
-            view,
-            false,
-            coord_section.lan_discovery.unwrap_or(false),
-            caps.coordinator.clone(),
-        )
-        .await
-        {
+        // warming), served via the slot-resolving router. One closure binds
+        // its endpoint: here for the first, and in `crate::replace` for each
+        // one that replaces it, so every endpoint is bound alike, under the
+        // same key and with the same per-source count.
+        let bind_coordinator = {
+            let key = Arc::new(key);
+            let relay_urls = coord_section.relay_urls.clone();
+            let lan_discovery = coord_section.lan_discovery;
+            let view: Arc<dyn MembershipView> = registry.clone();
+            let caps = caps.clone();
+            move || {
+                let (key, relay_urls) = (key.clone(), relay_urls.clone());
+                let (view, caps) = (view.clone(), caps.clone());
+                async move {
+                    proxenos_mesh::endpoint::bind_endpoint_view(
+                        proxenos_ipc::RegistrationExemption::HostedCoordinator,
+                        &key,
+                        &relay_urls,
+                        view,
+                        false,
+                        lan_discovery.unwrap_or(false),
+                        caps.coordinator.clone(),
+                    )
+                    .await
+                }
+            }
+        };
+        let transport = match bind_coordinator().await {
             Ok(transport) => transport,
             // The relay serves already and is not under the token: a client
             // it admitted would outlive this error without its shutdown. The
@@ -659,9 +676,13 @@ mod run_loop {
             policy = ?policy,
             "agora coordinator up (hosted; slot-resolving router)"
         );
-        let coord_task = tokio::spawn(crate::coord::serve_hosted(
+        let coord_task = tokio::spawn(crate::replace::serve_hosted(
             registry.clone(),
+            gate.clone(),
+            relay_service.clients().clone(),
             transport,
+            bind_coordinator,
+            crate::replace::Policy::HOSTED,
             shutdown.child_token(),
         ));
         // The relay and the coordinator are up: the door serves.
@@ -1402,6 +1423,34 @@ mod run_loop {
                 arm.contains(concat!("server.", "shutdown().await")),
                 "the coordinator bind's error returns with the relay serving:{arm}"
             );
+        }
+
+        /// The coordinator of the hosted run is served by the replacing loop
+        /// with the hosted policy, and its endpoints ask the live registry who
+        /// is a member. Two fixed pieces of this file's text, each there once;
+        /// this does not show that they stand inside `run_hosted`. No test rig
+        /// runs `run_hosted`, and the loop's own tests give it a policy and a
+        /// bind of their own.
+        #[test]
+        fn run_hosted_serves_its_coordinator_by_the_replacing_loop() {
+            let text = include_str!("lib.rs").replace("\r\n", "\n");
+            let task = concat!(
+                "        let coord_task = tokio::spawn(crate::replace::serve_hosted(\n",
+                "            registry.clone(),\n",
+                "            gate.clone(),\n",
+                "            relay_service.clients().clone(),\n",
+                "            transport,\n",
+                "            bind_coordinator,\n",
+                "            crate::replace::Policy::HOSTED,\n",
+                "            shutdown.child_token(),\n",
+                "        ));\n",
+            );
+            assert_eq!(text.matches(task).count(), 1, "the coordinator's task");
+            let view = concat!(
+                "            let view: Arc<dyn MembershipView> = registry.clone();\n",
+                "            let caps = caps.clone();\n",
+            );
+            assert_eq!(text.matches(view).count(), 1, "the endpoints' member view");
         }
 
         /// Both run loops start the certificate check (owed

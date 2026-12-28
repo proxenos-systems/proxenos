@@ -16,6 +16,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use iroh_relay::server::ConnectionId;
 use tokio::sync::Notify;
@@ -107,6 +108,21 @@ impl Arrivals {
                 return;
             }
             changed.await;
+        }
+    }
+
+    /// Like [`Arrivals::own_coordinator_closed`], but returns only once none
+    /// has been open for `quiet` on end. An endpoint whose close has not
+    /// ended connects again when the relay drops its connection, so one
+    /// moment with none open does not say that it is gone.
+    pub async fn own_coordinator_stays_closed(&self, quiet: Duration) {
+        loop {
+            let admitted = self.own_coordinator_admitted();
+            self.own_coordinator_closed().await;
+            tokio::time::sleep(quiet).await;
+            if self.own_coordinator_admitted() == admitted && self.own_coordinator_open() == 0 {
+                return;
+            }
         }
     }
 }
