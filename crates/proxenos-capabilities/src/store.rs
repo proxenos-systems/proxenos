@@ -109,8 +109,8 @@ impl CapabilityStore {
         &self,
         id: CapabilityId,
     ) -> Result<Option<Capability>, CapabilityError> {
-        let row: Option<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
-            "SELECT {CAP_COLUMNS} FROM capabilities WHERE id = ?"
+        let row: Option<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CAP_COLUMNS} FROM capabilities WHERE id = ?"),
         ))
         .bind(id.0.to_string())
         .fetch_optional(&self.pool)
@@ -125,8 +125,8 @@ impl CapabilityStore {
         &self,
         session: SessionId,
     ) -> Result<Vec<Capability>, CapabilityError> {
-        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
-            "SELECT {CAP_COLUMNS} FROM capabilities WHERE bound_to_session = ?"
+        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CAP_COLUMNS} FROM capabilities WHERE bound_to_session = ?"),
         ))
         .bind(session.0.to_string())
         .fetch_all(&self.pool)
@@ -170,8 +170,8 @@ impl CapabilityStore {
 
     /// Capabilities currently bound to `task`.
     pub async fn list_by_task(&self, task: TaskId) -> Result<Vec<Capability>, CapabilityError> {
-        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
-            "SELECT {CAP_COLUMNS} FROM capabilities WHERE bound_to_task = ?"
+        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CAP_COLUMNS} FROM capabilities WHERE bound_to_task = ?"),
         ))
         .bind(task.0.to_string())
         .fetch_all(&self.pool)
@@ -183,8 +183,8 @@ impl CapabilityStore {
 
     /// All capabilities owned by `user` (any binding).
     pub async fn list_by_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError> {
-        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
-            "SELECT {CAP_COLUMNS} FROM capabilities WHERE owner_user = ?"
+        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CAP_COLUMNS} FROM capabilities WHERE owner_user = ?"),
         ))
         .bind(user.0.to_string())
         .fetch_all(&self.pool)
@@ -217,14 +217,15 @@ impl CapabilityStore {
         user: UserId,
         grant_kinds: &[&str],
     ) -> Result<Vec<Capability>, CapabilityError> {
-        let rows: Vec<CapabilityRow> = sqlx::query_as::<_, CapabilityRow>(&format!(
-            "SELECT {CAP_COLUMNS} FROM capabilities \
+        let rows: Vec<CapabilityRow> =
+            sqlx::query_as::<_, CapabilityRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {CAP_COLUMNS} FROM capabilities \
              WHERE owner_user = ? AND revoked_at IS NULL \
              AND bound_to_session IS NULL AND bound_to_task IS NULL"
-        ))
-        .bind(user.0.to_string())
-        .fetch_all(&self.pool)
-        .await?;
+            )))
+            .bind(user.0.to_string())
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter()
             .filter(|row| grant_kinds.contains(&row.grant_kind.as_str()))
             .map(CapabilityRow::into_capability)
@@ -265,9 +266,10 @@ impl CapabilityStore {
     ) -> Result<Vec<CapabilityId>, CapabilityError> {
         // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
         // this future is dropped mid-walk, Drop queues a ROLLBACK, so the next
-        // borrower finds no transaction. Dropped inside `begin_with` itself,
-        // before there is a guard, the transaction can stay open: the store's
-        // pool then closes the connection (`Store::open`'s `after_release`).
+        // borrower finds no transaction. sqlx makes the guard before it sends
+        // the BEGIN, so that holds inside `begin_with` too. Were a transaction
+        // left open all the same, the store's pool closes the connection
+        // (`Store::open`'s `after_release`).
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let result = async {
@@ -363,8 +365,8 @@ impl CapabilityStore {
         &self,
         id: CapabilityTemplateId,
     ) -> Result<Option<CapabilityTemplate>, CapabilityError> {
-        let row: Option<TemplateRow> = sqlx::query_as::<_, TemplateRow>(&format!(
-            "SELECT {TEMPLATE_COLUMNS} FROM capability_templates WHERE id = ?"
+        let row: Option<TemplateRow> = sqlx::query_as::<_, TemplateRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {TEMPLATE_COLUMNS} FROM capability_templates WHERE id = ?"),
         ))
         .bind(id.0.to_string())
         .fetch_optional(&self.pool)
