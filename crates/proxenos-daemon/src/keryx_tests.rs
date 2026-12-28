@@ -501,17 +501,18 @@ async fn a_seat_says_whether_its_grant_set_decides() {
     }
 }
 
-/// A stale set refuses everything, so that is said of it whether it is saved or not.
+/// A stale set refuses everything, but only as long as it is there: one that is not saved
+/// is told as that, because the next start may use an older one that still permits.
 #[tokio::test]
-async fn a_stale_set_that_is_not_saved_is_told_as_stale() {
+async fn a_stale_set_that_is_not_saved_is_told_as_not_saved() {
     let rig = Rig::new().await;
-    for (seq, issued_at, standing) in [
-        (1, NOW, Standing::NotSaved),
-        (2, NOW + 301, Standing::Stale),
-    ] {
+    for (seq, issued_at, saved) in [(1, NOW, Standing::InForce), (2, NOW + 301, Standing::Stale)] {
         rig.install(&rig.set(seq, issued_at, None).encode_to_vec());
-        rig.handler.sets.set_saved(None);
-        assert_eq!(rig.state().await.set.unwrap().standing(), standing);
+        let hash = rig.handler.plane.installed().unwrap().payload_sha256();
+        for (kept, standing) in [(None, Standing::NotSaved), (Some(hash), saved)] {
+            rig.handler.sets.set_saved(kept);
+            assert_eq!(rig.state().await.set.unwrap().standing(), standing, "{seq}");
+        }
     }
 }
 
@@ -614,7 +615,8 @@ async fn nothing_that_a_peer_says_of_itself_is_logged() {
         Heard::Refused(None),
         Heard::Refused(Some("expired")),
     ] {
-        rig.handler.heard(endpoint(2), heard).await;
+        let key = rig.list.capability_pubkey_of(&endpoint(2)).unwrap();
+        rig.handler.heard(endpoint(2), key, heard).await;
     }
     let lines = std::fs::read_to_string(log.path()).unwrap();
     let ours: Vec<_> = lines
@@ -658,9 +660,9 @@ impl KeryxHandler for Watched {
         self.told.fetch_add(1, Ordering::SeqCst);
         self.handler.state(peer, set).await
     }
-    async fn heard(&self, peer: MeshId, heard: Heard) {
+    async fn heard(&self, peer: MeshId, key: &[u8], heard: Heard) {
         self.heard.lock().unwrap().push(heard.clone());
-        self.handler.heard(peer, heard).await;
+        self.handler.heard(peer, key, heard).await;
     }
     fn ask_again(&self, peer: MeshId, after: std::time::Duration) {
         self.handler.ask_again(peer, after);
@@ -1078,7 +1080,8 @@ async fn a_close_reason_of_the_peers_goes_nowhere() {
     let _peer = closes.await.unwrap();
     let states = Arc::<proxenos_kernel::seat_states::SeatStates>::default();
     let plane = plane_of(id, installed);
-    Asked::new(states.clone()).ended(peer, &peer_key, crate::keryx_task::outcome(Err(error)));
+    let how = crate::keryx_task::outcome(Err(error));
+    Asked::new(states.clone()).ended(&plane, peer, &peer_key, how);
     let [entry] = &states.members(&plane)[..] else {
         panic!("one member");
     };
@@ -1094,4 +1097,25 @@ async fn a_close_reason_of_the_peers_goes_nowhere() {
         .collect();
     assert!(ours.is_empty(), "{ours:?}");
     seat.stop().await;
+}
+
+/// Between a new set's install and its record the handler gives nothing: the record still
+/// has the set before, and that one may be for a single seat.
+#[tokio::test]
+async fn a_seat_gives_no_set_but_the_one_in_force() {
+    let rig = Rig::new().await;
+    rig.install(&rig.set(6, NOW, None).encode_to_vec());
+    let told = |seq, payload_sha256| SetToGive {
+        bytes: Arc::from([0_u8; 1]),
+        seq,
+        payload_sha256,
+        installed_at: None,
+    };
+    let sets = &rig.handler.sets;
+    // For one seat, and the only one that the record knows.
+    sets.set_in_force(told(5, [5; 32]));
+    assert!(rig.handler.set_to_give().is_none());
+    let hash = rig.handler.plane.installed().unwrap().payload_sha256();
+    sets.set_in_force(told(6, hash));
+    assert_eq!(rig.handler.set_to_give().unwrap().seq, 6);
 }

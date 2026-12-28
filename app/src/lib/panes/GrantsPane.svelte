@@ -50,10 +50,8 @@
     type MemberSignedStateView,
   } from "../ipc";
   import {
-    answer,
+    cells,
     confirmedLine,
-    detail,
-    enforces,
     lastHeardText,
     lookHereFirst,
     notes,
@@ -597,15 +595,15 @@
               {/each}
             </td>
             <td>{m.connected ? "yes" : "no"}</td>
-            <td>
-              {answer(m.list)}
-              <div class="muted">{detail(m.list)}</div>
-            </td>
-            <td>
-              {answer(m.set)}
-              <div class="muted">{detail(m.set)}</div>
-              <div class="muted">{enforces(m)}</div>
-            </td>
+            {#each ["list", "set"] as const as file (file)}
+              {@const [word, ...small] = cells(m)[file]}
+              <td>
+                {word}
+                {#each small as text, n (n)}
+                  <div class="muted">{text}</div>
+                {/each}
+              </td>
+            {/each}
             <td class="muted">{lastHeardText(m, frame.evaluated_at_unix)}</td>
           </tr>
         {/each}

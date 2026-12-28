@@ -125,6 +125,19 @@ impl Row {
             connected: false,
         }
     }
+
+    /// The member's connection has ended, and proxd there may have. What only its memory
+    /// held may be gone, also when it is connected again: only a new answer says so.
+    fn forget_what_was_not_saved(&mut self) {
+        let Some((answer, _)) = &mut self.answer else {
+            return;
+        };
+        for held in [&mut answer.list, &mut answer.set].into_iter().flatten() {
+            if held.standing == Standing::NotSaved {
+                held.standing = Standing::Unknown;
+            }
+        }
+    }
 }
 
 #[derive(Default, Debug)]
@@ -188,7 +201,11 @@ impl SeatStates {
         for peer in members.member_ids() {
             let key = members.capability_pubkey_of(peer).unwrap_or_default();
             let row = inner.rows.entry(*peer).or_insert_with(|| Row::new(key));
-            row.connected = connected.contains(peer);
+            let is_connected = connected.contains(peer);
+            if row.connected && !is_connected {
+                row.forget_what_was_not_saved();
+            }
+            row.connected = is_connected;
         }
     }
 
@@ -317,15 +334,17 @@ fn compare(
         }
         Standing::Waiting => return Some(state("waiting", seq, "")),
         Standing::Unknown => return Some(state("not_confirmed", None, "")),
+        // What only its memory holds is not known to be there any more.
+        Standing::NotSaved if !connected => return Some(state("not_confirmed", seq, "")),
         Standing::InForce => "in_force",
         Standing::Stale => "stale",
-        // What only its memory holds is not known to be there any more.
-        Standing::NotSaved if !connected => "not_confirmed",
         Standing::NotSaved => "not_saved",
     };
+    // A newer one that is not saved can be an older one after the next start there.
+    let newer = if same == "not_saved" { same } else { "newer" };
     let word = match own {
-        None => "newer",
-        Some((own, _)) if theirs.seq > own => "newer",
+        None => newer,
+        Some((own, _)) if theirs.seq > own => newer,
         Some((own, _)) if theirs.seq < own => "older",
         Some((_, hash)) if theirs.payload_sha256 != hash => "conflict",
         Some(_) => same,

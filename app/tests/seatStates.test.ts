@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   answer,
+  cells,
   confirmedLine,
   detail,
   enforces,
@@ -71,6 +72,16 @@ const ANSWERS: [string, string | null, string, string][] = [
   ["a_word_of_later", "expired", "Not known", "a_word_of_later: expired · number 21"],
   ["", null, "Not known", "number 21"],
 ];
+
+describe("a machine's two cells", () => {
+  it("each speak of their own file", () => {
+    const m = machine({ list: state("in_force"), set: state("older"), posture: "audit" });
+    expect(cells(m)).toEqual({
+      list: ["Has it", "in_force · number 21"],
+      set: ["Not yet", "older · number 21", "enforces: audit"],
+    });
+  });
+});
 
 describe("what a cell says", () => {
   it.each(ANSWERS)("%s, reason %s", (word, reason, text, small) => {
@@ -162,7 +173,7 @@ describe("the rest of a row", () => {
   });
 
   it("notes what is known, and nothing where it is not", () => {
-    const keeps = "It does not hand on the grant set to other machines.";
+    const keeps = "It does not hand on the member list or the grant set to other machines.";
     const old = "Seems to run an older version of Proxenos.";
     expect(notes(machine())).toEqual([]);
     expect(notes(machine({ serves_signed_state: null }))).toEqual([]);

@@ -526,7 +526,7 @@ async fn audit_rejection(
     match audit.append(event).await {
         Ok(_) => true,
         Err(e) => {
-            tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+            tracing::error!(error = %e, kind = %kind, suppressed, "audit append FAILED; record lost");
             false
         }
     }
@@ -986,6 +986,10 @@ impl GrantSetPoller {
         source: GrantSetSource<'_>,
         keep: bool,
     ) -> GrantSetOutcome {
+        // After the read of the set's file, so that a poll of the list's file that began
+        // later sees a list which was copied first; and before the install, whose event
+        // has that file polled at once.
+        let own = Some(Instant::now());
         let outcome = install_grant_set(
             &self.plane,
             seat,
@@ -999,7 +1003,6 @@ impl GrantSetPoller {
         )
         .await;
         if let Some(keeper) = &self.keeper {
-            let own = Some(Instant::now());
             tell(
                 keeper.record(),
                 &outcome,
@@ -1200,6 +1203,25 @@ impl PeerSets {
         let decoded = GrantSet::decode(came.as_slice()).ok();
         let bytes = decoded.map_or(came, |decoded| decoded.encode_to_vec());
         let signed = root_signature(&bytes).ok();
+        let seat = self.plane.seat_device_uuid();
+        // What was said decided whether this seat may take the set at all.
+        if let Some(signed) = signed
+            .as_ref()
+            .filter(|signed| counts(&self.root_pub_sec1, signed, seat.as_deref()))
+            .filter(|signed| signed.payload_sha256[..] != set.said_sha256[..])
+        {
+            tracing::debug!(
+                target: "grants",
+                peer = device_uuid,
+                seq = signed.seq,
+                "a member gave another grant set than the one it had said, and it is not judged"
+            );
+            return if set.said_more_than(signed.seq) {
+                set.judged(Some(signed.seq), false)
+            } else {
+                set.not_what_was_said()
+            };
+        }
         if let Some(signed) = &signed {
             self.asked.set_handed_over(signed.payload_sha256);
         }
@@ -1208,7 +1230,6 @@ impl PeerSets {
             device_uuid,
             refusals: &self.refusals,
         };
-        let seat = self.plane.seat_device_uuid();
         let outcome = install_grant_set(
             &self.plane,
             seat.as_deref(),
@@ -4603,6 +4624,94 @@ mod tests {
         }
     }
 
+    /// An audit log that notes when a row came, and takes its time.
+    #[derive(Default)]
+    struct Timed {
+        rows: RecordingAudit,
+        at: Mutex<Vec<Instant>>,
+    }
+
+    #[async_trait::async_trait]
+    impl AuditLog for Timed {
+        async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+            self.at.lock().unwrap().push(Instant::now());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            self.rows.append(event).await
+        }
+        async fn query(&self, query: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+            self.rows.query(query).await
+        }
+        async fn verify_chain(&self, full: bool) -> Result<ChainVerification, AuditError> {
+            self.rows.verify_chain(full).await
+        }
+    }
+
+    /// A set of this seat's own, from its file or from the copy that it kept, is told with
+    /// the time before its install, so that it goes to others only after a later poll of
+    /// the list's file, and the poll that the install brings counts.
+    #[tokio::test]
+    async fn a_set_of_the_seats_own_is_told_with_the_time_before_its_install() {
+        for from_kept in [false, true] {
+            let rig = Rig::new();
+            rig.enroll();
+            let bytes = rig.set_bytes(2, None);
+            let signed = root_signature(&bytes).unwrap();
+            let kept = from_kept.then(|| KeptSet {
+                bytes: bytes.clone(),
+                signed,
+            });
+            let (keeper, _writer) = super::super::kept::keep_grant_set(&rig.mesh_dir());
+            let record = keeper.record().clone();
+            let audit = Arc::new(Timed::default());
+            let mut poller = GrantSetPoller::new(rig.plane.clone(), audit.clone(), rig.root_pub())
+                .with_clock(|| NOW)
+                .with_kept(kept, Some(keeper));
+            let read = Instant::now();
+            poller.on_tick((!from_kept).then_some(bytes)).await;
+            let told = record.in_force().expect("it is in force").installed_at;
+            let told = told.unwrap_or_else(|| panic!("no time: kept {from_kept}"));
+            assert!(told >= read, "kept {from_kept}: a time before the read");
+            let row = audit.at.lock().unwrap()[0];
+            assert!(told <= row, "kept {from_kept}: a time after the install");
+        }
+    }
+
+    /// The rows for the sets that a member's gate refuses are bounded for each member.
+    #[tokio::test]
+    async fn each_member_has_its_own_rows_for_refused_sets() {
+        let rig = Rig::new();
+        rig.enroll();
+        // One window for the whole test, whatever the clock says.
+        let refusals = RefusalBudget::new(PEER_REFUSAL_ROWS, 1 << 40);
+        let root_pub = rig.root_pub();
+        let mut torn = GrantSet::decode(rig.set_bytes(2, None).as_slice()).unwrap();
+        torn.root_sig[40] ^= 1;
+        let torn = torn.encode_to_vec();
+        for (n, device_uuid, times) in [(7, "one", 5), (8, "two", 1)] {
+            let giver = Giver {
+                endpoint_id: [n; 32],
+                device_uuid,
+                refusals: &refusals,
+            };
+            for _ in 0..times {
+                let source = GrantSetSource::Peer(&giver);
+                let audit = rig.audit.as_ref();
+                let seat = Some(SEAT);
+                install_grant_set(
+                    &rig.plane, seat, audit, &root_pub, &torn, source, None, false, None,
+                )
+                .await;
+            }
+        }
+        let rows = rig.audit.all::<audit_proto::GrantSetRejectedPayload>();
+        let of = |uuid| {
+            rows.iter()
+                .filter(|row| row.peer_device_uuid == uuid)
+                .count()
+        };
+        assert_eq!((of("one"), of("two")), (PEER_REFUSAL_ROWS as usize, 1));
+    }
+
     /// Test 13 of `future/0102`, commit 6, at the poller. The gate opens to members' sets
     /// when this run's first offer has ended: not while no list names the seat, not while
     /// the file cannot be read, and not between the floor and the seat's own set.
@@ -4950,6 +5059,14 @@ mod tests {
                 poller.on_tick(file.cloned()).await;
                 assert_eq!(told(&rig.plane, &record).await, refused);
             }
+            // From a member another set with that number is a conflict: it may permit what
+            // the refused one leaves out.
+            let from_member = GrantSet::decode(twin.as_slice()).unwrap();
+            let from_member = verify_grant_set(&from_member, &root_pub, SEAT).unwrap();
+            assert!(matches!(
+                rig.plane.install_from_peer(from_member),
+                Some(GrantSetDisposition::Conflict { seq: 2, .. })
+            ));
             // The writer runs only from here on.
             poller.on_tick(Some(twin.clone())).await;
             assert_eq!(

@@ -2,8 +2,18 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Who takes a signed file from whom on `proxenos/keryx/1`, and what this seat keeps
-//! for it: the one place for taking, the places for giving, and for each member the
-//! pause after a bad file. No network here: the steps are in [`super`].
+//! for it: the one place for taking, the places for giving, and for each member its
+//! pauses. No network here: the steps are in [`super`].
+//!
+//! **What holds a place costs.** A member that kept the place for taking longer than
+//! [`QUICK`] and brought nothing of use is left alone for a time that doubles, and the
+//! same file is given to it again only after such a time. So a member can hold neither
+//! kind of place for long, alone or with a few others. Taking and giving have a pause each:
+//! with one for both, a member could end what a slow answer cost it by accepting a file.
+//!
+//! **When this seat asks again is another matter.** That time grows too, and only a new
+//! file in force here starts it anew, nothing that a member says: otherwise a member
+//! could make this seat ask it for ever.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -15,7 +25,7 @@ use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotHashes};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 use super::{Artifact, KeryxHandler, Standing, State};
 use crate::carrier::Gated;
@@ -30,23 +40,39 @@ pub const MAX_GIFT_LEN: usize = MAX_GIFT_FRAME_LEN - 64;
 /// Files that a seat gives at a time, of all members together: each is in memory twice.
 const GIFTS: usize = 4;
 
-/// When to ask a member again whose file could not be taken because this seat was
-/// taking another.
-const PLACE_TAKEN: Duration = Duration::from_secs(5);
+/// How long an exchange waits for the seat's one place for taking, for both files
+/// together: first come, first served. With two transfers of the longest kind it stays
+/// under the time of an exchange.
+pub(super) const QUEUE: Duration = Duration::from_secs(15);
 
-/// The first pause after a bad file, a broken transfer or a member's `Pass`. Each next
-/// one is twice as long, up to [`PAUSE_MAX`].
+/// When to ask a member again whose file could not be taken because the place stayed
+/// taken for all of [`QUEUE`].
+pub(super) const PLACE_TAKEN: Duration = Duration::from_secs(5);
+
+/// The first pause of each kind. One that grows is twice as long each time, up to
+/// [`PAUSE_MAX`].
 const PAUSE: Duration = Duration::from_secs(30);
 const PAUSE_MAX: Duration = Duration::from_secs(600);
 
-/// How long nothing is taken from a member after its `Pass`, whichever side dials. It
-/// does not grow: an honest member may pass several times and then have a revocation.
+/// An answer within this time costs a member nothing that grows, whatever it is.
+const QUICK: Duration = Duration::from_secs(5);
+
+/// How long nothing is taken from a member after its quick `Pass`, whichever side dials.
+/// It does not grow: an honest member may pass several times and then have a revocation.
 const PASSED: Duration = PAUSE;
 
-/// How long this kind of file is not taken from a member after one that the root signed
-/// and that was of no use here. No fault of the member's, so it does not grow and leaves
-/// the other kind alone; without it one member could keep the seat's one place busy.
+/// How long this kind of file is not taken from a member after a quick one that the root
+/// signed and that was of no use here. No fault of the member's, so it does not grow and
+/// leaves the other kind alone.
 const NO_USE: Duration = PAUSE;
+
+/// When to ask a member again that a file could not be given to, because all places for
+/// giving were taken.
+pub(super) const NO_GIFT_PLACE: Duration = PAUSE;
+
+/// On top of the time until this seat asks again, so that the other side's own pause,
+/// which began a moment later, is over.
+const MARGIN: Duration = Duration::from_secs(2);
 
 /// How long a file that a member did not take is not given to it again.
 const NOT_TAKEN: Duration = Duration::from_secs(3600);
@@ -112,11 +138,46 @@ pub(super) fn list_hash(state: &State) -> &[u8] {
     list.map_or(&[], |list| list.payload_sha256.as_slice())
 }
 
+/// The same of its set.
+fn set_hash(state: &State) -> &[u8] {
+    let set = state.set.as_ref();
+    set.map_or(&[], |set| set.payload_sha256.as_slice())
+}
+
+/// Why a file is not taken now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoPlace {
+    /// The member is left alone for a while.
+    Paused,
+    /// This seat's one place stayed taken.
+    Taken,
+}
+
+/// Why a file is not given now.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NoGift {
+    /// All places are taken: it says nothing about the member.
+    NoPlace,
+    /// Any other cause.
+    NotNow,
+}
+
 /// A pause that grows while its cause goes on.
 #[derive(Clone, Copy)]
 struct Pause {
     until: Instant,
     length: Duration,
+}
+
+impl Pause {
+    /// The next one, from now on.
+    fn after(last: Option<Self>) -> Self {
+        let length = longer(last.map_or(Duration::ZERO, |last| last.length));
+        Self {
+            until: Instant::now() + length,
+            length,
+        }
+    }
 }
 
 fn longer(length: Duration) -> Duration {
@@ -130,19 +191,38 @@ struct NotTaken {
     at: Instant,
 }
 
+/// The file that was given to a member last, and when it may have the same one again.
+struct Given {
+    file: [u8; 32],
+    pause: Pause,
+}
+
+/// When to ask a member again with whom a difference is left.
+struct Again {
+    /// The list and the set in force here then, by payload hash: others start it anew.
+    own: [Vec<u8>; 2],
+    length: Duration,
+}
+
 /// What this seat remembers of one member. By its endpoint id, so that a new connection
 /// changes nothing.
 #[derive(Default)]
 struct Memory {
-    /// After a bad file or a broken transfer. Only a good file from this member ends it:
-    /// one that came from elsewhere says nothing about this member.
+    /// After a bad file, a broken transfer, or an answer that was slow and of no use:
+    /// nothing is taken from it. Only a good file from this member ends it: one that came
+    /// from elsewhere says nothing about this member.
     bad: Option<Pause>,
-    /// Since it last gave nothing: until this seat asks it again by itself.
-    passed: Option<Pause>,
-    /// Until when its lists, and its sets, are not taken after one of no use.
+    /// Until when nothing is taken from it after a quick `Pass`.
+    passed: Option<Instant>,
+    /// Until when its lists, and its sets, are not taken after a quick one of no use.
     no_use: [Option<Instant>; 2],
+    /// The list and the set that it was given last. A new file here ends the pause.
+    given: [Option<Given>; 2],
     /// The list and the set that it did not take last.
     not_taken: [Option<NotTaken>; 2],
+    again: Option<Again>,
+    /// Its one place for a gift, whichever side dialed.
+    giving: Option<Arc<Semaphore>>,
 }
 
 /// Where [`Memory`] keeps what it knows of `file` alone.
@@ -172,34 +252,44 @@ impl Shares {
         self.members.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The seat's one place to take `file`, or how long to leave `peer` alone with it.
-    pub(super) fn place(
+    /// Whether `file` is not taken from `peer` now.
+    fn is_paused(&self, peer: &MeshId, file: File) -> bool {
+        let now = Instant::now();
+        self.members().get(peer).is_some_and(|member| {
+            let bad = member.bad.map(|pause| pause.until);
+            [bad, member.passed, member.no_use[slot(file)]]
+                .into_iter()
+                .flatten()
+                .any(|until| now < until)
+        })
+    }
+
+    /// The seat's one place to take `file` from `peer`, after a wait of at most `queue`,
+    /// from which the time waited goes off. Dropped while it waits, it leaves the queue.
+    pub(super) async fn place(
         &self,
         peer: &MeshId,
         file: File,
-    ) -> Result<OwnedSemaphorePermit, Duration> {
-        let now = Instant::now();
-        let paused = self.members().get(peer).and_then(|member| {
-            let bad = member.bad.filter(|pause| now < pause.until);
-            let passed = member.passed;
-            let passed = passed.filter(|pause| now + pause.length < pause.until + PASSED);
-            let no_use = member.no_use[slot(file)].filter(|until| now < *until);
-            bad.or(passed).map(|pause| pause.until).or(no_use)
-        });
-        if let Some(until) = paused {
-            return Err(until - now);
+        queue: &mut Duration,
+    ) -> Result<OwnedSemaphorePermit, NoPlace> {
+        if self.is_paused(peer, file) {
+            return Err(NoPlace::Paused);
         }
-        let place = self.taking.clone().try_acquire_owned();
-        place.map_err(|_| PLACE_TAKEN)
+        let began = Instant::now();
+        let place = timeout_at(began + *queue, self.taking.clone().acquire_owned()).await;
+        *queue = queue.saturating_sub(began.elapsed());
+        match place {
+            // Another exchange with the member may have ended meanwhile.
+            Ok(Ok(_)) if self.is_paused(peer, file) => Err(NoPlace::Paused),
+            Ok(Ok(place)) => Ok(place),
+            Ok(Err(_)) | Err(_) => Err(NoPlace::Taken),
+        }
     }
 
-    fn bad(&self, peer: MeshId) -> Duration {
+    fn bad(&self, peer: MeshId) {
         let mut members = self.members();
         let member = members.entry(peer).or_default();
-        let length = longer(member.bad.map_or(Duration::ZERO, |pause| pause.length));
-        let until = Instant::now() + length;
-        member.bad = Some(Pause { until, length });
-        length
+        member.bad = Some(Pause::after(member.bad));
     }
 
     fn good(&self, peer: MeshId) {
@@ -208,19 +298,51 @@ impl Shares {
         }
     }
 
-    fn passed(&self, peer: MeshId) -> Duration {
+    fn passed(&self, peer: MeshId) {
         let mut members = self.members();
-        let member = members.entry(peer).or_default();
-        let length = longer(member.passed.map_or(Duration::ZERO, |pause| pause.length));
-        let until = Instant::now() + length;
-        member.passed = Some(Pause { until, length });
-        length
+        members.entry(peer).or_default().passed = Some(Instant::now() + PASSED);
     }
 
-    fn gave(&self, peer: MeshId) {
-        if let Some(member) = self.members().get_mut(&peer) {
-            member.passed = None;
+    /// How long until this seat asks `peer` again, with whom a difference is left; `own`
+    /// is what this seat has.
+    pub(super) fn again(&self, peer: MeshId, own: &State) -> Duration {
+        let own = [list_hash(own).to_vec(), set_hash(own).to_vec()];
+        let mut members = self.members();
+        let member = members.entry(peer).or_default();
+        let last = member.again.as_ref().filter(|last| last.own == own);
+        let length = longer(last.map_or(Duration::ZERO, |last| last.length));
+        member.again = Some(Again { own, length });
+        length + MARGIN
+    }
+
+    /// A place to give `file` with the payload hash `hash` to `peer`.
+    fn gift_place(&self, peer: &MeshId, file: File, hash: [u8; 32]) -> Result<GiftPlace, NoGift> {
+        let mut members = self.members();
+        let member = members.entry(*peer).or_default();
+        let given = member.given[slot(file)].as_ref();
+        if given.is_some_and(|last| last.file == hash && Instant::now() < last.pause.until) {
+            return Err(NoGift::NotNow);
         }
+        let one = || Arc::new(Semaphore::new(1));
+        let its_own = member.giving.get_or_insert_with(one).clone();
+        let its_own = its_own.try_acquire_owned().map_err(|_| NoGift::NotNow)?;
+        let one = self.giving.clone();
+        let one = one.try_acquire_owned().map_err(|_| NoGift::NoPlace)?;
+        Ok(GiftPlace {
+            _places: [its_own, one],
+        })
+    }
+
+    /// A gift to `peer` has ended, however. It counts even if the member says that it has
+    /// the file now: nothing shows that, and it can ask for it again.
+    fn gave(&self, peer: MeshId, file: File, hash: [u8; 32]) {
+        let mut members = self.members();
+        let given = &mut members.entry(peer).or_default().given[slot(file)];
+        let last = given.take().filter(|last| last.file == hash);
+        *given = Some(Given {
+            file: hash,
+            pause: Pause::after(last.map(|last| last.pause)),
+        });
     }
 
     fn no_use(&self, peer: MeshId, file: File) {
@@ -262,6 +384,10 @@ pub(crate) struct Transfer {
     file: File,
     /// The number that the member said the file has.
     said: u64,
+    /// When it began to hold the place.
+    began: Instant,
+    /// Its answer has come, and it took longer than [`QUICK`].
+    slow: bool,
     open: bool,
     _place: OwnedSemaphorePermit,
 }
@@ -291,6 +417,8 @@ impl Transfer {
             shares,
             file,
             said,
+            began: Instant::now(),
+            slow: false,
             open: true,
             _place: place,
         }
@@ -298,6 +426,16 @@ impl Transfer {
 
     pub(crate) fn peer(&self) -> MeshId {
         self.handler.peer()
+    }
+
+    /// Whether the member said a higher number than this.
+    pub(crate) fn said_more_than(&self, number: u64) -> bool {
+        number < self.said
+    }
+
+    /// The member's answer is here. What this seat does with it is not the member's time.
+    pub(super) fn answered(&mut self) {
+        self.slow = self.began.elapsed() > QUICK;
     }
 
     /// A list with this payload hash is about to be judged.
@@ -314,7 +452,7 @@ impl Transfer {
     pub(crate) fn judged_as(self, number: Option<u64>, of_use: bool) {
         let verdict = match number {
             None => Verdict::Bad,
-            Some(number) if number < self.said => {
+            Some(number) if self.said_more_than(number) => {
                 // At most once in each pause of this member.
                 tracing::warn!(
                     target: "mesh",
@@ -338,8 +476,11 @@ impl Transfer {
 
     /// The member has nothing to give now.
     pub(super) fn passed(mut self) {
-        self.open = false;
-        self.handler.ask_again(self.shares.passed(self.peer()));
+        // Slow, it counts as a broken one: see the drop.
+        if !self.slow {
+            self.open = false;
+            self.shares.passed(self.peer());
+        }
     }
 
     /// It ended for a cause that says nothing about the member.
@@ -348,11 +489,10 @@ impl Transfer {
     }
 
     pub(crate) fn judged(mut self, verdict: Verdict) {
-        self.shares.gave(self.peer());
         match verdict {
             Verdict::Good => self.shares.good(self.peer()),
-            Verdict::NoUse => self.shares.no_use(self.peer(), self.file),
-            Verdict::Bad => return,
+            Verdict::NoUse if !self.slow => self.shares.no_use(self.peer(), self.file),
+            Verdict::NoUse | Verdict::Bad => return,
         }
         self.open = false;
     }
@@ -361,7 +501,7 @@ impl Transfer {
 impl Drop for Transfer {
     fn drop(&mut self) {
         if self.open {
-            self.handler.ask_again(self.shares.bad(self.peer()));
+            self.shares.bad(self.peer());
         }
     }
 }
@@ -372,6 +512,8 @@ impl Drop for Transfer {
 pub struct HandedSet {
     /// The set as it came: what is around the signed part is the member's.
     pub bytes: Vec<u8>,
+    /// SHA-256 of the signed payload that the member said its set has.
+    pub said_sha256: Vec<u8>,
     pub(super) transfer: Transfer,
     pub(super) done: oneshot::Sender<()>,
 }
@@ -382,11 +524,24 @@ impl HandedSet {
         self.transfer.peer()
     }
 
+    /// Whether the member said a higher number than this.
+    pub fn said_more_than(&self, number: u64) -> bool {
+        self.transfer.said_more_than(number)
+    }
+
     /// The gate's word. `number` is what the root signed it with; `None` = nothing shows
     /// that the root signed it, or it is not for this seat. `of_use`: it is in force now.
     pub fn judged(self, number: Option<u64>, of_use: bool) {
         self.transfer.judged_as(number, of_use);
         // The exchange may have ended meanwhile.
+        let _ = self.done.send(());
+    }
+
+    /// The root signed it, and it is another one than the member said it had. It may
+    /// belong to a member list of which this seat knows nothing, so it counts as nothing
+    /// given.
+    pub fn not_what_was_said(self) {
+        self.transfer.passed();
         let _ = self.done.send(());
     }
 
@@ -411,11 +566,35 @@ pub struct SetToGive {
     pub installed_at: Option<Instant>,
 }
 
-/// A file to give, with one of the places for it.
+/// [`Seat::list_was_polled_after`].
+pub(crate) fn was_polled_after(
+    polled: &Mutex<Option<Instant>>,
+    installed_at: Option<Instant>,
+) -> bool {
+    let polled = *polled.lock().unwrap_or_else(PoisonError::into_inner);
+    installed_at.is_none_or(|at| polled.is_some_and(|began| began > at))
+}
+
+/// The member's one place for a gift, and one of the seat's.
+struct GiftPlace {
+    _places: [OwnedSemaphorePermit; 2],
+}
+
+/// A file to give, with the places for it. Its end is the end of the gift, however that
+/// came about.
 pub(super) struct Gift {
     pub(super) bytes: Vec<u8>,
     pub(super) payload_sha256: [u8; 32],
-    pub(super) place: OwnedSemaphorePermit,
+    file: File,
+    peer: MeshId,
+    shares: Arc<Shares>,
+    _place: GiftPlace,
+}
+
+impl Drop for Gift {
+    fn drop(&mut self) {
+        self.shares.gave(self.peer, self.file, self.payload_sha256);
+    }
 }
 
 /// What an exchange needs of the seat that it runs on.
@@ -432,54 +611,65 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// The list in force for `peer`, which has `its_list`. `None` = not now: no place,
-    /// too large, the member did not take this one a short time ago, or an install is
-    /// just changing it.
-    pub(super) fn gift(&self, peer: &MeshId, its_list: &[u8]) -> Option<Gift> {
-        let place = self.shares.giving.clone().try_acquire_owned().ok()?;
-        let set = self.authorized.read();
-        let payload_sha256 = set.ok()?.hashes()?.payload;
-        let shares = &self.shares;
-        if shares.is_not_taken(peer, File::List, payload_sha256, its_list) {
-            return None;
-        }
-        let bytes = self.installed.read().ok()?.bytes.clone()?;
-        let signed = SignedSnapshot::decode(bytes.as_slice()).ok()?;
-        let in_force = SnapshotHashes::payload_of(&signed) == payload_sha256;
-        (in_force && bytes.len() <= MAX_GIFT_LEN).then_some(Gift {
-            bytes,
-            payload_sha256,
-            place,
-        })
+    /// The list in force for `peer`, which has `its_list`. Not now: no place, too large,
+    /// the member had it or did not take it a short time ago, or an install is just
+    /// changing it.
+    pub(super) fn gift(&self, peer: &MeshId, its_list: &[u8]) -> Result<Gift, NoGift> {
+        let read = || {
+            let hash = self.authorized.read().ok()?.hashes()?.payload;
+            let bytes = self.installed.read().ok()?.bytes.clone()?;
+            let signed = SignedSnapshot::decode(bytes.as_slice()).ok()?;
+            (SnapshotHashes::payload_of(&signed) == hash).then_some((hash, bytes))
+        };
+        let (hash, bytes) = read().ok_or(NoGift::NotNow)?;
+        self.gift_with_place(peer, its_list, File::List, hash, bytes.len(), || bytes)
     }
 
-    /// The same for `set`, which is in force here. `None` also while this seat may lack a
+    /// The same for `set`, which is in force here. Not now also while this seat may lack a
     /// newer list: who gets the set must not miss a removal that belongs to it.
-    pub(super) fn gift_of(&self, peer: &MeshId, its_list: &[u8], set: SetToGive) -> Option<Gift> {
+    pub(super) fn gift_of(
+        &self,
+        peer: &MeshId,
+        its_list: &[u8],
+        set: &SetToGive,
+    ) -> Result<Gift, NoGift> {
         if self.behind() || !self.list_was_polled_after(set.installed_at) {
-            return None;
+            return Err(NoGift::NotNow);
         }
-        let place = self.shares.giving.clone().try_acquire_owned().ok()?;
-        let hash = set.payload_sha256;
+        let (hash, len) = (set.payload_sha256, set.bytes.len());
+        self.gift_with_place(peer, its_list, File::Set, hash, len, || set.bytes.to_vec())
+    }
+
+    /// The bytes are copied only with a place to give them.
+    fn gift_with_place(
+        &self,
+        peer: &MeshId,
+        its_list: &[u8],
+        file: File,
+        hash: [u8; 32],
+        len: usize,
+        bytes: impl FnOnce() -> Vec<u8>,
+    ) -> Result<Gift, NoGift> {
         let shares = &self.shares;
-        if shares.is_not_taken(peer, File::Set, hash, its_list) || set.bytes.len() > MAX_GIFT_LEN {
-            return None;
+        if len > MAX_GIFT_LEN || shares.is_not_taken(peer, file, hash, its_list) {
+            return Err(NoGift::NotNow);
         }
-        Some(Gift {
-            bytes: set.bytes.to_vec(),
+        let place = shares.gift_place(peer, file, hash)?;
+        Ok(Gift {
+            bytes: bytes(),
             payload_sha256: hash,
-            place,
+            file,
+            peer: *peer,
+            shares: shares.clone(),
+            _place: place,
         })
     }
 
     /// Whether the list file was read, or found missing, by a poll that began after this
-    /// time and has ended: whoever copies both files here may copy the set first.
+    /// time and has ended: a newer list that was copied together with the set is seen first.
+    /// One that is copied after that is not, so the runbooks say: the list first.
     fn list_was_polled_after(&self, installed_at: Option<Instant>) -> bool {
-        let polled = *self
-            .list_polled
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        installed_at.is_none_or(|at| polled.is_some_and(|began| began > at))
+        was_polled_after(&self.list_polled, installed_at)
     }
 
     /// Whether what this seat knows of the member list is enough to take a set from a
@@ -582,7 +772,12 @@ pub(crate) mod testing {
     impl Seat {
         /// The bytes of the file that `peer` would be given, if it has no list.
         pub(crate) fn given_to(&self, peer: &MeshId) -> Option<Vec<u8>> {
-            self.gift(peer, &[]).map(|gift| gift.bytes)
+            let mut gift = self.gift(peer, &[]).ok()?;
+            let bytes = std::mem::take(&mut gift.bytes);
+            drop(gift);
+            // This was no gift.
+            self.shares.members().remove(peer);
+            Some(bytes)
         }
     }
 
@@ -592,7 +787,17 @@ pub(crate) mod testing {
             self.taking.available_permits() == 1
         }
 
-        /// How long `peer` is still left alone.
+        /// The place if it is free, without a wait.
+        pub(in crate::keryx) async fn place_now(
+            &self,
+            peer: &MeshId,
+            file: File,
+        ) -> Result<OwnedSemaphorePermit, NoPlace> {
+            let mut queue = Duration::ZERO;
+            self.place(peer, file, &mut queue).await
+        }
+
+        /// How long `peer` is still left alone after what counts as bad.
         pub(crate) fn pause_of(&self, peer: &MeshId) -> Option<Duration> {
             let pause = self.members().get(peer)?.bad?;
             Some(pause.until.saturating_duration_since(Instant::now()))
@@ -739,72 +944,239 @@ mod tests {
         }
     }
 
+    const fn secs(secs: u64) -> Duration {
+        Duration::from_secs(secs)
+    }
+
     /// Test 8, without its row on an install from elsewhere, which is in the
-    /// supervisor's tests. A pause grows while a member's files are bad, is that
-    /// member's alone, and ends with a good one. Giving goes on through it.
+    /// supervisor's tests (line B). A pause grows while a member's files are bad, is that
+    /// member's alone, and ends with a good one, not with a gift that it says it took.
+    /// Giving goes on through it.
     #[tokio::test(start_paused = true)]
     async fn a_pause_grows_until_a_good_file_and_does_not_stop_giving() {
         let (bytes, set) = testing::list(7, &[PEER, OTHER]);
         let seat = seat(bytes, set);
         let shares = &seat.shares;
-        for secs in [30, 60, 120, 240, 480, 600, 600] {
-            assert_eq!(shares.bad(PEER), Duration::from_secs(secs));
-            assert_eq!(
-                shares.place(&PEER, File::List).err(),
-                Some(Duration::from_secs(secs))
-            );
+        for length in [30, 60, 120, 240, 480, 600, 600] {
+            shares.bad(PEER);
+            assert_eq!(shares.pause_of(&PEER), Some(secs(length)));
+            for file in [File::List, File::Set] {
+                let place = shares.place_now(&PEER, file).await;
+                assert_eq!(place.err(), Some(NoPlace::Paused), "{length}");
+            }
             assert!(
-                shares.place(&OTHER, File::List).is_ok(),
-                "another member's is its own"
+                shares.place_now(&OTHER, File::List).await.is_ok(),
+                "it is its own"
             );
-            tokio::time::sleep(Duration::from_secs(secs - 1)).await;
-            assert_eq!(
-                shares.place(&PEER, File::List).err(),
-                Some(Duration::from_secs(1))
-            );
-            assert!(seat.gift(&PEER, &[]).is_some(), "it is still given to");
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(secs(length - 1)).await;
+            let place = shares.place_now(&PEER, File::List).await;
+            assert_eq!(place.err(), Some(NoPlace::Paused), "{length}");
+            shares.members().get_mut(&PEER).unwrap().given = [None, None];
+            assert!(seat.gift(&PEER, &[]).is_ok(), "it is still given to");
+            tokio::time::sleep(secs(1)).await;
             assert!(
-                shares.place(&PEER, File::List).is_ok(),
-                "{secs}: the pause is over"
+                shares.place_now(&PEER, File::List).await.is_ok(),
+                "{length}"
             );
         }
         shares.good(OTHER);
-        assert_eq!(shares.bad(PEER), Duration::from_secs(600), "not by another");
+        shares.bad(PEER);
+        assert_eq!(shares.pause_of(&PEER), Some(secs(600)), "not by another");
         shares.good(PEER);
-        assert!(shares.place(&PEER, File::List).is_ok());
-        assert_eq!(shares.bad(PEER), Duration::from_secs(30));
+        assert!(shares.place_now(&PEER, File::List).await.is_ok());
+        shares.bad(PEER);
+        assert_eq!(shares.pause_of(&PEER), Some(secs(30)));
     }
 
-    /// Test 26, the memory. The rest is that member's alone and that kind's alone, ends
-    /// after 30 s, does not hide a pause, and goes with the member.
+    /// Lines A and C. After a quick `Pass` nothing is taken from that member for 30 s,
+    /// after a quick file of no use none of that kind; neither grows, neither hides a
+    /// pause, and both go with the member.
     #[tokio::test(start_paused = true)]
-    async fn a_rest_is_for_one_member_and_one_kind_of_file() {
+    async fn a_rest_does_not_grow_and_is_for_one_member() {
         let shares = Shares::default();
-        let secs = Duration::from_secs;
-        for (file, other) in [(File::List, File::Set), (File::Set, File::List)] {
-            shares.no_use(PEER, file);
-            assert_eq!(shares.place(&PEER, file).err(), Some(secs(30)));
-            assert!(
-                shares.place(&PEER, other).is_ok(),
-                "{file:?}: the other kind"
-            );
-            assert!(shares.place(&OTHER, file).is_ok(), "another member");
+        let paused = Some(NoPlace::Paused);
+        for _ in 0..8 {
+            for (file, other) in [(File::List, File::Set), (File::Set, File::List)] {
+                shares.no_use(PEER, file);
+                assert_eq!(shares.place_now(&PEER, file).await.err(), paused);
+                assert!(
+                    shares.place_now(&PEER, other).await.is_ok(),
+                    "the other kind"
+                );
+                assert!(
+                    shares.place_now(&OTHER, file).await.is_ok(),
+                    "another member"
+                );
+                tokio::time::sleep(secs(29)).await;
+                assert_eq!(shares.place_now(&PEER, file).await.err(), paused);
+                tokio::time::sleep(secs(1)).await;
+                assert!(
+                    shares.place_now(&PEER, file).await.is_ok(),
+                    "{file:?}: over"
+                );
+            }
+            shares.passed(PEER);
+            for file in [File::List, File::Set] {
+                assert_eq!(shares.place_now(&PEER, file).await.err(), paused);
+                assert!(
+                    shares.place_now(&OTHER, file).await.is_ok(),
+                    "another member"
+                );
+            }
             tokio::time::sleep(secs(29)).await;
-            assert_eq!(shares.place(&PEER, file).err(), Some(secs(1)));
-            assert_eq!(
-                shares.bad(PEER),
-                secs(30),
-                "a pause begins at its first step"
-            );
-            assert_eq!(shares.place(&PEER, file).err(), Some(secs(30)), "the pause");
-            shares.good(PEER);
+            assert_eq!(shares.place_now(&PEER, File::Set).await.err(), paused);
             tokio::time::sleep(secs(1)).await;
-            assert!(shares.place(&PEER, file).is_ok(), "{file:?}: it is over");
+            assert!(shares.place_now(&PEER, File::List).await.is_ok(), "over");
         }
         shares.no_use(PEER, File::List);
+        shares.bad(PEER);
+        assert_eq!(shares.pause_of(&PEER), Some(secs(30)), "a pause of its own");
+        shares.good(PEER);
+        assert_eq!(shares.place_now(&PEER, File::List).await.err(), paused);
         shares.retain(&AuthorizedSet::default());
         assert!(!shares.remembers(&PEER));
+    }
+
+    /// The queue: first come, first served; the time waited goes off the exchange's; and
+    /// one that is given up leaves it.
+    #[tokio::test(start_paused = true)]
+    async fn the_place_for_taking_has_a_queue() {
+        let shares = Arc::<Shares>::default();
+        let held = shares.place_now(&OTHER, File::List).await.unwrap();
+        let order = Arc::<Mutex<Vec<u8>>>::default();
+        let mut waiting = Vec::new();
+        for n in 1..=4_u8 {
+            let (shares, order) = (shares.clone(), order.clone());
+            waiting.push(tokio::spawn(async move {
+                let mut queue = QUEUE;
+                let place = shares.place(&[n; 32], File::List, &mut queue).await;
+                if place.is_ok() {
+                    order.lock().unwrap().push(n);
+                    tokio::time::sleep(secs(4)).await;
+                }
+                (place.map(drop), queue)
+            }));
+            tokio::time::sleep(secs(1)).await;
+        }
+        // The second one's connection ends while it waits.
+        waiting[1].abort();
+        tokio::time::sleep(secs(2)).await;
+        assert!(!shares.is_free());
+        drop(held);
+        let mut ends = Vec::new();
+        for (n, one) in waiting.into_iter().enumerate() {
+            ends.push((n, one.await.ok()));
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            [1, 3, 4],
+            "in order, without the second"
+        );
+        assert_eq!(ends[0].1, Some((Ok(()), secs(15 - 6))));
+        assert_eq!(ends[1].1, None);
+        assert_eq!(ends[2].1, Some((Ok(()), secs(15 - 8))));
+        assert_eq!(ends[3].1, Some((Ok(()), secs(15 - 11))));
+        assert!(shares.is_free());
+
+        // For both files of an exchange together 15 s, and not a second more.
+        let _held = shares.place_now(&OTHER, File::List).await.unwrap();
+        let (began, mut queue) = (Instant::now(), secs(4));
+        let place = shares.place(&PEER, File::Set, &mut queue).await;
+        assert_eq!((place.err(), queue), (Some(NoPlace::Taken), Duration::ZERO));
+        assert_eq!(began.elapsed(), secs(4));
+        assert_eq!(QUEUE, secs(15));
+    }
+
+    /// A member that waits in two exchanges, one dialed from each side: what the first one
+    /// costs it counts for the second one too.
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_that_began_in_the_queue_counts() {
+        let shares = Arc::<Shares>::default();
+        let held = shares.place_now(&OTHER, File::List).await.unwrap();
+        let waits = shares.clone();
+        let waits = tokio::spawn(async move {
+            let place = waits.place(&PEER, File::List, &mut secs(15)).await;
+            place.map(drop)
+        });
+        tokio::time::sleep(secs(1)).await;
+        shares.bad(PEER);
+        drop(held);
+        assert_eq!(waits.await.unwrap(), Err(NoPlace::Paused));
+        assert!(shares.is_free());
+    }
+
+    /// Line F. The time until this seat asks again grows, for each member alone, and only a
+    /// new file here starts it anew.
+    #[tokio::test]
+    async fn the_next_question_comes_later_each_time_until_this_seat_has_a_new_file() {
+        let shares = Shares::default();
+        let has = |list: &[u8], set: &[u8]| State {
+            list: Some(Artifact {
+                payload_sha256: list.to_vec(),
+                ..Artifact::default()
+            }),
+            set: Some(Artifact {
+                payload_sha256: set.to_vec(),
+                ..Artifact::default()
+            }),
+            ..State::default()
+        };
+        for own in [has(b"1", b"1"), has(b"1", b"2"), has(b"2", b"2")] {
+            for length in [30, 60, 120, 240, 480, 600, 600] {
+                assert_eq!(shares.again(PEER, &own), secs(length + 2));
+                // What else happens with the member changes nothing.
+                shares.good(PEER);
+                shares.passed(PEER);
+                shares.gave(PEER, File::List, [7; 32]);
+            }
+            assert_eq!(shares.again(OTHER, &own), secs(32), "each member's own");
+        }
+    }
+
+    /// Lines D and H. The same file goes to a member again only after a pause that grows,
+    /// however the last gift ended; another file goes at once. One gift to a member at a
+    /// time, four in all.
+    #[tokio::test(start_paused = true)]
+    async fn the_same_file_goes_to_a_member_again_only_after_a_pause() {
+        let peers: Vec<_> = (1..=6).map(|n| [n; 32]).collect();
+        let (bytes, set) = testing::list(7, &peers);
+        let seat = seat(bytes, set);
+        let not_now = Some(NoGift::NotNow);
+        let peer = &peers[0];
+        for length in [30, 60, 120, 240, 480, 600, 600] {
+            let gift = seat.gift(peer, &[]).unwrap();
+            assert_eq!(seat.gift(peer, &[]).err(), not_now, "one at a time");
+            tokio::time::sleep(secs(20)).await;
+            drop(gift);
+            assert_eq!(seat.gift(peer, &[]).err(), not_now);
+            assert!(seat.gift(&peers[1], &[]).is_ok_and(|_| true), "its own");
+            seat.shares.members().remove(&peers[1]);
+            tokio::time::sleep(secs(length - 1)).await;
+            assert_eq!(
+                seat.gift(peer, &[]).err(),
+                not_now,
+                "{length}: from the end"
+            );
+            tokio::time::sleep(secs(1)).await;
+        }
+        drop(seat.gift(peer, &[]).unwrap());
+        let (bytes, set) = testing::list(8, &peers);
+        *seat.authorized.write().unwrap() = set;
+        seat.installed.write().unwrap().bytes = Some(bytes);
+        assert!(seat.gift(peer, &[]).is_ok(), "a new list goes at once");
+        assert_eq!(seat.gift(peer, &[]).err(), not_now);
+        tokio::time::sleep(secs(30)).await;
+        assert!(seat.gift(peer, &[]).is_ok(), "its pause began anew");
+
+        let held: Vec<_> = (1..=GIFTS).map(|n| seat.gift(&peers[n], &[])).collect();
+        assert!(held.iter().all(Result::is_ok));
+        assert_eq!(
+            seat.gift(&peers[5], &[]).err(),
+            Some(NoGift::NoPlace),
+            "a fifth"
+        );
+        drop(held);
+        assert!(seat.gift(&peers[5], &[]).is_ok(), "that cost it nothing");
     }
 
     fn seat(bytes: Vec<u8>, set: AuthorizedSet) -> Seat {
@@ -828,7 +1200,14 @@ mod tests {
         let (bytes, set) = testing::list(7, &[PEER, OTHER]);
         let hash = set.hashes().unwrap().payload;
         let seat = seat(bytes, set);
-        let gives = |its_list: &[u8]| seat.gift(&PEER, its_list).is_some();
+        // A question by itself is no gift.
+        let gives = |its_list: &[u8]| {
+            let given = seat.gift(&PEER, its_list).is_ok();
+            for member in seat.shares.members().values_mut() {
+                member.given = [None, None];
+            }
+            given
+        };
         assert!(gives(b"its list"));
 
         seat.shares
@@ -836,7 +1215,7 @@ mod tests {
         assert!(!gives(b"its list"));
         assert!(gives(b"another list"), "its list has changed");
         assert!(gives(b""), "it has none now");
-        assert!(seat.gift(&OTHER, b"its list").is_some());
+        assert!(seat.gift(&OTHER, b"its list").is_ok());
         tokio::time::sleep(59 * MINUTE).await;
         assert!(!gives(b"its list"), "at 59 minutes");
         tokio::time::sleep(2 * MINUTE).await;
@@ -855,20 +1234,14 @@ mod tests {
         assert!(gives(b"its list"), "this seat's list has changed");
     }
 
-    /// Four gifts at a time, and none over the limit.
+    /// No gift is over the limit.
     #[tokio::test]
-    async fn a_gift_has_a_place_and_a_limit() {
+    async fn a_gift_has_a_limit() {
         let (bytes, set) = testing::list(7, &[PEER]);
-        let exact = seat(bytes.clone(), set.clone());
-        let held: Vec<_> = (0..GIFTS).map(|_| exact.gift(&PEER, &[])).collect();
-        assert!(held.iter().all(Option::is_some));
-        assert!(exact.gift(&PEER, &[]).is_none(), "a fifth");
-        drop(held);
-        assert!(exact.gift(&PEER, &[]).is_some());
 
         for (len, given) in [(MAX_GIFT_LEN, true), (MAX_GIFT_LEN + 1, false)] {
             let long = testing::padded(&bytes, len);
-            assert_eq!(seat(long, set.clone()).gift(&PEER, &[]).is_some(), given);
+            assert_eq!(seat(long, set.clone()).gift(&PEER, &[]).is_ok(), given);
         }
     }
 }

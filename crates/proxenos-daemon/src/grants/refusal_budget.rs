@@ -60,8 +60,10 @@
 //! at every refusal; only the durable row is budgeted.
 //!
 //! `proxenos/keryx/1` (`future/0102`) uses the same budget with one fixed key for a
-//! seat, whatever the reason, and there the WARN goes with the row: a refusal over
-//! the budget is a DEBUG line.
+//! seat, whatever the reason. For a refused proof the WARN goes with the row there: a
+//! refusal over the budget is a DEBUG line. A refused grant set has its WARN each time:
+//! no set is taken from the member for 30 s after it at least, and for longer each time
+//! if the root did not sign the set or the member was slow.
 //!
 //! # The stated concession (decision 8, the round-1 follow-up)
 //!

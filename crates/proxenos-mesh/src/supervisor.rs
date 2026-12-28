@@ -1591,6 +1591,9 @@ pub(crate) struct SupervisorCore {
     refused_list: Arc<AtomicU64>,
     /// [`keryx::Seat::list_polled`].
     list_polled: Arc<Mutex<Option<tokio::time::Instant>>>,
+    /// The list file is to be read now, beside the ticks: a set was installed, and it is
+    /// given to other members only after such a read.
+    poll_list_now: bool,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -1917,7 +1920,7 @@ struct BootLists<'a> {
     /// one offered, and the run's [`InstallGate::floor`].
     newest: Option<(&'a [u8], SnapshotSource, u64)>,
     /// The epoch of the file's list, when the kept one is used instead: older,
-    /// or the same with other bytes.
+    /// or the same with another payload.
     passed_over: Option<u64>,
     /// Whether this start's install from `snapshot_path` replaces the kept
     /// file. A kept file the root did not sign stands, so its WARN returns at
@@ -1949,8 +1952,10 @@ impl<'a> BootLists<'a> {
             keep_file_install: true,
             saved: None,
         };
+        let mut in_file = None;
         match file.map(signed) {
-            Some((bytes, Ok((epoch, _)))) => {
+            Some((bytes, Ok((epoch, hash)))) => {
+                in_file = Some(hash);
                 lists.newest = Some((bytes, SnapshotSource::File, epoch));
             }
             Some((bytes, Err(_))) => lists.unsigned.push((bytes, SnapshotSource::File)),
@@ -1960,10 +1965,10 @@ impl<'a> BootLists<'a> {
             Some((bytes, Ok((epoch, hash)))) => {
                 lists.saved = Some(hash);
                 match lists.newest {
-                    // The same bytes are the file's, and are kept already.
-                    Some((from_file, ..)) if from_file == bytes => lists.keep_file_install = false,
+                    // The same list is the file's, and is kept already.
+                    Some(_) if in_file == Some(hash) => lists.keep_file_install = false,
                     Some((_, _, from_file)) if from_file > epoch => {}
-                    // Other bytes at the same epoch are the kept list's: the
+                    // Another payload at the same epoch is the kept list's: the
                     // running gate refuses such a file too.
                     from_file => {
                         lists.passed_over = from_file.map(|(.., e)| e);
@@ -2187,6 +2192,12 @@ fn install_snapshot(gate: InstallGate<'_>, intake: Intake<'_>, now: u64) -> Inst
             .authorized
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        // The root signed the payload, not the bytes around it: the same payload in other
+        // bytes is the same list, and the bytes that are here stay.
+        let payload = |set: &AuthorizedSet| set.hashes().map(|hashes| hashes.payload);
+        if candidate.epoch() == cur.epoch() && payload(&candidate) == payload(&cur) {
+            return InstallDisposition::AlreadyCurrent { epoch: cur.epoch() };
+        }
         if candidate.epoch() <= cur.epoch() || candidate.epoch() < gate.floor {
             let (current, cand) = (cur.epoch().max(gate.floor), candidate.epoch());
             drop(cur);
@@ -4176,6 +4187,7 @@ impl SupervisorCore {
                 // everything from live state, so a spurious wake closes
                 // nothing a tick would not have.
                 self.sweep(now_unix());
+                self.poll_list_now = true;
             }
             Event::DirectoryListing { source, entries } => {
                 // A listing from a coordinator that is no longer a member
@@ -6438,6 +6450,7 @@ impl MeshSupervisor {
             keryx_shares: Default::default(),
             refused_list,
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -6612,6 +6625,16 @@ impl MeshSupervisor {
             let installed = installed.read().unwrap_or_else(PoisonError::into_inner);
             installed.bytes.as_ref().map_or(0, Vec::len)
         }
+    }
+
+    /// Whether the member list's file was read, or found missing, by a poll that began
+    /// after this time: only then is a grant set that was installed from this machine's own
+    /// files at that time given to other members (`future/0102`).
+    pub fn list_was_polled_after(
+        &self,
+    ) -> impl Fn(Option<tokio::time::Instant>) -> bool + Send + Sync + 'static + use<> {
+        let polled = self.core.list_polled.clone();
+        move |installed_at| keryx::was_polled_after(&polled, installed_at)
     }
 
     /// The outbound inference handle (byzantion/4.3): the daemon's mesh
@@ -6819,6 +6842,10 @@ impl MeshSupervisor {
         // A tick has gone on without the read that runs.
         let mut overdue = false;
         let mut read_began = tokio::time::Instant::now();
+        // The read that runs is beside the ticks.
+        let mut beside = false;
+        // How many reads in a row have failed.
+        let mut failed = 0_u32;
         loop {
             // Reap finished leaf tasks (non-blocking; events and ticks drive
             // the loop often enough that completion never accumulates).
@@ -6828,6 +6855,14 @@ impl MeshSupervisor {
                 {
                     tracing::warn!(target: "mesh", error = %e, "mesh task panicked");
                 }
+            }
+            // One that runs already began before the set was installed, so this one waits.
+            if core.poll_list_now && reading.is_none() {
+                core.poll_list_now = false;
+                beside = true;
+                let (read_file, path) = (read_file.clone(), snapshot_path.clone());
+                read_began = tokio::time::Instant::now();
+                reading = Some(tokio::task::spawn_blocking(move || read_file(&path)));
             }
             tokio::select! {
                 biased;
@@ -6842,6 +6877,12 @@ impl MeshSupervisor {
                     let polled = read
                         .as_ref()
                         .map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+                    // The custody check's refusals have a WARN of their own, below. One
+                    // failure may be a copy that is still being written.
+                    let error = read.as_ref().err().filter(|_| !polled);
+                    let error = error.filter(|e| proxenos_ipc::custody_refusal(e).is_none());
+                    let error = error.map(ToString::to_string);
+                    failed = error.as_ref().map_or(0, |_| failed.saturating_add(1));
                     let (bytes, refused) = refusals.judge(read, stamp);
                     if let Some(refusal) = refused {
                         tracing::warn!(
@@ -6851,12 +6892,24 @@ impl MeshSupervisor {
                              any, stays; this file installs only once it is fixed"
                         );
                     }
+                    if let (2, Some(error)) = (failed, error) {
+                        tracing::warn!(
+                            target: "mesh",
+                            snapshot = %snapshot_path.display(),
+                            error,
+                            "the member list file cannot be read, so a new list in it is not \
+                             seen, and a grant set from this machine's own files is not handed \
+                             to other machines until it can be read"
+                        );
+                    }
                     if std::mem::take(&mut overdue) {
                         tracing::info!(
                             target: "mesh",
                             snapshot = %snapshot_path.display(),
                             "the read of the snapshot file has ended"
                         );
+                        core.on_late_read(bytes, now_unix());
+                    } else if std::mem::take(&mut beside) {
                         core.on_late_read(bytes, now_unix());
                     } else {
                         core.on_tick(bytes, now_unix());
@@ -6875,6 +6928,8 @@ impl MeshSupervisor {
                         let (read_file, path) = (read_file.clone(), snapshot_path.clone());
                         read_began = tokio::time::Instant::now();
                         reading = Some(tokio::task::spawn_blocking(move || read_file(&path)));
+                    } else if std::mem::take(&mut beside) {
+                        // It has just begun, and is this tick's from here on.
                     } else {
                         if !std::mem::replace(&mut overdue, true) {
                             tracing::warn!(
@@ -8694,6 +8749,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -8844,6 +8900,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10143,6 +10200,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10305,6 +10363,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -10572,6 +10631,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -11522,6 +11582,8 @@ mod tests {
         const SAME_NUMBER: &str = "holds another member list with the same number (2) as the kept \
                                    one; the kept one is used. Sign a newer list to settle it";
         // (case, file, kept, epoch, installed from, refused from, replaced, said)
+        // The same signed list, with a field that this build does not know around it.
+        let two_wrapped = crate::keryx::testing::padded(&two, 4 * 1024 * 1024);
         type Case<'a> = (
             &'a str,
             Option<&'a [u8]>,
@@ -11533,12 +11595,13 @@ mod tests {
             Option<&'a str>,
         );
         #[rustfmt::skip]
-        let cases: [Case<'_>; 13] = [
+        let cases: [Case<'_>; 14] = [
             ("no kept list", Some(&one), None, 1, Some("file"), &[], true, None),
             ("neither", None, None, 0, None, &[], false, None),
             ("kept newer", Some(&one), Some(&two), 2, Some("kept"), &[], false, Some(NEWER)),
             ("kept older", Some(&two), Some(&one), 2, Some("file"), &[], true, None),
             ("the same bytes", Some(&two), Some(&two), 2, Some("file"), &[], false, None),
+            ("one list, other bytes", Some(&two_wrapped), Some(&two), 2, Some("file"), &[], false, None),
             ("one number, two lists", Some(&two_again), Some(&two), 2, Some("kept"), &[], false, Some(SAME_NUMBER)),
             ("no file", None, Some(&two), 2, Some("kept"), &[], false, None),
             ("kept of an old root", Some(&one), Some(&foreign), 1, Some("file"), &["kept"], true, Some(UNSIGNED)),
@@ -12152,6 +12215,7 @@ mod tests {
             keryx_shares: Default::default(),
             refused_list: Default::default(),
             list_polled: Default::default(),
+            poll_list_now: false,
             agent_slots: HashMap::new(),
             inference_rooms: Default::default(),
             agent_dial_flights: DialFlights::default(),
@@ -21151,6 +21215,7 @@ mod tests {
                 keryx_shares: Default::default(),
                 refused_list: Default::default(),
                 list_polled: Default::default(),
+                poll_list_now: false,
                 agent_slots: HashMap::new(),
                 inference_rooms: Default::default(),
                 agent_dial_flights: DialFlights::default(),
@@ -25781,7 +25846,7 @@ mod tests {
                     ..Default::default()
                 }
             }
-            async fn heard(&self, _: MeshId, _: Heard) {}
+            async fn heard(&self, _: MeshId, _: &[u8], _: Heard) {}
             fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
@@ -25804,7 +25869,7 @@ mod tests {
             async fn state(&self, _: MeshId, _: AuthorizedSet) -> State {
                 unreachable!("no proof was accepted")
             }
-            async fn heard(&self, _: MeshId, _: Heard) {}
+            async fn heard(&self, _: MeshId, _: &[u8], _: Heard) {}
             fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
@@ -25830,7 +25895,7 @@ mod tests {
             async fn state(&self, peer: MeshId, set: AuthorizedSet) -> State {
                 self.0.state(peer, set).await
             }
-            async fn heard(&self, _: MeshId, _: Heard) {}
+            async fn heard(&self, _: MeshId, _: &[u8], _: Heard) {}
             fn ask_again(&self, _: MeshId, _: Duration) {}
         }
 
@@ -26122,7 +26187,7 @@ mod tests {
                     ..Default::default()
                 }
             }
-            async fn heard(&self, _: MeshId, heard: Heard) {
+            async fn heard(&self, _: MeshId, _: &[u8], heard: Heard) {
                 if let Heard::State(state) = heard {
                     self.0.lock().unwrap().push(state);
                 }
@@ -26622,13 +26687,21 @@ mod tests {
                     ("revocation: not decodable", raw.revocation(vec![0xff; 3])),
                     ("revocation: a UUID", raw.revocation(revoking("no-uuid"))),
                 ] {
-                    let refused = raw.list(in_force + 2, V3, Some(revocation));
+                    let refused = raw.list(in_force + 2, V3, Some(revocation.clone()));
                     let refused = rig.try_install(&refused, source, now_unix());
                     assert!(
                         matches!(refused, InstallDisposition::Invalid { .. }),
                         "{at}"
                     );
                     assert!(rig.keryx_seat().behind(), "{at} {source}");
+                    // One more, with a lower number: the highest one counts.
+                    let lower = raw.list(in_force, V3, Some(revocation));
+                    let lower = rig.try_install(&lower, source, now_unix());
+                    assert!(matches!(lower, InstallDisposition::Invalid { .. }), "{at}");
+                    assert!(
+                        rig.keryx_seat().behind(),
+                        "{at} {source}: a lower one after it"
+                    );
                     for (step, behind) in [(1, true), (2, false)] {
                         let next = raw.list(in_force + step, V3, None);
                         assert!(rig.try_install(&next, source, now_unix()).installed());
@@ -26701,10 +26774,16 @@ mod tests {
                 let polled = move || *polled.lock().unwrap();
                 let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let fails = Arc::new(std::sync::atomic::AtomicBool::new(case == "failed"));
+                let first_read = Arc::new(Mutex::new(None));
                 let read_file = {
                     let (reads, fails) = (reads.clone(), fails.clone());
+                    let first_read = first_read.clone();
                     move |path: &Path| -> SnapshotRead {
                         reads.fetch_add(1, Ordering::SeqCst);
+                        let now = tokio::time::Instant::now();
+                        first_read.lock().unwrap().get_or_insert(now);
+                        // A read can take its time: what is copied meanwhile is not in it.
+                        std::thread::sleep(Duration::from_millis(50));
                         if fails.load(Ordering::SeqCst) {
                             let denied = std::io::ErrorKind::PermissionDenied;
                             return (Err(denied.into()), None);
@@ -26735,10 +26814,181 @@ mod tests {
                 wait("a poll that counts", &|| polled().is_some()).await;
                 let first = polled().unwrap();
                 assert!(first >= began);
+                if case != "failed" {
+                    let read = first_read.lock().unwrap().unwrap();
+                    assert!(first <= read, "{case}: the end of the read counts");
+                }
                 wait("the next one", &|| polled().is_some_and(|at| at > first)).await;
                 stop.cancel();
                 run.await.unwrap();
             }
+        }
+
+        /// P1. When a set is installed the list file is read at once, beside the ticks, so
+        /// that the set can be given to others. A read that began before does not do: there
+        /// is one more after it, and never two at a time.
+        #[tokio::test]
+        async fn an_installed_set_has_the_list_file_read_at_once() {
+            let (root, id_self) = (MeshRoot::generate(), random_secret());
+            let id_self = *id_self.public().as_bytes();
+            let dir = custody_tempdir();
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(id_self, SELF_UUID)], &[]);
+            let paths = write_paths(dir.path(), &root, &list(1));
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.poll_interval = Duration::from_secs(3600);
+            let supervisor = MeshSupervisor::start(cfg).await.unwrap();
+            let polled_after = supervisor.list_was_polled_after();
+            let sweep = supervisor.grant_sweep_client();
+            let set = supervisor.core.authorized.clone();
+            // Each read waits until the test lets it go on.
+            let (go, gate) = std::sync::mpsc::channel::<()>();
+            let gate = Arc::new(Mutex::new(gate));
+            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let read_file = {
+                let reads = reads.clone();
+                move |path: &Path| -> SnapshotRead {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    let alone = gate.try_lock().expect("never two at a time");
+                    alone.recv().unwrap();
+                    read_snapshot(path)
+                }
+            };
+            let wait = async |what: &str, done: &dyn Fn() -> bool| {
+                let waited = tokio::time::timeout(Duration::from_secs(20), async {
+                    while !done() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                });
+                waited.await.unwrap_or_else(|_| panic!("never: {what}"));
+            };
+            let stop = CancellationToken::new();
+            let run = tokio::spawn(supervisor.run_reading(stop.clone(), read_file));
+            wait("the first tick's read", &|| {
+                reads.load(Ordering::SeqCst) == 1
+            })
+            .await;
+
+            // The set comes while a read runs that began before it, and a newer list with it.
+            let installed_at = Some(tokio::time::Instant::now());
+            std::fs::write(&paths.snapshot, list(2)).unwrap();
+            sweep.grant_set_installed().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(
+                reads.load(Ordering::SeqCst),
+                1,
+                "it waits for the one that runs"
+            );
+            go.send(()).unwrap();
+            wait("the read for the set", &|| {
+                reads.load(Ordering::SeqCst) == 2
+            })
+            .await;
+            assert!(!polled_after(installed_at), "the first one began before");
+            go.send(()).unwrap();
+            wait("the poll that counts", &|| polled_after(installed_at)).await;
+            wait("the list", &|| set.read().unwrap().epoch() == 2).await;
+
+            // And with no read under way, at once.
+            let installed_at = Some(tokio::time::Instant::now());
+            sweep.grant_set_installed().await;
+            wait("the read for the next set", &|| {
+                reads.load(Ordering::SeqCst) == 3
+            })
+            .await;
+            go.send(()).unwrap();
+            wait("the poll for the next set", &|| polled_after(installed_at)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(reads.load(Ordering::SeqCst), 3, "no more than that");
+            stop.cancel();
+            run.await.unwrap();
+        }
+
+        /// A list file that cannot be read keeps a new set back, so a person must hear of
+        /// it: once, from the second failure in a row on, and once more after it was read.
+        #[tokio::test]
+        async fn a_list_file_that_cannot_be_read_is_warned_about_once() {
+            let (root, id_self) = (MeshRoot::generate(), random_secret());
+            let id_self = *id_self.public().as_bytes();
+            let dir = custody_tempdir();
+            let list = snapshot_bytes(&root, 1, &[(id_self, SELF_UUID)], &[]);
+            let paths = write_paths(dir.path(), &root, &list);
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.poll_interval = Duration::from_millis(20);
+            let supervisor = MeshSupervisor::start(cfg).await.unwrap();
+            let warns = crate::carrier::testing::Warns::default();
+            let _logged = tracing::subscriber::set_default(warns.clone());
+            // What each read finds: one failure alone, a missing file, then failures, a good
+            // read, and failures again.
+            let plan = b"fgfmffffgffff";
+            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let read_file = {
+                let (reads, seen, warns) = (reads.clone(), seen.clone(), warns.clone());
+                move |path: &Path| -> SnapshotRead {
+                    let n = reads.fetch_add(1, Ordering::SeqCst);
+                    let said = warns.said();
+                    let said = said.iter().filter(|line| line.contains("cannot be read"));
+                    seen.lock().unwrap().push(said.count());
+                    match plan.get(n) {
+                        Some(b'f') => (Err(std::io::ErrorKind::PermissionDenied.into()), None),
+                        Some(b'm') => (Err(std::io::ErrorKind::NotFound.into()), None),
+                        _ => read_snapshot(path),
+                    }
+                }
+            };
+            let stop = CancellationToken::new();
+            let run = tokio::spawn(supervisor.run_reading(stop.clone(), read_file));
+            let waited = tokio::time::timeout(Duration::from_secs(20), async {
+                while seen.lock().unwrap().len() <= plan.len() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            waited.await.expect("the reads go on");
+            stop.cancel();
+            run.await.unwrap();
+            // Before each read, how often it was said.
+            let seen = seen.lock().unwrap()[..=plan.len()].to_vec();
+            assert_eq!(seen, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2]);
+        }
+
+        /// The same signed list in other bytes is no event: no row, no WARN, and the bytes
+        /// that are here stay.
+        #[tokio::test]
+        async fn the_same_list_in_other_bytes_is_no_event() {
+            let (mut core, root, ids, mut rows) = three_members().await;
+            let list = members_of(&root, 4, &ids);
+            assert!(
+                core.try_install(&list, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+            while rows.try_recv().is_ok() {}
+            let warns = crate::carrier::testing::Warns::default();
+            let _logged = tracing::subscriber::set_default(warns.clone());
+            let wrapped = keryx::testing::padded(&list, 4 * 1024 * 1024);
+            for source in [
+                SnapshotSource::File,
+                SnapshotSource::Coordinator,
+                SnapshotSource::Peer(ids[1]),
+            ] {
+                let same = core.try_install(&wrapped, source, now_unix());
+                assert!(
+                    matches!(same, InstallDisposition::AlreadyCurrent { epoch: 4 }),
+                    "{source}: {same:?}"
+                );
+            }
+            assert!(rows.try_recv().is_err(), "a row");
+            assert_eq!(warns.said(), Vec::<String>::new());
+            assert_eq!(
+                core.installed.read().unwrap().bytes.as_deref(),
+                Some(&list[..])
+            );
+            // Another list with that number is still refused.
+            let other = core.try_install(
+                &members_of(&root, 4, &ids[..2]),
+                SnapshotSource::File,
+                now_unix(),
+            );
+            assert!(matches!(other, InstallDisposition::RollbackRefused { .. }));
         }
     }
 }

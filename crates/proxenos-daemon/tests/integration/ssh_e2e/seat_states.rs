@@ -18,6 +18,74 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+/// P1, with the default poll of 5 s. A new list and a new set, copied to one machine one
+/// right after the other, are in force on the other within seconds, also if only the
+/// machine that has them can dial. Before, the first question came before the set could be
+/// given, and the next one 30 s later, or after 10 minutes.
+#[tokio::test]
+async fn a_new_list_and_set_reach_the_other_proxd_within_seconds() -> Result<()> {
+    const POLL: Duration = Duration::from_secs(5);
+    let _serial = serial_guard().await;
+    let root = MeshRoot::generate();
+    let dirs = [state_tempdir()?, state_tempdir()?];
+    let subject = "00000000-0000-4000-8000-0000000000aa";
+    let mut members = Vec::new();
+    for ((_, dir), uuid) in dirs.iter().zip([TARGET, DIALER]) {
+        let mesh = dir.path().join("mesh");
+        let id = load_or_create_transport_key(&mesh.join("transport.key"))?.endpoint_id();
+        let key = load_or_create_capability_key(&mesh.join("capability.key"))?;
+        members.push((id, uuid, key.public_bytes().to_vec()));
+    }
+    let first = grant_set_bytes(&root, subject, 1, true);
+    let mut paths = Vec::new();
+    for (_, dir) in &dirs {
+        let mesh = dir.path().join("mesh");
+        std::fs::write(mesh.join("grant-set.bin"), &first)?;
+        let files = ["root-pub.sec1", "snapshot.bin"].map(|name| mesh.join(name));
+        std::fs::write(&files[0], root.root_public_sec1())?;
+        std::fs::write(&files[1], snapshot_bytes_with_keys(&root, &members))?;
+        paths.push(files);
+    }
+    let config = |[root_pub, snapshot]: &[std::path::PathBuf; 2]| {
+        format!(
+            "[mesh]\nroot_pub_path = {root_pub:?}\nsnapshot_path = {snapshot:?}\n\
+             verifier_policy = \"allow-dev-software\"\nrelay_urls = []\nlan_discovery = false\n"
+        )
+    };
+    let [target, dialer] = dirs;
+    write_config(target.1.path(), &config(&paths[0]))?;
+    let mut target = LiveDaemon::spawn_prepared(target, &[]).await?;
+    open_session(&mut target).await?;
+    let hints = dial_hints(&wait_installed(&mut target, TARGET).await?.bound_addrs);
+    let peer = format!(
+        "\n[[mesh.peers]]\nendpoint_id = \"{}\"\ndirect_hints = {hints:?}\n",
+        proxenos_types::hex(&members[0].0),
+    );
+    write_config(dialer.1.path(), &(config(&paths[1]) + &peer))?;
+    let giver = dialer.1.path().join("mesh");
+    let mut dialer = LiveDaemon::spawn_prepared(dialer, &[]).await?;
+    open_session(&mut dialer).await?;
+    for seat in [&mut dialer, &mut target] {
+        wait_grant_seq(seat, 1, Instant::now()).await?;
+    }
+    // Past the exchange at the start.
+    tokio::time::sleep(POLL).await;
+
+    std::fs::write(&paths[1][1], snapshot_bytes_at(&root, 2, &members))?;
+    std::fs::write(
+        giver.join("grant-set.bin"),
+        grant_set_bytes(&root, subject, 2, false),
+    )?;
+    wait_grant_seq(&mut dialer, 2, Instant::now()).await?;
+    let began = Instant::now();
+    wait_grant_seq(&mut target, 2, began).await?;
+    let took = began.elapsed();
+    ensure!(took < Duration::from_secs(20), "it took {took:?}");
+    let status = mesh_status(&mut target).await?;
+    ensure!(status.installed_epoch == 2, "{status:?}");
+    Ok(())
+}
+
 /// Each names the other and says that it has the same list and the same set. Only one of
 /// them can dial: the other learns it from the exchange that it accepted.
 #[tokio::test]
@@ -50,7 +118,9 @@ async fn two_proxd_show_that_the_other_has_the_same_list_and_set() -> Result<()>
          relay_urls = []\nlan_discovery = false\n"
     );
     let [target, dialer] = dirs;
-    write_config(target.1.path(), &mesh)?;
+    // One of the two hands nothing on, the other says nothing about it.
+    let off = format!("{mesh}serve_signed_state = false\n");
+    write_config(target.1.path(), &off)?;
     let mut target = LiveDaemon::spawn_prepared(target, &[]).await?;
     open_session(&mut target).await?;
     let hints = dial_hints(&wait_installed(&mut target, TARGET).await?.bound_addrs);
@@ -85,6 +155,8 @@ async fn two_proxd_show_that_the_other_has_the_same_list_and_set() -> Result<()>
             if has(&member.list, 1) && has(&member.set, 4) {
                 ensure!(member.last_exchange_at_unix.is_some(), "{member:?}");
                 ensure!(member.posture == "off", "{member:?}");
+                let gives = Some(other == DIALER);
+                ensure!(member.serves_signed_state == gives, "{member:?}");
                 break;
             }
             ensure!(Instant::now() < deadline, "{other}: {member:?}");

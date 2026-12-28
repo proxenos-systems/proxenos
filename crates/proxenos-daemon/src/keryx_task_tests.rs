@@ -11,7 +11,8 @@ use proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
 use proxenos_mesh::KeryxHandler as _;
 use proxenos_mesh::keryx::Heard;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityKey, GRANT_SET_PROFILE_V1, MeshRoot, verify_grant_set,
+    AuthorizedSet, CapabilityKey, GRANT_SET_PROFILE_V1, MeshRoot, VerifiedGrantSet,
+    verify_grant_set,
 };
 use proxenos_proto::ipc::{MemberSignedStateProto, SignedArtifactStateProto};
 use tokio::sync::{mpsc, oneshot};
@@ -72,13 +73,16 @@ impl Fleet {
         fleet
     }
 
-    fn install(&self, seq: u64) {
+    fn set(&self, seq: u64) -> VerifiedGrantSet {
         let set = self
             .root
             .sign_grant_set(GRANT_SET_PROFILE_V1, seq, NOW, None, None, vec![])
             .unwrap();
-        let set = verify_grant_set(&set, &self.root.root_public_sec1(), &uuid(1)).unwrap();
-        self.plane.install_if_greater(set);
+        verify_grant_set(&set, &self.root.root_public_sec1(), &uuid(1)).unwrap()
+    }
+
+    fn install(&self, seq: u64) {
+        self.plane.install_if_greater(self.set(seq));
     }
 
     /// What a member says that has exactly what this seat has.
@@ -99,7 +103,7 @@ impl Fleet {
 
     fn ended(&self, n: u8, how: Outcome) {
         let key = self.keys[usize::from(n) - 1].as_ref().unwrap();
-        self.asked.ended(endpoint(n), key, how);
+        self.asked.ended(&self.plane, endpoint(n), key, how);
     }
 
     fn look(&self, connected: &[u8]) {
@@ -227,6 +231,33 @@ fn a_members_word_against_what_decides_here_table() {
                 "",
                 true,
                 word("newer", at(own + 1), ""),
+            ),
+            (
+                "higher, not saved",
+                Said::NotSaved,
+                own + 1,
+                &other,
+                "",
+                true,
+                word("not_saved", at(own + 1), ""),
+            ),
+            (
+                "higher, not saved, away",
+                Said::NotSaved,
+                own + 1,
+                &other,
+                "",
+                false,
+                word("not_confirmed", at(own + 1), ""),
+            ),
+            (
+                "lower, not saved",
+                Said::NotSaved,
+                own - 1,
+                &other,
+                "",
+                true,
+                word("older", at(own - 1), ""),
             ),
             (
                 "the number, another content",
@@ -365,6 +396,7 @@ impl Clock {
             own: Own {
                 files: [Some([1; 32]), None],
                 takes_sets: true,
+                gives_set: true,
             },
             handed_over: [None; 2],
             connected: vec![],
@@ -597,6 +629,19 @@ async fn a_member_whose_file_was_not_taken_is_asked_again_at_its_time() {
     clock.again.insert(2, clock.start + Duration::from_secs(35));
     assert_eq!(clock.next(5, 2), 35);
 
+    // An answer that comes before that time does not put it off: the difference is left.
+    let mut clock = Clock::new(1, &[2]);
+    assert_eq!(clock.look(0), [2]);
+    clock.answers.insert(2, 1);
+    clock.again.insert(2, clock.start + Duration::from_secs(35));
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.look(1), [0; 0]);
+    clock.answers.insert(2, 2);
+    assert_eq!(clock.next(10, 2), 35);
+    clock.answers.insert(2, 3);
+    clock.due.ended(clock.start, &endpoint(2), None);
+    assert_eq!(clock.next(36, 2), 36 + 600, "once");
+
     // A word for a later time than this seat's own question leaves that as it is.
     let mut clock = Clock::new(1, &[2]);
     assert_eq!(clock.look(0), [2]);
@@ -701,6 +746,7 @@ async fn two_seats_share_their_exchanges() {
     let one = Fleet::new(2);
     let two = Fleet::at(2, MeshRoot::generate(), one.keys.clone());
     *two.membership.write().unwrap() = one.plane.membership();
+    let keys = [0, 1].map(|n| one.keys[n].clone().unwrap());
     let fleets = [one, two];
     let mut handlers = Vec::new();
     for (fleet, dir) in fleets.iter().zip(&dirs) {
@@ -713,20 +759,22 @@ async fn two_seats_share_their_exchanges() {
     let mut tasks = JoinSet::new();
     for (this, other) in [(0, 1), (1, 0)] {
         let (state, theirs) = (fleets[this].state(), fleets[other].state());
-        let (dialed, count) = (handlers[other].clone(), count.clone());
+        let (dialed, count, keys) = (handlers[other].clone(), count.clone(), keys.clone());
         tasks.spawn(ask_members(
             fleets[this].plane.clone(),
             fleets[this].asked.clone(),
             true,
             move || async move { HashSet::from([endpoint(other as u8 + 1)]) },
             || [false; 2],
+            || false,
             move |_| {
                 count.fetch_add(1, Ordering::SeqCst);
                 let (dialed, state, theirs) = (dialed.clone(), state.clone(), theirs.clone());
+                let key = keys[this].clone();
                 async move {
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     dialed
-                        .heard(endpoint(this as u8 + 1), Heard::State(state))
+                        .heard(endpoint(this as u8 + 1), &key, Heard::State(state))
                         .await;
                     Ok(theirs)
                 }
@@ -748,8 +796,9 @@ async fn an_exchange_that_the_member_dialed_counts() {
     let dir = tempfile::tempdir().unwrap();
     let fleet = Fleet::new(3);
     let handler = handler(&fleet, dir.path()).await;
+    let key = |n: usize| fleet.keys[n - 1].clone().unwrap();
     handler
-        .heard(endpoint(2), Heard::State(fleet.state()))
+        .heard(endpoint(2), &key(2), Heard::State(fleet.state()))
         .await;
     assert_eq!(fleet.states.answers(&endpoint(2)), 1);
     let entry = fleet.entry(2);
@@ -758,7 +807,7 @@ async fn an_exchange_that_the_member_dialed_counts() {
     assert_eq!(entry.posture, "on");
 
     handler
-        .heard(endpoint(3), Heard::Refused(Some("expired")))
+        .heard(endpoint(3), &key(3), Heard::Refused(Some("expired")))
         .await;
     assert_eq!(fleet.entry(3).set, word("not_confirmed", None, "expired"));
     let list = fleet.plane.membership();
@@ -847,6 +896,7 @@ async fn the_places_are_bounded_and_come_back() {
             async move { connected }
         },
         || [false; 2],
+        || false,
         {
             let under_way = under_way.clone();
             move |peer| {
@@ -1005,6 +1055,7 @@ async fn a_seat_without_a_proof_asks_nobody() {
             has_key,
             || async { HashSet::new() },
             || [false; 2],
+            || false,
             |peer| async move { panic!("asked {peer}") },
             stop.clone(),
         ));
@@ -1030,6 +1081,7 @@ async fn a_keyless_member_is_shown_and_not_asked() {
         true,
         || async { HashSet::new() },
         || [false; 2],
+        || false,
         {
             let asked = asked.clone();
             move |peer| {
@@ -1048,7 +1100,8 @@ async fn a_keyless_member_is_shown_and_not_asked() {
 }
 
 /// A member that had not saved its new list or set when it answered is asked again after
-/// 30 s, once for each regular question; whichever side dialed.
+/// 30 s, once for the same files, whichever side dialed; also if it was to be asked again
+/// a moment ago for another cause, and again for the next file.
 #[tokio::test(start_paused = true)]
 async fn a_member_that_had_not_saved_is_asked_again_once() {
     for of_list in [true, false] {
@@ -1057,6 +1110,8 @@ async fn a_member_that_had_not_saved_is_asked_again_once() {
         let mut state = fleet.state();
         fleet.ended(2, answered(&state));
         assert_eq!(fleet.asked.again(&all), HashMap::new(), "it has saved both");
+        fleet.asked.ask_again(endpoint(2), Duration::from_secs(5));
+        tokio::time::advance(Duration::from_secs(6)).await;
 
         let file = if of_list {
             &mut state.list
@@ -1076,8 +1131,55 @@ async fn a_member_that_had_not_saved_is_asked_again_once() {
         }
         tokio::time::advance(AGAIN).await;
         fleet.ended(2, answered(&state));
+        assert_eq!(fleet.asked.again(&all), first, "for hours: list {of_list}");
+        // Nothing that the member says begins it anew: not that it has saved the file
+        // meanwhile, and not a file that is not in force here.
+        let not_saved = |state: &mut State, hash: Option<Vec<u8>>| {
+            let file = if of_list {
+                &mut state.list
+            } else {
+                &mut state.set
+            };
+            let file = file.as_mut().unwrap();
+            file.set_standing(keryx::Standing::NotSaved);
+            file.payload_sha256 = hash.unwrap_or_else(|| file.payload_sha256.clone());
+        };
+        fleet.ended(2, answered(&fleet.state()));
+        fleet.ended(2, answered(&state));
+        assert_eq!(fleet.asked.again(&all), first, "in turn: list {of_list}");
+        not_saved(&mut state, Some(vec![9; 32]));
+        fleet.ended(2, answered(&state));
+        assert_eq!(fleet.asked.again(&all), first, "invented: list {of_list}");
+        // A file that comes into force here later counts from then on, also if the member
+        // named it before.
+        let new_list = list(&fleet.root, EPOCH + 1, &fleet.keys);
+        let new_set = fleet.set(SEQ + 1);
+        let new = if of_list {
+            new_list.hashes().unwrap().payload
+        } else {
+            new_set.payload_sha256()
+        };
+        not_saved(&mut state, Some(new.to_vec()));
+        fleet.ended(2, answered(&state));
+        assert_eq!(
+            fleet.asked.again(&all),
+            first,
+            "not here yet: list {of_list}"
+        );
+        if of_list {
+            *fleet.membership.write().unwrap() = new_list;
+        } else {
+            fleet.plane.install_if_greater(new_set);
+        }
+        let mut state = fleet.state();
+        not_saved(&mut state, None);
+        fleet.ended(2, answered(&state));
         let next = HashMap::from([(endpoint(2), Instant::now() + PAUSE)]);
-        assert_eq!(fleet.asked.again(&all), next, "list {of_list}");
+        assert_eq!(
+            fleet.asked.again(&all),
+            next,
+            "a new file here: list {of_list}"
+        );
     }
 }
 
@@ -1096,6 +1198,7 @@ async fn the_task_warns_about_who_has_not_confirmed() {
             has_key,
             || async { HashSet::from([endpoint(2), endpoint(4)]) },
             || [false; 2],
+            || false,
             move |peer| {
                 let answer = answer.clone();
                 async move {
@@ -1152,4 +1255,220 @@ fn an_older_build_is_suspected_only_while_connected() {
     fleet.look(&[2]);
     fleet.ended(2, Outcome::Failed);
     assert!(!fleet.entry(2).older_build_suspected);
+}
+
+/// What a member had not saved may be gone when it is back: the answer from before does not
+/// come back with its connection, only with a new answer.
+#[test]
+fn what_was_not_saved_does_not_come_back_with_the_connection() {
+    let fleet = Fleet::new(2);
+    let mut state = fleet.state();
+    state
+        .set
+        .as_mut()
+        .unwrap()
+        .set_standing(keryx::Standing::NotSaved);
+    fleet.look(&[2]);
+    fleet.ended(2, answered(&state));
+    assert_eq!(fleet.entry(2).set, word("not_saved", Some(SEQ), ""));
+    for connected in [&[][..], &[2]] {
+        fleet.look(connected);
+        let entry = fleet.entry(2);
+        assert_eq!(entry.set, word("not_confirmed", None, ""), "{connected:?}");
+        assert_eq!(
+            entry.list,
+            word("in_force", Some(EPOCH), ""),
+            "it was saved"
+        );
+    }
+    fleet.ended(2, answered(&state));
+    assert_eq!(fleet.entry(2).set, word("not_saved", Some(SEQ), ""));
+}
+
+/// The end of a try that began under a member's old key changes nothing of what the member
+/// said under its new one, and does not put off the next question.
+#[tokio::test(start_paused = true)]
+async fn an_end_under_an_old_key_changes_nothing() {
+    let fleet = Fleet::new(2);
+    let old = fleet.keys[1].clone().unwrap();
+    let new = CapabilityKey::generate().public_bytes().to_vec();
+    let keys = [fleet.keys[0].clone(), Some(new.clone())];
+    *fleet.membership.write().unwrap() = list(&fleet.root, EPOCH + 1, &keys);
+    let ends = |key: &[u8], how| fleet.asked.ended(&fleet.plane, endpoint(2), key, how);
+    // The first answer under the new key may come before the task's next look.
+    for looked in [false, true] {
+        if looked {
+            fleet.look(&[2]);
+        }
+        ends(&new, answered(&fleet.state()));
+        for how in [
+            Outcome::Failed,
+            Outcome::ProofRefused("expired"),
+            answered(&State::default()),
+        ] {
+            ends(&old, how);
+            let entry = fleet.entry(2);
+            assert_eq!(entry.set, word("in_force", Some(SEQ), ""), "{looked}");
+        }
+    }
+
+    // Fewer answers than before: the member has another key, and is asked, not left alone.
+    let mut clock = Clock::new(1, &[2]);
+    clock.answers.insert(2, 3);
+    assert_eq!(clock.look(0), [2]);
+    clock.ended(1, 2, &Outcome::Failed);
+    clock.answers.insert(2, 0);
+    assert_eq!(clock.next(2, 2), 31, "its own pause, not 600 s");
+}
+
+/// P1. While this seat's set waits for a poll of the list's file nobody is asked, for 10 s
+/// at most; when it can be given, everybody is, at once.
+#[tokio::test(start_paused = true)]
+async fn a_new_set_is_asked_about_when_it_can_be_given() {
+    let fleet = Fleet::new(3);
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let start = Instant::now();
+    let stop = CancellationToken::new();
+    let task = tokio::spawn(ask_members(
+        fleet.plane.clone(),
+        fleet.asked.clone(),
+        true,
+        || async { HashSet::from([endpoint(2), endpoint(3)]) },
+        || [false; 2],
+        {
+            let waits = waits.clone();
+            move || waits.load(Ordering::SeqCst)
+        },
+        {
+            let (asked, answer) = (asked.clone(), fleet.state());
+            move |_| {
+                asked.lock().unwrap().push(start.elapsed().as_secs());
+                let answer = answer.clone();
+                async move { Ok(answer) }
+            }
+        },
+        stop.clone(),
+    ));
+    let sleep = |secs| tokio::time::sleep(Duration::from_secs(secs));
+    let took = || std::mem::take(&mut *asked.lock().unwrap());
+    sleep(1).await;
+    assert_eq!(took(), [0, 0]);
+    // A list and a set, copied together; the poll comes 5 s later.
+    waits.store(true, Ordering::SeqCst);
+    fleet.install(SEQ + 1);
+    sleep(5).await;
+    assert_eq!(took(), [0; 0]);
+    waits.store(false, Ordering::SeqCst);
+    sleep(2).await;
+    assert_eq!(took().len(), 2);
+    // The list's file cannot be read: a new list must not wait for it for ever.
+    waits.store(true, Ordering::SeqCst);
+    fleet.install(SEQ + 2);
+    sleep(10).await;
+    assert_eq!(took(), [0; 0]);
+    sleep(3).await;
+    assert_eq!(took().len(), 2, "after 10 s");
+    sleep(60).await;
+    assert_eq!(took(), [0; 0]);
+    waits.store(false, Ordering::SeqCst);
+    sleep(2).await;
+    assert_eq!(
+        took().len(),
+        2,
+        "it can be read, and that counts as a change"
+    );
+    stop.cancel();
+    task.await.unwrap();
+}
+
+/// A set waits until the poll came after its own time, and until that time was told.
+#[test]
+fn a_set_waits_for_its_time_and_for_a_poll_after_it() {
+    let fleet = Fleet::new(2);
+    let sets = crate::grants::SetRecord::default();
+    let waits = |polled: bool| set_waits(&fleet.plane, &sets, |_| polled);
+    assert!(waits(true), "the install has not told it yet");
+    let set = fleet.plane.installed().unwrap();
+    sets.set_in_force(keryx::SetToGive {
+        bytes: Arc::from([0_u8; 1]),
+        seq: set.seq(),
+        payload_sha256: set.payload_sha256(),
+        installed_at: Some(Instant::now()),
+    });
+    assert!(waits(false) && !waits(true));
+    fleet.install(SEQ + 1);
+    assert!(waits(true), "what was told is of the set before");
+}
+
+/// A certificate that has expired, or a list that names no key for this seat: the cause is
+/// here, so this seat is what a person is told to look at, and nobody is asked.
+#[tokio::test(start_paused = true)]
+async fn a_seat_that_can_prove_nothing_says_so_itself() {
+    let now = crate::grants::now_unix();
+    let fleet = Fleet::new(2);
+    let listed = |issued: u64, own_key: Vec<u8>| {
+        let keys = [own_key, fleet.keys[1].clone().unwrap()];
+        let certs: Vec<_> = (1..=2)
+            .zip(keys)
+            .map(|(n, key)| cert(&fleet.root, endpoint(n), &uuid(n), key, issued))
+            .collect();
+        let list = fleet.root.sign_snapshot(EPOCH + 1, &certs, &[]).unwrap();
+        authorized(&list.encode_to_vec(), &fleet.root, issued)
+    };
+    let own = fleet.keys[0].clone().unwrap();
+    for (list, reason) in [
+        (listed(now - 31 * DAY, own), "unknown_issuer"),
+        (listed(now, vec![]), "issuer_has_no_capability_key"),
+    ] {
+        *fleet.membership.write().unwrap() = list;
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(ask_members(
+            fleet.plane.clone(),
+            fleet.asked.clone(),
+            true,
+            || async { HashSet::new() },
+            || [false; 2],
+            || false,
+            |peer| async move { panic!("asked {peer}") },
+            stop.clone(),
+        ));
+        tokio::time::sleep(LOOK * 3).await;
+        assert_eq!(fleet.entry(2).set, word("not_confirmed", None, reason));
+        stop.cancel();
+        task.await.unwrap();
+    }
+}
+
+/// A seat that can take sets from now on asks everybody at once: what it was told before,
+/// it could not use.
+#[tokio::test(start_paused = true)]
+async fn a_seat_asks_again_when_it_can_take_sets() {
+    let fleet = Fleet::new(2);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let stop = CancellationToken::new();
+    let task = tokio::spawn(ask_members(
+        fleet.plane.clone(),
+        fleet.asked.clone(),
+        true,
+        || async { HashSet::from([endpoint(2)]) },
+        || [false; 2],
+        || false,
+        {
+            let (asked, answer) = (asked.clone(), fleet.state());
+            move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                let answer = answer.clone();
+                async move { Ok(answer) }
+            }
+        },
+        stop.clone(),
+    ));
+    tokio::time::sleep(LOOK * 10).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    fleet.plane.open_to_peers(None);
+    tokio::time::sleep(LOOK * 2).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    stop.cancel();
+    task.await.unwrap();
 }

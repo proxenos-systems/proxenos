@@ -50,6 +50,14 @@ export function enforces(m: MemberSignedStateView): string {
     : "enforces: not known";
 }
 
+/** A machine's two cells: the answer and the lines of small type under it. */
+export function cells(m: MemberSignedStateView): Record<"list" | "set", [string, ...string[]]> {
+  return {
+    list: [answer(m.list), detail(m.list)],
+    set: [answer(m.set), detail(m.set), enforces(m)],
+  };
+}
+
 /** The line above the table. No members is not always "alone in the list": a proxd from
  * before future/0102 sends none, and the answer does not tell the two apart. */
 export function confirmedLine(
@@ -97,7 +105,7 @@ export function lastHeardText(m: MemberSignedStateView, evaluatedAt: string): st
 export function notes(m: MemberSignedStateView): string[] {
   return [
     ...(m.serves_signed_state === false
-      ? ["It does not hand on the grant set to other machines."]
+      ? ["It does not hand on the member list or the grant set to other machines."]
       : []),
     ...(m.older_build_suspected ? ["Seems to run an older version of Proxenos."] : []),
   ];

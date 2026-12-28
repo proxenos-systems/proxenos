@@ -73,6 +73,15 @@ pub(super) fn snapshot_bytes_with_keys(
     root: &MeshRoot,
     members: &[([u8; 32], &str, Vec<u8>)],
 ) -> Vec<u8> {
+    snapshot_bytes_at(root, 1, members)
+}
+
+/// The same as list `epoch`.
+pub(super) fn snapshot_bytes_at(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str, Vec<u8>)],
+) -> Vec<u8> {
     let certs: Vec<_> = members
         .iter()
         .map(|(ep, dev, key)| {
@@ -96,7 +105,7 @@ pub(super) fn snapshot_bytes_with_keys(
             .expect("mint cert")
         })
         .collect();
-    root.sign_snapshot(1, &certs, &[])
+    root.sign_snapshot(epoch, &certs, &[])
         .expect("sign snapshot")
         .encode_to_vec()
 }

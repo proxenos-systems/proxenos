@@ -50,6 +50,11 @@ const PAUSE: Duration = Duration::from_secs(30);
 const CONNECTED_AT_A_TIME: usize = 4;
 const OTHERS_AT_A_TIME: usize = 2;
 
+/// How long nobody is asked while this seat's set waits for a poll of the member list's
+/// file ([`set_waits`]). The poll normally ends within milliseconds; one that cannot read
+/// the file must not hold back a new list.
+const LIST_POLL_WAIT: Duration = Duration::from_secs(10);
+
 /// The longest wait after a file that a member handed over, before the others are asked.
 const WAIT_MAX_MS: u64 = 5000;
 
@@ -60,9 +65,12 @@ const OWN_REFUSAL_WARN_EVERY: Duration = Duration::from_secs(3600);
 pub(crate) struct Asked {
     states: Arc<SeatStates>,
     warned: Mutex<HashMap<&'static str, Instant>>,
-    /// When a member is to be asked again: it has a file that this seat could not take, or
-    /// one that it had not saved yet.
+    /// When a member is to be asked again: the two have different files, or it has one that
+    /// it had not saved yet.
     again: Mutex<HashMap<MeshId, Instant>>,
+    /// The list and the set in force here that a member had not saved when it was last
+    /// asked again for that, by payload hash.
+    not_saved: Mutex<HashMap<MeshId, [Option<[u8; 32]>; 2]>>,
     /// The payload hashes of the last list and the last set that members handed over.
     handed_over: Mutex<[Option<[u8; 32]>; 2]>,
 }
@@ -73,6 +81,7 @@ impl Asked {
             states,
             warned: Mutex::default(),
             again: Mutex::default(),
+            not_saved: Mutex::default(),
             handed_over: Mutex::default(),
         }
     }
@@ -88,28 +97,45 @@ impl Asked {
         self.handed_over()[1] = Some(payload_sha256);
     }
 
-    fn handed_over(&self) -> MutexGuard<'_, [Option<[u8; 32]>; 2]> {
+    pub(crate) fn handed_over(&self) -> MutexGuard<'_, [Option<[u8; 32]>; 2]> {
         self.handed_over
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `peer` has a file that this seat could not take now.
+    /// A difference with `peer` is left. An earlier time that is still to come stays.
     pub(crate) fn ask_again(&self, peer: MeshId, after: Duration) {
+        let now = Instant::now();
         let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
-        again.insert(peer, Instant::now() + after);
+        let at = again.entry(peer).or_insert(now + after);
+        if *at <= now || *at > now + after {
+            *at = now + after;
+        }
     }
 
     /// The word of [`Self::ask_again`] for each member of `list`; the others' is
     /// forgotten.
     fn again(&self, list: &AuthorizedSet) -> HashMap<MeshId, Instant> {
+        let mut not_saved = self
+            .not_saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        not_saved.retain(|peer, _| list.contains(peer));
+        drop(not_saved);
         let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
         again.retain(|peer, _| list.contains(peer));
         again.clone()
     }
 
-    /// An exchange with `peer`, whose certificate has the capability key `key`, ended.
-    pub(crate) fn ended(&self, peer: MeshId, key: &[u8], how: Outcome) {
+    /// An exchange with `peer` ended, whose certificate had the capability key `key` then.
+    /// If it has another one in the installed list, the outcome says nothing about the
+    /// member any more, and must not take the place of an answer under the new key.
+    pub(crate) fn ended(&self, plane: &GrantPlane, peer: MeshId, key: &[u8], how: Outcome) {
+        let list = plane.membership();
+        if list.capability_pubkey_of(&peer) != Some(key) {
+            tracing::debug!(target: "mesh", peer = %hex(&peer), "a keryx exchange ended under a key that is no longer the member's");
+            return;
+        }
         let (word, reason) = match &how {
             Outcome::Answered(_) => ("answered", ""),
             Outcome::ProofRefused(reason) => ("proof_refused", *reason),
@@ -123,24 +149,39 @@ impl Asked {
         };
         tracing::debug!(target: "mesh", peer = %hex(&peer), word, reason, "keryx exchange ended");
         if let Outcome::Answered(answer) = &how {
-            self.ask_again_if_not_saved(peer, answer);
+            let own = [
+                list.hashes().map(|hashes| hashes.payload),
+                plane.installed().map(|set| set.payload_sha256()),
+            ];
+            self.ask_again_if_not_saved(peer, answer, own);
         }
         self.states
             .record(peer, key, how, crate::grants::now_unix());
     }
 
     /// A new file is in force a moment before it is saved, and an answer from that moment
-    /// would stand until the next one. Once for each regular question.
-    fn ask_again_if_not_saved(&self, peer: MeshId, answer: &Answer) {
-        let not_saved = |held: Held| held.standing == Standing::NotSaved;
-        if !answer.list.is_some_and(not_saved) && !answer.set.is_some_and(not_saved) {
+    /// would stand until the next one. Once for each file in force here (`own`), so that
+    /// no word of the member's begins it anew.
+    fn ask_again_if_not_saved(&self, peer: MeshId, answer: &Answer, own: [Option<[u8; 32]>; 2]) {
+        let held = [answer.list, answer.set];
+        let files = [0, 1].map(|n| {
+            held[n]
+                .filter(|held| held.standing == Standing::NotSaved)
+                .map(|held| held.payload_sha256)
+                .filter(|file| Some(*file) == own[n])
+        });
+        let mut not_saved = self
+            .not_saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let before = not_saved.get(&peer).copied().unwrap_or_default();
+        not_saved.insert(peer, [0, 1].map(|n| files[n].or(before[n])));
+        drop(not_saved);
+        let is_new = |n: usize| files[n].is_some() && before[n] != files[n];
+        if !(0..2).any(is_new) {
             return;
         }
-        let now = Instant::now();
-        let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
-        if again.get(&peer).is_none_or(|at| now >= *at + AGAIN) {
-            again.insert(peer, now + PAUSE);
-        }
+        self.ask_again(peer, PAUSE);
     }
 
     /// Bounded by the reason, not by the member: a wrong clock makes every member refuse,
@@ -240,6 +281,8 @@ struct Own {
     files: [Option<[u8; 32]>; 2],
     /// A set from another seat can be judged now.
     takes_sets: bool,
+    /// The set does not wait for a poll of the member list's file ([`set_waits`]).
+    gives_set: bool,
 }
 
 /// A keyed member as one look finds it.
@@ -314,6 +357,7 @@ impl Due {
         if changed {
             let by_members = before.is_some_and(|before| {
                 before.takes_sets == own.takes_sets
+                    && before.gives_set == own.gives_set
                     && (0..2).all(|n| {
                         own.files[n] == before.files[n]
                             || own.files[n].is_some() && own.files[n] == handed_over[n]
@@ -340,12 +384,18 @@ impl Due {
                 woken: false,
                 again_seen: None,
             });
-            if ask.answers != member.answers {
-                ask.answers = member.answers;
+            // Fewer: the member got another key, under which it has not answered yet.
+            if ask.answers < member.answers {
                 ask.pause = Duration::ZERO;
                 ask.next = now + after;
                 ask.woken = false;
+                // The difference is left all the same, and its time counts again. One that
+                // is over does not: the member would be asked without end.
+                if member.again.is_some_and(|at| at > now) {
+                    ask.again_seen = None;
+                }
             }
+            ask.answers = member.answers;
             ask.woken |= member.connected && !ask.connected;
             if ask.woken && ask.running.is_none() {
                 let earliest = ask.began.map_or(now, |began| (began + PAUSE).max(now));
@@ -417,16 +467,34 @@ impl Due {
     }
 }
 
+/// Whether the set that decides here cannot be given to other members yet: the member
+/// list's file was not polled since (`polled_after`), or the install has not told the set's
+/// time yet.
+pub(crate) fn set_waits(
+    plane: &GrantPlane,
+    sets: &crate::grants::SetRecord,
+    polled_after: impl Fn(Option<Instant>) -> bool,
+) -> bool {
+    plane.installed().is_some_and(|decides| {
+        sets.in_force().is_none_or(|told| {
+            told.payload_sha256 != decides.payload_sha256() || !polled_after(told.installed_at)
+        })
+    })
+}
+
 /// Ask every keyed member of the installed list what it has, until `shutdown`.
 /// `exchange` is one exchange with a member by its device UUID, `connected` the members
 /// with a live presence connection: an exchange's own connection is none; `too_large`
-/// whether this seat's own list, and its set, are too large to hand over.
+/// whether this seat's own list, and its set, are too large to hand over; `waits`:
+/// [`set_waits`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask_members<C, X>(
     plane: Arc<GrantPlane>,
     asked: Arc<Asked>,
     has_capability_key: bool,
     connected: impl Fn() -> C,
     too_large: impl Fn() -> [bool; 2],
+    waits: impl Fn() -> bool,
     exchange: impl Fn(String) -> X,
     shutdown: CancellationToken,
 ) where
@@ -437,6 +505,7 @@ pub(crate) async fn ask_members<C, X>(
     let mut due = Due::new(this);
     let mut warnings = Warnings::default();
     let mut warned_at: Option<Instant> = None;
+    let mut waits_since: Option<Instant> = None;
     let mut tries = JoinSet::new();
     // Whom each running task asks, and the key in its certificate then.
     let mut asking: HashMap<tokio::task::Id, (MeshId, Vec<u8>)> = HashMap::new();
@@ -457,16 +526,18 @@ pub(crate) async fn ask_members<C, X>(
             if let Some((peer, key)) = asking.remove(&id) {
                 due.ended(Instant::now(), &peer, how.as_ref());
                 if let Some(how) = how {
-                    asked.ended(peer, &key, how);
+                    asked.ended(&plane, peer, &key, how);
                 }
             }
             continue;
         }
         let connected = connected().await;
         let list = plane.membership();
-        let own_fault = if !has_capability_key {
+        // The words that another member's gate would have for this seat's proof; its clock
+        // ends an expired certificate there too.
+        let own_fault = if !has_capability_key || list.is_keyless(&this) {
             Some(NO_CAPABILITY_KEY)
-        } else if !list.contains(&this) {
+        } else if !list.contains_at(&this, crate::grants::now_unix()) {
             Some(NOT_IN_THE_LIST)
         } else {
             None
@@ -487,6 +558,13 @@ pub(crate) async fn ask_members<C, X>(
         if own_fault.is_some() {
             continue;
         }
+        // Asked now, a member would want a set that it cannot have yet, and then leave this
+        // seat alone for a while.
+        let waits = waits();
+        waits_since = waits.then(|| waits_since.unwrap_or(now));
+        if waits_since.is_some_and(|since| now - since < LIST_POLL_WAIT) {
+            continue;
+        }
         let again = asked.again(&list);
         let members: Vec<_> = list
             .member_ids()
@@ -504,6 +582,7 @@ pub(crate) async fn ask_members<C, X>(
                 plane.installed().map(|set| set.payload_sha256()),
             ],
             takes_sets: plane.is_open_to_peers(),
+            gives_set: !waits,
         };
         let handed_over = *asked.handed_over();
         let wait = rand_core::RngCore::next_u64(&mut rand_core::OsRng) % (WAIT_MAX_MS + 1);

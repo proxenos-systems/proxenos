@@ -148,9 +148,9 @@ impl KernelKeryxHandler {
         }
     }
 
-    /// The set that decides here, by the clock and the rule that the verdicts use. A
-    /// stale one refuses everything, saved or not. If none decides, the newest one that
-    /// was refused or waits.
+    /// The set that decides here, by the clock and the rule that the verdicts use. One that
+    /// is not saved is told as that, stale or not: the next start may use an older one that
+    /// still permits something. If none decides, the newest one that was refused or waits.
     fn grant_set(&self, now: u64) -> Option<Artifact> {
         let Some(set) = self.plane.installed() else {
             let held = self.sets.held_back()?;
@@ -165,12 +165,12 @@ impl KernelKeryxHandler {
         };
         let ceiling = self.plane.effective_staleness_secs(&set);
         let stale = proxenos_grants::set_freshness(set.issued_at_unix(), now, ceiling).stale;
-        let standing = if stale {
-            Standing::Stale
-        } else if self.sets.is_saved(set.payload_sha256()) {
-            Standing::InForce
-        } else {
+        let standing = if !self.sets.is_saved(set.payload_sha256()) {
             Standing::NotSaved
+        } else if stale {
+            Standing::Stale
+        } else {
+            Standing::InForce
         };
         Some(artifact(standing, set.seq(), set.payload_sha256()))
     }
@@ -214,7 +214,8 @@ impl KeryxHandler for KernelKeryxHandler {
         if let Err(reason) = verdict {
             self.record_refusal(peer, &envelope, reason, now).await;
             if let Some(key) = set.capability_pubkey_of(&peer) {
-                self.asked.ended(peer, key, Outcome::ProofRefused(reason));
+                self.asked
+                    .ended(&self.plane, peer, key, Outcome::ProofRefused(reason));
             }
         }
         verdict
@@ -238,14 +239,12 @@ impl KeryxHandler for KernelKeryxHandler {
         }
     }
 
-    async fn heard(&self, peer: MeshId, heard: Heard) {
+    async fn heard(&self, peer: MeshId, key: &[u8], heard: Heard) {
         let how = match heard {
             Heard::State(state) => answered(&state),
             Heard::Refused(reason) => Outcome::OwnProofRefused(reason),
         };
-        if let Some(key) = self.plane.membership().capability_pubkey_of(&peer) {
-            self.asked.ended(peer, key, how);
-        }
+        self.asked.ended(&self.plane, peer, key, how);
     }
 
     fn ask_again(&self, peer: MeshId, after: Duration) {

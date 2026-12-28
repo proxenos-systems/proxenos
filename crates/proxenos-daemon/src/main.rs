@@ -2255,6 +2255,8 @@ async fn daemon_main() -> anyhow::Result<()> {
             let client = supervisor.keryx_client();
             let list_len = supervisor.installed_list_len();
             let sets = grant_set_keeper.record().clone();
+            let (plane, record) = (grant_plane.clone(), sets.clone());
+            let polled_after = supervisor.list_was_polled_after();
             tasks.spawn(keryx_task::ask_members(
                 grant_plane.clone(),
                 keryx_asked.clone(),
@@ -2271,6 +2273,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                     let set = sets.in_force().map_or(0, |set| set.bytes.len());
                     [list_len(), set].map(|len| len > proxenos_mesh::keryx::MAX_GIFT_LEN)
                 },
+                move || keryx_task::set_waits(&plane, &record, &polled_after),
                 move |peer| {
                     let client = client.clone();
                     async move { client.exchange(peer).await }

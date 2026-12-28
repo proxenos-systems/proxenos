@@ -37,6 +37,8 @@ struct Rows {
     rows: Mutex<Vec<AuditEvent>>,
     fails: AtomicBool,
     held: Option<Semaphore>,
+    /// A row has come, held or not.
+    reached: AtomicBool,
 }
 
 impl Rows {
@@ -55,6 +57,7 @@ impl Rows {
 #[async_trait::async_trait]
 impl AuditLog for Rows {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        self.reached.store(true, Ordering::SeqCst);
         if let Some(held) = &self.held {
             held.acquire().await.unwrap().forget();
         }
@@ -112,8 +115,8 @@ impl KeryxHandler for Seen {
         }
         state
     }
-    async fn heard(&self, peer: MeshId, heard: Heard) {
-        self.handler.heard(peer, heard).await;
+    async fn heard(&self, peer: MeshId, key: &[u8], heard: Heard) {
+        self.handler.heard(peer, key, heard).await;
     }
     fn ask_again(&self, peer: MeshId, after: Duration) {
         self.again.lock().unwrap().push(after.as_secs());
@@ -182,6 +185,9 @@ struct Holder {
     authorized: Arc<RwLock<AuthorizedSet>>,
     record: SetRecord,
     seen: Arc<Seen>,
+    asked: Arc<Asked>,
+    /// Whether the seat's list file was polled after this time.
+    polled_after: Box<dyn Fn(Option<tokio::time::Instant>) -> bool + Send + Sync>,
     audit: Arc<Rows>,
     keryx: KeryxClient,
     stop: CancellationToken,
@@ -373,7 +379,7 @@ impl World {
             Some(supervisor.grant_sweep_client()),
             false,
             keeper,
-            asked,
+            asked.clone(),
         );
         let (stop, stop_sets) = (CancellationToken::new(), CancellationToken::new());
         let mut holder = Holder {
@@ -381,6 +387,8 @@ impl World {
             authorized,
             record,
             seen,
+            asked,
+            polled_after: Box::new(supervisor.list_was_polled_after()),
             audit,
             keryx: supervisor.keryx_client(),
             run: tokio::spawn(supervisor.run(stop.clone())),
@@ -508,7 +516,7 @@ async fn a_padded_set_is_kept_and_given_on_clean() {
 }
 
 /// Test 13, the exchange. While a seat's first offer has not ended it takes no set, and
-/// says nothing against the member that has a newer one.
+/// asks the member that has a newer one again.
 #[tokio::test]
 async fn no_set_is_taken_before_the_first_offer_has_ended() {
     for dialer in [0, 1] {
@@ -519,30 +527,35 @@ async fn no_set_is_taken_before_the_first_offer_has_ended() {
         exchange(&holders, dialer).await;
         let [a, b] = &holders;
         assert_eq!((b.seq(), b.audit.count(), a.audit.count()), (Some(5), 0, 0));
-        assert!(b.again().is_empty());
+        assert_eq!(b.again(), [32]);
         b.plane.open_to_peers(None);
         exchange(&holders, dialer).await;
         assert_eq!(b.seq(), Some(6));
     }
 }
 
-/// Test 14b. A set with a lower number than its member said is bad, whatever the gate
-/// makes of it. One that is old only because this seat got a newer one meanwhile is not.
+/// Test 14b, P2. A set that is not the one its member said reaches no gate, also if it is
+/// a newer one: it may belong to a list of which nothing was said. One that is old only
+/// because this seat got a newer one meanwhile does, and is no fault of the member's.
 #[tokio::test]
-async fn a_set_below_the_number_that_its_member_said_is_bad() {
+async fn a_set_that_is_not_the_one_said_is_not_installed() {
     let world = World::new();
     let own = world.set(5);
-    for (at, given, in_force) in [
-        ("an old one", world.set(4), 5),
-        ("this seat's own", own.clone(), 5),
-        ("a newer one", world.set(6), 6),
+    for (at, said, given) in [
+        ("an old one", 9, world.set(4)),
+        ("this seat's own", 9, own.clone()),
+        ("newer than this seat's", 9, world.set(6)),
+        ("newer than the one said", 9, world.set(10)),
+        ("the same number", 6, world.set_for(6, "g-2", None)),
     ] {
-        let mut a = Has::set(world.set(9));
+        let mut a = Has::set(world.set(said));
         a.gives = Some(given);
         let holders = world.holders(1, [a, Has::set(own.clone())]).await;
         exchange(&holders, 1).await;
         let b = &holders[1];
-        assert_eq!((b.seq(), b.again()), (Some(in_force), vec![30]), "{at}");
+        assert_eq!((b.seq(), b.again()), (Some(5), vec![32]), "{at}");
+        assert_eq!(b.audit.count(), 0, "{at}");
+        assert_ne!(b.seen.set_to_give().unwrap().seq, 6, "{at}");
     }
 
     let mut b = Has::set(own);
@@ -559,7 +572,7 @@ async fn a_set_below_the_number_that_its_member_said_is_bad() {
     b.plane.install_if_greater(seven);
     judge(&mut b, handed).await;
     asking.await.unwrap().unwrap();
-    assert_eq!((b.seq(), b.again()), (Some(7), vec![]));
+    assert_eq!((b.seq(), b.again()), (Some(7), vec![32]));
     let rows = b.audit.all::<audit_proto::GrantSetRejectedPayload>();
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -608,10 +621,10 @@ async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
     };
     let mut torn = refused(6);
     torn.root_sig[40] ^= 1;
-    for (at, given, reason, again) in [
-        ("signed", refused(6), "zero_refresh_interval", vec![]),
-        ("too low", refused(4), "zero_refresh_interval", vec![30]),
-        ("not signed", torn, "bad_signature", vec![30]),
+    for (at, given, reason) in [
+        ("signed", refused(6), "zero_refresh_interval"),
+        ("too low", refused(4), "zero_refresh_interval"),
+        ("not signed", torn, "bad_signature"),
     ] {
         let world = World::new();
         let mut a = Has::set(world.set(6));
@@ -624,7 +637,11 @@ async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
             async move { keryx.exchange(A.to_owned()).await }
         });
         let (_, mut waiting) = b.waiting.take().unwrap();
-        let handed = waiting.recv().await.unwrap();
+        let mut handed = waiting.recv().await.unwrap();
+        // It said this very set.
+        if let Ok(signed) = proxenos_mesh_cert::grant_set_root_signature(&given) {
+            handed.said_sha256 = signed.payload_sha256.to_vec();
+        }
         // The same task, for the root whose key the test has.
         let dir = tempfile::tempdir().unwrap();
         let asked = Arc::new(Asked::new(Arc::default()));
@@ -634,7 +651,7 @@ async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
         b.waiting = Some((peer_sets, waiting));
         judge(&mut b, handed).await;
         asking.await.unwrap().unwrap();
-        assert_eq!((b.seq(), b.again()), (Some(5), again), "{at}");
+        assert_eq!((b.seq(), b.again()), (Some(5), vec![32]), "{at}");
         let rows = b.audit.all::<audit_proto::GrantSetRejectedPayload>();
         assert_eq!(rows.len(), 1, "{at}");
         assert_eq!(rows[0].reason, reason, "{at}");
@@ -839,4 +856,57 @@ async fn the_largest_number_of_grants_goes_over() {
     exchange(&holders, 1).await;
     let installed = holders[1].plane.installed().unwrap();
     assert_eq!((installed.seq(), installed.records().len()), (6, 1024));
+}
+
+/// What an install by hand-over tells the rest of the seat at once: the asking task, which
+/// file came from a member, so that not everybody asks everybody in the same second; and
+/// the mesh's loop, which ends what the set no longer permits. Its next tick is an hour
+/// away here, and it also polls the list's file on that word.
+#[tokio::test]
+async fn a_handed_over_list_and_set_are_told_to_the_seat_at_once() {
+    for dialer in [0, 1] {
+        let world = World::new();
+        let mut a = Has::set(world.set(6));
+        a.list = 8;
+        let begun = Some(tokio::time::Instant::now());
+        let holders = world.holders(dialer, [a, Has::set(world.set(5))]).await;
+        let b = &holders[1];
+        b.until("the first tick's read", |b| (b.polled_after)(begun))
+            .await;
+        let start = Some(tokio::time::Instant::now());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!(b.polled_after)(start), "INSTRUMENT: no tick comes");
+        exchange(&holders, dialer).await;
+        let list = b.authorized.read().unwrap().hashes().unwrap().payload;
+        let set = b.plane.installed().unwrap();
+        assert_eq!((b.authorized.read().unwrap().epoch(), set.seq()), (8, 6));
+        let told = *b.asked.handed_over();
+        assert_eq!(told, [Some(list), Some(set.payload_sha256())]);
+        b.until("the word to the loop", |b| (b.polled_after)(start))
+            .await;
+    }
+}
+
+/// The giving seat's row is there before the first byte of the set goes out.
+#[tokio::test]
+async fn the_row_of_a_gift_comes_before_the_gift() {
+    for dialer in [0, 1] {
+        let world = World::new();
+        let mut a = Has::set(world.set(6));
+        a.audit.held = Some(Semaphore::new(0));
+        let [a, b] = world.holders(dialer, [a, Has::set(world.set(5))]).await;
+        let asking = tokio::spawn({
+            let keryx = [&a, &b][dialer].keryx.clone();
+            async move { keryx.exchange([B, A][dialer].to_owned()).await }
+        });
+        a.until("the row is begun", |a| {
+            a.audit.reached.load(Ordering::SeqCst)
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!((a.audit.count(), b.seq()), (0, Some(5)), "no row, no set");
+        a.audit.held.as_ref().unwrap().add_permits(1);
+        asking.await.unwrap().unwrap();
+        assert_eq!((a.audit.count(), b.seq()), (1, Some(6)));
+    }
 }

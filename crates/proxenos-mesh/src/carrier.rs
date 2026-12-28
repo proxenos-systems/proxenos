@@ -321,9 +321,9 @@ impl Gated<dyn KeryxHandler> {
     }
 
     /// A report of what the peer said. The caller has asked
-    /// [`CarrierGate::admit_send_to`] if it is a state.
-    pub(crate) async fn heard(&self, heard: Heard) {
-        self.handler.heard(self.gate.peer, heard).await;
+    /// [`CarrierGate::admit_send_to`].
+    pub(crate) async fn heard(&self, key: &ProvedKey, heard: Heard) {
+        self.handler.heard(self.gate.peer, &key.0, heard).await;
     }
 }
 
