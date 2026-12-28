@@ -299,7 +299,8 @@ artifacts beside the epoch's others.
 ## 6. Per-seat install + read-back
 
 **A wrong set reaches every online seat within seconds, and closes sessions
-there.** So start on a seat that gives nothing: one with
+there; only a seat at `enforce = "audit"` keeps them open, though it has the
+wrong set too.** So start on a seat that gives nothing: one with
 `serve_signed_state = false` under `[mesh]` in its `config.toml` (read at
 proxd's start). Do steps 1 to 5 there, then on one seat that gives. Only a set
 with a higher number ends a wrong one.

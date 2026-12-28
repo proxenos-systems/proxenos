@@ -5690,9 +5690,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   *Then the list, then the set.* The seat with the lower number asks, and the other one
   gives. A seat gives no set while its own gate has refused a newer list that the root
   signed, nor, when the set came from its own file, before the list file has been polled
-  once after it. A seat takes no set from one that says it has a newer list, unless its
-  own gate has refused that list, or a higher one, signed by the root. A set that the
-  root signed for one seat only is not given.
+  once after it. It gives only the set that it has said in this exchange, and only while
+  the list is the one it has said; a set that came in between waits for the next
+  exchange. A seat takes no set from one that says it has a newer list, unless its own
+  gate has refused that list, or a higher one, signed by the root. It takes only the set
+  that was said. A seat remembers that it refused a list until it restarts, longer only
+  for a list in its own files; it learns it again when a seat offers that list again,
+  which can take an hour. A set that the root signed for one seat only is not given.
   *Equal numbers.* The same payload is no event. Another payload at the same number is a
   conflict: each seat keeps its own, and only a higher number ends it.
   *The setting.* `[mesh] serve_signed_state`, absent = on. With `false` a seat gives
@@ -5707,8 +5711,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   grant alive on the others.
   *Limits.* Accepted exchanges: one at a time per member (the next waits up to 60 s for
   its place) and 16 in all, 60 s each once begun, the first frame within 5 s. A dialed
-  exchange also has 60 s. Frames of 4 KiB, 8 MiB only for a file this seat asked for; one
-  file taken and four given at a time.
+  exchange also has 60 s. Frames of 4 KiB, 8 MiB only for a file this seat asked for;
+  one file taken at a time, and four given, at most one of them to the same member. An
+  exchange waits up to 15 s in all for the place to take a file, first come, first
+  served. A member that holds that place for more than 5 s and brings nothing of use, or
+  that brings a bad file, is left alone for 30 s, then for twice as long each time, up
+  to 10 minutes, until it brings a good one; a quick answer of no use costs it 30 s each
+  time. The same file goes to a member again only after a pause that grows in the same
+  way. No word of a member makes this seat ask it again sooner than after 30 s; when this
+  seat's own place for taking stayed taken, it asks again after 5 s.
   *What it does not do.* A seat that is off, or that no seat with the newer files can
   reach, keeps what it has. A seat on a build without this protocol, or without a
   capability key, takes nothing by it. A taken-over seat can say anything about itself
@@ -5722,9 +5733,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `a_newer_set_is_in_force_and_saved_on_the_other_seat`,
   `a_set_is_not_taken_without_its_list`,
   `a_set_is_given_only_when_nothing_is_missing_here`,
+  `a_set_that_came_in_the_middle_of_an_exchange_is_not_given`,
+  `a_set_that_is_not_the_one_said_is_not_installed`,
   `a_conflict_of_sets_does_not_stop_the_newer_list`,
   `a_scoped_set_and_a_seat_that_does_not_give`,
   `a_given_set_has_one_row_for_each_member`, `each_member_has_its_own_refusal_rows`,
+  `each_member_has_its_own_rows_for_refused_sets`,
+  `the_place_for_taking_has_a_queue`,
+  `the_same_file_goes_to_a_member_again_only_after_a_pause`,
   `a_seventeenth_exchange_is_closed_as_busy`,
   `a_member_s_second_exchange_waits_for_its_first` and
   `only_the_frame_after_an_own_want_may_be_long`.

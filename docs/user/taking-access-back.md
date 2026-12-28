@@ -19,7 +19,7 @@ it.
 | Answer | What to do |
 |---|---|
 | Has it | Nothing, unless it also says "enforces: off" or "enforces: audit" (that machine does not refuse everything the set leaves out) or "refuses everything" (check its clock; otherwise sign a new set) |
-| Not yet | Wait. If both machines are on and it stays so, copy the files to that machine. If the small type says `newer`, that machine is ahead and needs nothing |
+| Not yet | Wait. If both machines are on and it stays so, copy the files to that machine. If the small type says `newer`, that machine is ahead: do not copy older files there |
 | Needs you | Look up the small type below. If every machine says this, look at this one first |
 | Not known | It may be off, or run another version of Proxenos. A machine that can only coordinate always says this |
 
