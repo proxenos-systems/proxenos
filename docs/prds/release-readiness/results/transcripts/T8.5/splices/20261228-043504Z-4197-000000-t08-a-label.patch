@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_totals.rs b/ee/crates/proxenos-entitlementd/src/basic_totals.rs
+index 7ff9df304..7c002f15b 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_totals.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_totals.rs
+@@ -137,7 +137,7 @@ impl DailyTotals {
+         ] {
+             let _ = writeln!(page, "# HELP {name} {help}\n# TYPE {name} gauge");
+             if let Some(count) = count {
+-                let _ = writeln!(page, "{name} {count}");
++                let _ = writeln!(page, "{name}{{tier=\"basic\"}} {count}");
+             }
+         }
+         page

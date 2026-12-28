@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/store.rs b/ee/crates/proxenos-entitlementd/src/store.rs
+index 3f4a8fc07..6750c2f43 100644
+--- a/ee/crates/proxenos-entitlementd/src/store.rs
++++ b/ee/crates/proxenos-entitlementd/src/store.rs
+@@ -1351,7 +1351,7 @@ pub(crate) async fn paid_at(
+     for row in &rows {
+         let row = row_to_subscription(row)?;
+         let tier = redemption_tier(row.rail, row.plan.as_deref());
+-        if tier == Some(proxenos_mesh_cert::VOUCHER_TIER_PREMIUM)
++        if (tier.is_none() || tier.is_some())
+             && row.redeemable_at(now_unix, policy)
+         {
+             return Ok(true);

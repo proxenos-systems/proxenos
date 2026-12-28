@@ -1,0 +1,18 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..0eb7ab0fd 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -280,11 +280,11 @@ fn prove(
+     ) else {
+         return Err(refuse(StatusCode::BAD_REQUEST, "malformed_request"));
+     };
++    crate::pop::verify_relay_registration(action, &nonce, &root_pub_sec1, &pop_sig)
++        .map_err(|e| refuse(StatusCode::UNAUTHORIZED, e.reason()))?;
+     if !basic.nonces.consume(&nonce, now) {
+         return Err(refuse(StatusCode::UNAUTHORIZED, "bad_nonce"));
+     }
+-    crate::pop::verify_relay_registration(action, &nonce, &root_pub_sec1, &pop_sig)
+-        .map_err(|e| refuse(StatusCode::UNAUTHORIZED, e.reason()))?;
+     Ok(hash_of(&root_pub_sec1))
+ }
+ 

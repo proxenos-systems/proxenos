@@ -4,7 +4,7 @@
 
 <!-- tracker:index:begin -->
 
-**[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
+**[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Fixed · hardening · cost. Fixed: PR #1136 (2026-12-27) — shipped scripts/rebuild-guest-image.sh::expect; deviation the second build runs at each tag and each Monday and not on main's own builds, so a Firecracker guest that stops being reproducible on main shows at the next tag and not at the commit that caused it, a failure prints the two hashes and not the files that differ, and no tag has run it yet; pin scripts/test-guest-release.sh::another-hash; run 20261228-062310Z-89615-000000 MET 176/1; applies when a release is tagged, or the weekly run finds a published release
 
 **[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped assets/macos-guest/Containerfile::SOURCE_DATE_EPOCH; deviation `/etc/machine-id` is removed, where the item says emptied, and a build on a Mac still differs from CI's in the entrypoint; pin none two cold builds of a guest are no test's work, a CI job compares them on a dispatch; run none; applies when CI builds the macOS guest twice from one commit while the package mirror holds the same versions
 

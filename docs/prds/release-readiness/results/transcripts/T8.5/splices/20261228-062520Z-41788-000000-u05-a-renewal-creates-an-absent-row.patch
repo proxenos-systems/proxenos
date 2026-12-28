@@ -1,0 +1,16 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..08bad9cde 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -138,8 +138,9 @@ impl SqliteSubscriptionRepo {
+     ) -> Result<Option<i64>, StoreError> {
+         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+         let mut renewed = sqlx::query(
+-            "UPDATE basic_registrations SET expires_at = MAX(expires_at, ?1) \
+-             WHERE root_pub_hash = ?2 AND expires_at > ?3 RETURNING expires_at",
++            "INSERT INTO basic_registrations (expires_at, root_pub_hash) VALUES (?1, ?2) \
++             ON CONFLICT (root_pub_hash) DO UPDATE SET expires_at = MAX(expires_at, ?1) \
++             WHERE expires_at > ?3 RETURNING expires_at",
+         )
+         .bind(registration_end(now_unix))
+         .bind(root_pub_hash)

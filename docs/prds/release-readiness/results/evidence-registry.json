@@ -181,6 +181,11 @@
     "T6": {
       "id_pattern": "owed/release-readiness/t6/03",
       "anchor": "*Close texts (2026-12-26, release-readiness/T6 — "
+    },
+    "T8.5": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-12-27, release-readiness/T8.5 — "
     }
   }
 }
