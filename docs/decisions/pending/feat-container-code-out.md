@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-container-tier-removed-2 | 2026-12-27 | Operator: of eighteen tests that closed records cite and that ran the container's code, six go, eleven check the VM's way instead, and one keeps a smaller table; the CI switch that made the container's probe tests fail instead of skip goes too. [§](#rr-container-tier-removed-2--the-tests-and-the-ci-switch-that-go-with-the-containers-code) |
+| rr-container-tier-removed-3 | 2026-12-27 | Operator: a container sandbox that is open when proxd is updated gets no clean-up at startup, and the changelog calls the removal a breaking change without a further warning; `SandboxRegistry` loses `attribute_connection`. [§](#rr-container-tier-removed-3--no-clean-up-for-containers-open-at-the-update-and-the-lookup-by-process-id-goes) |
 | rr-failed-create-names-1 | 2026-12-27 | Operator: the audit entry of a failed create names the user, the session and the task before the first public release (owed `t11/18`). [§](#rr-failed-create-names-1--a-failed-create-names-who-asked-for-it) |
 
 ### rr-container-tier-removed-2 — the tests and the CI switch that go with the container's code
@@ -18,6 +19,18 @@
   6. The other cited tests of the container go on a list by name that the operator approved on 2026-12-23 and 2026-12-26. The dated lines at the citing records name them.
 - **Why:** The reasons shown: the other way was to keep host code that nothing calls, only for its tests, and the switch would guard tests that no longer exist. The operator gave none of their own.
 - **Supersedes:** rr-seccomp-2; rr-seccomp-20; rr-seccomp-4 (in part: the container profile's own list and its literal of the mask); rr-seccomp-12 (in part: point 1, the container profile's bullet). The same rule inside the VM stays
+
+### rr-container-tier-removed-3 — no clean-up for containers open at the update, and the lookup by process id goes
+
+- **Date:** 2026-12-27
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two things that rr-container-tier-removed-1 left open. First: proxd used to end leftover containers and close their entries when it started, and that code goes with the tier. What becomes of a container sandbox that is open when proxd is updated? Second: `SandboxRegistry` is frozen, which means changed only by a recorded ruling, and the removal takes a method out of it.
+- **Decision:**
+  1. The changelog calls the removal a breaking change and gives no further warning. There is no clean-up at startup. The new proxd can neither stop such a container nor close its entry, which stays listed as active.
+  2. `SandboxRegistry` loses `attribute_connection`, the container tier's lookup by process id. `invariants.md` says so in both sections that call the trait frozen.
+- **Why:** On the first point: nothing has been released yet, and there is no upgrade path ([ADR 0039](../0039-every-sandbox-is-a-virtual-machine.md)). A container normally ends by itself when proxd stops, because its first program ends with the connection; one that hangs goes on until the computer restarts (read in the code, and measured only on a micro-VM with the same start program). On the second point, the reason shown: nothing in the product called the method any more.
+- **Supersedes:** none
 
 ### rr-failed-create-names-1 — a failed create names who asked for it
 

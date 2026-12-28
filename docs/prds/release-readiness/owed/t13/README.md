@@ -355,7 +355,7 @@
 
 **[176](./176-an-idle-coordinator-session-on-a-single-mesh-relay-outlives-its-member-s-certificate.md)** An idle coordinator session on a single-mesh relay outlives its member's certificate — Owed · hardening · second-opinion.
 
-**[177](./177-live-sandbox-tests-hold-five-fixed-3-s-sleeps-and-failures-that-skip-destroy.md)** live sandbox tests: five fixed 3 s sleeps, failures that skip destroy, and two small faults beside them — Owed · hardening · second-opinion.
+**[177](./177-live-sandbox-tests-hold-five-fixed-3-s-sleeps-and-failures-that-skip-destroy.md)** live Firecracker tests: a failure that skips destroy, and a failed destroy that hides the failed check — Owed · hardening · second-opinion.
 
 **[178](./178-the-ssh-agent-s-refusal-notice-can-hold-blocking-threads-and-outlive-its-sandbox.md)** the SSH agent's refusal notice can hold blocking threads while it waits, and can outlive its sandbox — Fixed · limitation · later-phase. Fixed: e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a fix: the Linux container and libcontainer are gone (ADR 0039). The notice on the host was the container's only, and what is left hands each notice to the control channel of a VM, with no thread and no file; pin none the code that had the fault is gone, so nothing is left that a test could reach; run none; applies when always
 

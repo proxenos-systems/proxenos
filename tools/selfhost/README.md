@@ -131,7 +131,7 @@ it's avoided:
 | **IPC + discovery socket** (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) | the real `$XDG_RUNTIME_DIR` | sets `XDG_RUNTIME_DIR` to the tempdir | nextest never touches the real socket; the **smoke** also pins `XDG_RUNTIME_DIR`/`TMPDIR` to its throwaway dir so it can't hijack the running socket (`Listener::bind` removes-and-rebinds on `AddrInUse`) |
 | **Offload `:8645`** | binds it | `--backend memory`, no `--http-listen` → binds nothing | no collision; the smoke uses a throwaway port (`:8646`) |
 | **Keychain** (`proxenos` vs `proxenos-test`) | prod `proxenos`, but enrolls **no** keys (selfhost registers keyless backends only) | `--backend memory` (no keychain) / gated live tests use `proxenos-test` | no collision |
-| **systemd scopes** (`user.slice:proxenos:<id>`) | launches **no** sandboxes (routes inference only) → creates none | `native_linux` tests create per-UUID scopes | no name collision; the dogfood adds no scope pressure |
+| **systemd scopes** (`proxenos-vm-<id>.scope`, each in its own slice) | launches **no** sandboxes (routes inference only) → creates none | the live Firecracker tests create one per micro-VM | no name collision; the dogfood adds no scope pressure |
 
 The one collision the tool cannot dissolve is the **installed app's login-item
 proxd** (shares the real socket + `:8645`) — run one or the other (see above).

@@ -3730,6 +3730,8 @@ parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
 (2026-10-20: gained the sibling `exec_in_until`,
 `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
+(2026-12-27: lost `attribute_connection`, the container tier's lookup by process id, by
+recorded ruling `rr-container-tier-removed-3`.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
   composes behind `SandboxRegistry` exactly like AVF; `backend_handle =
@@ -4007,6 +4009,8 @@ parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
 (2026-10-20: gained the sibling `exec_in_until`,
 `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
+(2026-12-27: lost `attribute_connection`, the container tier's lookup by process id, by
+recorded ruling `rr-container-tier-removed-3`.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like

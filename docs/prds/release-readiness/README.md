@@ -1793,6 +1793,9 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   the removal dropped, and its live-init arm with the guard dropped) and the
   live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
   dropped), spliced on odin.
+  *Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+  both tests with it. Nothing takes their place: a micro-VM leaves no
+  libcontainer state. The recorded runs stand.*
 
 - **0065 (T4 panes, 2026-10-13):** the Fleet pane renders each seat by its
   four confirmation words (`proxenos_mesh_cert::confirmation_words`, derived
@@ -1875,6 +1878,11 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   with ECHILD when the reaper ignores in-flight spawns) and the per-tier live
   orphan probes (fail with the collect removed: "PRESENT Z"), spliced on odin
   and thor.
+  *Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+  with it the container's orphan probe,
+  `the_container_init_reaps_orphans_and_has_no_swap`. The Firecracker probe is
+  in `live_guest_init_reaps_drops_caps_and_bounds_exec_pids`. The recorded runs
+  stand.*
 
 - **0182 (T7b, 2026-10-13):** the Firecracker guest's PID 1 drops every
   capability, bounding and ambient sets included, before serving; gated on
@@ -1896,6 +1904,10 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   `memory.swap.max` is not 0 within 5 s. A proxd that runs as root, which is
   unsupported, gives the VMM no swap limit. The same holds for a create that
   goes on without a scope, with a warning. Container sandboxes are unchanged.*
+  *Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+  `the_container_init_reaps_orphans_and_has_no_swap` with it. The Firecracker
+  arm's swap read is in `live_guest_init_reaps_drops_caps_and_bounds_exec_pids`.
+  The recorded runs stand.*
 
 - **0185 (T7c, 2026-10-15):** the micro-VM tier's ABSENT reason names every
   missing prerequisite (`/dev/kvm`, the VMM, the embedded guest) through the
@@ -7244,6 +7256,9 @@ only.)*
     odin the spliced file's sha256 was checked before the splice (`c98051a0…`, the head's),
     after the apply (`bcc53f33…`, the predicted one) and after the reverse. That ties the
     spliced file, not the whole tree.
+    *Note (2026-12-27, ADR 0039): the base image is no longer in proxd, and this test went with
+    it. `a_test_daemon_links_the_shared_guest_image_and_keeps_it_across_a_restart` checks the same
+    of the Firecracker guest's image. The recorded runs stand.*
   - **The guest run, kept green** (CI run 48463496810 at e703326c, the `linux` job 148871764502 on
     the guest syn-1, with no test-thread cap): nextest 4321 run, 4321 passed, 49 skipped, no unpack
     failure; the Firecracker live tier 14 of 14. The sampler's `/tmp` peak, the whole mount, sampled
