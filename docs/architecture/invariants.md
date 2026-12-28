@@ -4625,7 +4625,12 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
-  lockstep.
+  lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
+  Firecracker, Windows) takes every Debian package it installs from the one date in
+  `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
+  stops rather than fall back to the live mirror or the host's compiler. `release.yml`
+  makes no draft unless jobs on fresh machines have rebuilt the macOS and the
+  Firecracker guest with the same hashes.
 
 - **Every checked-in `Cargo.lock` is already what cargo would write.**
   Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's

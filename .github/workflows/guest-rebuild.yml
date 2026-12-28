@@ -1,0 +1,133 @@
+# Rebuild the guest images once a week and compare (owed release-readiness t9/163).
+#
+# A release's guests were rebuilt equal on the day of its tag. What can end that
+# later is outside the repository: a download that is no longer served, or serves
+# something else. So this asks each Monday what a stranger would find: it checks out
+# the newest published release and runs scripts/rebuild-guest-image.sh, which reads
+# that release's own guest-images.sha256.
+#
+# The Windows guest is in no release yet, so main's is built on one machine and
+# built again on a second.
+#
+# It gates nothing, holds no secret and uploads nothing: a red run is the alarm.
+name: Guest rebuild
+
+on:
+  schedule:
+    # Mondays 07:41 UTC, after the toolchain canary (06:17).
+    - cron: '41 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-rebuild
+  cancel-in-progress: false
+
+jobs:
+  newest-release:
+    name: Find the newest published release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    steps:
+      - name: Find the newest published release
+        id: find
+        # A failed query fails the step: only an empty answer means "none yet".
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --limit 1 --json tagName --jq '.[].tagName')"
+          [ -n "$tag" ] || echo "::notice::no published release yet, so the macOS and the Firecracker guest were not rebuilt"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: newest-release
+    if: needs.newest-release.outputs.tag != ''
+    name: Rebuild the release's macOS guest
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: refs/tags/${{ needs.newest-release.outputs.tag }}
+          persist-credentials: false
+      - name: Rebuild and compare with the release's list
+        # The last line, because the command also ends well when it had nothing to compare.
+        run: |
+          set -euo pipefail
+          scripts/rebuild-guest-image.sh macos | tee "$RUNNER_TEMP/said"
+          [ "$(tail -n 1 "$RUNNER_TEMP/said")" = MATCHES ] || { echo "::error::nothing was compared"; exit 1; }
+
+  linux:
+    needs: newest-release
+    if: needs.newest-release.outputs.tag != ''
+    name: Rebuild the release's Firecracker guest
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: refs/tags/${{ needs.newest-release.outputs.tag }}
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # Pinned as in release.yml's guest-image-firecracker, which says why.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Rebuild and compare with the release's list
+        # The last line, as for macOS.
+        run: |
+          set -euo pipefail
+          scripts/rebuild-guest-image.sh linux | tee "$RUNNER_TEMP/said"
+          [ "$(tail -n 1 "$RUNNER_TEMP/said")" = MATCHES ] || { echo "::error::nothing was compared"; exit 1; }
+
+  windows:
+    name: Build main's Windows guest
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      disk-sha256: ${{ steps.build.outputs.disk }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # Pinned as in release.yml's guest-image-firecracker, which says why.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Build it, and hash its raw disk
+        # Not the .vhdx: it holds random ids and never matches.
+        id: build
+        run: |
+          set -euo pipefail
+          scripts/rebuild-guest-image.sh windows --out "$RUNNER_TEMP/guest"
+          sum="$(sha256sum < "$RUNNER_TEMP/guest/rootdisk.raw")"
+          echo "disk=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+  windows-again:
+    needs: windows
+    name: Build main's Windows guest again and compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # Pinned as in release.yml's guest-image-firecracker, which says why.
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Rebuild and compare
+        env:
+          EXPECT: ${{ needs.windows.outputs.disk-sha256 }}
+        run: scripts/rebuild-guest-image.sh windows --expect "${EXPECT:?}"
