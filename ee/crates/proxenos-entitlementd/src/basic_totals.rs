@@ -12,7 +12,7 @@
 //! table is full. They are one sum, which does not tell the two apart: a new
 //! registration answered `registrations_full` shows a full table. A request
 //! refused for load (`busy`, `nonce_capacity`) is in neither total, and a
-//! registration whose caller left while it was being stored may be missing.
+//! registration or a failure whose caller left before the answer may be missing.
 //!
 //! In memory only. A restart loses the running day's count, and the day it
 //! falls on is then counted from the restart.

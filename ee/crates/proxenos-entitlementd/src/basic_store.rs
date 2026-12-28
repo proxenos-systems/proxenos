@@ -149,11 +149,18 @@ impl SqliteSubscriptionRepo {
     /// that zeroes them goes to the log first. The hourly clean-up does that and
     /// empties the log, never this function: a caller could make the service do
     /// it at will.
+    ///
+    /// A transaction for one statement, because a caller can hang up while the
+    /// database is locked. The driver takes back a BEGIN that nobody waits for
+    /// any more; a lone DELETE would still run once the lock is free, and could
+    /// take a registration made in the meantime.
     pub async fn delete_basic(&self, root_pub_hash: &str) -> Result<(), StoreError> {
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM basic_registrations WHERE root_pub_hash = ?")
             .bind(root_pub_hash)
-            .execute(self.pool())
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 

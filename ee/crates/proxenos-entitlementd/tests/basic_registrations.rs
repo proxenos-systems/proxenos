@@ -252,6 +252,29 @@ async fn a_renewal_that_does_not_commit_is_an_error() {
     assert_eq!(held(&repo, &root('a')).await, Some(registration_end(NOW)));
 }
 
+/// A delete whose caller hangs up while the database is locked does nothing
+/// later: by then the mesh may have registered again.
+#[tokio::test]
+async fn a_delete_given_up_while_it_waits_deletes_nothing_later() {
+    let (_dir, repo) = temp_repo().await;
+    let root = root('a');
+    register(&repo, &root, NOW).await;
+    let pool = repo.pool();
+    let lock = pool.begin_with("BEGIN IMMEDIATE").await.expect("lock");
+    let given_up = tokio::time::timeout(Duration::from_millis(200), repo.delete_basic(&root));
+    assert!(given_up.await.is_err(), "it did not wait for the lock");
+    lock.rollback().await.expect("unlock");
+    // A connection is idle again only when what it was given has ended.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while pool.num_idle() != pool.size() as usize {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("every connection comes back");
+    assert_eq!(held(&repo, &root).await, Some(registration_end(NOW)));
+}
+
 /// A purchase that commits while a registration is under way is seen by it:
 /// the check and the write are one transaction, begun after the purchase's.
 #[tokio::test]

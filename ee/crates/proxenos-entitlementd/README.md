@@ -387,7 +387,7 @@ are, so give it a private address, never the one that the front proxy serves.
   registration" says what does.
 
 In neither: a request refused for load (`busy`, `nonce_capacity`), and possibly a
-registration whose caller left while it was being stored.
+registration or a failure whose caller left before the answer.
 
 Both are the last FINISHED UTC day, so no single registration gets a time. They
 are in memory only: after a restart there is no sample until a day has finished,
