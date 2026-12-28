@@ -1191,11 +1191,11 @@ is saturated.
 | N6 | per-box live-connection cap | derived from T8.2's RAM per connection |
 | N7 | per-box byte budget | derived from fsn1's real monthly egress (T8.2) and the operator's spend |
 | N8 | connect-token length cap | ruled 2026-10-30: 4096 base64url characters (`CONNECT_TOKEN_MAX_LEN`), computed in T8.4 from the encoding's maximum sizes (fixed part 623 characters; the cert's three free-length fields share 2605 encoded bytes, each non-empty field and each route entry spending its own tag and length bytes, so `user_id` alone gets 2602; S2 suggested 2–4 KiB: hypothesis H1) |
-| N9 | FREE voucher validity | hypothesis H2, ≤ `VOUCHER_MAX_VALIDITY_SECS`; the operator confirms |
-| N10 | row expiry rounding | ruled bound (≥ a week, preferably a month); the value is the operator's |
+| N9 | FREE voucher validity | ruled 2026-12-27 (rr-operator-3074): 7 days |
+| N10 | row expiry rounding | ruled 2026-12-27 (rr-operator-3074): a 30-day grid, rounded up; a registration lasts 90 to 120 days |
 | N11 | sweep tick | hypothesis H3; bounded by how late an expiry may be enforced |
-| N12 | registration nonce TTL | hypothesis H4 |
-| N13 | per-source rate limits on the free routes; N13b nftables meter rate and timeout | hypothesis H6; the operator confirms at T8.5 and T8.7 |
+| N12 | registration nonce TTL | ruled 2026-12-27 (rr-operator-3074): 120 seconds |
+| N13 | per-source rate limits on the free routes; N13b nftables meter rate and timeout | routes ruled 2026-12-27 (rr-operator-3074, rr-operator-3083), an hour: 10 registrations, renewals and deletes together and 60 voucher fetches from one IPv4 address or IPv6 /64, 30 and 300 from one IPv6 /48; N13b: hypothesis H6, the operator confirms at T8.7 |
 | N14 | deny-list entry expiry | the operator's |
 | N14b | the deny-list CLI's prune timer (box contract) | hypothesis; the operator confirms at T8.7 |
 | N15 | RT2-03 clamp grace | the operator's (§Calls 2) |
@@ -1825,3 +1825,99 @@ item below is indexed by `results/T8.4.jsonl`, registered in
       1"), a public field fails E0451 (`20261030-191728Z-76255-000000`,
       "selected 2, failed 1"); control `20261030-191730Z-76338-000000`,
       "selected 2, failed 0".
+
+*Close texts (2026-12-27, release-readiness/T8.5 — the referenced form: the
+item below is indexed by `results/T8.5.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T8.5/evidence/verdicts.jsonl`. The fault of each cited
+run is a patch in `results/transcripts/T8.5/splices/`, named by the run.)*
+
+- **T8-5 — the entitlement service can register a mesh for the free relays (B4, PR #1134 and PR #1139)**
+  Five routes under `/v1/basic/`, off until a second issuer key is
+  configured.
+  - **What shipped.** `nonce`, `register`, `renew`, `delete` and `voucher`.
+    The three actions each carry the root's signature over a nonce and that
+    one action. A BASIC voucher comes from a key of its own, and `serve`
+    refuses to start when that is the paid key. The table holds a root's hash
+    and an end date. The clean-up deletes ended rows and writes the others
+    again in the order of their hashes. Two totals of the last finished day
+    are on a separate address, off by default. PR #1139 added the test of the
+    cheap checks and put the `hex` library in place of two functions of the
+    service.
+  - **The numbers** (N9, N10, N12, N13) are the operator's, 2026-12-27
+    (rr-operator-3074, rr-operator-3083). None is measured.
+  - **Pinning tests, proved to discriminate.** Two runs on a Mac with
+    panoptest's `discriminate-ee`, each at the head that CI accepted for its
+    pull request, a control first, then each fault alone in a clean clone:
+    - at `57edc345a43bf18b8ee8c745fc638ee7d5457a48` (PR #1134): control
+      `20261228-043329Z-89118-000000` VIOLATED, 71 of 71 passed; 118 of 118
+      faults MET, each failing every test named for it;
+    - at `00bbb592ed236e5568d22f952d0ff67efc9d006e` (PR #1139): control
+      `20261228-062502Z-39595-000000` VIOLATED, 77 of 77 passed; 13 of 13
+      faults MET.
+  - **The accept list** (future/0190 §11 and T8.5's own points), each with the
+    runs in which its test failed:
+    - single-flight: register, renew and delete wait for the one turn.
+      `every_action_waits_for_the_turn`: `20261228-043417Z-96290-000000`,
+      `20261228-043417Z-96376-000000`, `20261228-043406Z-94471-000000`;
+    - the cheap checks before the turn: a bad proof and a caller over the
+      limit are refused while another holds it.
+      `a_held_turn_delays_no_refusal`: `20261228-062515Z-41025-000000`,
+      `20261228-062515Z-41028-000000`, `20261228-062515Z-41027-000000`,
+      `20261228-062532Z-47212-000000`;
+    - renewal never creates a row: neither for an absent mesh nor for an ended
+      one.
+      `renewing_extends_a_live_registration_and_creates_none`:
+      `20261228-062520Z-41788-000000`, `20261228-043450Z-1934-000000`;
+    - the paid voucher route: `/v1/voucher` answers a mesh with only a free
+      registration as `404 unknown_root`.
+      `the_paid_voucher_route_answers_a_free_mesh_like_an_unknown_one`:
+      `20261228-062531Z-47054-000000`;
+    - the root proof (decision 14): a signature for one action is refused at
+      the other two.
+      `a_proof_for_one_action_is_refused_at_the_other_two`:
+      `20261228-043403Z-93825-000000`, `20261228-043402Z-93687-000000`;
+    - the nonce: one attempt spends it, good or bad.
+      `a_nonce_is_spent_by_the_first_attempt_good_or_bad`:
+      `20261228-043357Z-92800-000000`, `20261228-043349Z-91190-000000`,
+      `20261228-043730Z-22130-000000`;
+    - the limit before the signature check: a caller over the limit spends no
+      nonce.
+      `a_limited_caller_spends_no_nonce`: `20261228-043345Z-90612-000000`,
+      `20261228-043358Z-92922-000000`;
+    - a paid mesh: its free registration is a no-op.
+      `a_paid_root_is_not_registered_and_an_unredeemable_one_is`:
+      `20261228-043422Z-97104-000000`, `20261228-043440Z-106-000000`,
+      `20261228-043439Z-99911-000000`;
+    - the row (finding #8): a hash and an end on a 30-day grid, no rowid.
+      `the_table_holds_a_hash_and_an_end_and_nothing_else`:
+      `20261228-043500Z-3535-000000`;
+    - the clean-up (finding #8): an ended row goes with its bytes.
+      `the_clean_up_deletes_expired_registrations_and_their_bytes`:
+      `20261228-043455Z-2755-000000`, `20261228-043455Z-2671-000000`,
+      `20261228-043443Z-617-000000`;
+    - the order of registration (finding #8): after a clean-up the file does
+      not show it, tried with up to 3,000 rows.
+      `the_clean_up_leaves_no_trace_of_the_order`:
+      `20261228-043509Z-5022-000000`, `20261228-043527Z-7645-000000`;
+    - no log line (rule 10): our code on these routes writes none, at any
+      level.
+      `the_free_routes_log_nothing_at_any_level`:
+      `20261228-043426Z-97769-000000`, `20261228-043433Z-98719-000000`,
+      `20261228-043802Z-26354-000000`, `20261228-043820Z-28506-000000`,
+      `20261228-043737Z-23223-000000`, `20261228-043810Z-27302-000000`;
+    - the totals: two samples, none with a label.
+      `the_page_has_two_samples_without_a_label`:
+      `20261228-043504Z-4197-000000`;
+    - hex: a sign is no digit on the paid routes.
+      `a_sign_is_no_digit_on_the_paid_routes`:
+      `20261228-062544Z-51554-000000`, `20261228-062530Z-46874-000000`.
+  - **Deviations.** The part of rule 10 that concerns the front proxy comes
+    with T8.10, before any deployment. The plural pinned set of BASIC keys
+    (finding #17) is the free relay's side, T8.6; the service signs with one.
+    A build from before PR #1134 does not start on a database that a build
+    with it has opened.
+  - **Known limit.** A copy of the disk can show the order of the changes
+    since the last clean-up, up to an hour, and in a large table which hashes
+    filled a page earlier.
+  - **Reviews.** Reviewed locally, with a second reader for each pull request.
