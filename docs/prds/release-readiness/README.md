@@ -2482,7 +2482,9 @@ registered in `results/evidence-registry.json`.)*
     `proxenos-doctor sandbox`. A container request is refused `bad_request`
     (`a_container_create_is_refused_before_the_backend_runs`,
     `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint`), and proxd
-    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). Of
+    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). The
+    micro-VM tier serves a read-only bind since the same day
+    (`owed/release-readiness/t7/06`), so no bind has to be made writable. Of
     the pins below, those that no longer exist went with what they pinned.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,

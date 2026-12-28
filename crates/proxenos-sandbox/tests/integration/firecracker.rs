@@ -210,8 +210,9 @@ async fn build_fixture() -> Fixture {
 /// reports only whatever the running kernel happens to be.
 ///
 /// Forcing [`LandlockSupport::Enforcing`] serves nothing unconfined even on
-/// a Landlock-less host: these are fake-VMM tests, so no guest ever dials
-/// the share mux and `serve_p9_connection` is never entered.
+/// a Landlock-less host: no guest runs behind the fake VMM, and where a test
+/// dials a share's mux itself, the serving thread closes the connection when
+/// it cannot arm Landlock.
 async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
     build_fixture_with(
         build_deps().await,
