@@ -354,7 +354,7 @@ pub fn claude_code_variant(
 /// `ANTHROPIC_BASE_URL`, and its interactive auth gate validates
 /// `ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` (it will
 /// not broker for a non-approved key; `claude -p` skips both and needs none of
-/// this). So an interactive brokered session needs (1) egress to those two
+/// this). Without the placeholder token (below) the TUI needs (1) egress to those two
 /// hosts and (2) a real key — NOT to authenticate the inference hop (that
 /// stays keyless: the daemon strips client auth at ingress and the request
 /// still routes to a local pool) but to satisfy claude's OWN preflight + auth
@@ -362,9 +362,10 @@ pub fn claude_code_variant(
 /// unchanged (see `docs/architecture/{endpoint,invariants}.md` and
 /// `docs/future/0030`).
 ///
-/// `credential_id` is REQUIRED: without an approved key interactive claude
-/// stops at "Not logged in" and never reaches inference, so a keyless
-/// interactive recipe would be dead on arrival.
+/// `credential_id` is REQUIRED: this variant exists for a real key. The
+/// keyless way is the seeded recipe itself: the placeholder token that a launch
+/// gives it (`ANTHROPIC_AUTH_TOKEN`) starts interactive claude without a key and
+/// without the two hosts (seen with Claude Code 2.1.358).
 ///
 /// Operator caveats (runbook in `harness-recipes.md`): the sandbox now has
 /// egress to `api.anthropic.com`/`platform.claude.com` (auth + telemetry —

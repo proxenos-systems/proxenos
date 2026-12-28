@@ -2,6 +2,8 @@
 |---|---|---|
 | rr-operator-3264 | 2026-12-28 | Operator: the version in a built-in recipe is a minimum: the one that its launch was tested with. A newer one that is installed stays. [§](#rr-operator-3264--the-version-as-a-minimum) |
 | rr-operator-3275 | 2026-12-28 | Operator: the recipes of Pi and OpenCode name the user's own local model as the default. [§](#rr-operator-3275--the-default-model-of-pi-and-opencode) |
+| rr-operator-3289 | 2026-12-28 | Operator: the built-in Claude Code recipe sets a placeholder token, so that it starts without a key. [§](#rr-operator-3289--a-placeholder-token-for-claude-code) |
+| rr-operator-3336 | 2026-12-28 | Operator: the launch adds Claude Code's placeholder token, only where no real key is; the recipe does not hold it. [§](#rr-operator-3336--the-launch-adds-claude-codes-placeholder-token) |
 
 ### rr-operator-3264 — the version as a minimum
 
@@ -22,3 +24,23 @@
 - **Decision:** Yes, for both, in the change that brings the new versions, with one repeat of the local terminal test. Not part of it: recipes that are already stored.
 - **Why:** None given beyond the decision.
 - **Supersedes:** none
+
+### rr-operator-3289 — a placeholder token for Claude Code
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With a placeholder in `ANTHROPIC_AUTH_TOKEN`, Claude Code started in a terminal and answered from a local model without a key. May the built-in recipe set it?
+- **Decision:** Yes, with the placeholder that Proxenos already uses, as a commit of its own, with a test that it never enters a recipe with a real key and one round of Claude Code in the next terminal test. Not part of it: recipes that are already stored.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
+
+### rr-operator-3336 — the launch adds Claude Code's placeholder token
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The built-in Claude Code recipe carried the placeholder token itself. A key that a user added to that recipe then stood beside it. Where should the token come from?
+- **Decision:** From the launch, only for a recipe that uses our own endpoint and has no real key. The recipe does not hold it. With a test and one more short terminal round of Claude Code.
+- **Why:** What was shown: Claude Code may use a placeholder beside a real key instead of the key. From the launch it goes only where no key is, and it also reaches recipes that are already stored.
+- **Supersedes:** rr-operator-3289, as far as the recipe itself sets the token

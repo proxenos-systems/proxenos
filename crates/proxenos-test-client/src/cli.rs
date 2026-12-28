@@ -765,7 +765,9 @@ pub enum RecipeCommand {
         /// `platform.claude.com`) and an `ANTHROPIC_API_KEY` credential the
         /// interactive `claude` TUI needs at startup (it ignores
         /// `ANTHROPIC_BASE_URL` for its preflight + auth gate; `claude -p`
-        /// does not). REQUIRES `--credential`; REJECTS `--base-url`
+        /// does not). For a local model you do not need it: the built-in
+        /// `claude-code` recipe starts the interactive TUI without a key.
+        /// REQUIRES `--credential`; REJECTS `--base-url`
         /// (interactive is broker-only). See the claude-code-interactive-broker
         /// runbook in `harness-recipes.md`.
         #[arg(long, default_value_t = false)]

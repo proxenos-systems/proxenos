@@ -3812,8 +3812,8 @@ fn build_registered_recipe(
             "warning: the interactive-broker recipe is NOT air-gapped — it opens egress to \
              api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for \
              interactive claude's startup preflight/auth. Only the main inference brokers to a \
-             local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
-             a fully-sealed flagship."
+             local pool; the terminal pane is not sealed. The built-in `claude-code` recipe needs \
+             neither the key nor these hosts."
         );
         let r =
             proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
