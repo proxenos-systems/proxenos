@@ -11,7 +11,7 @@
 - **Question:** Whoever serves the update file can keep serving an old one, and the app then finds nothing newer (owed t13/61). How does the app notice: by its own release's date, or by a second key that signs every week that a release is still current?
 - **Decision:** By the date. A release build carries the commit date of its tag. When that is more than 90 days ago, Settings says so and has a dot; nothing is blocked. A release is published at least every 60 days, even a small one. It belongs in the first release of the app. The second key becomes an item without a date, `future/0336`.
 - **Why:** The operator took the recommended way. The reasons given with the question: the date needs no new key, no network call and no scheduled job, and whoever serves the update file cannot suppress it. A second key would notice sooner, but is worth its cost only if it is kept outside GitHub.
-- **Supersedes:** none
+- **Supersedes:** rr-w1-9 (in part: point 4's description of the protection; its gate stays)
 
 ### rr-operator-3401 — the line about an old release leads to a guide
 

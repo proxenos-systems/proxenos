@@ -3525,9 +3525,10 @@ Capabilities above; this section covers the app + the distribution build.)
   require their own explicit design before deletion ships. With no such
   evidence, the fallback is refusal and printed by-hand handling. Impl:
   `proxenos-daemon/src/config.rs`.
-- **Updater trust model: pinned pubkey, signed static manifest, downloads in
-  the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
-  the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
+- **Updater trust model: pinned pubkey, signed update files, unsigned static
+  manifest, downloads in the Rust core (v1.0/8.6).** `tauri-plugin-updater`
+  verifies each update against the public key pinned in `tauri.conf.json`
+  (`plugins.updater`); the endpoint is
   **https-only** — release builds hard-error on a non-https endpoint, and
   `dangerousInsecureTransportProtocol` is a TEST-only build override (set by the
   build script's `UPDATER_ENDPOINT` path), NEVER the committed config. Download +

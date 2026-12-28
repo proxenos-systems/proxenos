@@ -4,8 +4,9 @@
 # In-app updates (v1.0/8.6)
 
 The control-plane app updates itself with **`tauri-plugin-updater`**: a
-zero-infra model — a **signed static `latest.json` manifest** on a CDN
-(GitHub Releases), a **public key pinned in the app**, and the download +
+zero-infra model — a **static `latest.json` manifest**, itself unsigned, that
+names a **signed update file**, on a CDN (GitHub Releases), a **public key
+pinned in the app**, and the download +
 signature-verification done in the **Rust core** (never the WebView, so
 the CSP stays no-remote-content). `tauri-plugin-process` relaunches into
 the new version afterward. Because the bundled `proxd` ships inside the
