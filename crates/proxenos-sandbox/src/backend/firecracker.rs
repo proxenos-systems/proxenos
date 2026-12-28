@@ -1563,7 +1563,7 @@ impl FirecrackerBackend {
         // takes one connection, the guest's mount.
         for (listener, share_root, index) in p9_listeners {
             accept.spawn(super::fc_shares::run_p9_share_accept_loop(
-                listener, share_root, sandbox_id, index,
+                listener, share_root, false, sandbox_id, index,
             ));
         }
 

@@ -51,7 +51,8 @@ pub enum LandlockSupport {
 /// enough: `Refer`'s absence is *more* restrictive (a v1 domain denies every cross-directory
 /// `rename`/`link` outright), `Truncate` is reachable only through an
 /// open the v1 bits already gate (the server refuses the access mode that
-/// asks for neither read nor write), and the server issues no `ioctl`. A
+/// asks for neither read nor write, and on a read-only share an open that
+/// empties the file), and the server issues no `ioctl`. A
 /// v1-only kernel therefore confines a share correctly, and the serving
 /// thread's `BestEffort` ruleset reports `PartiallyEnforced` there —
 /// enforced, not unenforced.
