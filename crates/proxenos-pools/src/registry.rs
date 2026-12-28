@@ -84,6 +84,16 @@ impl BackendConfig {
     }
 }
 
+/// Whether `endpoint_url` is Anthropic's own API: `https`, the host exactly
+/// `api.anthropic.com`, the default port. A subdomain, a proxy or a gateway in
+/// front of it is not. The probe and the inference forward both ask here, so
+/// they agree on who is sent Anthropic's version header in the OpenAI form.
+pub fn is_anthropic_api(endpoint_url: &str) -> bool {
+    url::Url::parse(endpoint_url).is_ok_and(|u| {
+        u.scheme() == "https" && u.host_str() == Some("api.anthropic.com") && u.port().is_none()
+    })
+}
+
 /// What a v1.0/phase-2 probe discovered about one model on a backend. The registry
 /// upserts this into a [`Pool`], generating the [`PoolId`] on first sight and
 /// preserving the operator `enabled` flag on a repeat sight.
@@ -287,6 +297,32 @@ mod tests {
                 *expect,
                 "{kind:?} / {sovereignty:?} / {endpoint}"
             );
+        }
+    }
+
+    /// Only Anthropic's own address counts. Everything else, however close it
+    /// looks, is another provider and gets no header of Anthropic's.
+    #[test]
+    fn anthropic_api_table() {
+        for (endpoint, expect) in [
+            ("https://api.anthropic.com", true),
+            ("https://api.anthropic.com/v1", true),
+            ("https://api.anthropic.com/v1/chat/completions", true),
+            ("HTTPS://API.Anthropic.COM/v1", true),
+            ("https://api.anthropic.com:443/v1", true),
+            ("http://api.anthropic.com/v1", false),
+            ("https://api.anthropic.com:8443/v1", false),
+            ("https://eu.api.anthropic.com/v1", false),
+            ("https://anthropic.com/v1", false),
+            ("https://api.anthropic.com.evil.example/v1", false),
+            ("https://api.anthropic.com@evil.example/v1", false),
+            ("https://evil.example/api.anthropic.com/v1", false),
+            ("https://openrouter.ai/api/v1", false),
+            ("http://127.0.0.1:8000/v1", false),
+            ("api.anthropic.com/v1", false),
+            ("not a url", false),
+        ] {
+            assert_eq!(is_anthropic_api(endpoint), expect, "{endpoint}");
         }
     }
 }

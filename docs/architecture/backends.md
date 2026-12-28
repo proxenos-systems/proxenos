@@ -427,6 +427,12 @@ The adapter follows no pages, so `has_more: true` is an `Err`: a cut list would
 make the reconcile remove every pool it does not name. Absent or `null` reads as
 `false`; most providers don't send the field.
 
+**Anthropic's address gets two more things.** Where the endpoint is
+`https://api.anthropic.com` (that exact host, default port), the probe also sends
+`anthropic-version: 2023-06-01` and `limit=1000`, and an inference request sends
+the version if the client sent none. Every other provider gets the same requests
+as before.
+
 ### Hosted pool semantics
 
 - **`PagingPolicy::Hosted`** (proto tag 4, discriminant `"hosted"`,
