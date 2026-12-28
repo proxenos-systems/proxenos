@@ -258,7 +258,8 @@ pub(crate) fn parse_optional_task(s: &str) -> Result<Option<TaskId>, ()> {
     Uuid::parse_str(s).map(|u| Some(TaskId(u))).map_err(|_| ())
 }
 
-pub(crate) fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::AuditEntry {
+pub(crate) fn audit_row_to_proto(row: proxenos_audit::AuditPageRow) -> proto::AuditEntry {
+    let entry = row.entry;
     proto::AuditEntry {
         id: entry.id.to_string(),
         sequence: entry.sequence,
@@ -278,6 +279,7 @@ pub(crate) fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::
             .map(|s| s.to_string())
             .unwrap_or_default(),
         payload: entry.payload,
+        payload_bytes_left_out: row.payload_bytes_left_out,
     }
 }
 
@@ -318,6 +320,38 @@ mod tests {
             .expect("a non-empty stamp is Some");
         assert_eq!(parsed.format(&Rfc3339).unwrap(), "2026-08-17T12:00:00Z");
         assert!(parse_optional_rfc3339("not-a-date").is_err());
+    }
+
+    /// What the log counts for an entry beside its kind and payload covers the wire's
+    /// largest one, as a row of the answer.
+    #[test]
+    fn an_entry_takes_no_more_on_the_wire_than_the_log_counts() {
+        use prost::Message as _;
+        let id = Uuid::new_v4();
+        let entry = |kind: usize, payload: usize| proxenos_audit::AuditEntry {
+            id,
+            sequence: u64::MAX,
+            timestamp: OffsetDateTime::from_unix_timestamp_nanos(1_798_157_000_123_456_789)
+                .unwrap(),
+            event_kind: "k".repeat(kind),
+            actor_user: Some(proxenos_types::UserId(id)),
+            actor_session: Some(proxenos_types::SessionId(id)),
+            actor_task: Some(TaskId(id)),
+            actor_sandbox: Some(proxenos_types::SandboxId(id)),
+            payload: vec![7; payload],
+        };
+        for (kind, payload, left_out) in [(200, 5_000_000, None), (200, 0, Some(u64::MAX))] {
+            let row = proxenos_audit::AuditPageRow {
+                entry: entry(kind, payload),
+                payload_bytes_left_out: left_out,
+            };
+            let answer = proto::QueryAuditLogResponse {
+                entries: vec![audit_row_to_proto(row)],
+                more: None,
+            };
+            let beside = answer.encoded_len() - kind - payload;
+            assert!(beside <= proxenos_audit::ENTRY_FRAME_BYTES, "{beside}");
+        }
     }
 
     #[test]

@@ -274,6 +274,10 @@ message QueryAuditLogRequest {
 
 message QueryAuditLogResponse {
   repeated AuditEntry entries = 1;
+  // Whether matching rows stand after the last entry, as of this read: true when
+  // the caller's limit, the daemon's cap or the frame's size ended the answer.
+  // Absent = an older daemon, which does not say: treat it as "there may be more".
+  optional bool more = 2;
 }
 
 // byzantion/3.2: the cross-node audit read (tag 96). The query fields mirror
@@ -294,6 +298,8 @@ message QueryPeerAuditLogRequest {
 message QueryPeerAuditLogResponse {
   string origin_device_uuid = 1;
   repeated AuditEntry entries = 2;
+  // QueryAuditLogResponse.more, as the serving seat gave it.
+  optional bool more = 3;
 }
 
 // byzantion/4.2: the operator/CLI read of the RAM-only fleet view (tag 97).
@@ -775,6 +781,9 @@ message AuditEntry {
   string actor_task = 7;
   string actor_sandbox = 8;
   bytes payload = 9;
+  // Set when the payload alone is too large for one answer: its size in bytes. The
+  // payload is empty then, and everything else of the entry is as written.
+  optional uint64 payload_bytes_left_out = 10;
 }
 
 message PingRequest {}

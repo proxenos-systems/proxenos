@@ -119,7 +119,8 @@
 
   async function pollFeed() {
     try {
-      // Catch-up loop: a full page means more pages remain.
+      // Catch-up loop: a full page means more pages remain. A page that the
+      // daemon ended earlier, by size, is read on at the next tick.
       for (;;) {
         const page = await routeDecisionsRecent(feedCursor, FEED_PAGE);
         if (page.length > 0) {

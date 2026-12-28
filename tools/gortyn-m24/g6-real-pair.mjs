@@ -106,7 +106,7 @@ function sshArgv(cfg, remote) {
  * Read the target's audit through the a2a peer-audit lane. Unlike an SSH
  * harvest this cannot create another `ssh.stream_closed` row in the window.
  */
-function fetchPeerAuditRows(spec, sinceSeq) {
+function fetchPeerAudit(spec, sinceSeq) {
   const argv = [
     spec.testClient,
     "--state-dir", spec.stateDir,
@@ -146,15 +146,7 @@ function fetchPeerAuditRows(spec, sinceSeq) {
       );
     }
   }
-  return response.entries;
-}
-
-function auditEntries(spec, sinceSeq) {
-  if (spec.peerDeviceUuid != null) return fetchPeerAuditRows(spec, sinceSeq);
-  return fetchRows(
-    { ...spec, kind: KIND, limit: spec.limit ?? AUDIT_LIMIT, sinceSeq },
-    { ssh: spec.ssh ?? null },
-  );
+  return response;
 }
 
 function lastSequence(spec) {
@@ -167,7 +159,8 @@ function lastSequence(spec) {
   let since = null;
   let last = 0;
   for (;;) {
-    const entries = selectRows(auditEntries(spec, since), {
+    const response = fetchPeerAudit(spec, since);
+    const entries = selectRows(response.entries, {
       kind: KIND,
       minRows: 0,
       testClient: spec.testClient,
@@ -178,19 +171,28 @@ function lastSequence(spec) {
       throw new Error(`peer audit pagination did not advance past --since ${since}`);
     }
     last = entries.at(-1).sequence;
-    if (entries.length < spec.limit) return last;
+    // `more` ends the read. A seat that does not send it is asked until an
+    // answer is empty.
+    if (response.more === false) return last;
     since = last;
   }
 }
 
 function rowsSince(spec, sinceSeq, direction, peer) {
-  const entries = auditEntries(spec, sinceSeq);
+  const limit = spec.limit ?? AUDIT_LIMIT;
+  const response = spec.peerDeviceUuid != null
+    ? fetchPeerAudit(spec, sinceSeq)
+    : { entries: fetchRows({ ...spec, kind: KIND, limit, sinceSeq }, { ssh: spec.ssh ?? null }) };
+  const { entries } = response;
+  // The seat says that rows follow, for whatever reason it ended the answer.
+  if (response.more === true) {
+    throw new Error("post-run audit is not complete: the target says that more rows follow");
+  }
   // A full page does not prove that the run produced no later row. Unlike
   // the pre-run bookmark, the SSH fallback cannot safely page here: opening
   // another harvest connection can itself add a stream-close row. Refuse
   // the ambiguous collection; peer audit normally returns exactly two rows
   // and is subject to the same conservative bound.
-  const limit = spec.limit ?? AUDIT_LIMIT;
   if (entries.length >= limit) {
     throw new Error(
       `post-run audit returned the full ${limit}-row page; completeness is unknown`,
@@ -407,9 +409,12 @@ const rows = fs.readFileSync(process.argv[1], "utf8").split("\\n").filter(Boolea
 const since = process.argv[2] === "" ? -1 : Number(process.argv[2]);
 const origin = process.env.SIM_PEER_ORIGIN || process.argv[3];
 const entryOrigin = process.env.SIM_ENTRY_ORIGIN || origin;
+const left = rows.filter((r) => r.sequence > since).map((r) => ({ ...r, origin_device_uuid: entryOrigin }));
+const one = process.env.SIM_ONE_ROW_ANSWERS === "1";
 process.stdout.write(JSON.stringify({
   origin_device_uuid: origin,
-  entries: rows.filter((r) => r.sequence > since).map((r) => ({ ...r, origin_device_uuid: entryOrigin })),
+  entries: one ? left.slice(0, 1) : left,
+  ...(one ? { more: left.length > 1 } : {}),
 }));
 ' "$STATE/rows.jsonl" "$since" "$device" ;;
   *query-audit*)
@@ -552,6 +557,21 @@ async function runSelfTest() {
       /full 2-row page; completeness is unknown/,
     );
     delete process.env.SIM_FULL_PAGE;
+    checks++;
+
+    // A target can end an answer before the limit. `more` says so: the
+    // bookmark reads on to the last row, and the post-run read refuses.
+    const peerSpec = {
+      testClient: join(bin, "fake-test-client"),
+      stateDir: "/tmp/sim-state",
+      peerDeviceUuid: peer,
+      limit: 100,
+    };
+    const newest = lastSequence(peerSpec);
+    process.env.SIM_ONE_ROW_ANSWERS = "1";
+    assert.equal(lastSequence(peerSpec), newest);
+    assert.throws(() => rowsSince(peerSpec, null, "dialed", peer), /more rows follow/);
+    delete process.env.SIM_ONE_ROW_ANSWERS;
     checks++;
 
     // The served rows are the path proof: rows that say direct refuse a relay

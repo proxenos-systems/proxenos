@@ -288,6 +288,7 @@ mod tests {
             actor_task: String::new(),
             actor_sandbox: String::new(),
             payload,
+            payload_bytes_left_out: None,
         }
     }
 

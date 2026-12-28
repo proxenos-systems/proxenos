@@ -234,7 +234,12 @@ impl KernelStoaHandler {
     ) -> StoaResponse {
         let response = match self
             .kernel
-            .query_audit_wire(query.since_sequence, query.limit, query.event_kind_filter)
+            .query_audit_wire(
+                query.since_sequence,
+                query.limit,
+                query.event_kind_filter,
+                proxenos_mesh::coord::MAX_FRAME_LEN as usize,
+            )
             .await
         {
             Ok(r) => r,
@@ -448,9 +453,11 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
                     .into(),
             ));
         }
+        let answer = result.response.unwrap_or_default();
         Ok(PeerAuditReply {
             origin_device_uuid: asked,
-            entries: result.response.map(|r| r.entries).unwrap_or_default(),
+            entries: answer.entries,
+            more: answer.more,
         })
     }
 }
@@ -1391,6 +1398,79 @@ mod tests {
                 .dialer
                 .query_peer_audit(ASKED.into(), grant, session, since, 0, kind.into());
         within("the answer", ask).await
+    }
+
+    /// Another device's log that is larger than one answer comes in parts, each entry
+    /// once and in order, with a kind filter and without. The serving seat records what
+    /// each answer held. An entry that no answer holds comes without its payload and
+    /// with its size, and the read goes on behind it.
+    #[tokio::test]
+    async fn a_peers_log_larger_than_one_answer_is_read_in_parts() {
+        const MIB: usize = 1024 * 1024;
+        let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        let (asking, asked) = two_seats(&dirs, |handler| handler).await;
+        let mut written = Vec::new();
+        for size in [MIB, MIB, MIB, MIB, 5 * MIB, 10] {
+            let event = proxenos_audit::AuditEvent {
+                kind: "a.test".into(),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+                payload: vec![7; size],
+            };
+            let entry = asked.kernel.audit.append(event).await.unwrap();
+            written.push((entry.sequence, size));
+        }
+
+        let mut sent = Vec::new();
+        for kind in ["a.test", ""] {
+            let (mut entries, mut since, mut answers) = (Vec::new(), None, 0);
+            loop {
+                answers += 1;
+                assert!(answers < 20, "{kind:?}: the read does not end");
+                let answer = ask(&asking, since, kind).await.unwrap();
+                assert_eq!(answer.origin_device_uuid, ASKED);
+                sent.push(answer.entries.len());
+                since = answer.entries.last().map(|last| last.sequence);
+                entries.extend(answer.entries);
+                if !answer.more.expect("this seat always says") {
+                    break;
+                }
+                assert!(since.is_some(), "{kind:?}: an empty answer leads nowhere");
+            }
+            assert!(answers > 1, "{kind:?}: one answer does not hold them");
+            assert!(
+                entries.is_sorted_by(|a, b| a.sequence < b.sequence),
+                "{kind:?}: each entry once, in order"
+            );
+            let read: Vec<_> = entries
+                .iter()
+                .filter(|e| e.event_kind == "a.test")
+                .map(|e| match e.payload_bytes_left_out {
+                    None => (e.sequence, e.payload.len()),
+                    Some(size) => {
+                        assert!(e.payload.is_empty(), "{kind:?}");
+                        assert_eq!(size as usize, 5 * MIB, "{kind:?}: only the largest");
+                        (e.sequence, size as usize)
+                    }
+                })
+                .collect();
+            assert_eq!(read, written, "{kind:?}");
+        }
+
+        let recorded: Vec<_> = full_chain(&asked.kernel)
+            .await
+            .iter()
+            .filter(|e| e.event_kind == "mesh.stoa_served")
+            .map(|e| audit_proto::MeshStoaServedPayload::decode(e.payload.as_slice()).unwrap())
+            .map(|served| served.entries_returned as usize)
+            .collect();
+        assert_eq!(recorded, sent, "the serving seat records what it sent");
+        for seat in [asking, asked] {
+            seat.token.cancel();
+            seat.run.await.unwrap();
+        }
     }
 
     /// Gives its seat's answers under another device's name.

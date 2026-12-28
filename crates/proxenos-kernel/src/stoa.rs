@@ -85,6 +85,8 @@ pub struct PeerAuditReply {
     pub origin_device_uuid: String,
     /// The serving seat's entries, verbatim.
     pub entries: Vec<proxenos_proto::ipc::AuditEntry>,
+    /// Whether rows follow, as the serving seat says; an older one does not.
+    pub more: Option<bool>,
 }
 
 /// Why an outbound peer-audit call failed — the dispatch arm maps these onto

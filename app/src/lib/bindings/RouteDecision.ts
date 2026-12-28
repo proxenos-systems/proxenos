@@ -25,7 +25,8 @@ target: string,
  */
 resolution: string, 
 /**
- * `"decided"` | `"no_eligible"` | `"unresolved"`.
+ * `"decided"` | `"no_eligible"` | `"unresolved"`; `"—"` when the payload
+ * was left out.
  */
 outcome: string, 
 /**
@@ -42,6 +43,6 @@ preset: string | null,
 candidate_count: number, 
 /**
  * Structural attribution: `"host-loopback"` / `"sandbox:<id>"`;
- * `None` for a dry-run.
+ * `None` for a dry-run; `"—"` when the payload was left out.
  */
 requestor_context: string | null, };
