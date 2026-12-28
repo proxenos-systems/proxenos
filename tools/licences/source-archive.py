@@ -78,13 +78,14 @@ def fetch(url, path, want):
         raise Failed(f"{url}: sha256 {sha256(path)}, not {want}")
 
 
-def wanted(folder):
+def wanted(archive, folder):
     """What the manifests ask for: source packages and crates, each as (name, version)."""
     packages, crates = set(), set()
     for path in sorted(glob.glob(os.path.join(folder, "manifests", "*.jsonl"))):
         with open(path, encoding="utf-8") as f:
             entries = [json.loads(line) for line in f]
-        if not entries:
+        # Without packages the list is the crates', and a build may link none under the MPL-2.0.
+        if not entries and DISTRIBUTION[archive]:
             raise Failed(f"{os.path.basename(path)}: names nothing")
         for entry in entries:
             if "crate" in entry:
@@ -253,7 +254,7 @@ def sums(tree):
 
 def pack(archive, folder, out):
     tree = tempfile.mkdtemp()
-    packages, crates = wanted(folder)
+    packages, crates = wanted(archive, folder)
     if packages and not DISTRIBUTION[archive]:
         raise Failed(f"{archive} takes no packages")
     with open(os.path.join(tree, "README.txt"), "w", encoding="utf-8") as f:
@@ -317,7 +318,7 @@ def check(archive, folder, tar_path):
     for name in ours["in"]:
         if sha256(os.path.join(folder, "manifests", name)) != sha256(os.path.join(tree, "manifests", name)):
             raise Failed(f"{name} in the archive is another manifest")
-    packages, crates = wanted(folder)
+    packages, crates = wanted(archive, folder)
     for name, version in packages:
         check_package(package_dir(tree, name, version), name, version)
     for name, component in parts(archive, folder).items():

@@ -38,7 +38,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/in/manifests" "$work/out"
 cp "$here/source-archive.py" "$here/components.json" "$work/in/"
 while [[ $# -gt 0 ]]; do
-    [[ $# -ge 2 && -s "$2" ]] || die "${2:-$1}: missing or empty"
+    # source-runtimes takes no packages, only crates, and a build may link none
+    # under the MPL-2.0. An empty package list is always a mistake.
+    [[ $# -ge 2 && -e "$2" ]] && [[ -s "$2" || "$1 $archive" == "--manifest source-runtimes" ]] \
+        || die "${2:-$1}: missing or empty"
     case "$1" in
         --manifest) to=manifests ;;
         --image) to=images ;;
