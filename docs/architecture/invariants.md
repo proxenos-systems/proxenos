@@ -31,7 +31,7 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Migrations are append-only.** Migrations under
   `crates/proxenos-store/migrations/` are append-only. Never edit a committed
   migration. Add a new one.
-- **A migration's recorded checksum never depends on line endings.** sqlx 0.8
+- **A migration's recorded checksum never depends on line endings.** sqlx
   records each applied migration's checksum as the SHA-384 of the embedded SQL
   bytes and compares it exactly on every open. Before this rule, the hosted
   Windows runner (autocrlf) embedded CRLF SQL, and the 0.29.0 Windows bundle's

@@ -3,8 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
-> **Blocking:** None: the flaw needs a database file that a less trusted party wrote, and proxd and
-> entitlementd open only their own. The advisory is an accepted risk.
+> **Blocking:** **Gate RELEASE**: before the first public release (operator, 2026-12-27): the SQLite
+> that we bundle, 3.46.0, is older than its makers recommend. The advisory below stays an accepted
+> risk until the upgrade.
 > **Filed:** 2026-12-16 — the dependency-advisories lane, on the operator's ruling
 > (rr-advisories-dispositions-1)
 
@@ -25,7 +26,8 @@ stops below 0.38; 0.9.1 is the first to admit 0.39, and it declares Rust 1.94, a
 
 ## Candidate fix
 
-Not tried yet. It waits on a decision to raise the MSRV to 1.94 or later. Raise `rust-version` in
+Not tried yet. The MSRV goes to 1.98 with it (operator, 2026-12-27); sqlx alone would need 1.94.
+Raise `rust-version` in
 both workspaces, move `sqlx` to 0.9.1 or later and port `proxenos-store`, the crates over it and
 entitlementd's store. `sqlx` 0.9.1 still admits `libsqlite3-sys` from 0.30.1 up, so check that the
 locks hold 0.39.0 or later. The port re-proves that existing migration checksums still match. Then
@@ -33,3 +35,6 @@ remove both ignores and the table row.
 
 `sqlx` 0.9 also makes a cancelled `begin_with` roll back by itself (read in 0.9.0, not run). After the port,
 check whether the pool check of `owed/release-readiness/t13/181` is still needed.
+
+In the same change, `remove_recipe` reads its `DELETE` to the end: today a commit that fails can be
+answered as done.
