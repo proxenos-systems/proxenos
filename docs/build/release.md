@@ -5,9 +5,9 @@
 
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
 app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
-environment. They build nothing. They start when both builds are done, wait for your approval,
-and only they can read the nine signing secrets. The run ends with a **draft** Release. No client
-sees anything until you publish it, because the updater endpoint
+environment. They build nothing. They start when both builds and both rebuilds of the guests are
+done, wait for your approval, and only they can read the nine signing secrets. The run ends with
+a **draft** Release. No client sees anything until you publish it, because the updater endpoint
 (`releases/latest/download/latest.json`) resolves only a published release.
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
@@ -258,8 +258,9 @@ worked out from the download action's source and not tried yet:
 
 A rebuild job (`guest-image-again` or `guest-image-firecracker-again`) that says `DOES NOT MATCH` is
 no reason to re-run: two builds of one commit gave different bytes, so find out first which file
-differs. If it stopped at a download, **Re-run failed jobs** is enough within a day of the
-end of `build-app-macos`; later, use **Re-run all jobs**, as above.
+differs. If it stopped at a download, **Re-run failed jobs** is enough if the rebuild ends
+and you approve within a day of the end of `build-app-macos`; otherwise use **Re-run all jobs**, as
+above.
 
 A run of which all jobs are started again more than 14 days after the package day stops at
 `tag-policy`. The way on is a new version with a newer day.

@@ -41,9 +41,10 @@
 # Only `release` and `sign-appimage` name it (scripts/ci-gate-table.py pins
 # that). They sign and build nothing: what they sign comes from `build-app-macos`
 # and `appimage-linux`, which hold no secret (rr-signing-split-2; owed
-# release-readiness t9/161). Both wait for both builds, so one review covers the
-# two, and it comes after the builds. `tag-policy` runs first: a production tag
-# (vX.Y.Z) must be on main, or the run stops before any build.
+# release-readiness t9/161). Both wait for both builds and both rebuilds of the
+# guests, so one review covers the two, and it comes after all four.
+# `tag-policy` runs first: a production tag (vX.Y.Z) must be on main, or the run
+# stops before any build.
 # Set each secret with `gh secret set --env desktop-release <NAME>`:
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
 #       gh secret set --env desktop-release APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
