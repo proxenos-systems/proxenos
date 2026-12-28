@@ -14,9 +14,9 @@
 
 <!-- owed/release-readiness/t14/05: unfiled -->
 
-**[06](./06-the-released-apps-offer-relay-access-that-is-not-on-sale.md)** the released apps offer relay access that is not on sale — Owed · deferred-feature · later-phase.
+**[06](./06-the-released-apps-offer-relay-access-that-is-not-on-sale.md)** the released apps offer relay access that is not on sale — Fixed · deferred-feature · later-phase. Fixed: 6cde41768357854180d0c722a8d8c68857a5f080 (2026-12-27) — shipped app/src/lib/relayGate.ts::NO_ACCESS_BANNER; deviation the desktop app has no setting, because its new words are true with and without a sale, and that the pane shows exactly these words was read and looked at in pictures but has no test; pin app/tests/relayGate.test.ts::never tells anybody to subscribe; run 20261228-045127Z-87796-000000 MET 1/2; applies when always for the desktop app, and in the production build for LLM Root
 
-<!-- owed/release-readiness/t14/07: unfiled -->
+**[07](./07-the-fleet-pane-reads-subscribed-for-every-kind-of-relay-access.md)** the Fleet pane reads "subscribed" for every kind of relay access — Owed · defect · low · later-phase.
 
 **[08](./08-apples-privacy-file-declares-data-that-the-production-app-does-not-collect.md)** Apple's privacy file declares data that the production app does not collect — Owed · limitation · later-phase.
 

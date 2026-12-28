@@ -206,8 +206,8 @@ the frame and the operator ruled the flow:
   live counts only if the builder finds the sandbox read cheap).
 - **One Status column** replaces the `selected`/`effective` pair; the
   running-health badges keep their byzantion/10.5a words in a Health
-  column *(2026-12-27: except "not subscribed" while relay access is not on
-  sale; `owed/release-readiness/t14/06`.)* Columns: Use · Relay · Status · Health.
+  column *(2026-12-27: except "not subscribed", which now reads "no access";
+  `owed/release-readiness/t14/06`.)* Columns: Use · Relay · Status · Health.
 - **Pending states render in the relay's own row**, as `Pending addition`
   and `Pending removal`; BOTH use the warn colour, never the error colour
   (red means a fault in `app.css`; a pending-removal row may carry a real

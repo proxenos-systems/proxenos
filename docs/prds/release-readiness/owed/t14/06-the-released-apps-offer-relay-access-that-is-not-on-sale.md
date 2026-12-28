@@ -1,19 +1,21 @@
 # owed/release-readiness/t14/06 — the released apps offer relay access that is not on sale
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** **Gate RELEASE**, before the first public release, unless that release brings customers the offer or they already have it.
 > **Filed:** 2026-12-27 — #1129's review; number assigned by the clerk
+> **Fixed:** 6cde41768357854180d0c722a8d8c68857a5f080 (2026-12-27) — shipped app/src/lib/relayGate.ts::NO_ACCESS_BANNER; deviation the desktop app has no setting, because its new words are true with and without a sale, and that the pane shows exactly these words was read and looked at in pictures but has no test; pin app/tests/relayGate.test.ts::never tells anybody to subscribe; run 20261228-045127Z-87796-000000 MET 1/2; applies when always for the desktop app, and in the production build for LLM Root
 
 ## The gap
 
-The desktop app's Fleet pane tells a mesh whose relay access is refused "Proxenos relays serve subscribed meshes. Subscribe on your phone in LLM Root", and labels it "not subscribed". LLM Root offers no subscription in a build without a sale, so the sentence points to a page that is not there.
-
-The phone's half is done: `RelaySales.offered` is off in the production build. The page is then "Relay options", with no price, purchase or request to the App Store, and `RelaySalesTests` pins it.
+When a relay refused a mesh, the desktop app's Fleet pane said "Proxenos relays serve subscribed meshes. Subscribe on your phone in LLM Root", and labelled the relay "not subscribed". LLM Root showed a purchase page in every build. Relay access is not on sale, so both offered something that nobody can buy.
 
 ## Candidate fix
 
-A desktop release without a sale shows neither, and a test pins it. A mesh that already has a subscription row keeps working. The beta app keeps its page: the sandbox rehearsal and testers' Restore need it.
+Built, in two halves:
 
-The review notes of a version without a sale say that the purchase code is in the app, unused, and that the product is not part of the submission.
+- **LLM Root** (#1138): `RelaySales.offered` is off in the production build. The page is then "Relay options", with no price, purchase or request to the App Store, and `RelaySalesTests` pins it. The beta app keeps its page: the sandbox rehearsal and testers' Restore need it.
+- **The desktop app**: the banner and the label say that the mesh has no access, and what works without these relays. A mesh that has a subscription row keeps working. The cited run brings the old label back, and the test fails. Run 20261228-045128Z-88152-000000 does the same for the old banner.
+
+When customers get the offer, the Fleet pane says again where to subscribe (ADR 0028, decision 21). What the App Store review notes say until then is in the T12 section of the release-readiness README.
