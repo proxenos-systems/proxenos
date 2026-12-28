@@ -49,8 +49,9 @@ pub mod signer;
 pub mod store;
 pub mod subscribe;
 
-/// Lowercase hex, as every caller of the service writes it. Reading goes through
-/// `hex::decode`; for SECRET material use the zeroizing decoder in [`signer`].
+/// Lowercase hex, two digits a byte. Reading goes through `hex::decode`, which
+/// takes upper case too; for SECRET material use the zeroizing decoder in
+/// [`signer`].
 pub fn encode_hex(bytes: &[u8]) -> String {
     hex::encode(bytes)
 }
