@@ -66,7 +66,7 @@ pub(crate) struct Asked {
     states: Arc<SeatStates>,
     warned: Mutex<HashMap<&'static str, Instant>>,
     /// When a member is to be asked again: the two have different files, or it has one that
-    /// it had not saved yet.
+    /// it had not saved yet. It stays until a try has used it.
     again: Mutex<HashMap<MeshId, Instant>>,
     /// The list and the set in force here that a member had not saved when it was last
     /// asked again for that, by payload hash.
@@ -125,6 +125,15 @@ impl Asked {
         let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
         again.retain(|peer, _| list.contains(peer));
         again.clone()
+    }
+
+    /// A try with `peer` begins, which is what a time that has come was for. So each word of
+    /// [`Self::ask_again`] brings one try at most.
+    fn tried(&self, peer: &MeshId, now: Instant) {
+        let mut again = self.again.lock().unwrap_or_else(PoisonError::into_inner);
+        if again.get(peer).is_some_and(|at| *at <= now) {
+            again.remove(peer);
+        }
     }
 
     /// An exchange with `peer` ended, whose certificate had the capability key `key` then.
@@ -309,8 +318,6 @@ struct Ask {
     /// It became connected and that has not moved `next` yet: a running try's end would
     /// overwrite it.
     woken: bool,
-    /// The member's [`Member::again`] that has moved `next` already.
-    again_seen: Option<Instant>,
 }
 
 /// Whose time has come. No clock, no network and no task of its own.
@@ -382,18 +389,12 @@ impl Due {
                 running: None,
                 again: false,
                 woken: false,
-                again_seen: None,
             });
             // Fewer: the member got another key, under which it has not answered yet.
             if ask.answers < member.answers {
                 ask.pause = Duration::ZERO;
                 ask.next = now + after;
                 ask.woken = false;
-                // The difference is left all the same, and its time counts again. One that
-                // is over does not: the member would be asked without end.
-                if member.again.is_some_and(|at| at > now) {
-                    ask.again_seen = None;
-                }
             }
             ask.answers = member.answers;
             ask.woken |= member.connected && !ask.connected;
@@ -402,11 +403,11 @@ impl Due {
                 ask.next = ask.next.min(earliest);
                 ask.woken = false;
             }
-            // After the answers: the exchange that brought one may have said this too. Not
-            // while a try runs, whose end would overwrite it.
-            if ask.again_seen != member.again && ask.running.is_none() {
-                ask.again_seen = member.again;
-                ask.next = member.again.map_or(ask.next, |at| ask.next.min(at));
+            // After the answers, and at every look until a try has used it: neither an
+            // answer nor the end of a try puts it off, also if its time came between two
+            // looks.
+            if let Some(at) = member.again {
+                ask.next = ask.next.min(at.max(soon));
             }
             ask.connected = member.connected;
             if changed || (ask.again && ask.running.is_none()) {
@@ -587,7 +588,9 @@ pub(crate) async fn ask_members<C, X>(
         let handed_over = *asked.handed_over();
         let wait = rand_core::RngCore::next_u64(&mut rand_core::OsRng) % (WAIT_MAX_MS + 1);
         let wait = Duration::from_millis(wait);
-        for peer in due.look(Instant::now(), own, &members, handed_over, wait) {
+        let now = Instant::now();
+        for peer in due.look(now, own, &members, handed_over, wait) {
+            asked.tried(&peer, now);
             let (Some(uuid), Some(key)) =
                 (list.device_uuid_of(&peer), list.capability_pubkey_of(&peer))
             else {

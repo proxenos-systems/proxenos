@@ -422,7 +422,10 @@ impl Clock {
         let due = self
             .due
             .look(now, self.own, &members, self.handed_over, wait);
-        due.into_iter().map(|peer| peer[0]).collect()
+        let due: Vec<_> = due.into_iter().map(|peer| peer[0]).collect();
+        // As `Asked::tried`.
+        self.again.retain(|n, at| !(due.contains(n) && *at <= now));
+        due
     }
 
     fn ended(&mut self, secs: u64, n: u8, how: &Outcome) {
@@ -666,6 +669,114 @@ async fn a_member_whose_file_was_not_taken_is_asked_again_at_its_time() {
     let two = list(&fleet.root, EPOCH + 1, &fleet.keys[..2]);
     assert_eq!(fleet.asked.again(&two), HashMap::from([(endpoint(2), at)]));
     assert_eq!(fleet.asked.again(&all).len(), 1, "forgotten");
+}
+
+/// The times at which this seat asks its one member, from the start on, while `meanwhile`
+/// runs; `ends` runs as each exchange ends.
+async fn asked_at(
+    fleet: &Fleet,
+    ends: impl Fn() + Clone + Send + Sync + 'static,
+    meanwhile: impl Future<Output = ()>,
+) -> Vec<Duration> {
+    let start = Instant::now();
+    let times = Arc::new(Mutex::new(Vec::new()));
+    let (state, seen, stop) = (fleet.state(), times.clone(), CancellationToken::new());
+    let task = tokio::spawn(ask_members(
+        fleet.plane.clone(),
+        fleet.asked.clone(),
+        true,
+        || async { HashSet::from([endpoint(2)]) },
+        || [false; 2],
+        || false,
+        move |_| {
+            seen.lock().unwrap().push(start.elapsed());
+            let (state, ends) = (state.clone(), ends.clone());
+            async move {
+                ends();
+                Ok(state)
+            }
+        },
+        stop.clone(),
+    ));
+    meanwhile.await;
+    stop.cancel();
+    task.await.unwrap();
+    std::mem::take(&mut times.lock().unwrap())
+}
+
+/// An answer and the time to ask again come between two looks, after a look has seen that
+/// time: the member is asked at the next one, and once.
+#[tokio::test(start_paused = true)]
+async fn a_time_that_comes_with_an_answer_between_two_looks_is_not_lost() {
+    // The looks are at 0 s, 2 s, 4 s and so on.
+    for (after, asked) in [(5, 8), (32, 36)] {
+        let fleet = Fleet::new(2);
+        let times = asked_at(&fleet, || {}, async {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            let after = Duration::from_secs(after);
+            fleet.asked.ask_again(endpoint(2), after);
+            tokio::time::sleep(after - Duration::from_millis(300)).await;
+            fleet.ended(2, answered(&fleet.state()));
+            fleet.asked.ask_again(endpoint(2), after);
+            tokio::time::sleep(AGAIN * 2).await;
+        })
+        .await;
+        let asked = Duration::from_secs(asked);
+        assert_eq!(times[..2], [Duration::ZERO, asked], "after {after} s");
+        assert!(times[2] >= asked + AGAIN, "after {after} s: {times:?}");
+    }
+}
+
+/// A member with whom a difference is always left, and that dials too, just before or just
+/// after this seat's time has come: each pause that an exchange of this seat named has
+/// passed before it asks the next time.
+#[tokio::test(start_paused = true)]
+async fn a_difference_that_stays_does_not_shorten_the_pauses() {
+    for late in [false, true] {
+        let fleet = Fleet::new(2);
+        let named = Arc::new(Mutex::new(vec![]));
+        // As the exchange's end has it: 32 s, then longer each time.
+        let length = Arc::new(Mutex::new(Duration::from_secs(15)));
+        let differs = {
+            let asked = fleet.asked.clone();
+            move || {
+                let mut length = length.lock().unwrap();
+                *length = (*length * 2).min(AGAIN);
+                let after = *length + Duration::from_secs(2);
+                asked.ask_again(endpoint(2), after);
+                after
+            }
+        };
+        let ends = {
+            let (differs, named) = (differs.clone(), named.clone());
+            move || named.lock().unwrap().push(differs())
+        };
+        let times = asked_at(&fleet, ends, async {
+            let all = fleet.plane.membership();
+            let until = Instant::now() + Duration::from_secs(DAY / 4);
+            while Instant::now() < until {
+                let at = fleet.asked.again(&all).get(&endpoint(2)).copied();
+                let Some(at) = at.filter(|at| *at > Instant::now()) else {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                };
+                let by = Duration::from_millis(300);
+                tokio::time::sleep_until(if late { at + by } else { at - by }).await;
+                fleet.ended(2, answered(&fleet.state()));
+                differs();
+                tokio::time::sleep(by * 2).await;
+            }
+        })
+        .await;
+        let named = named.lock().unwrap();
+        assert!(times.len() > 5, "INSTRUMENT: late {late}: {times:?}");
+        for (n, pair) in times.windows(2).enumerate() {
+            assert!(
+                pair[1] - pair[0] >= named[n],
+                "late {late}, try {n}: {times:?}, {named:?}"
+            );
+        }
+    }
 }
 
 /// Test 15. A member that becomes connected while a try with it runs: that try may have
@@ -1255,6 +1366,54 @@ fn an_older_build_is_suspected_only_while_connected() {
     fleet.look(&[2]);
     fleet.ended(2, Outcome::Failed);
     assert!(!fleet.entry(2).older_build_suspected);
+}
+
+/// A member that no longer offers the protocol may have gone back to an older build with
+/// older files. What it said before confirms nothing from then on, also after another
+/// failure and after its connection has ended, until it answers again.
+#[test]
+fn a_member_that_no_longer_offers_the_protocol_confirms_nothing() {
+    for connected in [&[2][..], &[]] {
+        for then in [None, Some(Outcome::Failed)] {
+            let at = format!("connected {connected:?}, then {then:?}");
+            let fleet = Fleet::new(2);
+            fleet.look(&[2]);
+            fleet.ended(2, answered(&fleet.state()));
+            let before = fleet.entry(2);
+            assert_eq!(before.set, word("in_force", Some(SEQ), ""), "INSTRUMENT");
+            fleet.ended(2, Outcome::NotOffered);
+            if let Some(then) = then {
+                fleet.ended(2, then);
+            }
+            fleet.look(connected);
+            let entry = fleet.entry(2);
+            assert_eq!(entry.list, word("not_confirmed", None, ""), "{at}");
+            assert_eq!(entry.set, word("not_confirmed", None, ""), "{at}");
+            assert_eq!(entry.posture, "", "{at}");
+            let serves = (
+                entry.serves_ssh,
+                entry.serves_ssh_agent,
+                entry.serves_signed_state,
+            );
+            assert_eq!(serves, (None, None, None), "{at}");
+            assert!(entry.last_exchange_at_unix.is_some(), "{at}");
+            assert_eq!(entry.last_exchange_at_unix, before.last_exchange_at_unix);
+
+            // The clock of the warnings runs for both files.
+            let (start, own) = (Instant::now(), [Some(EPOCH), Some(SEQ)]);
+            let mut warnings = Warnings::default();
+            let mut look = |after| {
+                let members = fleet.states.members(&fleet.plane);
+                warnings.look(start + after, own, &members, false).len()
+            };
+            assert_eq!(look(Duration::ZERO), 0, "{at}");
+            assert_eq!(look(Duration::from_secs(DAY + 60)), 2, "{at}");
+
+            fleet.ended(2, answered(&fleet.state()));
+            assert_eq!(fleet.entry(2).set, word("in_force", Some(SEQ), ""), "{at}");
+            assert_eq!(fleet.entry(2).posture, "on", "{at}");
+        }
+    }
 }
 
 /// What a member had not saved may be gone when it is back: the answer from before does not

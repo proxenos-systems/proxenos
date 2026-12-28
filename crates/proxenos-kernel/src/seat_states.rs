@@ -110,6 +110,9 @@ struct Row {
     /// Why this seat refused its proof. It stays until the member answers after a proof
     /// that held: another end of a try in between proves nothing about its key.
     refused: Option<&'static str>,
+    /// It did not offer the protocol, so it may run an older build with other files by now.
+    /// It stays until the member answers: a try that fails after it says nothing new.
+    not_offered: bool,
     last: Option<Last>,
     connected: bool,
 }
@@ -121,6 +124,7 @@ impl Row {
             answer: None,
             answers: 0,
             refused: None,
+            not_offered: false,
             last: None,
             connected: false,
         }
@@ -170,6 +174,7 @@ impl SeatStates {
                 row.answer = Some((answer, now_unix));
                 row.answers += 1;
                 row.refused = None;
+                row.not_offered = false;
                 Last::Answered
             }
             Outcome::ProofRefused(reason) => {
@@ -177,7 +182,10 @@ impl SeatStates {
                 Last::ProofRefused
             }
             Outcome::OwnProofRefused(reason) => Last::OwnProofRefused(reason),
-            Outcome::NotOffered => Last::NotOffered,
+            Outcome::NotOffered => {
+                row.not_offered = true;
+                Last::NotOffered
+            }
             Outcome::Failed => Last::Failed,
         });
     }
@@ -270,6 +278,7 @@ fn entry(
         row.and_then(|row| row.refused)
     };
     let answer = row
+        .filter(|row| !row.not_offered)
         .and_then(|row| row.answer.as_ref())
         .filter(|_| refused.is_none())
         .map(|(answer, _)| answer);

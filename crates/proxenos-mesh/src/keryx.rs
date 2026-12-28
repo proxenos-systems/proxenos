@@ -685,6 +685,13 @@ impl<'a> HandOver<'a> {
             && taking::list_hash(&self.here) == list.as_ref().map_or(&[][..], |hash| &hash[..])
     }
 
+    /// The set to give in this exchange, if all that it depends on holds now: the member
+    /// gets a set only with the list that belongs to it.
+    fn set_to_give(&self) -> Option<SetToGive> {
+        let set = self.handler.set_to_give()?;
+        (self.is_what_was_said(&set) && self.seat.may_give(&set)).then_some(set)
+    }
+
     async fn give(&mut self, file: File) -> Result<(), Fault> {
         match self.hear().await? {
             Body::Want(want) if want.file() == file => {}
@@ -696,10 +703,7 @@ impl<'a> HandOver<'a> {
         let peer = self.handler.peer();
         let its_list = taking::list_hash(self.there);
         let gift = if file == File::Set {
-            let set = self
-                .handler
-                .set_to_give()
-                .filter(|set| self.is_what_was_said(set));
+            let set = self.set_to_give();
             let gift = match &set {
                 Some(set) => self.seat.gift_of(&peer, its_list, set),
                 None => Err(NoGift::NotNow),
@@ -707,7 +711,14 @@ impl<'a> HandOver<'a> {
             if let (Ok(gift), Some(set)) = (&gift, &set) {
                 self.handler.giving_set(set.seq, gift.payload_sha256).await;
             }
-            gift
+            match gift {
+                // The row can take its time, and a newer list may have come meanwhile.
+                Ok(gift) if self.set_to_give().is_none() => {
+                    gift.not_given();
+                    Err(NoGift::NotNow)
+                }
+                gift => gift,
+            }
         } else {
             self.seat.gift(&peer, its_list)
         };
@@ -1198,6 +1209,8 @@ mod tests {
         on_judge: Option<Hook>,
         on_state: Option<Hook>,
         on_heard: Option<Hook>,
+        /// Run while the row of a gift is written.
+        on_giving: Option<Hook>,
         /// What it says of itself, one after the other, and then always the last.
         says: Mutex<VecDeque<State>>,
         /// The gate for a list; without one every list is good.
@@ -1261,7 +1274,7 @@ mod tests {
             self.gives.clone()
         }
         async fn giving_set(&self, _: MeshId, seq: u64, _: [u8; 32]) {
-            self.note(format!("giving {seq}"), &None);
+            self.note(format!("giving {seq}"), &self.on_giving);
         }
     }
 
@@ -1580,10 +1593,13 @@ mod tests {
     /// and 60 s in all, the dialing side 60 s in all wherever the silence is.
     #[tokio::test(start_paused = true)]
     async fn a_silent_peer_is_given_up_at_the_deadline() {
+        // Written out: the invariant names both.
+        const FIRST: Duration = Duration::from_secs(5);
+        const IN_ALL: Duration = Duration::from_secs(60);
         for (at, stream, sent, after) in [
-            ("no stream", false, 0, FIRST_FRAME_DEADLINE),
-            ("no first frame", true, 0, FIRST_FRAME_DEADLINE),
-            ("no state", true, 1, EXCHANGE_DEADLINE),
+            ("no stream", false, 0, FIRST),
+            ("no first frame", true, 0, FIRST),
+            ("no state", true, 1, IN_ALL),
         ] {
             let started = Instant::now();
             let mut side = if stream {
@@ -1631,7 +1647,7 @@ mod tests {
                 side.send(hello()).await;
             }
             let ended = side.ended().await;
-            assert_eq!(started.elapsed(), EXCHANGE_DEADLINE, "{at}");
+            assert_eq!(started.elapsed(), IN_ALL, "{at}");
             assert!(
                 matches!(&ended, Err(KeryxError::Call(MeshCallError::Unreachable(_)))),
                 "{at}: {ended:?}"
@@ -2689,6 +2705,53 @@ mod tests {
                 let expected = if given { give(b"set six") } else { pass() };
                 assert_eq!(side.next().await, Some(expected), "{dialed} {at}");
                 assert_eq!(side.count("giving"), usize::from(given), "{dialed} {at}");
+            }
+        }
+    }
+
+    /// The row of a gift can take its time. If a newer list comes into force meanwhile, or
+    /// this seat's gate refuses one, the set is not given, and that does not count as given.
+    #[tokio::test(start_paused = true)]
+    async fn a_newer_list_during_the_row_stops_the_gift() {
+        for dialed in [false, true] {
+            for installed in [true, false] {
+                let at = format!("dialed={dialed} installed={installed}");
+                let key = peer_key();
+                let (seat, hash) = listed(7, &key);
+                let newer = taking::testing::list_keyed(8, &[(PEER, key)]).1;
+                let newer_hash = newer.hashes().unwrap().payload;
+                let opens = async |list: State, on_giving: Option<Hook>| {
+                    let mut script = saying([with_set(list.clone(), 6, &[6; 32])]);
+                    script.gives = Some(set_6());
+                    script.on_giving = on_giving;
+                    let mut side = opened(dialed, &seat, script, with_set(list, 5, b"5")).await;
+                    side.send(want(File::Set)).await;
+                    side
+                };
+                let (authorized, refused) = (seat.authorized.clone(), seat.refused_list.clone());
+                let list = newer.clone();
+                let comes: Hook = Box::new(move || {
+                    if installed {
+                        *authorized.write().unwrap() = list.clone();
+                    } else {
+                        refused.store(8, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+                let mut side = opens(with_list(7, &hash), Some(comes)).await;
+                assert_eq!(side.next().await, Some(pass()), "{at}");
+                assert_eq!(
+                    side.count("giving"),
+                    1,
+                    "{at}: INSTRUMENT: the row was begun"
+                );
+                side.conn.over.cancel();
+                side.ended().await;
+                assert_eq!(side.count("again"), 1, "{at}: the difference is left");
+
+                // The newer list is in force and said, and the same set goes at once.
+                *seat.authorized.write().unwrap() = newer;
+                let mut side = opens(with_list(8, &newer_hash), None).await;
+                assert_eq!(side.next().await, Some(give(b"set six")), "{at}");
             }
         }
     }

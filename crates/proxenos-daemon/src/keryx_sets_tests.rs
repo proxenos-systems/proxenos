@@ -594,8 +594,9 @@ async fn judge(holder: &mut Holder, handed: HandedSet) {
 
 /// A set that the root signed for this seat and that this seat's gate refuses, here for a
 /// cadence that the mint does not sign, is no fault of the member's, as with a list: it
-/// may run another build. It is one if the number is below the one it said, or if the
-/// root did not sign it.
+/// may run another build, and a newer list from it is taken at once. It is one if the
+/// number is below the one it said, or if the root did not sign it: then nothing is taken
+/// from it for a while.
 #[tokio::test]
 async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
     use p256::ecdsa::signature::Signer as _;
@@ -621,10 +622,10 @@ async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
     };
     let mut torn = refused(6);
     torn.root_sig[40] ^= 1;
-    for (at, given, reason) in [
-        ("signed", refused(6), "zero_refresh_interval"),
-        ("too low", refused(4), "zero_refresh_interval"),
-        ("not signed", torn, "bad_signature"),
+    for (at, given, reason, its_fault) in [
+        ("signed", refused(6), "zero_refresh_interval", false),
+        ("too low", refused(4), "zero_refresh_interval", true),
+        ("not signed", torn, "bad_signature", true),
     ] {
         let world = World::new();
         let mut a = Has::set(world.set(6));
@@ -655,6 +656,14 @@ async fn a_set_that_the_gate_refuses_is_not_the_members_fault() {
         let rows = b.audit.all::<audit_proto::GrantSetRejectedPayload>();
         assert_eq!(rows.len(), 1, "{at}");
         assert_eq!(rows[0].reason, reason, "{at}");
+
+        assert_eq!(b.asked.handed_over()[0], None, "INSTRUMENT: no list yet");
+        let older = world.root.sign_snapshot(6, &world.certs, &[]).unwrap();
+        let older = super::tests::authorized(&older.encode_to_vec(), &world.root, now_unix());
+        *b.authorized.write().unwrap() = older;
+        b.ask(A).await.unwrap();
+        let took_the_list = b.asked.handed_over()[0].is_some();
+        assert_eq!(took_the_list, !its_fault, "{at}");
     }
 }
 
@@ -908,5 +917,31 @@ async fn the_row_of_a_gift_comes_before_the_gift() {
         a.audit.held.as_ref().unwrap().add_permits(1);
         asking.await.unwrap().unwrap();
         assert_eq!((a.audit.count(), b.seq()), (1, Some(6)));
+    }
+}
+
+/// A newer list comes into force while the giving seat's log writes the row: the other seat
+/// knows nothing of it, so it does not get the set. The row stays: it shows an offer.
+#[tokio::test]
+async fn a_new_list_while_the_log_writes_stops_the_gift() {
+    for dialer in [0, 1] {
+        let world = World::new();
+        let mut a = Has::set(world.set(6));
+        a.audit.held = Some(Semaphore::new(0));
+        let [a, b] = world.holders(dialer, [a, Has::set(world.set(5))]).await;
+        let asking = tokio::spawn({
+            let keryx = [&a, &b][dialer].keryx.clone();
+            async move { keryx.exchange([B, A][dialer].to_owned()).await }
+        });
+        a.until("the row is begun", |a| {
+            a.audit.reached.load(Ordering::SeqCst)
+        })
+        .await;
+        let newer = world.root.sign_snapshot(8, &world.certs, &[]).unwrap();
+        let newer = super::tests::authorized(&newer.encode_to_vec(), &world.root, now_unix());
+        *a.authorized.write().unwrap() = newer;
+        a.audit.held.as_ref().unwrap().add_permits(1);
+        asking.await.unwrap().unwrap();
+        assert_eq!((a.audit.count(), b.seq()), (1, Some(5)), "dialer {dialer}");
     }
 }

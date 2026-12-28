@@ -588,12 +588,23 @@ pub(super) struct Gift {
     file: File,
     peer: MeshId,
     shares: Arc<Shares>,
+    /// Its end counts as given.
+    counts: bool,
     _place: GiftPlace,
+}
+
+impl Gift {
+    /// This seat gave nothing, for a cause that says nothing about the member.
+    pub(super) fn not_given(mut self) {
+        self.counts = false;
+    }
 }
 
 impl Drop for Gift {
     fn drop(&mut self) {
-        self.shares.gave(self.peer, self.file, self.payload_sha256);
+        if self.counts {
+            self.shares.gave(self.peer, self.file, self.payload_sha256);
+        }
     }
 }
 
@@ -625,22 +636,24 @@ impl Seat {
         self.gift_with_place(peer, its_list, File::List, hash, bytes.len(), || bytes)
     }
 
-    /// The same for `set`, which is in force here. Not now also while this seat may lack a
+    /// Whether this seat may give `set`, which is in force here. Not while it may lack a
     /// newer list: who gets the set must not miss a removal that belongs to it.
+    pub(super) fn may_give(&self, set: &SetToGive) -> bool {
+        !self.behind() && self.list_was_polled_after(set.installed_at)
+    }
+
+    /// The same as [`Self::gift`] for `set`, if [`Self::may_give`].
     pub(super) fn gift_of(
         &self,
         peer: &MeshId,
         its_list: &[u8],
         set: &SetToGive,
     ) -> Result<Gift, NoGift> {
-        if self.behind() || !self.list_was_polled_after(set.installed_at) {
-            return Err(NoGift::NotNow);
-        }
         let (hash, len) = (set.payload_sha256, set.bytes.len());
         self.gift_with_place(peer, its_list, File::Set, hash, len, || set.bytes.to_vec())
     }
 
-    /// The bytes are copied only with a place to give them.
+    /// A set's bytes are copied only with a place to give them.
     fn gift_with_place(
         &self,
         peer: &MeshId,
@@ -661,6 +674,7 @@ impl Seat {
             file,
             peer: *peer,
             shares: shares.clone(),
+            counts: true,
             _place: place,
         })
     }
