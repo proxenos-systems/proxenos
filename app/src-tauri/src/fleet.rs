@@ -643,10 +643,12 @@ mod tests {
         assert_eq!(blip.gate_class, RelayGateClass::Transient);
         let label = blip.gate_label.unwrap();
         assert!(label.contains("retrying"));
-        assert!(
-            !label.to_lowercase().contains("access"),
-            "a transient failure must never read as missing access: {label}"
-        );
+        for claim in ["access", "subscri"] {
+            assert!(
+                !label.to_lowercase().contains(claim),
+                "a transient failure must never read as missing access: {label}"
+            );
+        }
 
         // `gated` is authoritative for its own class: a relay that sets it
         // without the prefix is still a billing deny (the daemon classified

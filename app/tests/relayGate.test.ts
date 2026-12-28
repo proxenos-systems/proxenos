@@ -22,7 +22,7 @@ describe("a refused relay", () => {
   });
 
   test("raises a banner that says what is missing and what works", () => {
-    expect(NO_ACCESS_BANNER.lead).toBe("This mesh has no access to these Proxenos relays.");
+    expect(NO_ACCESS_BANNER.lead).toBe("This mesh has no access to these relays.");
     expect(NO_ACCESS_BANNER.rest).toBe(
       "Use your own relay, or run LAN-only. This mesh keeps working on every path except these relays.",
     );

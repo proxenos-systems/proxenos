@@ -9,7 +9,7 @@ import type { RelayGateClass } from "./bindings/RelayGateClass";
 
 /** The banner above the relay table, for the `entitlement` class only. */
 export const NO_ACCESS_BANNER = {
-  lead: "This mesh has no access to these Proxenos relays.",
+  lead: "This mesh has no access to these relays.",
   rest: "Use your own relay, or run LAN-only. This mesh keeps working on every path except these relays.",
 } as const;
 
