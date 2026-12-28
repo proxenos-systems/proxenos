@@ -251,7 +251,7 @@ A refusal's `error` is one of:
 |---|---|---|
 | `rate_limited` | 429 + `Retry-After` | over a limit below |
 | `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
-| `malformed_request` | 400 | not the route's JSON, or a field that is not hex |
+| `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
 | `malformed_root_key` | 400 | not a 65-byte uncompressed SEC1 key |
 | `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
 | `bad_signature_encoding` | 401 | not a 64-byte `r‖s` signature |
@@ -263,8 +263,8 @@ A refusal's `error` is one of:
 | `registrations_full` | 503 | 100,000 are stored |
 | `internal` | 500 | a fault here |
 
-**The limits** are constants, not settings; `--rate-limit` is `/v1/voucher`'s
-alone. Per hour:
+**The limits** are constants, not settings; `--rate-limit` sizes the paid
+routes' limits only. Per hour:
 
 | | an IPv4 address or IPv6 /64 | an IPv6 /48 |
 |---|---|---|
@@ -288,9 +288,14 @@ sudo chmod 0600        /srv/proxenos/basic-issuer.key
 key could then sign paid vouchers that the relay accepts. `serve` refuses to
 start when both files hold the same key.
 
-**The front proxy** must forward the five routes and keep no access log for
-them. This service writes no line there (see "Retention and deletion"), and a
-proxy's log would put an address and a time beside each registration.
+**The front proxy** must forward the five routes and keep no log of them. This
+service writes no line there (see "Retention and deletion"), and a proxy's log
+would put an address and a time beside each registration. The access log is not
+the only one. Caddy keeps no access log unless a `log` directive asks for one,
+but it logs its own errors of 500 and above, such as a 502 while this service
+restarts, with the caller's address and the path (read in the source of 2.10.2,
+`ServeHTTP` in `modules/caddyhttp/server.go`). The lines that stop this are
+settled with T8.10, before any deployment.
 
 **An older build does not start on this database.** A build with these routes
 adds the registrations' table when it first opens the database, with a BASIC
@@ -348,8 +353,12 @@ clock 180 days ahead deletes it, and `comp add` restores it.
 **Free relay registrations.** They have a table of their own,
 `basic_registrations`: the root's hash and an end date, nothing else. A
 registration lasts 90 to 120 days unless it is renewed; the end is rounded up to
-a 30-day grid, so a row does not show the day it was made. `serve` deletes the
-expired ones at start and then every hour, and logs only a failure to do so.
+a 30-day grid, so a row does not show the day it was made. `serve` cleans
+up before it takes the first request and then every hour, and logs only a
+failure. It deletes the expired ones, writes the others again in the order of
+their hashes and empties the write-ahead log, because SQLite's files keep the
+order in which rows were written. A copy of the disk can therefore show the
+order of the changes since the last clean-up.
 
 Without a BASIC issuer key (`--basic-issuer-key-file`, from
 `keygen --tier basic`) nothing writes this table and `/v1/basic/*` does not

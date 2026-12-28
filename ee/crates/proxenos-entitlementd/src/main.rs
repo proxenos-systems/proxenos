@@ -440,11 +440,12 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let basic = basic_issuer_key_file
         .map(|path| load_basic_relays(&path, &signer))
         .transpose()?;
-    tokio::spawn(basic_store::run_basic_housekeeping(
+    basic_store::start_basic_housekeeping(
         repo.clone(),
         basic.clone(),
         basic_store::HOUSEKEEPING_INTERVAL,
-    ));
+    )
+    .await;
     tracing::info!(
         %listen,
         issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),

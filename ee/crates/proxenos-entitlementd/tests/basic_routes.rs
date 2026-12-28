@@ -636,9 +636,13 @@ async fn serve_mounts_the_routes_cleans_up_and_serves_the_totals() {
         // Asked again only until it answers: the limits count these requests.
         if seen.0.is_empty() {
             seen.0 = ask(&service, "POST /v1/basic/nonce").unwrap_or_default();
+            // It has cleaned up before it takes a request, so this is not
+            // asked again.
+            if !seen.0.is_empty() {
+                seen.2 = repo.basic_registration(&expired).await.expect("read");
+            }
         }
         seen.1 = ask(&totals, "GET /metrics").unwrap_or_default();
-        seen.2 = repo.basic_registration(&expired).await.expect("read");
         if seen.0.contains("\"nonce\"") && seen.1.contains("# TYPE") && seen.2.is_none() {
             return;
         }

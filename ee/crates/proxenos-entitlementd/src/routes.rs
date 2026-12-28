@@ -245,13 +245,14 @@ impl RateLimiter {
     }
 
     /// Drop the counts of a window that has ended. A request does it too; this
-    /// is for the hours in which none comes. Only ever forward: `now_unix` was
-    /// read before the lock was taken, and a request may have begun the next
-    /// window in between.
+    /// is for the hours in which none comes. The next window's counts stay:
+    /// `now_unix` was read before the lock was taken, and a request may have
+    /// begun that window in between. Any later one is from a clock that was
+    /// ahead and has been set right.
     pub(crate) fn forget_elapsed(&self, now_unix: u64) {
         let window = now_unix / self.window_secs;
         let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
-        if window > guard.0 {
+        if window > guard.0 || window + 1 < guard.0 {
             *guard = (window, HashMap::new());
         }
     }

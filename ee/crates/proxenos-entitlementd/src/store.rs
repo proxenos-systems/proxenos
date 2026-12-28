@@ -13,9 +13,11 @@
 //! operator tooling for ONE rail, not part of the rail-agnostic seam.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
 use sqlx::{ConnectOptions as _, Connection as _, Row as _, SqliteConnection, SqlitePool};
+use tokio::sync::Mutex;
 
 use crate::appstore::fold::{NotificationEvent, RowMutation, decide};
 use crate::appstore::model::Environment;
@@ -599,6 +601,10 @@ pub enum StoreError {
         /// Which column refused.
         column: &'static str,
     },
+    /// Writing the free relay registrations again did not store every row, so
+    /// nothing was changed.
+    #[error("writing the free relay registrations again would have lost rows")]
+    RegistrationsLost,
 }
 
 /// Open (creating if missing) + migrate the store at `path`. The only door to
@@ -683,12 +689,17 @@ pub trait SubscriptionRepo: Send + Sync {
 #[derive(Clone)]
 pub struct SqliteSubscriptionRepo {
     pool: SqlitePool,
+    /// Held while the write-ahead log is emptied, see `truncate_wal`.
+    checkpoint: Arc<Mutex<()>>,
 }
 
 impl SqliteSubscriptionRepo {
     /// Wrap an [`open`]ed pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            checkpoint: Arc::default(),
+        }
     }
 
     /// The underlying pool — for tests seeding rows the 10.3 surface has no
@@ -1114,7 +1125,11 @@ impl SqliteSubscriptionRepo {
     /// `busy` when a reader still holds the log after the busy timeout; that
     /// and a checkpoint error both return `false` (the error is logged), and
     /// nothing is lost but the truncation — every sweep runs this again.
+    ///
+    /// One at a time: SQLite answers a second checkpoint `busy` at once, with
+    /// no busy timeout, and `serve` starts its two clean-ups together.
     pub(crate) async fn truncate_wal(&self) -> bool {
+        let _turn = self.checkpoint.lock().await;
         let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .fetch_one(&self.pool)
             .await

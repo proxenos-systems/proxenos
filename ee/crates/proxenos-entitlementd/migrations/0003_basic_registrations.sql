@@ -8,7 +8,8 @@
 --   * no created_at or updated_at, and the end is rounded up to a 30-day grid,
 --     so a row does not say on which day its mesh registered;
 --   * WITHOUT ROWID, because a rowid counts up and would keep the order in
---     which meshes registered.
+--     which meshes registered. SQLite keeps that order inside a page too, so
+--     the hourly clean-up writes the table again in the order of the hashes.
 -- A further column needs the same thought, and a line in the data inventory.
 
 CREATE TABLE basic_registrations (

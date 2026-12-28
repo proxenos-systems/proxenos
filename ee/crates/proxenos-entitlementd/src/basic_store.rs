@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use sqlx::Row as _;
+use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::basic_routes::BasicRelays;
 use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError, paid_at};
@@ -26,8 +26,12 @@ pub const REGISTRATION_GRID_SECS: i64 = 30 * 86_400;
 /// renews; it protects the disk that the paid rows are written to.
 pub const MAX_REGISTRATIONS: i64 = 100_000;
 
-/// How often `serve` deletes expired registrations, after once at start.
+/// How often `serve` cleans up, after once at start.
 pub const HOUSEKEEPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3_600);
+
+/// How many registrations one statement of the clean-up writes. Two values
+/// each, far below the 32,766 that SQLite takes.
+const ROWS_PER_INSERT: usize = 1_000;
 
 /// The end of a registration made or renewed at `now`: 90 days on, then up to
 /// the grid, so 90 to 120 days.
@@ -159,54 +163,97 @@ impl SqliteSubscriptionRepo {
         Ok(row.map(|row| row.try_get(0)).transpose()?)
     }
 
-    /// Delete every registration that has expired at `now`, then empty the
-    /// write-ahead log. Returns whether the log was emptied.
+    /// Delete every registration that has expired at `now`, write the others
+    /// again in the order of their hashes, then empty the write-ahead log.
+    /// Returns whether the log was emptied.
+    ///
+    /// The table is written again because SQLite puts each new row in front of
+    /// the last one in its page: beside the daily totals, a copy of the file
+    /// would show on which day a mesh registered (ADR 0028 rule 6). It is one
+    /// transaction, so a failure or a drop on the way leaves every row.
     ///
     /// A clock that is wrong and far ahead deletes live registrations. Unlike a
     /// paid row they are not held against that: nothing was paid, and the phone
     /// registers the mesh again.
     pub async fn sweep_basic_registrations(&self, now_unix: i64) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM basic_registrations WHERE expires_at <= ?")
             .bind(now_unix)
-            .execute(self.pool())
+            .execute(&mut *tx)
             .await?;
+        // Held here and not in a temporary table, which SQLite may put in a file.
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT root_pub_hash, expires_at FROM basic_registrations ORDER BY root_pub_hash",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM basic_registrations")
+            .execute(&mut *tx)
+            .await?;
+        for some in rows.chunks(ROWS_PER_INSERT) {
+            QueryBuilder::<Sqlite>::new(
+                "INSERT INTO basic_registrations (root_pub_hash, expires_at) ",
+            )
+            .push_values(some, |mut row, (root_pub_hash, expires_at)| {
+                row.push_bind(root_pub_hash).push_bind(expires_at);
+            })
+            .build()
+            .persistent(false)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let stored: i64 = sqlx::query("SELECT COUNT(*) FROM basic_registrations")
+            .fetch_one(&mut *tx)
+            .await?
+            .try_get(0)?;
+        if usize::try_from(stored) != Ok(rows.len()) {
+            return Err(StoreError::RegistrationsLost);
+        }
+        tx.commit().await?;
         Ok(self.truncate_wal().await)
     }
 }
 
-/// Clean up now, then every `every`, for the life of the process (`serve`
-/// spawns this once). It runs whether or not the free routes are configured, so
-/// that switching them off leaves no row behind its end; `basic` is what they
-/// keep in memory when they are.
-///
-/// How many rows went is not logged: with an hourly line, a small number would
-/// say when single meshes ended.
-pub async fn run_basic_housekeeping(
+/// Clean up before this returns, then every `every` in a task that lives as long
+/// as the process (`serve` calls this once, before it takes a request). It runs
+/// whether or not the free routes are configured, so that switching them off
+/// leaves no row behind its end; `basic` is what they keep in memory when they
+/// are.
+pub async fn start_basic_housekeeping(
     repo: SqliteSubscriptionRepo,
     basic: Option<Arc<BasicRelays>>,
     every: std::time::Duration,
-) {
-    let mut tick = tokio::time::interval(every);
-    loop {
-        tick.tick().await;
-        let now = crate::routes::now_unix();
-        if let Some(basic) = &basic {
-            basic.forget_elapsed(now);
+) -> tokio::task::JoinHandle<()> {
+    clean_up(&repo, basic.as_deref()).await;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        loop {
+            tick.tick().await;
+            clean_up(&repo, basic.as_deref()).await;
         }
-        let Ok(now) = i64::try_from(now) else {
-            continue;
-        };
-        match repo.sweep_basic_registrations(now).await {
-            Ok(true) => {}
-            Ok(false) => tracing::warn!(
-                event = "basic_housekeeping",
-                "the write-ahead log was not emptied; the next clean-up tries again"
-            ),
-            Err(error) => tracing::warn!(
-                event = "basic_housekeeping_failed",
-                %error,
-                "deleting expired free relay registrations failed; the next clean-up retries"
-            ),
-        }
+    })
+}
+
+/// How many rows went is not logged: with an hourly line, a small number would
+/// say when single meshes ended.
+async fn clean_up(repo: &SqliteSubscriptionRepo, basic: Option<&BasicRelays>) {
+    let now = crate::routes::now_unix();
+    if let Some(basic) = basic {
+        basic.forget_elapsed(now);
+    }
+    let Ok(now) = i64::try_from(now) else {
+        return;
+    };
+    match repo.sweep_basic_registrations(now).await {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            event = "basic_housekeeping",
+            "the write-ahead log was not emptied; the next clean-up tries again"
+        ),
+        Err(error) => tracing::warn!(
+            event = "basic_housekeeping_failed",
+            %error,
+            "cleaning up the free relay registrations failed; the next clean-up retries"
+        ),
     }
 }

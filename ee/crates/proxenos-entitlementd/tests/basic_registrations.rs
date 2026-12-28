@@ -357,16 +357,207 @@ async fn the_clean_up_deletes_expired_registrations_and_their_bytes() {
     }
 }
 
-/// The loop `serve` spawns cleans up at once, without waiting an hour.
+/// `serve` starts this clean-up and the paid rows' sweep together. Neither may
+/// find the other emptying the log and report that it was not emptied.
 #[tokio::test]
-async fn the_clean_up_loop_runs_at_start() {
+async fn clean_ups_at_the_same_time_all_empty_the_log() {
+    let (_dir, repo) = temp_repo().await;
+    for round in 0..50 {
+        register(&repo, &root('a'), NOW + round).await;
+        let (first, second, third, paid) = tokio::join!(
+            repo.sweep_basic_registrations(NOW),
+            repo.sweep_basic_registrations(NOW),
+            repo.sweep_basic_registrations(NOW),
+            repo.sweep_ended_rows(NOW),
+        );
+        let emptied = [
+            first.expect("sweep"),
+            second.expect("sweep"),
+            third.expect("sweep"),
+            paid.expect("sweep").wal_truncated,
+        ];
+        assert_eq!(emptied, [true; 4], "round {round}");
+    }
+}
+
+/// Write one registration per hash, in the order given, all with one end.
+async fn fill(repo: &SqliteSubscriptionRepo, hashes: &[String]) {
+    let mut tx = repo.pool().begin().await.expect("begin");
+    for hash in hashes {
+        sqlx::query("INSERT INTO basic_registrations VALUES (?, ?)")
+            .bind(hash)
+            .bind(registration_end(NOW))
+            .execute(&mut *tx)
+            .await
+            .expect("insert");
+    }
+    tx.commit().await.expect("commit");
+}
+
+/// `count` hashes, scattered as real ones are.
+fn hashes(count: u64) -> Vec<String> {
+    (1..=count)
+        .map(|n| format!("{:016x}", n.wrapping_mul(0x9e37_79b9_7f4a_7c15)).repeat(4))
+        .collect()
+}
+
+/// Two copies of one new store get the same meshes in opposite orders. After a
+/// clean-up nothing about a mesh tells their files apart: byte for byte the same
+/// up to 500 rows. In a larger table SQLite may put the same pages in other
+/// places, so there the leaf pages, which hold almost every row, are compared
+/// as a set.
+/// And no row is in a file a second time.
+#[tokio::test]
+async fn the_clean_up_leaves_no_trace_of_the_order() {
+    for count in [10, 45, 500, 3_000] {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = |name: &str| dir.path().join(name);
+        store::open(&path("a.db"))
+            .await
+            .expect("open store")
+            .close()
+            .await;
+        std::fs::copy(path("a.db"), path("b.db")).expect("copy");
+
+        let forward = hashes(count);
+        let backward: Vec<String> = forward.iter().rev().cloned().collect();
+        let mut files = Vec::new();
+        for (name, order) in [("a.db", &forward), ("b.db", &backward)] {
+            let repo = SqliteSubscriptionRepo::new(store::open(&path(name)).await.expect("open"));
+            let read = || {
+                let log = std::fs::read(path(&format!("{name}-wal"))).unwrap_or_default();
+                (std::fs::read(path(name)).expect("database file"), log)
+            };
+            fill(&repo, order).await;
+            // A checkpoint alone, to see what the file would keep.
+            sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                .execute(repo.pool())
+                .await
+                .expect("checkpoint");
+            let (kept, _) = read();
+            assert!(repo.sweep_basic_registrations(NOW).await.expect("sweep"));
+            let (cleaned, log) = read();
+            assert!(log.is_empty(), "{count} rows: the log is not empty");
+            files.push((kept, cleaned));
+        }
+        let (a, b) = (&files[0], &files[1]);
+        assert!(
+            leaf_pages(&a.0) != leaf_pages(&b.0),
+            "instrument: {count} rows, no order to remove"
+        );
+        assert!(
+            leaf_pages(&a.1) == leaf_pages(&b.1),
+            "{count} rows: a page shows the order"
+        );
+        if count <= 500 {
+            assert!(a.1 == b.1, "{count} rows: the files differ");
+        }
+        for (_, cleaned) in &files {
+            assert_eq!(rows_in(cleaned), count, "{count} rows");
+        }
+    }
+}
+
+/// The leaf pages of the tables without a rowid, sorted.
+fn leaf_pages(file: &[u8]) -> Vec<&[u8]> {
+    const PAGE: usize = 4_096;
+    const LEAF: u8 = 0x0a;
+    let mut pages: Vec<&[u8]> = file.chunks(PAGE).filter(|page| page[0] == LEAF).collect();
+    pages.sort_unstable();
+    pages
+}
+
+/// How many hashes made by [`hashes`] a file holds, in any page.
+fn rows_in(file: &[u8]) -> u64 {
+    let is_one = |text: &[u8]| {
+        text.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && text[..16] == text[16..32]
+            && text[..32] == text[32..]
+    };
+    let (mut at, mut rows) = (0, 0);
+    while at + 64 <= file.len() {
+        if is_one(&file[at..at + 64]) {
+            rows += 1;
+            at += 64;
+        } else {
+            at += 1;
+        }
+    }
+    rows
+}
+
+/// The clean-up takes every row out and puts it back. Whatever stops it on the
+/// way, a refused row, a row that is silently not written or a drop, the table
+/// is as it was.
+#[tokio::test]
+async fn a_clean_up_that_does_not_finish_changes_nothing() {
+    let (_dir, repo) = temp_repo().await;
+    let hashes = hashes(1_500);
+    fill(&repo, &hashes).await;
+    let rows = || async {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT root_pub_hash, expires_at FROM basic_registrations ORDER BY root_pub_hash",
+        )
+        .fetch_all(repo.pool())
+        .await
+        .expect("read")
+    };
+    let before = rows().await;
+    assert_eq!(before.len(), hashes.len());
+
+    // A name each: another connection may still know a trigger that is gone.
+    for (name, stop) in [
+        ("refuse", "RAISE(ABORT, 'refused')"),
+        ("skip", "RAISE(IGNORE)"),
+    ] {
+        sqlx::query(&format!(
+            "CREATE TRIGGER {name} BEFORE INSERT ON basic_registrations \
+             WHEN NEW.root_pub_hash = '{}' BEGIN SELECT {stop}; END",
+            hashes[700]
+        ))
+        .execute(repo.pool())
+        .await
+        .expect("trigger");
+        assert!(repo.sweep_basic_registrations(NOW).await.is_err(), "{stop}");
+        assert_eq!(rows().await, before, "{stop}");
+        sqlx::query(&format!("DROP TRIGGER {name}"))
+            .execute(repo.pool())
+            .await
+            .expect("drop");
+    }
+
+    // Dropped at its first wait, then at its second, until it gets through.
+    let mut waits = 0;
+    loop {
+        waits += 1;
+        let mut left = waits;
+        let mut sweep = Box::pin(repo.sweep_basic_registrations(NOW));
+        let finished = std::future::poll_fn(|cx| {
+            if left == 0 {
+                return std::task::Poll::Ready(false);
+            }
+            left -= 1;
+            sweep.as_mut().poll(cx).map(|swept| swept.is_ok())
+        })
+        .await;
+        drop(sweep);
+        assert_eq!(rows().await, before, "dropped at wait {waits}");
+        if finished {
+            break;
+        }
+    }
+    assert!(waits > 5, "instrument: it was never dropped on the way");
+}
+
+/// `serve` waits for the first clean-up, and the loop after it goes on.
+#[tokio::test]
+async fn the_clean_up_runs_at_start_and_then_again() {
     let (_dir, repo) = temp_repo().await;
     register(&repo, &root('a'), 0).await; // long expired by the real clock
-    let cleaning = tokio::spawn(basic_store::run_basic_housekeeping(
-        repo.clone(),
-        None,
-        Duration::from_secs(3_600),
-    ));
+    let cleaning =
+        basic_store::start_basic_housekeeping(repo.clone(), None, Duration::from_millis(20)).await;
+    assert_eq!(stored(&repo).await, 0, "the start did not wait for it");
+    register(&repo, &root('b'), 0).await;
     let gone = tokio::time::timeout(Duration::from_secs(10), async {
         while stored(&repo).await > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -374,5 +565,5 @@ async fn the_clean_up_loop_runs_at_start() {
     })
     .await;
     cleaning.abort();
-    assert!(gone.is_ok(), "the first clean-up did not run at start");
+    assert!(gone.is_ok(), "no second clean-up");
 }

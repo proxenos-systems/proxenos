@@ -57,7 +57,9 @@ pub struct BasicRelays {
     nonces: NonceStore,
     /// One action at a time, taken before a database connection is: however
     /// many arrive, they hold one connection and leave the others to the paid
-    /// routes.
+    /// routes. Not so when callers hang up while the database is locked: the
+    /// turn passes on at once, but a connection comes back only when its
+    /// statement ends, after the busy timeout at the latest.
     turn: Mutex<()>,
     totals: DailyTotals,
 }
@@ -452,6 +454,14 @@ mod tests {
         assert_eq!(basic.nonces.held(), 1, "it was live a moment ago");
         basic.forget_elapsed(2 * NONCE_TTL_SECS);
         assert_eq!(basic.nonces.held(), 0);
+
+        // Issued by a clock that was far ahead and has been set right.
+        basic
+            .nonces
+            .issue_silently(9 * NONCE_TTL_SECS)
+            .expect("room");
+        basic.forget_elapsed(3 * NONCE_TTL_SECS);
+        assert_eq!(basic.nonces.held(), 0);
     }
 
     /// The clean-up read the time, and a request then began the next generation.
@@ -527,23 +537,29 @@ mod tests {
         }
     }
 
-    /// The hourly loop reaches the memory, not only the table: no nonce and no
-    /// caller's address stays because nobody asked again.
+    /// The clean-up reaches the memory, not only the table, at start and in its
+    /// loop: no nonce and no caller's address stays because nobody asked again.
     #[tokio::test]
     async fn the_clean_up_loop_empties_the_memory() {
         let (_dir, repo) = repo().await;
         let basic = Arc::new(relays());
-        basic.nonces.issue_silently(0).expect("room");
-        let caller = std::net::IpAddr::from([192, 0, 2, 1]);
-        assert!(basic.limiter.admit_action(caller, 0));
-        assert!(basic.limiter.admit_voucher(caller, 0));
+        let fill = || {
+            basic.nonces.issue_silently(0).expect("room");
+            let caller = std::net::IpAddr::from([192, 0, 2, 1]);
+            assert!(basic.limiter.admit_action(caller, 0));
+            assert!(basic.limiter.admit_voucher(caller, 0));
+        };
         let held = || basic.nonces.held() + basic.limiter.tracked_sources();
+        fill();
         assert_eq!(held(), 3);
-        let cleaning = tokio::spawn(crate::basic_store::run_basic_housekeeping(
+        let cleaning = crate::basic_store::start_basic_housekeeping(
             repo,
             Some(basic.clone()),
-            crate::basic_store::HOUSEKEEPING_INTERVAL,
-        ));
+            Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(held(), 0);
+        fill();
         let gone = tokio::time::timeout(Duration::from_secs(10), async {
             while held() > 0 {
                 tokio::time::sleep(Duration::from_millis(5)).await;

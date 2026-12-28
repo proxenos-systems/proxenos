@@ -168,10 +168,12 @@ volumes:
 #   * forward at least POST /v1/voucher, /v1/subscribe, /v1/subscribe/nonce
 #     and /v1/appstore/notifications, and GET /healthz;
 #   * with the free relay registration on, forward POST /v1/basic/nonce,
-#     /register, /renew, /delete and /voucher too, and keep no access log for
-#     them (Caddy keeps none unless a `log` directive asks for one).
+#     /register, /renew, /delete and /voucher too, and keep no log of them.
+#     Caddy keeps no access log unless a `log` directive asks for one, but it
+#     logs its own errors of 500 and above with the caller's address. The lines
+#     that stop this are settled with T8.10, before any deployment.
 #
-# A Caddyfile that satisfies them:
+# A Caddyfile that satisfies them, that last point excepted:
 #
 #   entitlement.example.com {
 #           reverse_proxy 127.0.0.1:8650 {

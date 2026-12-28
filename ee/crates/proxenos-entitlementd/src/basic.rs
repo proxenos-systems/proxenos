@@ -339,6 +339,12 @@ mod tests {
         limiter.admit_voucher(host(1, 0), 2 * RATE_WINDOW_SECS);
         limiter.forget_elapsed(2 * RATE_WINDOW_SECS - 1);
         assert_eq!(held(), [(1, 1); 2], "a late one takes no count back");
+
+        // A clock that was far ahead and has been set right.
+        limiter.admit_action(host(1, 0), 9 * RATE_WINDOW_SECS);
+        limiter.admit_voucher(host(1, 0), 9 * RATE_WINDOW_SECS);
+        limiter.forget_elapsed(3 * RATE_WINDOW_SECS);
+        assert_eq!(held(), [(0, 0); 2]);
     }
 
     #[test]
