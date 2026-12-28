@@ -560,7 +560,8 @@ carries a note.
       refund, is settled when the sale is planned. If Apple allows that only
       after a release, the offer opens after the release.
     - Until customers get the offer, no product is on sale to them, and no
-      released app offers one or tells them to subscribe.
+      released app offers one or tells them to subscribe. When they get
+      it, the desktop app's Fleet pane says again where to subscribe.
     - The tiers build on each other. Free has the lowest speed and the
       tightest limits, set against abuse and to bound the cost. BASIC, if it
       is sold, is a one-time purchase with somewhat higher limits. PREMIUM is

@@ -47,7 +47,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import Info from "../Info.svelte";
-  import type { MeshRelaysView, MeshStatusView, RelayGateClass } from "../ipc";
+  import type { MeshRelaysView, MeshStatusView } from "../ipc";
+  import { gateBadge, NO_ACCESS_BANNER } from "../relayGate";
   import {
     changeLabel,
     draftChangeLabel,
@@ -117,8 +118,8 @@
   const effectiveByName = $derived(
     new Map(frame.effective.map((e) => [e.name, e])),
   );
-  /** The relays gated on ENTITLEMENT — the only class that may suggest
-   * subscribing (contract resolution 3). Both lists feed the banner: an
+  /** The relays gated on ENTITLEMENT — the only class that raises the
+   * banner (contract resolution 3). Both lists feed the banner: an
    * effective row and a bootstrap row carry the same classified gate. */
   const gatedRelays = $derived([
     ...frame.effective
@@ -128,15 +129,6 @@
       .filter((b) => b.gate_class === "entitlement")
       .map((b) => ({ label: b.url })),
   ]);
-  /** Short Health-cell text per deny class; the sentence and the relay's
-   * own (untrusted) text ride the tooltip, so a long refusal never wraps
-   * the cell and shifts the table. */
-  function gateBadge(cls: RelayGateClass): string {
-    if (cls === "entitlement") return "not subscribed";
-    if (cls === "unauthorized") return "not admitted";
-    if (cls === "transient") return "unreachable";
-    return "";
-  }
 
   const rows = $derived.by(() => {
     const facts = v.facts;
@@ -238,18 +230,15 @@
     ? "Bootstrap window: no relay ceiling is installed — config relay_urls is in force."
     : ""}
 </p>
-<!-- The subscribe banner (byzantion/10.5a). Always-mounted reserved slot
+<!-- The no-access banner (byzantion/10.5a). Always-mounted reserved slot
      (no-CLS), and reached ONLY by the entitlement class: an operator whose
-     real problem is a stale snapshot must not be told to go buy a
-     subscription, and one seeing a rate-limit blip must not be told they
-     are unsubscribed. Both of those render in the relay's Health cell. -->
-<div class="subscribe-slot">
+     real problem is a stale snapshot, or a rate-limit blip, must not read it.
+     Both of those render in the relay's Health cell. -->
+<div class="no-access-slot">
   {#if gatedRelays.length > 0}
     <p class="gated-banner">
-      <strong>Proxenos relays serve subscribed meshes.</strong>
-      Subscribe on your phone in LLM Root, use your own relay, or run
-      LAN-only — this mesh keeps working on every path except the
-      Proxenos-operated relays.
+      <strong>{NO_ACCESS_BANNER.lead}</strong>
+      {NO_ACCESS_BANNER.rest}
       <span class="muted">
         Affected: {gatedRelays.map((r) => r.label).join(", ")}
       </span>
@@ -542,9 +531,9 @@
     color: var(--fg-muted);
   }
 
-  /* byzantion/10.5a relay-health badges. `entitlement` is the billing
-     class and reads as an error; an unauthorized deny or a transport blip
-     is not a payment problem and must not look like one. */
+  /* byzantion/10.5a relay-health badges. `entitlement` says that
+     the mesh has no access and reads as an error; an unauthorized deny or a
+     transport blip does not say that and must not look like it. */
   .badge.tier {
     background: var(--ok-tint);
     color: var(--ok);
@@ -648,17 +637,18 @@
     margin-top: 14px;
   }
 
-  /* Reserved slot (no-CLS): the subscribe banner appears and disappears
+  /* Reserved slot (no-CLS): the no-access banner appears and disappears
      with the entitlement gate, so the table below must not move when it
      does. Measured in a WKWebView at the configured 1100x720 window (the
      pane content box is 836px, the banner wraps at 814px): WebKit lays the
      13px/1.45 text on an 18px line box, so a banner is 18n + 18 px — 36 /
-     54 / 72 for one, two and three lines. The fixed copy already wraps to
-     two lines; a SECOND gated relay takes it to three. 76px covers three
-     with slack, and the 74.55px an engine that does not round the line box
-     down would produce. The affected list is unbounded, so three lines is
-     where the realistic cases stop (byzantion/10 audit P26). */
-  .subscribe-slot {
+     54 / 72 for one, two and three lines. 76px covers three with slack, and
+     the 74.55px an engine that does not round the line box down would
+     produce. Three lines came from an older, longer copy (two lines, a third
+     with a SECOND gated relay). The present copy was not measured, so 76px
+     is an upper bound for one or two relays. The affected list is unbounded
+     (byzantion/10 audit P26). */
+  .no-access-slot {
     min-height: 76px;
     max-width: 860px;
     margin: 0 0 6px;

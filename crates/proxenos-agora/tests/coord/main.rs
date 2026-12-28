@@ -1187,6 +1187,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1379,6 +1380,7 @@ async fn install_gate_parity_across_personas() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: true,
         authorized: None,
@@ -2113,6 +2115,7 @@ mod hosted_multitenant {
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -2433,6 +2436,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,

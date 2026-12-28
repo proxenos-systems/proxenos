@@ -727,8 +727,9 @@ pub(crate) fn strip_ingress_headers(mut headers: HeaderMap) -> HeaderMap {
 /// flavor does not pick the auth scheme; the backend does). The client's own
 /// auth can never reappear or shadow the backend's — `authorization` /
 /// `x-api-key` never survive the strip, so the headers set here are
-/// the only auth on the wire; `anthropic-version` defaults only when the
-/// client didn't send one (the client knows which API shape it speaks).
+/// the only auth on the wire. Anthropic's API gets `anthropic-version` in the
+/// OpenAI form too, and it defaults only when the client didn't send one (the
+/// client knows which API shape it speaks).
 pub(crate) fn build_request(
     http: &reqwest::Client,
     url: &str,
@@ -744,15 +745,14 @@ pub(crate) fn build_request(
         .body(body);
     if let Some(key) = key {
         req = match kind {
-            BackendKind::Anthropic => {
-                let mut req = req.header("x-api-key", key);
-                if !forward_headers.contains_key("anthropic-version") {
-                    req = req.header("anthropic-version", ANTHROPIC_VERSION);
-                }
-                req
-            }
+            BackendKind::Anthropic => req.header("x-api-key", key),
             _ => req.header(header::AUTHORIZATION, format!("Bearer {key}")),
         };
+        if (kind == BackendKind::Anthropic || proxenos_pools::is_anthropic_api(url))
+            && !forward_headers.contains_key("anthropic-version")
+        {
+            req = req.header("anthropic-version", ANTHROPIC_VERSION);
+        }
     }
     req
 }
@@ -802,6 +802,73 @@ mod tests {
             inference_url("http://h/v1/", ApiFlavor::Anthropic),
             "http://h/v1/messages"
         );
+    }
+
+    /// The `anthropic-version` values of a request built for `endpoint_url` in
+    /// the OpenAI form.
+    fn openai_form_versions(endpoint_url: &str, client: &HeaderMap) -> Vec<String> {
+        let req = build_request(
+            &reqwest::Client::new(),
+            &inference_url(endpoint_url, ApiFlavor::OpenAiCompatible),
+            BackendKind::OpenAiCompatible,
+            Some("test-key"),
+            client,
+            Bytes::from_static(b"{}"),
+        )
+        .build()
+        .expect("a well-formed request");
+        assert_eq!(req.headers()["authorization"], "Bearer test-key");
+        assert!(!req.headers().contains_key("x-api-key"));
+        req.headers()
+            .get_all("anthropic-version")
+            .iter()
+            .map(|v| v.to_str().expect("ASCII").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_openai_form_sends_anthropics_version_to_anthropic_alone() {
+        let none = HeaderMap::new();
+        for endpoint in ["https://api.anthropic.com/v1", "https://api.anthropic.com"] {
+            assert_eq!(openai_form_versions(endpoint, &none), [ANTHROPIC_VERSION]);
+        }
+        for endpoint in [
+            "https://openrouter.ai/api/v1",
+            "https://api.anthropic.com.evil.example/v1",
+            "http://127.0.0.1:8000/v1",
+        ] {
+            assert!(
+                openai_form_versions(endpoint, &none).is_empty(),
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_clients_own_anthropic_version_wins_in_the_openai_form() {
+        let mut client = HeaderMap::new();
+        client.insert("anthropic-version", "2099-01-01".parse().expect("ASCII"));
+        assert_eq!(
+            openai_form_versions("https://api.anthropic.com/v1", &client),
+            ["2099-01-01"]
+        );
+    }
+
+    #[test]
+    fn anthropics_own_form_sends_the_version_to_every_address() {
+        let req = build_request(
+            &reqwest::Client::new(),
+            "http://127.0.0.1:8000/v1/messages",
+            BackendKind::Anthropic,
+            Some("test-key"),
+            &HeaderMap::new(),
+            Bytes::from_static(b"{}"),
+        )
+        .build()
+        .expect("a well-formed request");
+        assert_eq!(req.headers()["anthropic-version"], ANTHROPIC_VERSION);
+        assert_eq!(req.headers()["x-api-key"], "test-key");
+        assert!(!req.headers().contains_key("authorization"));
     }
 
     #[test]

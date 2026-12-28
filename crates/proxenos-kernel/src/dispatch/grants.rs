@@ -119,6 +119,11 @@ pub(crate) async fn handle_query_installed_grants(
         installed_set: plane
             .installed()
             .map(|set| installed_set_to_proto(plane, &set, evaluated_at_unix)),
+        members: kernel
+            .seat_states
+            .get()
+            .map(|states| states.members(plane))
+            .unwrap_or_default(),
     };
     conn.send(&proto::ServerFrame {
         request_id,

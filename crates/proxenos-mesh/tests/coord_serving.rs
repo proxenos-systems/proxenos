@@ -224,6 +224,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
         authorized: None,

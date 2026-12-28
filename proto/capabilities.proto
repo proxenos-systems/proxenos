@@ -98,6 +98,13 @@ message CapabilityGrantProto {
     // create's forwarding mount, P4-34b), or owner-issued User-bound to arm
     // the config-declared host door.
     AgentForwardGrant agent_forward = 29;
+
+    // ---- future/0102 (seats hand each other the member list and the grant set) ----
+    // Opens `proxenos/keryx/1` and nothing else. proxd mints it for itself,
+    // inside the envelope that proves to ONE other seat which seat is asking.
+    // Never template-seeded, and no local door asks for it, so a session that
+    // holds one can do nothing with it.
+    UnitGrant keryx = 30;
   }
 }
 

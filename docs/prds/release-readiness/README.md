@@ -1439,7 +1439,8 @@ ADR 0028 decision 21)*; App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
 purchase path *(2026-12-27: only when relay access is sold. A release that
 sells nothing must offer customers no product and no way to buy one; ADR 0028
-decision 21)*); privacy nutrition labels; export compliance (H6: the
+decision 21. Its review notes say that the purchase code is in the app, unused,
+and that the product is not part of the submission)*); privacy nutrition labels; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
 build; counsel only if documentation is required or in doubt); the DSA trader
 declaration; **AGPL and the App Store** — every
@@ -7823,7 +7824,7 @@ derived at ≤ ~105 s per online such member and unbounded with none; items 2–
 and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13; no longer a gate since 2026-12-23: after 1.0) ·
-0102 (coordinator carriage of grant sets) ·
+0102 (grant sets reach every seat by themselves — Resolved 2026-12-27) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an

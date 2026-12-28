@@ -5,9 +5,8 @@
 > **Blocking:** Not blocking. The revocation *mechanism* ships and is recorded
 > working; what is missing is an approval path in front of it that a human can
 > complete in seconds rather than a minute. Depends on ADR 0034 for the doctrine
-> (a screenless factor may decide authority-reducing operations) and on the
-> `Publish` grant-set source landing for anything fleet-wide — that arm is
-> registered from birth in the `GrantSetSource` vocabulary and is dead today.
+> (a screenless factor may decide authority-reducing operations). Fleet-wide
+> delivery came with future/0102.
 > **Note:** Recorded 2026-08-18 from the Proxenos × nono assessment. The
 > comparison scored revocation as a genuine strength and the panel still flagged
 > the incident-response path: the security property is excellent and the time to
@@ -54,6 +53,9 @@ what is already there.
   values on a frozen vocabulary rather than as a second installer. So there is
   no fleet propagation of grant sets at all right now; each seat reads its own
   artifact at `[grants].set_path`.
+  *Since 2026-12-27 (future/0102)* sets also travel from seat to seat
+  (`GrantSetSource::Peer`), so a new set reaches the fleet without `Publish`. The
+  `Coordinator` and `Publish` arms are still unused.
 - **The local install gate is monotone and refuses rollback.** A candidate at
   `seq <= installed` returns `RollbackRefused`, so a replayed older set cannot
   restore a revoked grant.

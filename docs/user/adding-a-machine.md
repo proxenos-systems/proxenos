@@ -125,6 +125,10 @@ find each other. When you remove a machine, that is how the others find out.
 It can't change the list: only your phone can sign it, and every machine
 checks the signature.
 
+**Your machines also pass the list on themselves.** Once a new list is on one of
+them, every other machine that is on and can reach it takes it, normally within
+seconds, with or without a coordinator. Grant sets travel the same way.
+
 If your mesh has no relay, the printed lines include a `[[mesh.peers]]`
 entry for each machine already in the mesh, and this machine's own entry,
 which you add to each of the other machines' `config.toml`. Each of those
@@ -238,17 +242,18 @@ Backups, such as Time Machine, carry copies of them.
 Replace them:
 
 1. On the phone, remove this machine from the mesh. The other machines
-   stop trusting the old keys once they have the new member list. In a
-   mesh with no relay, and no coordinator other than this machine,
-   nothing brings it to them: each one keeps trusting the old keys until
-   the new member list is put on it. To put a member list on a machine,
-   copy the phone's new list over the `snapshot.bin` its `[mesh]` table
-   uses (by default in
-   the state directory's `mesh` folder). It must be newer than the list the
-   machine last had: proxd does not go back to an older one, also after a
-   restart. On Windows, copy it, do not move it: a moved file keeps its
-   old permissions, so a running daemon ignores it and keeps the old list,
-   and a daemon that starts with it refuses to start.
+   stop trusting the old keys once they have the new member list.
+   In a mesh with no relay, and no coordinator other than this machine, put the
+   new member list on one of the other machines: the rest take it from there
+   when they are on and can reach it. Until a machine has it, it keeps trusting
+   the old keys, so check the app's Grants pane, "Other machines". To put a
+   member list on a machine, copy the phone's new list over the
+   `snapshot.bin` its `[mesh]` table uses (by default in the state
+   directory's `mesh` folder). It must be newer than the list the machine
+   last had: proxd does not go back to an older one, also after a restart.
+   On Windows, copy it, do not move it: a moved file keeps its old
+   permissions, so a running daemon ignores it and keeps the old list, and a
+   daemon that starts with it refuses to start.
 2. Stop the daemon and run `proxd leave` (see
    [Leaving a mesh](#leaving-a-mesh)). Run it before you delete the keys:
    it needs `transport.key` to tell which files the join installed.
@@ -267,9 +272,10 @@ Replace them:
    doesn't already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
    the new one `proxd join` prints. They let it in only once each has the
-   member list you gave `proxd join`: put that list on each of
-   them. If this machine serves the mesh's coordinator
+   member list you gave `proxd join`: put that list on one of them, and the
+   others take it from there. If this machine serves the mesh's coordinator
    (`serve_coordinator = true`), the other machines' coordinator entry
    still names its old `endpoint_id`, and they stop getting membership
-   updates from it, so they keep trusting the old keys until the new
-   member list is put on each of them.
+   updates from it, so they keep trusting the old keys until they have
+   the new member list: put it on one of them, and the others take it from
+   there.

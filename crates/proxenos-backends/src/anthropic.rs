@@ -48,11 +48,11 @@ use std::time::Duration;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The pinned `anthropic-version` header value (the documented stable version).
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// The max page size the API accepts. Requested so the full catalog returns in
 /// one round-trip; the `after_id` loop still handles a real continuation.
-const PAGE_LIMIT: &str = "1000";
+pub(crate) const PAGE_LIMIT: &str = "1000";
 
 /// The logical endpoint label used in error/audit context (never the secret).
 const MODELS_ENDPOINT: &str = "/v1/models";

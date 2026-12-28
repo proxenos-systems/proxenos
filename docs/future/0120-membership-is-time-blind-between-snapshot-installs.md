@@ -181,3 +181,7 @@ envelope; coordinator carriage of grant sets
 ([`future/0102`](0102-grant-set-coordinator-carriage.md)), which would put
 grant-set OMISSION on the attacker's path too; or any deployment whose relays
 are not the operator's own.
+
+*2026-12-27:* future/0102 was built otherwise: no coordinator carries a grant set. Sets
+also travel from seat to seat now, so an attacker on the path can delay that way; the
+file way stays.

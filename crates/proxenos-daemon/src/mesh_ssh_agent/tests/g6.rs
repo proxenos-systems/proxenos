@@ -253,6 +253,7 @@ impl G6 {
                 seat_ep,
                 tokio_util::task::TaskTracker::new(),
             ))),
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(membership.clone()),

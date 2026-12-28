@@ -42,8 +42,8 @@ use iroh::address_lookup::{
     Error as LookupError, Item as LookupItem,
 };
 use iroh::endpoint::{
-    AfterHandshakeOutcome, BeforeConnectOutcome, ConnectingError, Connection, ConnectionError,
-    EndpointHooks, Incoming, IncomingAddr, RelayMode,
+    AfterHandshakeOutcome, BeforeConnectOutcome, ConnectError, ConnectingError, Connection,
+    ConnectionError, EndpointHooks, Incoming, IncomingAddr, RelayMode,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -63,12 +63,45 @@ pub enum MeshError {
     /// remote admission gate, surfaced as a connection error).
     #[error("mesh dial: {0}")]
     Dial(String),
+    /// The peer does not offer the protocol the dial asked for. NOT proven to
+    /// come from the peer: the answer is sent before the peer has shown its
+    /// certificate, so whoever is on the path, a relay among them, can forge it.
+    /// A hint for a person, never a reason to use another protocol or an older
+    /// form.
+    #[error("mesh dial: the peer does not offer this protocol")]
+    ProtocolRefused,
     /// Opening or accepting a stream on an established connection failed.
     #[error("mesh stream: {0}")]
     Stream(String),
     /// The local endpoint has closed; no further connections will be accepted.
     #[error("mesh endpoint closed")]
     Closed,
+}
+
+/// TLS alert 120, `no_application_protocol`, as QUIC carries it: 0x100 plus the
+/// alert (RFC 9001 §4.8).
+const NO_APPLICATION_PROTOCOL: u64 = 0x178;
+
+/// iroh's connect error as ours. The refused protocol is told by its code and
+/// only in the transport's own close: an application close carries a number that
+/// the peer chooses freely.
+fn dial_error(error: &ConnectError) -> MeshError {
+    let lost = match error {
+        ConnectError::Connecting {
+            source: ConnectingError::ConnectionError { source, .. },
+            ..
+        }
+        | ConnectError::Connection { source, .. } => Some(source),
+        _ => None,
+    };
+    match lost {
+        Some(ConnectionError::ConnectionClosed(close))
+            if u64::from(close.error_code) == NO_APPLICATION_PROTOCOL =>
+        {
+            MeshError::ProtocolRefused
+        }
+        _ => MeshError::Dial(error.to_string()),
+    }
 }
 
 /// The stream error code [`MeshStream::reset`] aborts with. QUIC stream
@@ -2134,7 +2167,7 @@ impl IrohTransport {
         self.current()
             .connect(addr, alpn)
             .await
-            .map_err(|e| MeshError::Dial(e.to_string()))
+            .map_err(|e| dial_error(&e))
     }
 
     /// Insert `url` into the endpoint's live relay map (byzantion/5.3),
@@ -2710,6 +2743,106 @@ mod tests {
             .bind()
             .await
             .unwrap()
+    }
+
+    /// Only the transport's own close with alert 120 is a refused protocol. The
+    /// number alone is not: an application close may carry it too.
+    #[test]
+    fn only_the_transports_alert_120_reads_as_a_refused_protocol() {
+        use iroh::endpoint::{ApplicationClose, TransportError, TransportErrorCode, VarInt};
+        let alert = |n: u8| {
+            let error = TransportError::new(TransportErrorCode::crypto(n), "words".into());
+            ConnectionError::ConnectionClosed(error.into())
+        };
+        let application = |n: u32| {
+            ConnectionError::ApplicationClosed(ApplicationClose {
+                error_code: VarInt::from_u32(n),
+                reason: Default::default(),
+            })
+        };
+        let rows = [
+            ("alert 120", alert(120), true),
+            ("alert 42, a bad certificate", alert(42), false),
+            ("an application close, 0x178", application(0x178), false),
+            ("an application close, 120", application(120), false),
+            ("the admission refusal", application(1), false),
+            ("a timeout", ConnectionError::TimedOut, false),
+            ("a reset", ConnectionError::Reset, false),
+        ];
+        for (row, lost, refused) in rows {
+            let connecting = ConnectingError::from(lost.clone());
+            for error in [ConnectError::from(connecting), ConnectError::from(lost)] {
+                let ours = dial_error(&error);
+                assert_eq!(
+                    matches!(ours, MeshError::ProtocolRefused),
+                    refused,
+                    "{row}: {ours}"
+                );
+                let words = if refused {
+                    "mesh dial: the peer does not offer this protocol".to_string()
+                } else {
+                    format!("mesh dial: {error}")
+                };
+                assert_eq!(ours.to_string(), words, "{row}");
+            }
+        }
+    }
+
+    /// A seat that does not offer the protocol says so, to a member and to a
+    /// stranger alike, on both ways to dial; a protocol it offers connects the
+    /// member. The relay named here does not exist: the hint alone is used.
+    #[tokio::test]
+    async fn a_protocol_the_peer_does_not_offer_is_an_answer_of_its_own() {
+        const OTHER: &[u8] = b"proxenos-mesh-test/other";
+        let d = Duration::from_secs(10);
+        let member = random_secret();
+        let (seat, _registrar) = IrohTransport::bind_local(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(AdmitsOnly(*member.public().as_bytes()))),
+        )
+        .await
+        .unwrap();
+        let (seat_id, hints) = (seat.local_id(), seat.bound_sockets());
+        let accepting = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok(candidate) = seat.accept().await {
+                held.push(candidate);
+            }
+        });
+        for (who, secret) in [("member", member), ("stranger", random_secret())] {
+            // The dialer's own gate lets it dial the seat.
+            let (dialer, _registrar) = IrohTransport::bind_local(
+                secret,
+                vec![ALPN.to_vec()],
+                AdmissionHook::with_view(Arc::new(AdmitsOnly(seat_id))),
+            )
+            .await
+            .unwrap();
+            let plain = tokio::time::timeout(d, dialer.dial(seat_id, &hints, OTHER))
+                .await
+                .expect("an answer");
+            let relayed = tokio::time::timeout(
+                d,
+                dialer.dial_with_relay(seat_id, "https://relay.invalid", &hints, OTHER),
+            )
+            .await
+            .expect("an answer");
+            for (way, answer) in [("dial", plain), ("dial_with_relay", relayed)] {
+                assert!(
+                    matches!(answer, Err(MeshError::ProtocolRefused)),
+                    "{who}, {way}: {:?}",
+                    answer.err()
+                );
+            }
+            if who == "member" {
+                let offered = tokio::time::timeout(d, dialer.dial(seat_id, &hints, ALPN))
+                    .await
+                    .expect("an answer");
+                assert!(offered.is_ok(), "{:?}", offered.err());
+            }
+        }
+        accepting.abort();
     }
 
     /// A stranger's best attempt at the member round-trip, straight on the

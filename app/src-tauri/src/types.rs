@@ -1244,24 +1244,25 @@ pub struct MeshRelayBootstrapView {
 /// (byzantion/10.5a, contract resolution 3).
 ///
 /// The three arms surface in three DIFFERENT places, which is the whole point
-/// of classifying rather than printing `gate_reason`: only `Entitlement` is a
-/// billing fact, so only it may suggest subscribing.
+/// of classifying rather than printing `gate_reason`: only `Entitlement` is
+/// a refusal over the voucher, so only it raises the pane's banner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 #[serde(rename_all = "snake_case")]
 pub enum RelayGateClass {
     /// Connected, or never sampled — nothing to report.
     None,
-    /// `entitlement:` — this mesh has no active subscription for this relay.
-    /// The ONE class that reaches the subscribe banner.
+    /// `entitlement:` — the relay refused this mesh over its voucher: there is
+    /// none, it has expired, or the relay does not accept it. The ONE class
+    /// that raises the pane's banner on missing access.
     Entitlement,
     /// `unauthorized:` — membership or warming contention. A real problem, but
-    /// telling this operator to buy a subscription would be a WRONG answer,
-    /// not merely an unhelpful one: they may already have one.
+    /// telling this operator that the mesh has no access would be a WRONG
+    /// answer, not merely an unhelpful one: it may well have it.
     Unauthorized,
     /// Anything else — a transport failure, a rate limit, an unrecognized
     /// string. Rendered causally and neutrally: the seat saw a failure, it did
-    /// not learn that this mesh is unsubscribed.
+    /// not learn that a relay refused this mesh.
     Transient,
 }
 
@@ -1863,4 +1864,42 @@ pub struct InstalledGrantsView {
     /// error; the fields above stay meaningful because they describe the
     /// PLANE, which exists on every seat including a mesh-less one.
     pub installed_set: Option<InstalledGrantSetView>,
+    /// The other machines of the installed member list, by device UUID; empty without
+    /// one.
+    pub members: Vec<MemberSignedStateView>,
+}
+
+/// What another machine of the mesh has, by its own last answer, against what decides on
+/// this seat (`future/0102`). `None` in a field = not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MemberSignedStateView {
+    pub device_uuid: String,
+    /// Its four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
+    pub connected: bool,
+    /// When it last answered, a decimal string; `None` = never since proxd started.
+    pub last_exchange_at_unix: Option<String>,
+    /// Whether it gives its member list and its grant set to others.
+    pub serves_signed_state: Option<bool>,
+    /// A guess: somebody on the way can forge what it goes by.
+    pub older_build_suspected: bool,
+    /// `off` | `audit` | `on` (append-only).
+    pub posture: Option<String>,
+    /// `None` = neither it nor this seat has one. The same for `set`.
+    pub list: Option<SignedArtifactStateView>,
+    pub set: Option<SignedArtifactStateView>,
+}
+
+/// A member list or a grant set of another machine, against this seat's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SignedArtifactStateView {
+    /// Append-only (ipc.proto, `SignedArtifactStateProto`). One that this app does not
+    /// know is shown as such.
+    pub state: String,
+    /// The number of the one it has, a decimal string: the other machine chose it.
+    pub seq: Option<String>,
+    /// A word of proxd's; `None` = none, or one that proxd does not know.
+    pub reason: Option<String>,
 }

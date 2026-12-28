@@ -49,8 +49,8 @@ only cross-cutting rules.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
   and not yet read, 100 streams both ways, no one-way stream, no datagram.
 - One member's connections that a seat keeps at a time: 16 stoa, 288 inference
-  (256 served), 4 each for SSH, SSH agent, presence and coordinator; one more is
-  closed before it is registered, `<protocol>-connection-limit`.
+  (256 served), 4 each for SSH, SSH agent, presence, coordinator and keryx; one
+  more is closed before it is registered, `<protocol>-connection-limit`.
 - iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
@@ -89,6 +89,13 @@ only cross-cutting rules.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.
+- Seats hand each other the member list and the grant set over
+  `proxenos/keryx/1`: distribution only, each file through the seat's one install
+  gate; no coordinator carries a grant set. Both prove their capability key first
+  (grant 30; the issuer must be the connection's own peer) and say nothing of what
+  they have before. The list goes first, and a seat takes no set from one that says
+  it has a newer list, unless its own gate refused that list. On unless `[mesh]
+  serve_signed_state = false`, which still takes and still answers.
 - fsn1 is GRADUATED: the durable SE root under `Production`, permanently.
 - External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
   marshaling-only; the committed mesh-cert vectors are the cross-language
@@ -115,7 +122,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  per source (from another seat: per handing seat) AT THE GATE (memo +
+  tick-refilled budget, `suppressed` rolled up;
   a refused re-evaluate's row is bounded by its per-epoch latch instead). A
   live listing counts before a kept one, a coordinator's own word first; a
   member that the seat had a session with is dropped only on a live word, and

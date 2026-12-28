@@ -101,6 +101,7 @@ impl KernelStoaHandler {
                     reason: reason.to_string(),
                     presenting_endpoint_id: hex(&peer),
                     issuer_device_uuid: issuer_claim.to_string(),
+                    suppressed: 0,
                 },
                 None,
                 None,
@@ -264,6 +265,7 @@ impl KernelStoaHandler {
             entries_returned: u32::try_from(response.entries.len()).unwrap_or(u32::MAX),
             views_returned: 0,
             pools_returned: 0,
+            grant_set_seq: 0,
         };
         if let Err(e) = self
             .kernel
@@ -359,6 +361,7 @@ impl KernelStoaHandler {
                 entries_returned: 0,
                 views_returned: u32::try_from(views.len()).unwrap_or(u32::MAX),
                 pools_returned: u32::try_from(pools.len()).unwrap_or(u32::MAX),
+                grant_set_seq: 0,
             };
             if let Err(e) = self
                 .kernel
@@ -739,6 +742,7 @@ mod tests {
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
             ssh_agent_handler: None,
+            keryx_handler: None,
             serve_coordinator: false,
             authorized: None,
         };
@@ -1866,6 +1870,20 @@ mod tests {
         );
         let resp = present(&c_conn, Some(env), pools_op()).await;
         assert_eq!(refused_reason(&resp), "insufficient_grant");
+
+        // A seat's proof on proxenos/keryx/1 opens neither op.
+        for op in [query_op(), pools_op()] {
+            let env = mint(
+                &a_key,
+                "00000000-0000-4000-8000-0000000000da",
+                "00000000-0000-4000-8000-0000000000db",
+                encode_delegated_grant(&CapabilityGrant::Keryx).unwrap(),
+                now - 60,
+                now + 3600,
+            );
+            let resp = present(&c_conn, Some(env), op).await;
+            assert_eq!(refused_reason(&resp), "insufficient_grant");
+        }
 
         // An UNSERVING seat (A: serve_inference=false): a valid PoolManage
         // envelope still refuses `unexpected_op` — an unserved op IS an

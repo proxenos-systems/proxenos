@@ -23,6 +23,7 @@ pub mod harness_folder;
 pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
+pub mod seat_states;
 pub mod ssh;
 pub mod ssh_egress;
 pub mod stoa;
@@ -176,6 +177,9 @@ pub struct Kernel {
     /// an error). The kernel never sees iroh — the daemon's adapter hides
     /// the supervisor client behind this trait.
     pub mesh_status: std::sync::OnceLock<Arc<dyn stoa::MeshStatusSource>>,
+    /// What the other seats of the mesh have (`future/0102`), for the tag-99 read. Set
+    /// ONCE by the daemon when mesh is on; unset, that read names no members.
+    pub seat_states: std::sync::OnceLock<Arc<seat_states::SeatStates>>,
     /// The outbound ssh dial seam (gortyn/2.1 P2-2). Set ONCE by the daemon
     /// after the mesh supervisor starts (the `peer_audit` idiom; NOT gated
     /// on `serve_ssh` — a dialer-only seat is legal by design); never set
@@ -304,6 +308,7 @@ impl Kernel {
             peer_audit: std::sync::OnceLock::new(),
             fleet_view: std::sync::OnceLock::new(),
             mesh_status: std::sync::OnceLock::new(),
+            seat_states: std::sync::OnceLock::new(),
             ssh_dialer: std::sync::OnceLock::new(),
             ssh_pins: std::sync::OnceLock::new(),
             state_dir: std::sync::OnceLock::new(),

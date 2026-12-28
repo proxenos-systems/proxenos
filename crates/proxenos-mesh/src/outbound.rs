@@ -52,6 +52,11 @@ impl RequestConn {
             .await
             .map_err(|e| MeshCallError::Unreachable(e.to_string()))
     }
+
+    /// Resolves when the connection is over, whoever ended it.
+    pub(crate) async fn closed(&self) {
+        self.conn.closed().await;
+    }
 }
 
 impl Drop for CloseOnDrop {

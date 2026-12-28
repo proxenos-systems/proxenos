@@ -58,6 +58,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::CreateActor;
 use crate::backend::control_host::{
     ControlHost, ControlListener, PeerAttribution, PendingClientFiles, PendingCredentials,
     ReconcileReport, orphan_active_rows, serve_control_listener,
@@ -975,6 +976,11 @@ impl FirecrackerBackend {
             )
         };
 
+        let actor = CreateActor {
+            user: owner,
+            session: by_session,
+            task: owning_task,
+        };
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
@@ -1066,7 +1072,7 @@ impl FirecrackerBackend {
                     .next()
                     .expect("at least one bind failed in this arm");
                 let _ = std::fs::remove_dir_all(&dir);
-                self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "fc_listener_bind", &err.to_string(), pass)
                     .await;
                 return Err(err);
             }
@@ -1082,8 +1088,14 @@ impl FirecrackerBackend {
                 Ok(listener) => Some(listener),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
-                    self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
-                        .await;
+                    self.audit_create_failed(
+                        actor,
+                        &spec,
+                        "fc_listener_bind",
+                        &err.to_string(),
+                        pass,
+                    )
+                    .await;
                     return Err(err);
                 }
             }
@@ -1103,8 +1115,14 @@ impl FirecrackerBackend {
                 Ok(listener) => p9_listeners.push((listener, share_root, readonly, index)),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
-                    self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
-                        .await;
+                    self.audit_create_failed(
+                        actor,
+                        &spec,
+                        "fc_listener_bind",
+                        &err.to_string(),
+                        pass,
+                    )
+                    .await;
                     return Err(err);
                 }
             }
@@ -1209,7 +1227,7 @@ impl FirecrackerBackend {
                     self.firecracker_binary.display()
                 ));
                 self.roll_back_create(cid, sandbox_id, None).await;
-                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
             }
@@ -1239,7 +1257,7 @@ impl FirecrackerBackend {
                 self.roll_back_create(cid, sandbox_id, Some((pgid, &mut child)))
                     .await;
                 let err = SandboxError::Backend(format!("record the firecracker VMM: {error}"));
-                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
             }
@@ -1259,7 +1277,7 @@ impl FirecrackerBackend {
                     .await;
                 let err =
                     SandboxError::Backend(format!("pidfd_open for the firecracker VMM: {error}"));
-                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
             }
@@ -1302,7 +1320,7 @@ impl FirecrackerBackend {
                 };
                 let err =
                     SandboxError::Backend(format!("firecracker cgroup placement failed: {detail}"));
-                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "fc_spawn", &err.to_string(), pass)
                     .await;
                 return Err(err);
             }
@@ -1404,7 +1422,7 @@ impl FirecrackerBackend {
                 // takes one that has not ended yet.
                 let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
             }
-            self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
+            self.audit_create_failed(actor, &spec, "fc_api", &err.to_string(), pass)
                 .await;
             return Err(err);
         }
@@ -1744,6 +1762,7 @@ impl FirecrackerBackend {
 
     async fn audit_create_failed(
         &self,
+        actor: CreateActor,
         spec: &SandboxSpec,
         reason: &str,
         detail: &str,
@@ -1756,7 +1775,13 @@ impl FirecrackerBackend {
             detail: detail.to_string(),
             authorizing_capability: pass.capability_id().to_string(),
         };
-        let event = proxenos_audit::build_event(payload, None, None, None, None);
+        let event = proxenos_audit::build_event(
+            payload,
+            Some(actor.user),
+            Some(actor.session),
+            actor.task,
+            None,
+        );
         self.audit.append_or_log(event).await;
     }
 
@@ -3809,9 +3834,9 @@ mod tests {
     /// A VMM that takes a request and never answers fails the create at the
     /// deadline (owed/release-readiness/t11/17), and the rollback leaves nothing:
     /// the process is gone, the harness image can be locked again, there is no
-    /// row, no entry and no folder, and one `sandbox.create_failed`. The test
-    /// itself listens on the API socket: a connect and a write succeed there,
-    /// and no answer ever comes.
+    /// row, no entry and no folder, and one `sandbox.create_failed`, which names
+    /// who asked (owed/release-readiness/t11/18). The test itself listens on the
+    /// API socket: a connect and a write succeed there, and no answer ever comes.
     #[tokio::test]
     async fn a_vmm_that_never_answers_fails_the_create_at_the_deadline() {
         use super::super::fc_cgroup::PlacementError;
@@ -3829,6 +3854,7 @@ mod tests {
             image: image.clone(),
             guest: "/harness".into(),
         }]);
+        let task = TaskId(Uuid::new_v4());
         let seen = Arc::new(std::sync::Mutex::new(None));
         let capture = seen.clone();
         let state_dir = tmp.path().to_path_buf();
@@ -3837,7 +3863,7 @@ mod tests {
             pass,
             spec,
             user,
-            None,
+            Some(task),
             session,
             crate::EgressCapabilities::default(),
             move |id, pid, _| {
@@ -3882,6 +3908,15 @@ mod tests {
         assert_eq!(failed.len(), 1);
         let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
         assert_eq!(payload.reason, "fc_api");
+        assert_eq!(
+            (
+                failed[0].actor_user,
+                failed[0].actor_session,
+                failed[0].actor_task
+            ),
+            (Some(user), Some(session), Some(task)),
+            "the entry names who asked"
+        );
     }
 
     #[tokio::test]

@@ -41,7 +41,8 @@ handler (respectively `serve_coordinator`) is configured — fail-closed, so an
 unconfigured service is not merely refused but unreachable.
 `proxenos/ssh/1` follows the same rule: offered IFF an `SshHandler` is
 configured — the daemon's `serve_ssh` opt-in (bound at gortyn/2.1;
-reserved-only from gortyn/1.1 until then). The transport secret is
+reserved-only from gortyn/1.1 until then). `proxenos/keryx/1` is offered IFF a
+handler is configured and the seat has a capability key. The transport secret is
 file-custodied at `<state_dir>/mesh/transport.key` (0600 at creation, refused if
 group/world-accessible or, on Unix, owned by a user other than the process's
 effective user, `Zeroizing` in memory, never logged; the at-rest wrap rides

@@ -208,6 +208,10 @@ operational **policy** — what a device is allowed to do *right now*
 changes **without re-issue**. This keeps business reconfiguration off the re-issue
 path, so multi-user/observability/policy features never generate cert churn.
 
+*Note (2026-12-27, future/0102):* a factor-signed grant is not this policy layer.
+Grant records are a plane of their own (ADR 0029, decision 8), and no
+coordinator carries, judges or sees them.
+
 ### 5. Self-host security commitments (the secure config is the default)
 
 - **The coordinator control channel is authenticated by the mesh trust root and has
