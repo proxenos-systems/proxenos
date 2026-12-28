@@ -54,6 +54,18 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 (`types`/`codec`/`store`/`registry`/`registry_impl`). The codec rejects
 `*_UNSPECIFIED` enums and re-validates on decode.
 
+## A tool can work on a Mac and fail on Linux
+
+The Linux guest allows a fixed list of system calls; the guests on macOS and
+Windows have no such list. A call that is not on it fails, nearly always with
+"Operation not permitted", and a tool may then stop, or wait without end and say
+nothing. So try a new recipe on Linux too, not only on a Mac
+([future/0011](../future/0011-macos-security-probe-parity.md)).
+
+A watcher in the Linux guest sees the changes that the guest itself makes. When
+the host put a new file into a shared folder, the file appeared there, but the
+watcher got no event for it.
+
 ## `resolve_launch`: the pure half
 
 `proxenos_recipes::resolve_launch(recipe, params, realization) -> ResolvedLaunch`
