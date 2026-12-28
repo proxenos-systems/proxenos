@@ -267,9 +267,10 @@
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
 
   /** Launch jobs that should auto-attach on completion (the
-   * launch-and-attach flow). Plain Set: the effect below re-runs on
-   * job-map changes anyway. */
-  const attachAfter = new Set<string>();
+   * launch-and-attach flow), each with its recipe's entrypoint: a launch can
+   * end while no session shows, and the list is empty then. Plain Map: the
+   * effect below re-runs on job-map changes anyway. */
+  const attachAfter = new Map<string, string[]>();
 
   // A launch job reaching a terminal state: drop its tracking,
   // re-read the sandbox/launch lists (the new sandbox appears, or the
@@ -281,16 +282,14 @@
       if (!job || job.state === "running") continue;
       untrackLaunch(jobId);
       errors.launchEnded(t, job);
-      if (job.state === "failed") {
-        attachAfter.delete(jobId);
-      } else if (
-        attachAfter.delete(jobId) &&
+      const argv = attachAfter.get(jobId);
+      attachAfter.delete(jobId);
+      if (
+        argv &&
+        job.state !== "failed" &&
         job.result?.kind === "recipe_launch"
       ) {
-        const sandboxId = job.result.sandbox_id;
-        const entrypoint =
-          recipes.find((r) => r.id === t.recipeId)?.entrypoint ?? [];
-        void attachTo(sandboxId, t.name, entrypoint);
+        void attachTo(job.result.sandbox_id, t.name, argv);
       }
       void load();
     }
@@ -665,7 +664,7 @@
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
-      if (thenAttach) attachAfter.add(jobId);
+      if (thenAttach) attachAfter.set(jobId, launching.entrypoint);
       const recipeId = launching.id;
       const chosen = workspacePath;
       const cleared = workspaceCleared;

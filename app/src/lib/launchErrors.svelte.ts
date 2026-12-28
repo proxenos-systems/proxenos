@@ -62,8 +62,8 @@ export class LaunchErrors {
     this.add({ text: gone ? `${text} You have destroyed this sandbox since.` : text });
   }
 
-  /** A launch began, but its folder will not be proposed next time. Not the
-   * page's own line: the end of that very launch would clear it. */
+  /** A launch began, but its choice of folder, or of none, was not saved. Not
+   * the page's own line: the end of that very launch would clear it. */
   workspaceNotRemembered(why: string): void {
     this.add({ text: `the workspace folder was not remembered: ${why}` });
   }
