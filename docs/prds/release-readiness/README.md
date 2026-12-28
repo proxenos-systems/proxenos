@@ -7702,7 +7702,7 @@ derived at ≤ ~105 s per online such member and unbounded with none; items 2–
 and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13; no longer a gate since 2026-12-23: after 1.0) ·
-0102 (coordinator carriage of grant sets) ·
+0102 (grant sets reach every seat by themselves — Resolved 2026-12-27) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
