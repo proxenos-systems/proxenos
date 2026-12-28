@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
-> **Blocking:** **Gate RELEASE**, line 2 only: before the first App Store release (operator ruling rr-ios-storekit-check-1)
+> **Blocking:** **Gate RELEASE**, line 2 only: before the first App Store release that offers relay access (operator rulings rr-ios-storekit-check-1 and rr-operator-3109)
 > **Filed:** 2026-12-21 — t13/74's fix, by the arbiter's ruling rr-ios-t1374-close-1
 
 ## The gap

@@ -143,7 +143,8 @@ Each criterion is numbered so it can close with a close-text line
 - **BETA-3** The refund-before-first-bind arm answers
   `403 subscription_not_live` live. If Apple's sandbox cannot issue the
   refund (H5), the expired variant passes and the refund arm is recorded NOT
-  PROVEN, with the real-money arm owed at RELEASE (T12).
+  PROVEN, with the real-money arm owed at RELEASE (T12). *(2026-12-27: owed
+  before customers get the offer, ADR 0028 decision 21.)*
 - **BETA-4** The desktop DMG testers install is signed under the company
   Developer ID and notarized. The AppImage is not signed (notarization is
   macOS-only, and the updater key, `TAURI_SIGNING_PRIVATE_KEY`, signs only
@@ -415,6 +416,8 @@ source gate, and done when:
   phase, §T6).
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
+  *(2026-12-27: a release that sells no relay access does not offer it in any
+  app: `owed/release-readiness/t14/06`.)*
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
   accepted-risk line, and every owed item of a Gate-RELEASE track has its
   fate, its dir `Closed` at the cut's version; `tracker.mjs lint` refuses any
@@ -522,7 +525,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   (`docs/beta/operator-runbook.md`, "As run in W2"; `future/0325`: the
   operator's 2026-11-04 ruling expects each ring on new hosts).
 - **The production entitlement hostname is comp-only** through the beta. Its
-  production App Store rail switches on at RELEASE (T12).
+  production App Store rail switches on at RELEASE (T12). *(2026-12-27: only
+  when relay access is sold; the first public release does not wait for it, ADR
+  0028 decision 21.)*
 - **Desktop builds to testers:** the local build scripts (a `release.yml`
   dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
   unpublished draft, `docs/build/release.md`); updates are
@@ -1324,8 +1329,8 @@ Ratify the ADR 0028 amendment (#485; an operator session) → its PRD session
 proof-of-possession proposals; the logging widening) → 0188 and 0189 first
 (they block the RAM-only claim) → the build: stateless free relay boxes and
 per-box budgets, with no device gate in the test period (ADR 0028 decision
-17; the gate is staged in the T8 PRD's D3). **RT2-03 lands in
-its FIRST build session:** the voucher route mints PAID for any active row,
+17; the gate is staged in the T8 PRD's D3) *(settled 2026-12-27: no gate, ADR
+0028 decision 21)*. **RT2-03 lands in its FIRST build session:** the voucher route mints PAID for any active row,
 so it becomes a `(rail, plan)` table before the free rail or any second
 product exists. Not a beta gate; a RELEASE gate (ruled).
 
@@ -1428,16 +1433,22 @@ whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 ## T12 — store-release (Gate RELEASE)
 
 Mostly operator work. Switch the production rail on (the production ASC key,
-`APPSTORE_ENV=production`, the production notification URL); App Review
+`APPSTORE_ENV=production`, the production notification URL) *(2026-12-27:
+only when relay access is sold; the first public release does not wait for it,
+ADR 0028 decision 21)*; App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
-purchase path); privacy nutrition labels; export compliance (H6: the
+purchase path *(2026-12-27: only when relay access is sold. A release that
+sells nothing must offer customers no product and no way to buy one; ADR 0028
+decision 21)*); privacy nutrition labels; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
 build; counsel only if documentation is required or in doubt); the DSA trader
 declaration; **AGPL and the App Store** — every
 Swift file is `AGPL-3.0-only`, and the licensing S3 session's Apple counsel
 group must answer before submission; the real-money
 refund-before-first-bind arm, which is the definitive proof BETA-3 may leave
-NOT PROVEN.
+NOT PROVEN. *(2026-12-27: due only when relay access is sold, after the rail is
+on and before customers get the offer; ADR 0028 decision 21 has the order. A
+first release that sells nothing does not wait for it.)*
 
 ## T14 — the phone app (LLM Root) and its ceremonies
 
@@ -1529,7 +1540,8 @@ and numbers. Gate: per item, on each item's Blocking line.
   over it. If that fails, the house phone stays on development-signed builds
   and a move to TestFlight is a planned root switch.
 - **H5 is false** (the sandbox cannot refund). Bound: BETA-3's recorded
-  variant; the real-money arm at T12.
+  variant; the real-money arm at T12. *(2026-12-27: before customers get the
+  offer, ADR 0028 decision 21.)*
 - **The integration branch reads permanently red on check 3.** Bound, as
   built (2026-10-29, owed/release-readiness/t9/23): the real-tree CI run
   compares each change against its own base, sub-PRs pass their base
