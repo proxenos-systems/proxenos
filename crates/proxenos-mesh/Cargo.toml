@@ -67,6 +67,8 @@ rand_core = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Signs the lists that `MeshRoot` refuses to sign: a fault behind a good signature.
+p256.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }

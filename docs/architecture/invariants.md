@@ -89,13 +89,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only (`publish`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
   release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
   rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
   per epoch; `kept` joined at release-readiness t13/215: the seat's own kept
-  list, offered at start, on installed and rejected rows); payload growth is append-only
+  list, offered at start, on installed and rejected rows; `peer` joined at
+  `future/0102`: a list that another member handed over, on installed and
+  rejected rows); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -119,9 +121,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   append-only from birth (the nineteen `GrantError::reason()` strings +
   `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
   for a polled file that is there but was never read, gortyn/phase-8's
-  Astra round) and its two sequence fields are populated
-  ONLY on `rollback_refused`, the one arm where the candidate is
-  authenticated; `grant.set_installed` carries the pinned
+  Astra round, then `same_seq_other_content` for another root-signed set at
+  the installed one's sequence, `future/0102`) and its two sequence fields
+  are populated ONLY on `rollback_refused` and `same_seq_other_content`, the
+  two arms where the candidate is authenticated; `grant.set_installed`
+  carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
   install omitted — revocation is BY OMISSION, so the diff is the
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
@@ -767,9 +771,20 @@ See also `docs/architecture/capabilities.md`,
   for the issuance, and
   `agent_forward_create_checks_the_tag_29_capability_against_its_own_target`
   for the raw create, where a capability minted for K1 behind a spec naming K2
-  refuses). The `ExecCommandProto` / `ExecutionReportProto` tags in
-  `proto/sandbox.proto` are likewise append-only. Message-field tags are
-  append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
+  refuses), and `future/0102` the `keryx = 30` unit variant (`Keryx`: it opens
+  `proxenos/keryx/1`, the protocol over which seats hand each other the member
+  list and the grant set, and nothing else; a kind of its own because the
+  envelope that carries it is valid from 24 hours before to 24 hours after the
+  clock of the seat that made it, so it must be worth nothing at every other door
+  that takes an envelope; proxd mints it for itself, and no local door asks for
+  it; never template-seeded, so the owner set stays 8; pinned by
+  `keryx_encodes_at_oneof_tag_30` for the tag,
+  `keryx_covers_only_itself_and_only_itself_covers_it` for the lattice,
+  `clause_5_keryx_opens_no_stoa_op` for the stoa door and
+  `keryx_is_never_template_seeded` for the seed). The `ExecCommandProto` /
+  `ExecutionReportProto` tags in `proto/sandbox.proto` are likewise append-only.
+  Message-field tags are append-only as well (e.g.
+  `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
   release-readiness harness image's `MountProto.harness_image = 6`
@@ -5076,9 +5091,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **A seat limits how many connections of one member it keeps at a time:** 16 for stoa,
   288 for inference (it serves 256 of them, the rest are only told `saturated`), and 4
-  each for SSH, the SSH agent, presence and the seat's own coordinator. One more is
-  closed before it is registered, with the reason `stoa-`, `inference-`, `ssh-`,
-  `agent-`, `presence-` or `coord-connection-limit`. The member's other connections
+  each for SSH, the SSH agent, presence, the seat's own coordinator and keryx. One more
+  is closed before it is registered, with the reason `stoa-`, `inference-`, `ssh-`,
+  `agent-`, `presence-`, `coord-` or `keryx-connection-limit`. The member's other connections
   stand, and those that this seat dialed itself are not counted. Pinned by
   `a_member_s_connections_are_counted_per_protocol`,
   `a_member_s_289th_connection_is_closed` and
@@ -5343,8 +5358,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost, never 0-RTT; it publishes NO
   directory service string (unlike `presence`, `stoa`, `inference` and `coord`), because a seat
   that holds keys must not advertise that it does. The mesh crate carries the wire and stays
-  GRANT-BLIND: every authorization question belongs to the injected handler). The directory
-  service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
+  GRANT-BLIND: every authorization question belongs to the injected handler);
+  `proxenos/keryx/1` (**BOUND**, `future/0102` — seats hand each other the member list and
+  the grant set; offered IFF a `MeshConfig` `keryx_handler` is configured and the seat has a
+  capability key, fail-closed. It publishes no directory service string: whom a seat asks
+  follows from its own member list, never from a word in the directory. The mesh crate
+  carries the wire and stays GRANT-BLIND).
+  The directory service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
   inference; advisory only — NO model IDs or namespace strings ever enter
@@ -5366,7 +5386,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   plural, file-only) beside the file source — every source feeds the ONE
   caller-owned install gate (highest valid epoch wins; the three snapshot
   events carry the append-only
-  `source ∈ {file, coordinator, publish, reevaluate, kept}`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated).
@@ -5374,15 +5394,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   proto3-default-absent, so a throttled writer's rows stay byte-identical to
   a pre-`0.24.1` writer's; no audit KIND was added, so the CI-checked total
   stays **57**. `mesh.snapshot_rejected` EMISSION is bounded at the gate,
-  per source — a fingerprint memo of the last emitted
+  per source, and for `peer` (`future/0102`) per handing member — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
   the chain never under-reports silently. The one exception is a refused
   same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
   T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
-  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
+  gate's per-epoch latch bounds it to one row per installed epoch. Three of the sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
-  `Publish` per stream) and the audit chain has NO retention, prune, or
+  `Publish` per stream, a member's lists on `proxenos/keryx/1`) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
   growing `verify_chain` cost; the `tracing::warn` at each refusal stays
   unconditional. The bound lives on the SHARED gate rather than per caller
@@ -5390,10 +5410,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   grant plane: `install_grant_set` is a different crate's gate sharing no
   code with this one, deliberately (a mesh-off daemon has no supervisor,
   and `proxenos-mesh` shares machinery with `proxenos-agora`, which must
-  never write a seat's chain). When `GrantSetSource::{Coordinator,
-  Publish}` are wired, the same memo-plus-budget is an OBLIGATION to build
-  at that gate (`future/0077`), never a property inherited — latent today
-  only because the one production caller is pinned to `File` and dedups. Derived
+  never write a seat's chain). `GrantSetSource::Peer` (`future/0102`) has a
+  budget of its own there: three rows in ten minutes for each member. When
+  `GrantSetSource::{Coordinator, Publish}` are wired, the same is an
+  OBLIGATION to build at that gate (`future/0077`), never a property
+  inherited — latent for them today only because nothing offers a set from
+  them. Derived
   dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets
@@ -5451,6 +5473,73 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   daemon keeps both its seat and coordinator roles. The rule is the seat's:
   `proxenos-agora`'s coordinator endpoints state their exemption and keep their existing
   membership, slot and entitlement conditions, with no new keylessness restriction.
+- **Seats hand each other the member list and the grant set** over `proxenos/keryx/1`
+  (`future/0102`). It is distribution only: only the phone signs, and what arrives goes
+  through the same install gate as a file, strictly newer or not at all. No coordinator
+  carries a grant set.
+  *Proof first.* Each side shows a capability envelope that wraps the grant `keryx` and
+  whose issuer is the machine at the other end of this connection. Neither says what it
+  has before it has judged the other's proof. A proof is dated 24 hours back and 24 hours
+  ahead, so that a seat whose clock is wrong by less than a day still hears of a
+  revocation. It counts for the key that made it: each later send asks the installed list
+  again, on dialed connections too.
+  *Then the list, then the set.* The seat with the lower number asks, and the other one
+  gives. A seat gives no set while its own gate has refused a newer list that the root
+  signed, nor, when the set came from its own file, before the list file has been polled
+  once after it. It gives only the set that it has said in this exchange, and only while
+  the list is the one it has said; a set that came in between waits for the next
+  exchange. A seat takes no set from one that says it has a newer list, unless its own
+  gate has refused that list, or a higher one, signed by the root. It takes only the set
+  that was said. A seat remembers that it refused a list until it restarts, longer only
+  for a list in its own files; it learns it again when a seat offers that list again,
+  which can take an hour. A set that the root signed for one seat only is not given.
+  *Equal numbers.* The same payload is no event. Another payload at the same number is a
+  conflict: each seat keeps its own, and only a higher number ends it.
+  *The setting.* `[mesh] serve_signed_state`, absent = on. With `false` a seat gives
+  neither file; it still takes both and still says what it has. A seat that serves as a
+  coordinator still gives the list to those that ask the coordinator.
+  *Records.* The receiving seat's install and refusal rows carry `source=peer` and name
+  the giving seat; the refusal rows are bounded per giving seat. The giving seat writes a
+  `mesh.stoa_served` row, `op = serve_grant_set`, before the first byte: it shows that a
+  set was offered, not that it arrived. There is one per member and set while the seat
+  runs, and a restart can write it again. If the row cannot be written, the set is given
+  all the same, with a WARN: a seat that cannot write its log must not keep a revoked
+  grant alive on the others.
+  *Limits.* Accepted exchanges: one at a time per member (the next waits up to 60 s for
+  its place) and 16 in all, 60 s each once begun, the first frame within 5 s. A dialed
+  exchange also has 60 s. Frames of 4 KiB, 8 MiB only for a file this seat asked for;
+  one file taken at a time, and four given, at most one of them to the same member. An
+  exchange waits up to 15 s in all for the place to take a file, first come, first
+  served. A member that holds that place for more than 5 s and brings nothing of use, or
+  that brings a bad file, is left alone for 30 s, then for twice as long each time, up
+  to 10 minutes, until it brings a good one; a quick answer of no use costs it 30 s each
+  time. The same file goes to a member again only after a pause that grows in the same
+  way. No word of a member makes this seat ask it again sooner than after 30 s; when this
+  seat's own place for taking stayed taken, it asks again after 5 s.
+  *What it does not do.* A seat that is off, or that no seat with the newer files can
+  reach, keeps what it has. A seat on a build without this protocol, or without a
+  capability key, takes nothing by it. A taken-over seat can say anything about itself
+  and can hold a file back; it cannot forge one or bring an older one back. Every member
+  with a capability key can read the whole set.
+  Pinned by `neither_side_says_its_state_before_both_proofs_are_judged`,
+  `a_proof_is_the_peers_own_and_for_this_protocol`,
+  `a_keryx_proof_is_dated_a_day_back_and_a_day_ahead`,
+  `a_peer_that_left_or_has_another_key_gets_no_file_and_no_state`,
+  `the_newer_set_goes_over_after_the_newer_list`,
+  `a_newer_set_is_in_force_and_saved_on_the_other_seat`,
+  `a_set_is_not_taken_without_its_list`,
+  `a_set_is_given_only_when_nothing_is_missing_here`,
+  `a_set_that_came_in_the_middle_of_an_exchange_is_not_given`,
+  `a_set_that_is_not_the_one_said_is_not_installed`,
+  `a_conflict_of_sets_does_not_stop_the_newer_list`,
+  `a_scoped_set_and_a_seat_that_does_not_give`,
+  `a_given_set_has_one_row_for_each_member`, `each_member_has_its_own_refusal_rows`,
+  `each_member_has_its_own_rows_for_refused_sets`,
+  `the_place_for_taking_has_a_queue`,
+  `the_same_file_goes_to_a_member_again_only_after_a_pause`,
+  `a_seventeenth_exchange_is_closed_as_busy`,
+  `a_member_s_second_exchange_waits_for_its_first` and
+  `only_the_frame_after_an_own_want_may_be_long`.
 - **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
   fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
   holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
@@ -6425,8 +6514,9 @@ turn a verdict into a refusal, and how an operator reads it back. The grant
 **The ceremony rail is the plane's ONLY production mint path** (gortyn/1.1
 Chunk E): a real set exists solely because the phone signed a v5 ceremony's
 `replace` block — the spike CLI composes, the phone's diff approves, the
-engine signs at its own `lastSignedSeq + 1`, and delivery is a per-seat
-file at `[grants].set_path` per the grant-ceremony runbook
+engine signs at its own `lastSignedSeq + 1`, and delivery is a file
+at `[grants].set_path` of one seat, from which the others take it
+(`proxenos/keryx/1`), or of each seat, per the grant-ceremony runbook
 (`docs/prds/gortyn/phase-1-grant-ceremony-runbook.md`); no seat-side or
 daemon path mints a set, and `dev_software` signing stays test-rig-only.
 
@@ -6472,8 +6562,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   gated because it needs two artifacts only a mesh seat has: the pinned root
   anchor to verify against, and a snapshot-bound `device_uuid` to scope-verify
   with.
-- **Install is install-iff-STRICTLY-greater on `seq`, and equal counts as a
-  rollback** (ADR 0029 decision 4). Revocation is by omission, so two different
+- **Install is install-iff-STRICTLY-greater on `seq`, and an equal one never
+  installs** (ADR 0029 decision 4). Revocation is by omission, so two different
   sets sharing a sequence are two different answers to "what is authorized
   here", and honouring the second would undo a revocation without ever going
   backwards. A refused candidate leaves the installed set standing. Byte-
@@ -6484,8 +6574,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   decision 4's install trigger as-built): `install_grant_set` fires
   `GrantSweepClient` → `Event::GrantSetInstalled` → an immediate `sweep()`,
   the coordinator-snapshot immediate-sweep mould — placed on the ONE install
-  gate so every delivery source (file today, coordinator carriage later)
-  inherits it, fire-and-forget (a stopped supervisor holds no live
+  gate so every delivery source (the operator's file, the seat's own kept set,
+  another seat) inherits it, fire-and-forget (a stopped supervisor holds no live
   connections). `SshAdmitted` rechecks retention immediately after recording
   so an install wake that overtakes admission cannot miss the live stream;
   the every-tick sweep remains the load-bearing backstop. Measured on the
@@ -6521,10 +6611,15 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
   `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
   and `read_failed`, for a polled file that is there but was never read, once
-  per refused file and never at boot, where the read refuses startup instead),
+  per refused file and never at boot, where the read refuses startup instead;
+  `future/0102` appended `same_seq_other_content`, for another root-signed set
+  at the installed one's sequence, once per content while that set is
+  installed: the installed set stays, and only a higher sequence replaces it,
+  after a restart too as long as the seat's own copy holds it),
   and its two sequence fields are populated ONLY on
-  `rollback_refused`, the one arm where the candidate is authenticated —
-  elsewhere copying a `seq` out of an unverified payload would put
+  `rollback_refused` and `same_seq_other_content`, the two arms where the
+  candidate is authenticated — elsewhere copying a `seq` out of an unverified
+  payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
   pinned `authority_key_hex` it verified against (a swapped anchor is otherwise
   indistinguishable from a legitimate install) and the `revoked_grant_ids` the
@@ -6569,7 +6664,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   envelope would gain the peer seat's binding graph with no new authorization
   decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
   `query_audit` + `query_pools` — but the coupling is invisible from the stoa
-  side and must not be rediscovered.
+  side and must not be rediscovered. `proxenos/keryx/1` (`future/0102`) hands a
+  grant set to other seats and does not fire trigger (2): it is not a stoa op, and
+  it asks for a grant kind of its own, `keryx`, never for `SystemMetadata`. What
+  it opens is a decision of its own, not the reach of an older grant: every member
+  that proves its capability key can read the grant set over it, and so which seat
+  may reach which.
 - **There are exactly THREE enforcement points, and they share ONE verify
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),

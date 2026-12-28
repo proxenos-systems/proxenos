@@ -342,6 +342,18 @@ mod tests {
         );
     }
 
+    /// future/0102: `Keryx` is never template-seeded. proxd mints it for
+    /// itself, so no role holds it and the owner set stays at 8.
+    #[test]
+    fn keryx_is_never_template_seeded() {
+        assert!(
+            !default_templates()
+                .iter()
+                .any(|t| matches!(t.grant, CapabilityGrant::Keryx)),
+            "Keryx must not be seeded as a template"
+        );
+    }
+
     #[test]
     fn pool_manage_seeded_owner_only_at_0_1_0() {
         let templates = default_templates();

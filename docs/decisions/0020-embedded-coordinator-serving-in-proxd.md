@@ -80,6 +80,13 @@ log by nature) it needs an explicit structural guard, designed FIRST.
      number counts. It keeps the list as a member: nothing about a request,
      a requester or a time is written. The standalone `proxenos-agora`
      keeps nothing.
+     *Amended (2026-12-27, future/0102):* a seat also keeps the newest grant set
+     it installed (`<state_dir>/mesh/grant-set.kept.bin`). Seats hand the member
+     list and the grant set to each other over `proxenos/keryx/1`. That is not
+     coordination: it asks for a signed envelope, and it leaves records. The
+     receiving seat's rows name the seat that gave a list or a set, and the
+     giving seat has one row for each member and set. What a coordinator serves
+     still leaves none, so the reopening trigger below is not met.
 2. **Crate shape: the serving half LIFTS into `proxenos-mesh`
    (`coord_server.rs`).** Forced, not taste: the one-gate design (item 3)
    shares the supervisor's own Arcs, impossible from any crate that
@@ -194,3 +201,6 @@ log by nature) it needs an explicit structural guard, designed FIRST.
   shape; disabling the embedded role is a config removal. The one-way
   component is doc-level (the retired prohibition), and the tripwire's
   REPLACEMENT is this ADR's own reopening trigger above.
+  *Amended (2026-12-27, future/0102):* a seat with `serve_coordinator = false`
+  also hands the member list to other seats, unless `[mesh] serve_signed_state`
+  is `false`. "Exactly the pre-phase-5 topology" holds for coordination only.

@@ -2318,6 +2318,109 @@ async fn installed_grants_answers_a_state_when_nothing_is_installed() {
     h.shutdown().await;
 }
 
+/// `future/0102`: what the other members have comes with the read, one entry for each. A
+/// kernel without the table, as on a seat without mesh, names none.
+#[tokio::test]
+async fn installed_grants_names_what_the_other_members_have() {
+    use proxenos_kernel::EnforcePosture;
+    use proxenos_kernel::seat_states::{Answer, Held, Outcome, SeatStates, Standing};
+    const ANSWERS: &str = "00000000-0000-4000-8000-0000000000f1";
+    const SILENT: &str = "00000000-0000-4000-8000-0000000000f2";
+    let h = Harness::start_with_grant_plane().await;
+    let now = grant_now();
+    let root = proxenos_mesh_cert::MeshRoot::generate();
+    let members = [
+        (GRANT_LOCAL_ENDPOINT, GRANT_LOCAL_SEAT),
+        ([0xf1; 32], ANSWERS),
+        ([0xf2; 32], SILENT),
+    ];
+    let certs = members.map(|(endpoint_id, device_uuid)| {
+        let payload = proxenos_mesh_cert::CertPayload {
+            format_version: 0,
+            endpoint_id: endpoint_id.to_vec(),
+            device_uuid: device_uuid.to_owned(),
+            role: String::new(),
+            allowed_routes: vec![],
+            chain_depth: 1,
+            not_after_unix: now + 86_400,
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: now - 86_400,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+            user_id: String::new(),
+        };
+        root.mint(payload).expect("mint cert")
+    });
+    let list = proxenos_mesh_cert::AuthorizedSet::from_snapshot(
+        &root.sign_snapshot(3, &certs, &[]).expect("sign snapshot"),
+        &root.root_public_sec1(),
+        now,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("snapshot");
+    *h.grant_membership.as_ref().unwrap().write().unwrap() = list.clone();
+    assert_eq!(read_installed_grants(&h).await.members, []);
+
+    let states = Arc::new(SeatStates::default());
+    let hashes = list.hashes().unwrap();
+    let answer = Answer {
+        root_sha256: hashes.root,
+        list: Some(Held {
+            standing: Standing::InForce,
+            seq: 3,
+            payload_sha256: hashes.payload,
+        }),
+        set: Some(Held {
+            standing: Standing::Refused(Some("bad_signature")),
+            seq: 0,
+            payload_sha256: [9; 32],
+        }),
+        posture: Some(EnforcePosture::Audit),
+        serves_ssh: Some(false),
+        serves_ssh_agent: Some(true),
+        serves_signed_state: Some(false),
+    };
+    states.look(&list, &[[0xf1; 32]].into(), None, [false; 2]);
+    let key = list.capability_pubkey_of(&[0xf1; 32]).unwrap();
+    states.record([0xf1; 32], key, Outcome::Answered(answer), now);
+    let _ = h.kernel.seat_states.set(states);
+    let state = |state: &str, seq, reason: &str| {
+        Some(proto::SignedArtifactStateProto {
+            state: state.into(),
+            seq,
+            reason: reason.into(),
+        })
+    };
+    // A 0 and a false that were said are not the same as nothing said.
+    assert_eq!(
+        read_installed_grants(&h).await.members,
+        [
+            proto::MemberSignedStateProto {
+                device_uuid: ANSWERS.into(),
+                connected: true,
+                last_exchange_at_unix: Some(now),
+                serves_signed_state: Some(false),
+                older_build_suspected: false,
+                posture: "audit".into(),
+                serves_ssh: Some(false),
+                serves_ssh_agent: Some(true),
+                list: state("in_force", Some(3), ""),
+                set: state("refused", Some(0), "bad_signature"),
+            },
+            proto::MemberSignedStateProto {
+                device_uuid: SILENT.into(),
+                list: state("not_confirmed", None, ""),
+                set: state("not_confirmed", None, ""),
+                ..Default::default()
+            },
+        ]
+    );
+    h.shutdown().await;
+}
+
 /// The read projects the WHOLE installed set — signed order, other seats'
 /// records included — and pairs each record's window with its binding.
 #[tokio::test]

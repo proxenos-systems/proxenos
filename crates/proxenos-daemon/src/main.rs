@@ -64,6 +64,11 @@ mod join;
 // release-readiness t13/215: the writer of the seat's own kept member list.
 #[cfg(feature = "mesh")]
 mod kept_list;
+// future/0102: the judge of another seat's proof, and what this seat says it has.
+#[cfg(feature = "mesh")]
+mod keryx;
+#[cfg(feature = "mesh")]
+mod keryx_task;
 mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
@@ -83,6 +88,9 @@ mod ssh;
     expect(dead_code, reason = "only Windows has the service to ask")
 )]
 mod ssh_listener;
+// future/0102: when to warn that another machine has not confirmed the list or the set.
+#[cfg(feature = "mesh")]
+mod seat_warnings;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
 mod wildcard_egress;
 
@@ -1875,6 +1883,8 @@ async fn daemon_main() -> anyhow::Result<()> {
         // two prerequisites were already refused at startup, so `true` here
         // means the handler can be built.
         let serve_ssh_agent = mesh_file.serve_ssh_agent.unwrap_or(false);
+        // future/0102: on unless it says false, so that a revocation spreads by itself.
+        let serve_signed_state = mesh_file.serve_signed_state.unwrap_or(true);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1898,10 +1908,9 @@ async fn daemon_main() -> anyhow::Result<()> {
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
         // release-readiness t13/215: the list this seat installs is there
         // again after a restart.
-        tasks.spawn(kept_list::keep_member_list(
-            &mut cfg,
-            &state_dir.join("mesh"),
-        ));
+        let (saved_list, list_writer) =
+            kept_list::keep_member_list(&mut cfg, &state_dir.join("mesh"));
+        tasks.spawn(list_writer);
         // gortyn/1.1: hand the supervisor the SAME membership handle the grant
         // plane holds, so the seat the plane resolves and the set the mesh
         // serves against can never be two different things. The supervisor
@@ -1992,6 +2001,29 @@ async fn daemon_main() -> anyhow::Result<()> {
             ));
             mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
+        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        let seat_states = std::sync::Arc::<proxenos_kernel::seat_states::SeatStates>::default();
+        let _ = kernel.seat_states.set(seat_states.clone());
+        let keryx_asked = std::sync::Arc::new(keryx_task::Asked::new(seat_states));
+        // Sets that other machines hand over, to the one task that installs them. One at
+        // a time is under way.
+        let (peer_sets_tx, peer_sets_rx) = tokio::sync::mpsc::channel(1);
+        // future/0102: on every mesh seat. The protocol is offered only if the seat
+        // has a capability key too.
+        cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
+            grant_plane.clone(),
+            grant_set_keeper.record().clone(),
+            saved_list,
+            keryx_asked.clone(),
+            audit.clone(),
+            local_id,
+            keryx::Serves {
+                ssh: serve_ssh,
+                ssh_agent: serve_ssh_agent,
+                signed_state: serve_signed_state,
+            },
+            peer_sets_tx,
+        )));
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
@@ -2103,6 +2135,38 @@ async fn daemon_main() -> anyhow::Result<()> {
                 token,
             ));
         }
+        // future/0102: ask every member what it has, whatever this seat serves.
+        {
+            let status = supervisor.peer_status_client();
+            let client = supervisor.keryx_client();
+            let list_len = supervisor.installed_list_len();
+            let sets = grant_set_keeper.record().clone();
+            let (plane, record) = (grant_plane.clone(), sets.clone());
+            let polled_after = supervisor.list_was_polled_after();
+            tasks.spawn(keryx_task::ask_members(
+                grant_plane.clone(),
+                keryx_asked.clone(),
+                supervisor.capability_key().is_some(),
+                move || {
+                    let status = status.clone();
+                    async move {
+                        let peers = status.peers().await.unwrap_or_default();
+                        let present = peers.into_iter().filter(|peer| peer.present);
+                        present.map(|peer| peer.endpoint_id).collect()
+                    }
+                },
+                move || {
+                    let set = sets.in_force().map_or(0, |set| set.bytes.len());
+                    [list_len(), set].map(|len| len > proxenos_mesh::keryx::MAX_GIFT_LEN)
+                },
+                move || keryx_task::set_waits(&plane, &record, &polled_after),
+                move |peer| {
+                    let client = client.clone();
+                    async move { client.exchange(peer).await }
+                },
+                shutdown.clone(),
+            ));
+        }
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on
         // the reconcile_pools idiom (immediate first tick), gated on the
         // operator's `use_fleet_inference` opt-in.
@@ -2143,10 +2207,21 @@ async fn daemon_main() -> anyhow::Result<()> {
         // second read that could disagree with it, or fail into a seat that
         // runs with no poller and so denies every grant under `on`.
         //
+        // future/0102: the sets that other machines hand over, through the same
+        // gate with the same sweep.
+        let peer_sets = grants::PeerSets::new(
+            grant_plane.clone(),
+            audit.clone(),
+            supervisor.root_pub_sec1(),
+            Some(supervisor.grant_sweep_client()),
+            serve_ssh_agent,
+            grant_set_keeper.clone(),
+            keryx_asked,
+        );
+        tasks.spawn(peer_sets.run(peer_sets_rx, shutdown.clone()));
         // The set it installs is there again after a restart: the writer of
-        // the seat's own kept set ends when the poller, which holds the
-        // keeper, has ended.
-        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        // the seat's own kept set ends when the poller and the task above,
+        // which hold a keeper each, have ended.
         tasks.spawn(grant_set_writer);
         tasks.spawn(grants::grant_set_file_task(
             grant_plane.clone(),
@@ -3082,13 +3157,14 @@ mod main_rs_code_tests {
         let getter = concat!("supervisor.root_pub", "_sec1()");
         assert_eq!(
             bare.matches("root_pub").count(),
-            1,
-            "main names the root beyond `{getter}`: the poller must take the supervisor's"
+            2,
+            "main names the root beyond `{getter}`: the poller, and the task for sets from \
+             other machines, must take the supervisor's"
         );
         assert_eq!(
             bare.matches(getter).count(),
-            1,
-            "the one mention is the getter"
+            2,
+            "both mentions are the getter"
         );
         assert!(
             !bare.contains(concat!("root-pub", ".sec1")),

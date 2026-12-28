@@ -54,7 +54,9 @@ const MIN_SUFFIX_HEX: usize = 8;
 /// up, that tells its members apart. Recomputed per read, so a group that
 /// disappears loses its suffix. A non-canonical UUID gets no words (its row
 /// falls back to the raw value).
-fn seat_words<'a>(uuids: impl IntoIterator<Item = &'a str>) -> HashMap<String, SeatWordsView> {
+pub(crate) fn seat_words<'a>(
+    uuids: impl IntoIterator<Item = &'a str>,
+) -> HashMap<String, SeatWordsView> {
     let distinct: BTreeSet<&str> = uuids.into_iter().collect();
     let mut by_words: HashMap<String, Vec<&str>> = HashMap::new();
     for uuid in distinct {

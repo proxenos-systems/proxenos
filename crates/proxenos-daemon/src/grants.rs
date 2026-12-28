@@ -30,9 +30,11 @@ mod install;
 #[cfg(feature = "mesh")]
 mod kept;
 #[cfg(feature = "mesh")]
-pub(crate) use install::{grant_set_file_task, refuse_grant_set_out_of_custody};
+pub(crate) use install::{PeerSets, grant_set_file_task, refuse_grant_set_out_of_custody};
 #[cfg(feature = "mesh")]
-pub(crate) use kept::{KEPT_SET_FILE, KEPT_SET_TEMP, keep_grant_set, read_kept_grant_set};
+pub(crate) use kept::{
+    KEPT_SET_FILE, KEPT_SET_TEMP, SetRecord, keep_grant_set, read_kept_grant_set,
+};
 
 // The gortyn/1.1 increment-0 spike's live leg (Chunk D): the G3 teardown
 // instrument — test-only, and mesh-gated like the installer it drives.
@@ -188,7 +190,7 @@ pub(crate) const GRANT_PRUNE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 /// Wall-clock unix seconds. The `stoa`/`inference` helper, restated rather than
 /// shared because both of those modules are mesh-gated and this one is not.
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

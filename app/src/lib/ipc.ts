@@ -39,6 +39,7 @@ import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
 import type { InstalledGrantsView } from "./bindings/InstalledGrantsView";
+import type { MemberSignedStateView } from "./bindings/MemberSignedStateView";
 import type { FleetMergeRefusalsView } from "./bindings/FleetMergeRefusalsView";
 import type { MeshStatusView } from "./bindings/MeshStatusView";
 import type { MeshMemberView } from "./bindings/MeshMemberView";
@@ -97,6 +98,7 @@ export type {
   EndpointListenStatus,
   FleetSelectionStatus,
   InstalledGrantsView,
+  MemberSignedStateView,
   FleetMergeRefusalsView,
   MeshStatusView,
   MeshMemberView,

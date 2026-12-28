@@ -61,6 +61,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         SshDial { .. } => "ssh_dial",
         AgentBrokering { .. } => "agent_brokering",
         AgentForward { .. } => "agent_forward",
+        Keryx => "keryx",
     }
 }
 
@@ -106,6 +107,7 @@ pub const GRANT_KIND_STRINGS: &[&str] = &[
     "ssh_dial",
     "agent_brokering",
     "agent_forward",
+    "keryx",
 ];
 
 /// Discriminant string for [`BindingKind`], persisted in
@@ -283,6 +285,7 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         } => V::AgentForward(proto::AgentForwardGrant {
             target_device_uuids: target_device_uuids.clone(),
         }),
+        CapabilityGrant::Keryx => V::Keryx(unit()),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -430,6 +433,7 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
                 .map(|s| decode_device_uuid(s, AGENT_FORWARD_TARGET_NOT_A_UUID))
                 .collect::<Result<_, _>>()?,
         },
+        V::Keryx(_) => CapabilityGrant::Keryx,
     })
 }
 
@@ -855,7 +859,7 @@ mod tests {
         );
         // The scrape has to have seen something, or an empty body would make
         // an empty table pass.
-        assert_eq!(scraped.len(), 28, "28 grant kinds at gortyn/4.4");
+        assert_eq!(scraped.len(), 29, "29 grant kinds at future/0102");
     }
 
     #[test]
@@ -1242,6 +1246,14 @@ mod tests {
             target_device_uuids: vec![UUID_A.into()],
         });
         assert_eq!(&bytes[..2], &[0xEA, 0x01], "oneof tag 29, wire type 2");
+    }
+
+    /// future/0102: tag 30 is the wire contract, and the grant has no payload.
+    #[test]
+    fn keryx_encodes_at_oneof_tag_30() {
+        assert_eq!(encode_grant(&CapabilityGrant::Keryx), [0xF2, 0x01, 0]);
+        assert_eq!(grant_kind_str(&CapabilityGrant::Keryx), "keryx");
+        roundtrip(CapabilityGrant::Keryx);
     }
 
     /// The forward target set decodes under its OWN static reason, so a

@@ -55,6 +55,7 @@ use p256::ecdsa::{Signature, VerifyingKey};
 use prost::Message;
 use prost::bytes::Buf;
 use prost::encoding::{WireType, decode_key, decode_varint, encoded_len_varint};
+use sha2::{Digest, Sha256};
 
 use crate::MeshRoot;
 use crate::voucher::valid_pub_sec1;
@@ -718,6 +719,37 @@ pub enum GrantError {
 }
 
 impl GrantError {
+    /// Every variant.
+    const ALL: [Self; 19] = [
+        Self::UnsupportedVersion,
+        Self::UnsupportedProfile,
+        Self::Malformed,
+        Self::UnknownClass,
+        Self::ProfileMismatch,
+        Self::ProfileNotMintCurrent,
+        Self::BadAuthorityKey,
+        Self::AuthorityMismatch,
+        Self::ScopeMismatch,
+        Self::BadSignatureEncoding,
+        Self::BadSignature,
+        Self::ZeroUseCount,
+        Self::ValidityWindowExceedsMax,
+        Self::TooManyRecords,
+        Self::DuplicateGrantId,
+        Self::SigningBytesLabelMismatch,
+        Self::SeqExceedsMax,
+        Self::ZeroRefreshInterval,
+        Self::NonCanonicalWire,
+    ];
+
+    /// `word` if it is one of [`Self::reason`]'s: for a word that came from another seat.
+    pub fn known_reason(word: &str) -> Option<&'static str> {
+        Self::ALL
+            .iter()
+            .map(Self::reason)
+            .find(|known| *known == word)
+    }
+
     /// The append-only reason string. Frozen from birth; a new failure mode is
     /// a NEW variant + string, never a rename.
     pub fn reason(&self) -> &'static str {
@@ -1924,6 +1956,7 @@ pub struct VerifiedGrantSet {
     records: Vec<VerifiedGrantRecord>,
     dropped_unverifiable: usize,
     dropped_duplicate_ids: Vec<String>,
+    payload_sha256: [u8; 32],
 }
 
 impl VerifiedGrantSet {
@@ -1984,6 +2017,13 @@ impl VerifiedGrantSet {
     /// outright would mean a composer bug could freeze revocation fleet-wide.
     pub fn dropped_duplicate_ids(&self) -> &[String] {
         &self.dropped_duplicate_ids
+    }
+
+    /// SHA-256 of the signed payload, without its wrapper: anybody can change the
+    /// wrapper and leave the signature good. With [`Self::seq`] it tells whether two
+    /// seats have the same set.
+    pub fn payload_sha256(&self) -> [u8; 32] {
+        self.payload_sha256
     }
 }
 
@@ -2122,6 +2162,8 @@ pub struct GrantSetRootSignature {
     pub seq: u64,
     /// The seat the set is complete for, or `None` for a fleet-wide set.
     pub scope_device_uuid: Option<String>,
+    /// As [`VerifiedGrantSet::payload_sha256`].
+    pub payload_sha256: [u8; 32],
 }
 
 /// The root's signature over a grant set, under the key the payload names,
@@ -2157,6 +2199,7 @@ pub fn grant_set_root_signature(set: &GrantSet) -> Result<GrantSetRootSignature,
         authority_key_sec1: payload.authority_key_sec1,
         seq: payload.seq,
         scope_device_uuid: payload.scope_device_uuid,
+        payload_sha256: Sha256::digest(&set.payload).into(),
     })
 }
 
@@ -2270,6 +2313,7 @@ fn verify_grant_set_with_profiles(
         records,
         dropped_unverifiable,
         dropped_duplicate_ids: duplicated.into_iter().collect(),
+        payload_sha256: Sha256::digest(&set.payload).into(),
     })
 }
 
@@ -2428,27 +2472,7 @@ mod tests {
                 GrantError::NonCanonicalWire => "non_canonical_wire",
             }
         };
-        for err in [
-            GrantError::UnsupportedVersion,
-            GrantError::UnsupportedProfile,
-            GrantError::Malformed,
-            GrantError::UnknownClass,
-            GrantError::ProfileMismatch,
-            GrantError::ProfileNotMintCurrent,
-            GrantError::BadAuthorityKey,
-            GrantError::AuthorityMismatch,
-            GrantError::ScopeMismatch,
-            GrantError::BadSignatureEncoding,
-            GrantError::BadSignature,
-            GrantError::ZeroUseCount,
-            GrantError::ValidityWindowExceedsMax,
-            GrantError::TooManyRecords,
-            GrantError::DuplicateGrantId,
-            GrantError::SigningBytesLabelMismatch,
-            GrantError::SeqExceedsMax,
-            GrantError::ZeroRefreshInterval,
-            GrantError::NonCanonicalWire,
-        ] {
+        for err in GrantError::ALL {
             assert_eq!(err.reason(), pinned(&err));
         }
     }
@@ -2980,6 +3004,8 @@ mod tests {
         assert_eq!(verified.seq(), 7);
         assert_eq!(verified.records().len(), 2);
         assert_eq!(verified.records()[1].use_count(), Some(5));
+        let hash: [u8; 32] = Sha256::digest(&set.payload).into();
+        assert_eq!(verified.payload_sha256(), hash);
     }
 
     #[test]

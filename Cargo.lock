@@ -5652,6 +5652,7 @@ dependencies = [
  "futures-util",
  "iroh",
  "libc",
+ "p256 0.14.0",
  "proptest",
  "prost",
  "proxenos-ipc",

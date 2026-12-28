@@ -10,13 +10,14 @@ use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use prost::Message as _;
 use proxenos_mesh::coord::{
     CoordRequest, CoordResponse, PublishRequest, coord_request, coord_response, read_frame,
     write_frame,
 };
+use proxenos_mesh::keryx::{Artifact, Standing};
 use proxenos_mesh::{AuthorizedSet, COORD_ALPN, CoordinatorPeer, MeshSupervisor};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 /// Generous outer bound for every await.
@@ -85,10 +86,20 @@ struct Seat {
     token: CancellationToken,
     run: tokio::task::JoinHandle<()>,
     writer: tokio::task::JoinHandle<()>,
+    saved: SavedList,
+    /// While this is here the writer has not begun.
+    held: Option<oneshot::Sender<()>>,
 }
 
 impl Seat {
     async fn start(dir: &Path, table: &str, coordinators: Vec<CoordinatorPeer>) -> Self {
+        let mut seat = Self::start_held(dir, table, coordinators).await;
+        seat.held = None;
+        seat
+    }
+
+    /// A seat whose writer begins only when [`Self::held`] is dropped.
+    async fn start_held(dir: &Path, table: &str, coordinators: Vec<CoordinatorPeer>) -> Self {
         let table =
             format!("lan_discovery = false\nverifier_policy = \"allow-dev-software\"\n{table}");
         let mut cfg =
@@ -99,7 +110,12 @@ impl Seat {
         cfg.coordinators = coordinators;
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
         cfg.authorized = Some(authorized.clone());
-        let writer = tokio::spawn(keep_member_list(&mut cfg, &dir.join("mesh")));
+        let (saved, writer) = keep_member_list(&mut cfg, &dir.join("mesh"));
+        let (held, begins) = oneshot::channel();
+        let writer = tokio::spawn(async move {
+            let _ = begins.await;
+            writer.await;
+        });
         let sup = MeshSupervisor::start(cfg).await.unwrap();
         let peer = CoordinatorPeer {
             id: sup.local_id(),
@@ -114,6 +130,8 @@ impl Seat {
             token,
             run,
             writer,
+            saved,
+            held: Some(held),
         }
     }
 
@@ -123,14 +141,32 @@ impl Seat {
         (set.epoch(), set.contains(id))
     }
 
-    /// Stop it as a shutdown does; the writer ends by itself.
-    async fn stop(self) {
+    /// What the seat says of its list to another one.
+    fn told(&self) -> Option<Artifact> {
+        crate::keryx::member_list(&self.saved, &self.authorized.read().unwrap())
+    }
+
+    async fn until(&self, what: &str, seen: impl Fn(&Self) -> bool) {
+        tokio::time::timeout(PATIENCE, async {
+            while !seen(self) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{what}: told {:?}", self.told()));
+    }
+
+    /// Stop it as a shutdown does; the writer ends by itself. What it would say of its
+    /// list after that.
+    async fn stop(mut self) -> Option<Artifact> {
+        self.held = None;
         self.token.cancel();
-        self.run.await.unwrap();
-        tokio::time::timeout(PATIENCE, self.writer)
+        (&mut self.run).await.unwrap();
+        tokio::time::timeout(PATIENCE, &mut self.writer)
             .await
             .expect("the writer ends with the supervisor")
             .unwrap();
+        self.told()
     }
 }
 
@@ -505,4 +541,168 @@ fn a_config_path_that_names_the_kept_list_is_refused() {
         refused(&link, dir);
     }
     accepted(&dir.join("mesh/snapshot.bin"), dir);
+}
+
+fn told(standing: Standing, list: &[u8]) -> Option<Artifact> {
+    let list = SignedSnapshot::decode(list).unwrap();
+    let payload = proxenos_mesh_cert::SnapshotPayload::decode(&*list.payload).unwrap();
+    Some(Artifact {
+        standing: standing.into(),
+        seq: Some(payload.epoch),
+        payload_sha256: SnapshotHashes::payload_of(&list).to_vec(),
+        reason: String::new(),
+    })
+}
+
+/// What this thread logs while the guard lives. Never global (F-51).
+fn logged() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(log.reopen().unwrap())
+            .finish(),
+    );
+    (log, guard)
+}
+
+/// What a seat says of its list while the write of it fails, and after it went through
+/// (`future/0102`). `seat` has `list` in force, and a folder stands at the temporary
+/// file's name: no write gets past it.
+async fn a_failed_write_is_told(seat: Seat, dir: &Path, list: &[u8], log: &Path) {
+    seat.until("INSTRUMENT: the write fails", |_| {
+        std::fs::read_to_string(log)
+            .unwrap()
+            .contains("was not saved")
+    })
+    .await;
+    assert_eq!(seat.told(), told(Standing::NotSaved, list));
+    std::fs::remove_dir(kept(dir).with_file_name(KEPT_LIST_TEMP)).unwrap();
+    // The writer's last tries.
+    assert_eq!(seat.stop().await, told(Standing::InForce, list));
+    assert_eq!(std::fs::read(kept(dir)).unwrap(), list);
+}
+
+/// The operator's file never counts as saved: it can be replaced at any moment.
+#[tokio::test]
+async fn a_list_from_the_file_is_not_saved_until_the_own_copy_holds_it() {
+    let root = MeshRoot::generate();
+    let (dir, id) = state(&root);
+    let one = list(&root, 1, &[(id, SEAT)], &[]);
+    std::fs::write(dir.path().join("mesh/snapshot.bin"), &one).unwrap();
+    std::fs::create_dir(kept(dir.path()).with_file_name(KEPT_LIST_TEMP)).unwrap();
+    let (log, _guard) = logged();
+    let mut seat = Seat::start_held(dir.path(), "", vec![]).await;
+    assert_eq!(seat.told(), told(Standing::NotSaved, &one));
+    seat.held = None;
+    a_failed_write_is_told(seat, dir.path(), &one, log.path()).await;
+}
+
+#[tokio::test]
+async fn a_list_from_the_mesh_is_not_saved_until_the_own_copy_holds_it() {
+    let root = MeshRoot::generate();
+    let (coordinator_dir, coordinator_id) = state(&root);
+    let (dir, id) = state(&root);
+    let members = [(id, SEAT), (coordinator_id, OTHER)];
+    let (one, two) = (list(&root, 1, &members, &[]), list(&root, 2, &members, &[]));
+    std::fs::write(coordinator_dir.path().join("mesh/snapshot.bin"), &two).unwrap();
+    std::fs::write(dir.path().join("mesh/snapshot.bin"), &one).unwrap();
+    std::fs::write(kept(dir.path()), &one).unwrap();
+    std::fs::create_dir(kept(dir.path()).with_file_name(KEPT_LIST_TEMP)).unwrap();
+
+    let coordinator = Seat::start(coordinator_dir.path(), "serve_coordinator = true", vec![]).await;
+    await_kept(coordinator_dir.path(), &two).await;
+    let (log, _guard) = logged();
+    let seat = Seat::start(dir.path(), "", vec![coordinator.peer.clone()]).await;
+    seat.until("INSTRUMENT: the list comes", |seat| {
+        seat.authorized.read().unwrap().epoch() == 2
+    })
+    .await;
+    a_failed_write_is_told(seat, dir.path(), &two, log.path()).await;
+    coordinator.stop().await;
+}
+
+/// What a start says at once, while nothing was written yet, and what it says once the
+/// writer had its turn: only the own copy counts, whichever file the list came from.
+#[tokio::test]
+async fn a_start_says_whether_its_own_copy_holds_the_list_in_force() {
+    let (root, other) = (MeshRoot::generate(), MeshRoot::generate());
+    let (dir, id) = state(&root);
+    let [one, two, foreign] = [(&root, 1), (&root, 2), (&other, 2)]
+        .map(|(root, epoch)| list(root, epoch, &[(id, SEAT)], &[]));
+    // `two` is in force in every row.
+    for (case, file, own, at_once) in [
+        ("an older own copy", &two, Some(&one), Standing::NotSaved),
+        ("no own copy", &two, None, Standing::NotSaved),
+        ("the same bytes", &two, Some(&two), Standing::InForce),
+        ("a newer own copy", &one, Some(&two), Standing::InForce),
+        (
+            "another root's, with the same number",
+            &two,
+            Some(&foreign),
+            Standing::NotSaved,
+        ),
+    ] {
+        std::fs::write(dir.path().join("mesh/snapshot.bin"), file).unwrap();
+        match own {
+            Some(own) => std::fs::write(kept(dir.path()), own).unwrap(),
+            None => std::fs::remove_file(kept(dir.path())).unwrap(),
+        }
+        let seat = Seat::start_held(dir.path(), "", vec![]).await;
+        assert_eq!(seat.told(), told(at_once, &two), "{case}");
+        assert_eq!(seat.stop().await, told(Standing::InForce, &two), "{case}");
+    }
+}
+
+/// An own copy without the root's good signature is left as it is and is of no use to the
+/// next start, so the list is not saved, start after start, although the copy can hold the
+/// very same payload. A newer list ends it.
+#[tokio::test]
+async fn a_list_beside_a_damaged_own_copy_stays_not_saved_until_a_newer_one() {
+    let root = MeshRoot::generate();
+    let (dir, id) = state(&root);
+    let [one, two] = [1, 2].map(|epoch| list(&root, epoch, &[(id, SEAT)], &[]));
+    let mut unsigned = SignedSnapshot::decode(&*one).unwrap();
+    unsigned.root_sig = SignedSnapshot::decode(&*two).unwrap().root_sig;
+    let file = dir.path().join("mesh/snapshot.bin");
+    for own in [one[..one.len() / 2].to_vec(), unsigned.encode_to_vec()] {
+        std::fs::write(&file, &one).unwrap();
+        std::fs::write(kept(dir.path()), &own).unwrap();
+        for _ in 0..2 {
+            let seat = Seat::start(dir.path(), "", vec![]).await;
+            assert_eq!(seat.told(), told(Standing::NotSaved, &one));
+            assert_eq!(seat.stop().await, told(Standing::NotSaved, &one));
+            assert_eq!(std::fs::read(kept(dir.path())).unwrap(), own);
+        }
+        let seat = Seat::start(dir.path(), "", vec![]).await;
+        std::fs::write(&file, &two).unwrap();
+        seat.until("the newer list is saved", |seat| {
+            seat.told() == told(Standing::InForce, &two)
+        })
+        .await;
+        seat.stop().await;
+    }
+}
+
+/// The own copy has the newest number and the gate refuses it. The list that ends this can
+/// have the same number: by number it would read as saved before it is.
+#[tokio::test]
+async fn a_refused_own_copys_twin_is_not_saved_until_it_is_written() {
+    let root = MeshRoot::generate();
+    let (dir, id) = state(&root);
+    let one = list(&root, 1, &[(id, SEAT)], &[]);
+    // Two members at one endpoint.
+    let refused = list(&root, 2, &[(id, SEAT), (id, OTHER)], &[]);
+    let twin = list(&root, 2, &[(id, SEAT)], &[]);
+    let file = dir.path().join("mesh/snapshot.bin");
+    std::fs::write(&file, &one).unwrap();
+    std::fs::write(kept(dir.path()), &refused).unwrap();
+    let seat = Seat::start_held(dir.path(), "", vec![]).await;
+    assert_eq!(seat.told(), None, "no list is in force");
+    std::fs::write(&file, &twin).unwrap();
+    seat.until("INSTRUMENT: the twin comes", |seat| seat.told().is_some())
+        .await;
+    assert_eq!(seat.told(), told(Standing::NotSaved, &twin));
+    assert_eq!(seat.stop().await, told(Standing::InForce, &twin));
 }

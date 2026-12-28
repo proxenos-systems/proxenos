@@ -20,8 +20,8 @@ This holds only if you share neither `~/.ssh` nor the state, runtime and program
 - **Other accounts on the same computer.** The first releases are for a computer that one person uses; a service with its own account counts as another. The local model port, which the packaged app opens by default, asks for a key that only your account can read. If you turn the key off, any account can use your models there, paid hosted ones that you allowed included. Other gaps stay open. (`user/local-endpoint.md`)
 - **A mesh member that you do not trust.** Any member can read the others' audit logs, with the hosts they connected to.
 - **A machine that was taken over, or whose keys were copied.** Mesh keys lie unencrypted on disk and in backups. Taking rights back is three things:
-  - *Member list.* Each machine refuses the removed one only once it has the new list. Without a coordinator, copy it by hand. An unreadable list is skipped without a warning, so check.
-  - *Grants.* A separate file, always copied by hand.
+  - *Member list.* Each machine refuses the removed one only once it has the new list. Put it on one machine; the others take it from there when they can reach it. An unreadable list is skipped with only a warning in proxd's log, so check.
+  - *Grants.* A separate file, spread the same way. A machine that is off, or runs an older version, keeps the old grants until it gets the new set. (`user/taking-access-back.md`)
   - *Relay.* It can let a removed machine back in, for example after a restart, and nothing tells you. Machines with the new list still refuse it.
 - **Our build and release chain, and flaws in software we build on.** Windows programs are not signed yet, we can learn of a flaw late, and an update server can hold a release back.
 

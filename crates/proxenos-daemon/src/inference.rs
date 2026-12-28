@@ -799,6 +799,7 @@ mod tests {
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
             ssh_agent_handler: None,
+            keryx_handler: None,
             serve_coordinator: false,
             authorized: None,
         };
@@ -1829,12 +1830,12 @@ mod tests {
 
         let a_key = CapabilityKey::from_seed(&f.a_seed);
         let now = now_unix();
-        let mint = |issued: u64, expires: u64, audience: &str| {
+        let mint_with = |grant_payload, issued: u64, expires: u64, audience: &str| {
             mint_envelope(
                 &a_key,
                 proxenos_mesh_cert::CapabilityEnvelopePayload {
                     format_version: 0,
-                    grant_payload: mesh_grant("b-model"),
+                    grant_payload,
                     issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
                     audience_device_uuid: audience.to_string(),
                     issued_at_unix: issued,
@@ -1843,6 +1844,9 @@ mod tests {
                 },
             )
             .unwrap()
+        };
+        let mint = |issued, expires, audience: &str| {
+            mint_with(mesh_grant("b-model"), issued, expires, audience)
         };
         let present = |envelope| {
             let conn = conn.clone();
@@ -1911,9 +1915,21 @@ mod tests {
         ))
         .await;
         assert_eq!(reason, "audience_mismatch");
+        // a seat's proof on proxenos/keryx/1 opens no model.
+        let reason = present(mint_with(
+            encode_delegated_grant(&CapabilityGrant::Keryx).unwrap(),
+            now - 60,
+            now + 3600,
+            "00000000-0000-4000-8000-0000000000db",
+        ))
+        .await;
+        assert_eq!(reason, "insufficient_grant");
 
         let reasons = f.b.denied_reasons().await;
-        assert_eq!(reasons, vec!["expired", "audience_mismatch"]);
+        assert_eq!(
+            reasons,
+            vec!["expired", "audience_mismatch", "insufficient_grant"]
+        );
 
         f.a.token.cancel();
         f.b.token.cancel();

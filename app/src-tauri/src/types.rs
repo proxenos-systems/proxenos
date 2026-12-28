@@ -1864,4 +1864,42 @@ pub struct InstalledGrantsView {
     /// error; the fields above stay meaningful because they describe the
     /// PLANE, which exists on every seat including a mesh-less one.
     pub installed_set: Option<InstalledGrantSetView>,
+    /// The other machines of the installed member list, by device UUID; empty without
+    /// one.
+    pub members: Vec<MemberSignedStateView>,
+}
+
+/// What another machine of the mesh has, by its own last answer, against what decides on
+/// this seat (`future/0102`). `None` in a field = not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MemberSignedStateView {
+    pub device_uuid: String,
+    /// Its four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
+    pub connected: bool,
+    /// When it last answered, a decimal string; `None` = never since proxd started.
+    pub last_exchange_at_unix: Option<String>,
+    /// Whether it gives its member list and its grant set to others.
+    pub serves_signed_state: Option<bool>,
+    /// A guess: somebody on the way can forge what it goes by.
+    pub older_build_suspected: bool,
+    /// `off` | `audit` | `on` (append-only).
+    pub posture: Option<String>,
+    /// `None` = neither it nor this seat has one. The same for `set`.
+    pub list: Option<SignedArtifactStateView>,
+    pub set: Option<SignedArtifactStateView>,
+}
+
+/// A member list or a grant set of another machine, against this seat's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SignedArtifactStateView {
+    /// Append-only (ipc.proto, `SignedArtifactStateProto`). One that this app does not
+    /// know is shown as such.
+    pub state: String,
+    /// The number of the one it has, a decimal string: the other machine chose it.
+    pub seq: Option<String>,
+    /// A word of proxd's; `None` = none, or one that proxd does not know.
+    pub reason: Option<String>,
 }

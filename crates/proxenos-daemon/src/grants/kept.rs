@@ -13,8 +13,10 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prost::Message as _;
+use proxenos_mesh::keryx::SetToGive;
 use proxenos_mesh_cert::{GrantSet, GrantSetRootSignature, grant_set_root_signature};
 use tokio::sync::watch;
 
@@ -37,22 +39,96 @@ impl AsRef<[u8]> for Waiting {
     }
 }
 
+/// What the seat's state says of its grant set beside the set in force
+/// ([`crate::keryx`]): which set the kept file holds, and which one waits or was
+/// refused. Unlike a [`SetKeeper`] it does not keep the writer from ending.
+#[derive(Clone, Default)]
+pub(crate) struct SetRecord(Arc<Mutex<Recorded>>);
+
+#[derive(Default)]
+struct Recorded {
+    /// The payload hash of the set in the kept file.
+    saved: Option<[u8; 32]>,
+    held_back: Option<HeldBack>,
+    /// The newest set that was installed in this run, as it can be given to other seats.
+    in_force: Option<SetToGive>,
+}
+
+/// The newest set the pinned root signed for this seat, while it is not in force.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldBack {
+    pub(crate) seq: u64,
+    pub(crate) payload_sha256: [u8; 32],
+    /// Why the gate refused it; `None` while it was not judged.
+    pub(crate) refused: Option<&'static str>,
+}
+
+impl SetRecord {
+    fn lock(&self) -> MutexGuard<'_, Recorded> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The kept file holds the set with this payload hash.
+    pub(crate) fn set_saved(&self, payload_sha256: Option<[u8; 32]>) {
+        self.lock().saved = payload_sha256;
+    }
+
+    pub(crate) fn is_saved(&self, payload_sha256: [u8; 32]) -> bool {
+        self.lock().saved == Some(payload_sha256)
+    }
+
+    pub(crate) fn hold_back(&self, set: Option<HeldBack>) {
+        self.lock().held_back = set;
+    }
+
+    /// `set` was installed. Of two installs close together the older one may be told
+    /// last, and changes nothing then.
+    pub(crate) fn set_in_force(&self, set: SetToGive) {
+        let mut recorded = self.lock();
+        if recorded
+            .in_force
+            .as_ref()
+            .is_none_or(|last| last.seq < set.seq)
+        {
+            recorded.in_force = Some(set);
+        }
+    }
+
+    pub(crate) fn in_force(&self) -> Option<SetToGive> {
+        self.lock().in_force.clone()
+    }
+
+    pub(crate) fn held_back(&self) -> Option<HeldBack> {
+        self.lock().held_back.clone()
+    }
+}
+
 /// Where the install gate leaves a set it installed, to be saved.
 #[derive(Clone)]
-pub(crate) struct SetKeeper(watch::Sender<Option<Waiting>>);
+pub(crate) struct SetKeeper {
+    installs: watch::Sender<Option<Waiting>>,
+    record: SetRecord,
+}
 
 impl SetKeeper {
     /// A keeper nobody writes for: what it is given is dropped.
     #[cfg(test)]
     pub(crate) fn unwritten() -> Self {
-        Self(watch::channel(None).0)
+        Self {
+            installs: watch::channel(None).0,
+            record: SetRecord::default(),
+        }
+    }
+
+    pub(crate) fn record(&self) -> &SetRecord {
+        &self.record
     }
 
     /// Have `bytes`, the set installed at `seq`, saved. Only a higher number
     /// than the one last left here is taken, so of two installs close
     /// together the older one cannot be what the file ends with.
     pub(crate) fn keep(&self, seq: u64, bytes: &[u8]) {
-        self.0.send_if_modified(|waiting| {
+        self.installs.send_if_modified(|waiting| {
             if waiting.as_ref().is_some_and(|w| w.seq >= seq) {
                 return false;
             }
@@ -73,14 +149,20 @@ pub(crate) fn keep_grant_set(
     mesh_dir: &Path,
 ) -> (SetKeeper, impl Future<Output = ()> + Send + use<>) {
     let (installs, installed) = watch::channel(None);
+    let record = SetRecord::default();
+    let saved = record.clone();
     let writer = write_installs(
         mesh_dir.join(KEPT_SET_FILE),
         installed,
         RETRY,
-        |to, set| write_kept(to, KEPT_SET_TEMP, set),
+        move |to, set| {
+            write_kept(to, KEPT_SET_TEMP, set)?;
+            saved.set_saved(root_signature(set).ok().map(|signed| signed.payload_sha256));
+            Ok(())
+        },
         set_not_saved,
     );
-    (SetKeeper(installs), writer)
+    (SetKeeper { installs, record }, writer)
 }
 
 /// What the writer says of a grant set it could not save: while proxd runs,
@@ -102,6 +184,13 @@ fn set_not_saved(path: &Path, error: &std::io::Error, stopping: bool) {
             "the installed grant set was not saved; it is in use, and saving it is tried again"
         );
     }
+}
+
+/// What a set's signature says under the key that the set names, or a word for why it
+/// says nothing.
+pub(super) fn root_signature(bytes: &[u8]) -> Result<GrantSetRootSignature, &'static str> {
+    let set = GrantSet::decode(bytes).map_err(|_| "decode")?;
+    grant_set_root_signature(&set).map_err(|e| e.reason())
 }
 
 /// The kept set as the start read it: its bytes, and what its signature says
@@ -152,10 +241,7 @@ fn kept_set_verdict(
             )));
         }
     };
-    let signed = GrantSet::decode(bytes.as_slice())
-        .map_err(|_| "decode")
-        .and_then(|set| grant_set_root_signature(&set).map_err(|e| e.reason()));
-    match signed {
+    match root_signature(&bytes) {
         Ok(signed) => Ok(Some(KeptSet { bytes, signed })),
         Err(reason) => anyhow::bail!(
             "proxd's own copy of the grant set at {} is damaged, or was written by a newer \

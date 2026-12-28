@@ -41,7 +41,7 @@
 
 **[19](./19-a-harness-image-is-not-refused-below-a-relative-home.md)** A recipe's harness image is not refused below a home that is no absolute path — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t4/20: unfiled -->
+**[20](./20-the-sentence-behind-an-i-opens-on-hovering-only.md)** The sentence behind an (i) in the desktop app opens on hovering only — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t4/21: unfiled -->
 
@@ -62,6 +62,26 @@
 <!-- owed/release-readiness/t4/29: unfiled -->
 
 <!-- owed/release-readiness/t4/30: unfiled -->
+
+<!-- owed/release-readiness/t4/31: unfiled -->
+
+<!-- owed/release-readiness/t4/32: unfiled -->
+
+<!-- owed/release-readiness/t4/33: unfiled -->
+
+<!-- owed/release-readiness/t4/34: unfiled -->
+
+<!-- owed/release-readiness/t4/35: unfiled -->
+
+<!-- owed/release-readiness/t4/36: unfiled -->
+
+<!-- owed/release-readiness/t4/37: unfiled -->
+
+<!-- owed/release-readiness/t4/38: unfiled -->
+
+<!-- owed/release-readiness/t4/39: unfiled -->
+
+<!-- owed/release-readiness/t4/40: unfiled -->
 
 <!-- tracker:index:end -->
 

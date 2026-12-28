@@ -31,6 +31,8 @@
 //! connection is one WARN, and the next are silent until the peer is admitted
 //! again: the peer chooses how many requests it sends, and behind a poisoned
 //! lock the sweep may not end them.
+//! A keryx connection carries one exchange, so there a refusal ends it, with the
+//! close that a finished exchange has.
 //!
 //! What an admission does not do: withdraw work admitted under the set before.
 //! That work may finish, or have effects, until the connection closes. Two
@@ -44,12 +46,14 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use proxenos_ipc::MeshId;
-use proxenos_mesh_cert::AuthorizedSet;
+use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope};
 use zeroize::Zeroizing;
 
 use crate::inference::{InfHeader, InferenceHandler, InferenceOutcome, RequestBody};
+use crate::keryx::{Heard, KeryxHandler, State};
 use crate::presence::{GoneReason, Input};
 use crate::ssh::{SshAdmission, SshHandler, SshOpen, SshStreamClosed};
 use crate::ssh_agent::{
@@ -85,6 +89,10 @@ impl SendAdmission {
     }
 }
 
+/// The capability key of a peer whose proof was judged good, as the set that judged it
+/// has it. Only [`Gated::judge`] makes one, so what needs it comes after a judgement.
+pub(crate) struct ProvedKey(Vec<u8>);
+
 /// The check, bound to the one peer a connection authenticated. One per
 /// connection: its clones share the memory that keeps the log to one line.
 #[derive(Clone)]
@@ -116,6 +124,20 @@ impl CarrierGate {
     /// Admit one send that reaches no handler.
     pub(crate) fn admit_send(&self, action: &'static str) -> Option<SendAdmission> {
         self.judge(action, |_| SendAdmission(()))
+    }
+
+    /// Admit one send to a peer that proved `key`, or the use of what it said, if that is
+    /// still its key: a member that got a new one has proved nothing with it yet.
+    pub(crate) fn admit_send_to(
+        &self,
+        action: &'static str,
+        key: &ProvedKey,
+    ) -> Option<SendAdmission> {
+        self.judge(action, |set| {
+            let same = set.capability_pubkey_of(&self.peer) == Some(key.0.as_slice());
+            same.then_some(SendAdmission(()))
+        })
+        .flatten()
     }
 
     /// The one place a carrier is refused. The admission is made under the
@@ -192,6 +214,13 @@ impl Served<dyn SshHandler> {
     }
 }
 
+impl Served<dyn KeryxHandler> {
+    /// The grant of this seat's own proof ([`KeryxHandler::grant`]).
+    pub(crate) fn keryx_grant(&self) -> Vec<u8> {
+        self.0.grant()
+    }
+}
+
 impl Served<dyn SshAgentHandler> {
     /// The sweep's question ([`SshAgentHandler::retains_key`]).
     pub(crate) fn retains_key(
@@ -229,6 +258,72 @@ impl<H: ?Sized> Gated<H> {
 impl Gated<dyn StoaHandler> {
     pub(crate) async fn handle(&self, by: Admission, request: StoaRequest) -> StoaResponse {
         self.handler.handle(by.peer, by.set, request).await
+    }
+}
+
+impl Gated<dyn KeryxHandler> {
+    /// Judge the peer's proof; the reason if it is refused.
+    pub(crate) async fn judge(
+        &self,
+        by: Admission,
+        envelope: CapabilityEnvelope,
+    ) -> Result<ProvedKey, &'static str> {
+        let key = by.set.capability_pubkey_of(&by.peer).unwrap_or_default();
+        let key = ProvedKey(key.to_vec());
+        self.handler.judge(by.peer, by.set, envelope).await?;
+        Ok(key)
+    }
+
+    pub(crate) async fn state(&self, by: Admission) -> State {
+        self.handler.state(by.peer, by.set).await
+    }
+
+    /// The connection's peer.
+    pub(crate) fn peer(&self) -> MeshId {
+        self.gate.peer
+    }
+
+    /// When the peer is to be asked again: this seat's own plan, so it needs no
+    /// admission.
+    pub(crate) fn ask_again(&self, after: Duration) {
+        self.handler.ask_again(self.gate.peer, after);
+    }
+
+    /// This seat's own plan, as the next three are.
+    pub(crate) fn handed_over(&self, payload_sha256: [u8; 32]) {
+        self.handler.handed_over(payload_sha256);
+    }
+
+    pub(crate) fn takes_sets(&self) -> bool {
+        self.handler.takes_sets()
+    }
+
+    /// The caller has asked [`CarrierGate::admit_send_to`], and the installing task asks
+    /// for the membership once more.
+    pub(crate) fn take_set(&self, set: crate::keryx::HandedSet) {
+        self.handler.take_set(set);
+    }
+
+    pub(crate) fn set_to_give(&self) -> Option<crate::keryx::SetToGive> {
+        self.handler.set_to_give()
+    }
+
+    /// The record of a gift. The caller has asked [`CarrierGate::admit_send_to`], and asks
+    /// again for the gift itself.
+    pub(crate) async fn giving_set(&self, seq: u64, payload_sha256: [u8; 32]) {
+        let peer = self.gate.peer;
+        self.handler.giving_set(peer, seq, payload_sha256).await;
+    }
+
+    /// The grant of this seat's own proof: about no peer, so it needs no admission.
+    pub(crate) fn grant(&self) -> Vec<u8> {
+        self.handler.grant()
+    }
+
+    /// A report of what the peer said. The caller has asked
+    /// [`CarrierGate::admit_send_to`].
+    pub(crate) async fn heard(&self, key: &ProvedKey, heard: Heard) {
+        self.handler.heard(self.gate.peer, &key.0, heard).await;
     }
 }
 

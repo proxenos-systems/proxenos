@@ -302,6 +302,12 @@ pub struct MeshFileConfig {
     /// refuses because no grant covers the requester, not because the posture
     /// declines to look.
     pub serve_ssh_agent: Option<bool>,
+    /// Give this machine's member list and its grant set to other machines of the mesh
+    /// that have older ones (`future/0102`). **Absent = ON.** `false`: this machine gives
+    /// neither its member list nor its grant set to other machines. It still takes both,
+    /// and still says what it has. If it serves as a coordinator, it still gives the list
+    /// to those that ask the coordinator.
+    pub serve_signed_state: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -1556,6 +1562,22 @@ mod tests {
         }
     }
 
+    /// Test 22 of `future/0102`, commit 6: only a bool is a value of the setting.
+    #[test]
+    fn mesh_serve_signed_state_takes_true_and_false_only() {
+        let dir = state_dir();
+        let path = dir.path().join("config.toml");
+        for (value, expected) in [("true", Some(true)), ("false", Some(false))] {
+            std::fs::write(&path, format!("[mesh]\nserve_signed_state = {value}\n")).unwrap();
+            let file = load(dir.path()).unwrap();
+            assert_eq!(file.mesh.unwrap().serve_signed_state, expected);
+        }
+        for value in ["\"maybe\"", "\"false\"", "0"] {
+            std::fs::write(&path, format!("[mesh]\nserve_signed_state = {value}\n")).unwrap();
+            assert!(load(dir.path()).is_err(), "{value}");
+        }
+    }
+
     /// stoa (owed release-readiness t13/104): `[mesh].serve_agent` is renamed
     /// `serve_ssh_agent`, with no alias. The new key parses; a file still
     /// holding the old key refuses to load and the refusal names it, so a seat
@@ -1866,6 +1888,10 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/4.2)"
         );
         assert!(
+            mesh.serve_signed_state.is_none(),
+            "absent = ON, applied at wiring (future/0102)"
+        );
+        assert!(
             mesh.ssh_host_keys_dir.is_none(),
             "absent = /etc/ssh, applied at wiring (gortyn/2.1)"
         );
@@ -1936,6 +1962,7 @@ mod tests {
              serve_coordinator = true\n\
              serve_ssh = true\n\
              serve_ssh_agent = true\n\
+             serve_signed_state = false\n\
              ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
@@ -1977,6 +2004,7 @@ mod tests {
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
         assert_eq!(mesh.serve_ssh_agent, Some(true));
+        assert_eq!(mesh.serve_signed_state, Some(false));
         assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
@@ -2208,6 +2236,7 @@ mod tests {
                 serve_coordinator: None,
                 serve_ssh: None,
                 serve_ssh_agent: None,
+                serve_signed_state: None,
                 ssh_host_keys_dir: None,
                 ssh_target_port: None,
                 use_fleet_inference: None,

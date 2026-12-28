@@ -48,6 +48,7 @@
 //! | `proxenos/agent/1` | **retired** (bound gortyn/4.1 to mesh agent forwarding until stoa, owed release-readiness t13/104, renamed it `proxenos/ssh-agent/1`; this build has no constant for it and does not offer it. Never bound again (rr-stoa-agent1-retired-1)) |
 //! | `proxenos/stoa/1` | **bound** (stoa, owed release-readiness t13/104, `STOA_ALPN` — the fleet operations: one seat's envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames, envelope and gates unchanged; offered IFF a `StoaHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh-agent/1` | **bound** (stoa, owed release-readiness t13/104, `SSH_AGENT_ALPN`, ADR 0029 — mesh ssh-agent forwarding, renamed from `proxenos/agent/1` (bound gortyn/4.1) with its frames byte-identical: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `SshAgentHandler` is configured (`[mesh].serve_ssh_agent`, fail-closed — the stoa idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::SshAgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::SshAgent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `ssh_agent` module docs). Served by the daemon's `KernelSshAgentHandler` (gortyn/4.2) when `[mesh].serve_ssh_agent` is set; dialed by the forwarding door (gortyn/4.3) |
+//! | `proxenos/keryx/1` | **bound** (`future/0102`, `KERYX_ALPN` — two seats prove their capability keys to each other and then say what they have: the member list, the grant set, and what each enforces; then the seat with the older member list takes the newer one, and after it the newer grant set, each through its one install gate). Offered IFF a `KeryxHandler` is configured and the seat has a capability key (fail-closed); one exchange per connection, with its own frame cap, 4 KiB and 8 MiB for a file that was asked for; neither side says anything about itself before it has judged the other's proof; every send after that asks the installed set again, on a dialed connection too |
 //! | `proxenos/submit/1` | **bound** (join-ceremony, `SUBMIT_ALPN` — the hosted relay's snapshot door, ADR 0028's door amendment: one request (a paid voucher and a signed snapshot) and one reply per connection, on the door's own endpoint under its own key, a member of no mesh; offered only by `proxenos-agora` IFF the door's config table is present (fail-closed); spoken only by the join step's short-lived endpoint, never by the running daemon) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
@@ -58,7 +59,7 @@
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
-//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's: a peer that keeps a read, a write or a notice waiting past its limit (reason `request-deadline`), a request it cannot read (`bad-frame`), one with no body (`no-body`), or an answer it could not write (`answer-failed`); the hosted loop drops the connection there without this code; a seat's stoa serving loop, with `request-deadline`, `bad-frame` and `answer-failed` in the same cases; and a member's connection past the limit of its protocol (`<protocol>-connection-limit`) |
+//! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it); also the hosted coord router's Phase-1 bind deadline (byzantion/10, reason `bind-deadline`) — a connection that never named a slot has not followed the protocol; and the single-mesh coordinator's serving loop, agora's or a seat's: a peer that keeps a read, a write or a notice waiting past its limit (reason `request-deadline`), a request it cannot read (`bad-frame`), one with no body (`no-body`), or an answer it could not write (`answer-failed`); the hosted loop drops the connection there without this code; a seat's stoa serving loop, with `request-deadline`, `bad-frame` and `answer-failed` in the same cases; a keryx exchange, with the same three reasons, or past the limit of exchanges under way (`keryx-busy`); and a member's connection past the limit of its protocol (`<protocol>-connection-limit`) |
 //! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
@@ -85,10 +86,11 @@
 //! `coordinator_connected{coordinator}` /
 //! `coordinator_disconnected{coordinator, cause}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
-//! `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only
+//! `source ∈ {file, coordinator, publish, reevaluate, kept, peer}` append-only
 //! (`publish` joined at byzantion/5.4 — an inbound publish that installs is
 //! the seat's OWN trust-state transition; `kept` at release-readiness
-//! t13/215 — the seat's own kept list, at start); field growth is additive,
+//! t13/215 — the seat's own kept list, at start; `peer` with `future/0102` —
+//! another member handed the list over); field growth is additive,
 //! never a rename),
 //! `relay_dropped{url}` (WARN, byzantion/5.3 — a relay left this seat's
 //! live relay map under the ceiling: an out-of-ceiling bootstrap/config
@@ -132,6 +134,8 @@ pub mod inference;
 #[cfg(feature = "mesh")]
 mod keepalive;
 #[cfg(feature = "mesh")]
+pub mod keryx;
+#[cfg(feature = "mesh")]
 mod keyfile;
 #[cfg(feature = "mesh")]
 mod outbound;
@@ -162,6 +166,8 @@ pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,
     RemoteInferenceRequest,
 };
+#[cfg(feature = "mesh")]
+pub use keryx::{KeryxClient, KeryxError, KeryxHandler};
 #[cfg(feature = "mesh")]
 pub use keyfile::{
     KeyfileError, TransportKey, create_mesh_dir, load_capability_key,
@@ -195,7 +201,7 @@ pub use stoa::{StoaClient, StoaHandler, StoaRequest, StoaResponse};
 pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, KeptList, MeshConfig,
     MeshEvent, MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
-    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer, path_kind_str,
+    REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, SavedList, StaticPeer, path_kind_str,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level
@@ -262,6 +268,12 @@ pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 /// offer the ALPN, and audit rows name the pairs.)
 #[cfg(feature = "mesh")]
 pub const SSH_AGENT_ALPN: &[u8] = b"proxenos/ssh-agent/1";
+
+/// The keryx ALPN (`future/0102`; see the crate-level registry table). Bound by the
+/// supervisor IFF a [`KeryxHandler`] is configured and the seat has a capability key.
+/// It publishes no directory service.
+#[cfg(feature = "mesh")]
+pub const KERYX_ALPN: &[u8] = b"proxenos/keryx/1";
 
 /// The hosted relay's snapshot-door ALPN (join-ceremony; see the crate-level
 /// registry table): ONE request (a paid voucher and a signed snapshot) and
