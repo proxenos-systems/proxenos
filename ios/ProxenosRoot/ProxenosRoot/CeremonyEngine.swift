@@ -937,8 +937,8 @@ enum CeremonyError: Error, LocalizedError, Equatable {
                 + "revoke-everything acknowledgment to proceed; nothing was signed."
         case .recordsChangedSinceReview:
             return "Nothing was signed. This phone's records have changed since you opened "
-                + "this request, for example by a signing in another window. Import the "
-                + "request again and review it as it is now."
+                + "this request, for example by a signing in another window. Import or "
+                + "prepare the request again, and review it as it is now."
         case .enteredEpochTooLow(let epoch):
             return "Nothing was signed. This phone already holds signed files for epoch "
                 + "\(epoch), so the last-signed epoch you entered is too low. Enter the "

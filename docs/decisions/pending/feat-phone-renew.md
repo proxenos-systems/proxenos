@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-operator-3272 | 2026-12-28 | Operator: LLM Root's "Renew certificates" button and its words are approved; the request it prepares is not defined in the shared Rust code. [§](#rr-operator-3272--renew-certificates-on-the-phone) |
+| rr-operator-3316-2 | 2026-12-28 | Operator: the message for a request that is out of date also fits one that was prepared on the phone. [§](#rr-operator-3316-2--a-request-that-is-out-of-date) |
 
 ### rr-operator-3272 — "Renew certificates" on the phone
 
@@ -11,3 +12,13 @@
 - **Decision:** The words are approved: the button, the line under it, "Prepared here" in the review, the three refusals and the changelog sentence. The shared definition is left out. The rules that an Android app has to follow are written down in the plan instead.
 - **Why:** What was shown: the prepared request never leaves the phone, and nobody compares its bytes. Every phone passes it through the checks that a file gets.
 - **Supersedes:** the answer to Q4 in `docs/prds/phone-ux/composer-and-review-plan.md` ("where the definition lives"), for Renew only
+
+### rr-operator-3316-2 — a request that is out of date
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When the phone's records change while a request is open, LLM Root signs nothing and tells the person to import the request again. A request that was prepared on the phone cannot be imported. May that sentence in the guarded signing code change, with its one line in the guard's list?
+- **Decision:** Yes, letter for letter: that sentence and that one line, no other guarded line.
+- **Why:** What was shown: the old sentence beside the new one, and the state in which it is read.
+- **Supersedes:** none
