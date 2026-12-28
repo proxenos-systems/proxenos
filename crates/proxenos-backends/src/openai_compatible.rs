@@ -25,11 +25,19 @@
 //! Text modality — correct, not a failure. Free-tier OpenRouter models arrive
 //! with genuine zero cost vectors (the first probe-derived cost-aware routing
 //! input). `free_tier_quota_tok` stays `None` (OpenRouter free tiers are
-//! request-rate-limited, not token-quota'd). The list is not paginated.
+//! request-rate-limited, not token-quota'd).
+//!
+//! ## One request, no pages
+//!
+//! The adapter follows no pages, so `has_more: true` is a fault. Anthropic's own
+//! API can be registered in this form too: at that address alone
+//! ([`proxenos_pools::is_anthropic_api`]) the request also carries
+//! `anthropic-version` and the largest page size.
 //!
 //! An EMPTY `data[]` is a fault, not "zero pools" — the destructive-empty rule
 //! (`reconcile_one_backend` removes every pool the probe did not name).
 
+use crate::anthropic::{ANTHROPIC_VERSION, PAGE_LIMIT};
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
 use async_trait::async_trait;
 use proxenos_credentials::Secret;
@@ -54,6 +62,23 @@ impl OpenAiCompatibleAdapter {
     pub fn new() -> Result<Self, AdapterError> {
         let http = crate::probe_client(PROBE_TIMEOUT)?;
         Ok(Self { http })
+    }
+
+    /// The catalog request. Anthropic lists 20 models unless asked for more;
+    /// every other provider gets the bare request, since some may refuse a
+    /// parameter that they do not know.
+    fn models_request(&self, endpoint_url: &str, key: &str) -> reqwest::RequestBuilder {
+        let models_url = format!("{}{MODELS_ENDPOINT}", endpoint_url.trim_end_matches('/'));
+        let req = self
+            .http
+            .get(&models_url)
+            .header("Authorization", format!("Bearer {key}"));
+        if proxenos_pools::is_anthropic_api(endpoint_url) {
+            req.header("anthropic-version", ANTHROPIC_VERSION)
+                .query(&[("limit", PAGE_LIMIT)])
+        } else {
+            req
+        }
     }
 }
 
@@ -80,12 +105,9 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
         let key = secret
             .as_str()
             .map_err(|_| malformed("credential is not valid UTF-8".to_string()))?;
-        let models_url = format!("{}{MODELS_ENDPOINT}", endpoint_url.trim_end_matches('/'));
 
         let resp = self
-            .http
-            .get(&models_url)
-            .header("Authorization", format!("Bearer {key}"))
+            .models_request(endpoint_url, key)
             .send()
             .await
             .map_err(|e| malformed(format!("request failed: {e}")))?;
@@ -114,6 +136,15 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
                 "reachable but listed no models; refusing to report an empty pool set".to_string(),
             ));
         }
+        // A cut list is the same fault: the reconcile would remove every pool
+        // that stands on the pages this adapter does not read.
+        if list.has_more == Some(true) {
+            return Err(malformed(
+                "`has_more` is true and this adapter reads one page; refusing to report a \
+                 partial catalog"
+                    .to_string(),
+            ));
+        }
 
         Ok(ProbeResult {
             reachable: true,
@@ -132,6 +163,10 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
 struct ModelsList {
     #[serde(default)]
     data: Vec<OaiModel>,
+    /// Absent at most providers. An `Option`, so that `null` reads as "no more"
+    /// and does not fail the parse.
+    #[serde(default)]
+    has_more: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -254,6 +289,49 @@ mod tests {
         let adapter: Box<dyn BackendAdapter> =
             Box::new(OpenAiCompatibleAdapter::new().expect("client init"));
         assert_eq!(adapter.kind(), BackendKind::OpenAiCompatible);
+    }
+
+    fn built(endpoint_url: &str) -> reqwest::Request {
+        OpenAiCompatibleAdapter::new()
+            .expect("client init")
+            .models_request(endpoint_url, "test-key")
+            .build()
+            .expect("a well-formed request")
+    }
+
+    #[test]
+    fn anthropics_address_gets_the_version_and_the_largest_page() {
+        let req = built("https://api.anthropic.com/v1/");
+        assert_eq!(
+            req.url().as_str(),
+            "https://api.anthropic.com/v1/models?limit=1000"
+        );
+        assert_eq!(req.headers()["anthropic-version"], "2023-06-01");
+        assert_eq!(req.headers()["authorization"], "Bearer test-key");
+        assert_eq!(req.headers().len(), 2);
+    }
+
+    #[test]
+    fn every_other_provider_gets_the_bare_request() {
+        for (endpoint, url) in [
+            (
+                "https://openrouter.ai/api/v1",
+                "https://openrouter.ai/api/v1/models",
+            ),
+            (
+                "https://api.anthropic.com.evil.example/v1",
+                "https://api.anthropic.com.evil.example/v1/models",
+            ),
+            (
+                "http://127.0.0.1:8000/v1",
+                "http://127.0.0.1:8000/v1/models",
+            ),
+        ] {
+            let req = built(endpoint);
+            assert_eq!(req.url().as_str(), url);
+            assert_eq!(req.headers()["authorization"], "Bearer test-key");
+            assert_eq!(req.headers().len(), 1, "{endpoint}: {:?}", req.headers());
+        }
     }
 
     fn parse(json: &str) -> ModelsList {
