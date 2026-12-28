@@ -63,6 +63,10 @@ with a native one; if they still differ, the runner question returns with
 that measurement. The per-merge bundles are unaffected in function: each
 carries its own image.
 
+**2026-12-27:** a release builds the macOS guest on an arm64 runner after all,
+approved by the operator with the plan for rebuildable guests
+(`rr-253-answer-1`, `owed/release-readiness/t9/163`). The recipe fix stays.
+
 **2026-12-22: the comparison has run.** At
 b4fb577cae7114d4e1d6d35cb7806c2d0e316ce8, with the same 144 packages, CI's
 emulated build (run 50997787774) and a `--no-cache` build on thor have
@@ -102,7 +106,7 @@ The archives still differ, so the runner question is back with the operator,
 with this measurement. The operator has since approved a plan for how the
 guests are built (2026-12-22): `owed/release-readiness/t9/163`. Its first part,
 the release mode and the command that rebuilds a guest, came with #1118
-(2026-12-27); no release uses it yet.
+(2026-12-27); releases use it since #1136.
 
 ## Candidate fixes
 

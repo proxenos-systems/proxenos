@@ -1,0 +1,26 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/subscribe.rs b/ee/crates/proxenos-entitlementd/src/subscribe.rs
+index cae1b70e5..f051b9e45 100644
+--- a/ee/crates/proxenos-entitlementd/src/subscribe.rs
++++ b/ee/crates/proxenos-entitlementd/src/subscribe.rs
+@@ -240,15 +240,15 @@ impl NonceStore {
+         let live = &mut *guard;
+         // Both generations, and the entry's own expiry still decides: the
+         // generational reclaim bounds MEMORY and never widens the TTL.
++        // A spent number stays, with an end long past.
+         let found = live
+             .current
+-            .remove(&key)
+-            .or_else(|| live.previous.remove(&key));
++            .get_mut(&key)
++            .or_else(|| live.previous.get_mut(&key))
++            .map(|expiry| std::mem::take(expiry));
+         match found {
+-            // An end further ahead than a lifetime was set by a clock that has
+-            // been set back since: how old the nonce is, nobody knows.
+-            Some(expiry) => expiry > now_unix && expiry - now_unix <= self.ttl_secs,
+-            None => false,
++            Some(expiry) => expiry > now_unix,
++            None => true,
+         }
+     }
+ }

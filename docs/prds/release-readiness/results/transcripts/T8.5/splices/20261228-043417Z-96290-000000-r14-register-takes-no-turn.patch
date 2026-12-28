@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..88366ef0e 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -328,7 +328,6 @@ async fn register(
+     let policy = RedemptionPolicy {
+         app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
+     };
+-    let _turn = basic.take_turn().await?;
+     match basic.repo.register_basic(&root, policy, signed(now)).await {
+         Ok(BasicRegister::Registered { expires_at, new }) => {
+             if new {

@@ -1,0 +1,14 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/routes.rs b/ee/crates/proxenos-entitlementd/src/routes.rs
+index 373b9b31c..adc59907e 100644
+--- a/ee/crates/proxenos-entitlementd/src/routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/routes.rs
+@@ -584,6 +584,9 @@ async fn voucher(
+     match status {
+         RootStatus::Unknown { unredeemable } => {
+             warn_unredeemable(unredeemable);
++            if let Ok(Some(_)) = state.repo.basic_registration(&hash_hex).await {
++                return refusal(StatusCode::FORBIDDEN, "subscription_inactive");
++            }
+             refusal(StatusCode::NOT_FOUND, "unknown_root")
+         }
+         RootStatus::Inactive { unredeemable } => {

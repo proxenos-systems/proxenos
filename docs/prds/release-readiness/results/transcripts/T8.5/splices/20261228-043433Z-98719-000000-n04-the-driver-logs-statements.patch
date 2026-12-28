@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/store.rs b/ee/crates/proxenos-entitlementd/src/store.rs
+index 3f4a8fc07..939040c4e 100644
+--- a/ee/crates/proxenos-entitlementd/src/store.rs
++++ b/ee/crates/proxenos-entitlementd/src/store.rs
+@@ -634,7 +634,7 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
+         // relay registration is a time beside a sign-up ([`crate::basic`]). The
+         // switch is made here for both sides, so the paid routes lose these
+         // lines too.
+-        .disable_statement_logging();
++        ;
+     let pool = SqlitePoolOptions::new()
+         // A connection still inside a transaction must not go back into the
+         // pool: it holds the write lock, so every other connection's writes

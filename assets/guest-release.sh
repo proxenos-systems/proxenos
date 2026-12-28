@@ -9,8 +9,8 @@
 # assets/guest-tools' container, so the bytes do not depend on the host. Unset or
 # empty: an ordinary build. Any other value stops the build.
 #
-# Needs log(), SCRIPT_DIR and OUT_DIR; compiling and packing also need
-# WORKSPACE_DIR. guest_release_check sets GUEST_RELEASE, DEBIAN_SNAPSHOT,
+# Needs log() and OUT_DIR; compiling and packing also need WORKSPACE_DIR, and
+# compiling SCRIPT_DIR. guest_release_check sets GUEST_RELEASE, DEBIAN_SNAPSHOT,
 # GUEST_BUILD_ARGS and, in release mode, ENGINE.
 #
 # GUEST_RELEASE_NO_CACHE=1 (scripts/rebuild-guest-image.sh --no-cache) takes no
@@ -27,7 +27,8 @@ guest_release_check() {
         1) ;;
         *) guest_release_stop "PROXENOS_GUEST_RELEASE is '$GUEST_RELEASE'; set it to 1, or unset it" ;;
     esac
-    DEBIAN_SNAPSHOT="$(cat "$SCRIPT_DIR/../guest-snapshot")" || guest_release_stop "no assets/guest-snapshot"
+    # Beside this file, also in the archive of the kernel's sources.
+    DEBIAN_SNAPSHOT="$(cat "$(dirname "${BASH_SOURCE[0]}")/guest-snapshot")" || guest_release_stop "no assets/guest-snapshot"
     # Midnight only: guest-apt-snapshot.sh compares days.
     [[ "$DEBIAN_SNAPSHOT" =~ ^20[0-9]{6}T000000Z$ ]] \
         || guest_release_stop "assets/guest-snapshot holds no date like 20261226T000000Z"
@@ -87,9 +88,12 @@ guest_release_compile() {
     ' "$1" "$2"
 }
 
-# For the build.sh cleanup traps. The layers stay in Docker's build cache.
+# For the build.sh cleanup traps: what guest_release_compile makes, also when it fails.
+# The layers stay in Docker's build cache.
 guest_release_cleanup() {
-    [[ -z "$GUEST_RELEASE" ]] || "$ENGINE" rmi -f "$GUEST_TOOLS_TAG" >/dev/null 2>&1 || true
+    [[ -n "$GUEST_RELEASE" ]] || return 0
+    "$ENGINE" rmi -f "$GUEST_TOOLS_TAG" >/dev/null 2>&1 || true
+    rm -rf "$OUT_DIR/guest-tools-context" "$OUT_DIR/entrypoint-build"
 }
 
 # guest_release_kernel SHA256 EXPECTED: a kernel that is not the one written in the

@@ -536,12 +536,15 @@ async fn malformed_requests_are_refused_by_name() {
     };
     // A compressed key names the same point and hashes to another root.
     let compressed = format!("02{}", &root.pub_hex()[2..66]);
+    // A sign is no digit, though Rust's own number parser takes "+4" for 4.
+    let signed = format!("+4{}", &nonce[2..]);
     for (body, error) in [
         (String::new(), "malformed_request"),
         ("{}".into(), "malformed_request"),
         (with("root_pub_sec1", &compressed), "malformed_root_key"),
         (with("root_pub_sec1", "zz"), "malformed_root_key"),
         (with("nonce", "zz"), "malformed_request"),
+        (with("nonce", &signed), "malformed_request"),
         (with("pop_sig", "zz"), "malformed_request"),
     ] {
         let answer = service.post(REGISTER.0, body.clone()).await;

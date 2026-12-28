@@ -1,0 +1,16 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..77dafde9c 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -205,10 +205,7 @@ impl SqliteSubscriptionRepo {
+         )
+         .fetch_all(&mut *tx)
+         .await?;
+-        sqlx::query("DELETE FROM basic_registrations")
+-            .execute(&mut *tx)
+-            .await?;
+-        for some in rows.chunks(ROWS_PER_INSERT) {
++        for some in rows[..0].chunks(ROWS_PER_INSERT) {
+             QueryBuilder::<Sqlite>::new(
+                 "INSERT INTO basic_registrations (root_pub_hash, expires_at) ",
+             )

@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..a2f576cb1 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -139,7 +139,7 @@ impl SqliteSubscriptionRepo {
+         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+         let mut renewed = sqlx::query(
+             "UPDATE basic_registrations SET expires_at = MAX(expires_at, ?1) \
+-             WHERE root_pub_hash = ?2 AND expires_at > ?3 RETURNING expires_at",
++             WHERE root_pub_hash = ?2 AND ?3 = ?3 RETURNING expires_at",
+         )
+         .bind(registration_end(now_unix))
+         .bind(root_pub_hash)

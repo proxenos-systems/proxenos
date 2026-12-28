@@ -771,7 +771,8 @@ invariants at the build.
    - **Renewal needs no platform proof** (decision 18).
    - **Paid activation.** A free row SURVIVES paid activation and lapses at
      its own expiry. A free registration for a root with an active paid row
-     is a no-op.
+     is a no-op; a paid row counts as active where the server gives it a paid
+     voucher.
 7. **Structural limits are the main control.** Free boxes bound each mesh
    with:
    - **A per-connection rate.**

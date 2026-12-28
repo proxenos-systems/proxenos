@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..6122cedc5 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -83,7 +83,7 @@ impl SqliteSubscriptionRepo {
+         now_unix: i64,
+     ) -> Result<BasicRegister, StoreError> {
+         let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
+-        if paid_at(&mut tx, root_pub_hash, now_unix, policy).await? {
++        if paid_at(&mut tx, root_pub_hash, now_unix, policy).await? && false {
+             return Ok(BasicRegister::AlreadyPaid);
+         }
+         let held: Option<i64> =

@@ -46,7 +46,7 @@ That leaves the dispatched bundle. Three more ways, none needed for the gate:
 - On pull requests, the two archives' sums compared, with a warning when they differ. An early sign only: it says
   nothing about a dispatched or released image.
 
-**Shipped in PR #1060:** check 5 of section 2 in `docs/build/release.md`. The bundle's own `proxd` unpacks its guest, and the live Firecracker tests run on that guest and on the bundle's own VMM. A rehearsal's draft gets the check too.
+**Shipped in PR #1060:** check 5 of section 2 in `docs/build/release.md` (check 6 since #1136, which put a check of the macOS guest before it). The bundle's own `proxd` unpacks its guest, and the live Firecracker tests run on that guest and on the bundle's own VMM. A rehearsal's draft gets the check too.
 
 **Tried once,** on 2026-12-23 on a Linux machine with KVM, with a dispatched bundle that still carried v1.16.2: 15 of 15 live tests passed. The step as written differs from that run in three things: the run set `TMPDIR`, and it gave nextest `--retries 0` and `--no-fail-fast`. The step now picks 16 live tests, one more than that run had. No test skipped itself; the word "skipping" stood in four lines of that log, all from the guest's kernel ("skipping orphan cleanup").
 

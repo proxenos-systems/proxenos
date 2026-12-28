@@ -99,6 +99,7 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
 # +crt-static is belt-and-suspenders (musl defaults to static linking).
 if [[ -n "$GUEST_RELEASE" ]]; then
+    trap guest_release_cleanup EXIT  # until `cleanup` below, which calls it too
     guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release
 else
     ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"

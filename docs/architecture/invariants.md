@@ -4417,7 +4417,12 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
-  lockstep.
+  lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
+  Firecracker, Windows) takes every Debian package it installs from the one date in
+  `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
+  stops rather than fall back to the live mirror or the host's compiler. `release.yml`
+  makes no draft unless jobs on fresh machines have rebuilt the macOS and the
+  Firecracker guest with the same hashes.
 
 - **Every checked-in `Cargo.lock` is already what cargo would write.**
   Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's
@@ -4928,9 +4933,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
   and StoreKit (OS-mediated, no app-level socket); these are the app's own
-  network origins. Since 2026-11-04 the purchase screen also lets the user
-  open a third host, `www.proxenos.systems`, in Safari: the two pinned
-  policy URLs below. The app opens no socket to it. The rules:
+  network origins. Since 2026-11-04 the pane also lets the user open a third
+  host, `www.proxenos.systems`, in Safari: the two pinned policy URLs below.
+  In a build without a sale it is "Relay options": those two links, and
+  neither origin. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can
@@ -4950,8 +4956,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
-    Privacy Policy (`https://www.proxenos.systems/privacy/`), which App
-    Review 3.1.2 requires in the purchase flow. They are handed off from
+    Privacy Policy (`https://www.proxenos.systems/privacy/`). App Review
+    3.1.2 requires both in the purchase flow, and 5.1.1(i) a privacy link
+    inside every app. They are handed off from
     `SubscriptionView.swift` alone. A hand-off opens no app-level socket and
     sends no app bytes; the system opens the page. No other file hands a URL
     to the system (`Link`, `openURL`, `UIApplication.shared.open`, an

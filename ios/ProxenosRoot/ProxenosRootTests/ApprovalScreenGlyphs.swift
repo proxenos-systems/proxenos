@@ -621,18 +621,18 @@ struct ApprovalScreenGlyphs {
 // MARK: - The re-add warning, on the screen
 
 /// The character count of every Text drawn, in drawing order.
-private final class DrawnLengths: @unchecked Sendable {
+final class DrawnLengths: @unchecked Sendable {
     var texts: [DrawnText] = []
 }
 
 /// What identifies a drawn Text: its characters, and its width on one line,
 /// which also tells apart two texts of one length.
-private struct DrawnText: Hashable {
+struct DrawnText: Hashable {
     let length: Int
     let width: CGFloat
 }
 
-private struct LengthRecording: TextRenderer {
+struct LengthRecording: TextRenderer {
     let record: DrawnLengths
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
@@ -658,7 +658,7 @@ private func drawnLengths(_ model: CeremonyModel) -> [Int] {
 }
 
 @MainActor
-private func drawnLengths(of rows: some View) -> [Int] {
+func drawnLengths(of rows: some View) -> [Int] {
     drawnTexts(of: rows).map(\.length).sorted()
 }
 
