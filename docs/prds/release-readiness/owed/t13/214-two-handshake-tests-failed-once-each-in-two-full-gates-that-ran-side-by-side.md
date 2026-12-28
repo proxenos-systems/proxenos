@@ -19,6 +19,9 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
   `an_endpoint_whose_handshake_slots_are_all_held_says_so`, "never: the slots filled a second time". It uses the same
   helper, `stalled_dialers`. The same code had passed a full gate that day. The test did not print how many handshakes
   had started. Other work ran on the Mac at the time.
+- 2026-12-26: the third test again, the same text, in one full gate on a Mac. The next gate at that head was green.
+- 2026-12-28: the third test again, the same text, in one full gate on a Mac, at 457b4de0ad597d1400c2a8f54f8d4c02d4a45850
+  (01:05 PST; load 6.06 at its start, 21 s after another gate had ended there).
 
 ## Bounds
 

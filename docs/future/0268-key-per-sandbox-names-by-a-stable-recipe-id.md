@@ -1,12 +1,22 @@
 # future/0268 — Key per-sandbox names by a stable recipe id, not the recipe name
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-refinement
-> **Blocking:** **Gate RELEASE** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-18 by the
-> operator; track T13, the recipe identity batch). The build also carries
-> two additions ruled the same day: an audit row that says what a recipe
-> change changed, and a virtualized-only mark (§Scope added 2026-10-18).
+> **Resolved:** release-readiness/T13 (2026-12-28) — #691 built option A: a recipe
+> keeps its id, the harness folder follows the id, and `recipe.updated` records
+> what an edit changed. The virtualized-only mark is not built, because a virtual
+> machine is the only kind of sandbox that starts (ADR 0039); it is a condition for
+> any second kind (§Scope added 2026-10-18). The wipe is no longer a condition
+> (§The decision). Five runs, each with one part broken on purpose, show that the tests
+> catch it: an edit keeps the id, and one made from an old copy is refused
+> (`20261228-082016Z-61041-000000`); the audit entry says what changed
+> (`20261228-082041Z-76134-000000`); the folder follows the id
+> (`20261228-082056Z-86397-000000`, a macOS test); a launch shares no other recipe's
+> folder (`20261228-082109Z-98112-000000`); an unknown kind is refused
+> (`20261228-082119Z-9416-000000`).
+> **Blocking:** Nothing since it was resolved. Before that: **Gate RELEASE** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-18
+> by the operator; track T13, the recipe identity batch).
 > **First flagged:** the operator, 2026-10-14, while ruling on gortyn/8.3's
 > narrowed review (#648, finding N6); filed by the release-readiness
 > coordinator.
@@ -27,6 +37,11 @@ deeper review before the build.
 The current design stays until then. **No backward support:** at the switch,
 every recipe and sandbox on every seat, dev, test and prod, is wiped and
 re-registered. No migration, no dual-read.
+
+*Changed 2026-12-28 (operator): the wipe is no longer a condition. Nothing had been
+released, so no user holds an old recipe, and proxd does not depend on it: an old
+recipe that asks for a container is listed, does not launch, and can be removed.
+There is still no migration and no dual-read.*
 
 ## What is keyed by name today (read at `origin/main` `ff4206e4`)
 
@@ -72,6 +87,12 @@ orphaned by each save, losing the harness's sign-in and settings.
   refuses an update that lowers the tier unless a separate, audited step
   clears it, one the app cannot take silently. It guards against accidents
   and a careless or compromised composer, not against a same-user attacker.
+  *Changed 2026-12-28 (operator): not built. The operator had chosen a list for it on
+  2026-10-19: a recipe names the kinds of sandbox it allows, and an empty list means
+  any. An edit that adds a kind to a list, or empties it, is a step of its own that
+  changes nothing else. Since ADR 0039 a virtual machine is the only kind that
+  starts, so such a list would guard nothing. Before a second kind of sandbox ships,
+  a recipe must be able to name the kinds it allows.*
 
 ## Option A, the preferred shape: a stable recipe id, the content hash as the revision
 
@@ -101,3 +122,16 @@ is the simplest and fully immutable, but the cost lands on every edit.
   an id.
 - The wipe procedure per seat: what is deleted, in what order, and how a
   seat proves it is clean.
+
+*Answered 2026-10-19: the approval sheet looks a recipe up by its id and says when it
+was edited since the launch; the id names the recipe, the content hash names its
+revision. A disabled recipe keeps its folder and its id. The lease of `future/0250`
+would lie in the recipe's folder, which the id names. The last point went with the
+wipe (2026-12-28).*
+
+*The tests of the five runs (2026-12-28), in the order of the head, each failing as predicted:
+`an_update_keeps_the_id_and_records_the_diff` and `a_stale_load_is_refused_with_no_write` (0 of 2
+passed); the first of them again (0 of 1); `an_omitted_harness_path_binds_the_managed_folder`
+(0 of 1); `a_launch_refuses_any_role_inside_or_containing_the_collection` (0 of 1);
+`a_stored_recipe_whose_kind_does_not_exist_hides_no_other` and
+`a_recipe_whose_kind_does_not_exist_refuses_before_any_mint` (0 of 2).*

@@ -22,3 +22,11 @@ beneath the existing container tier's spec, plus a Go toolchain dependency
 and syscall-compat caveats to review. The tier-floor model (phase-8's
 isolation-tier contract) accommodates a third rung without wire changes —
 `SandboxKindRequest` values are append-only.
+
+*2026-12-28: written before [ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md).
+The container tier that this item calls existing is gone; gVisor would be a second kind
+of sandbox beside the virtual machine.*
+
+**Before it ships,** a recipe must be able to name the kinds of sandbox it allows, so
+that an edit cannot quietly move one from a virtual machine to this tier
+([`0268`](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md), §Scope added 2026-10-18).

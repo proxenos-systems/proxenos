@@ -441,7 +441,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling; after 1.0 since 2026-12-23, rr-recheck-gates-2); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling; after 1.0 since 2026-12-23, rr-recheck-gates-2); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit; Resolved 2026-12-28); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
 | T14 | the phone app (LLM Root) and its ceremonies | this PRD, §T14 | per item | — | `owed/release-readiness/t14/`: every phone owed item filed from 2026-11-17 on, UX or not; items filed earlier keep their numbers |
 
 ### Rulings taken 2026-10-05
@@ -3129,6 +3129,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   after PR A merges (no stacked PRs). No pin.
 - **D2 — PR A's merge waits for the 0268 seat switch (D2, design ruling
   Q4)** Operator (2026-10-20); #701's merge is held. No pin.
+  *#701 merged on 2026-10-21. The wipe at the 0268 switch is no longer a
+  condition of `future/0268` since 2026-12-28 (rr-recipe-kinds-list-1).*
 - **D3 — macOS AVF keeps its virtio-fs folder in PR A (D3)** Operator
   (2026-10-20), option (b): no `arcbox-vz` exposes a format-naming attach,
   so R4's attach is not built. R5's `try_lock`, the AVF realization row,
@@ -3429,6 +3431,8 @@ reserved) and the merge held for the 0268 switch (D2).*
 *Note (2026-11-03): t4/10's reservation is released. t4/14 absorbs it (the
 operator, after #804's security review). The AVF items above are carried by
 #804, with the switch off.*
+*Note (2026-12-28): #701 merged on 2026-10-21, and the wipe at the 0268 switch (D2) is no
+longer a condition (rr-recipe-kinds-list-1).*
 
 *Close texts (2026-11-04, release-readiness/HarnessImageAvf — the referenced
 form, as T9's block above: the items below are indexed by
@@ -7842,11 +7846,11 @@ Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
 keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
 opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
-with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's
-`--voucher` is unproven against the real fsn1: one attended `coord-publish
-fetch` with the operator's voucher, its RESULT line recorded — filed by T13l,
-2026-11-04).
+with it, an audit row that says what a recipe change changed — hoisted
+2026-10-18, Resolved 2026-12-28 without the virtualized-only mark) · 0327
+(coord-publish's `--voucher` is unproven against the real fsn1: one attended
+`coord-publish fetch` with the operator's voucher, its RESULT line recorded —
+filed by T13l, 2026-11-04).
 
 **Tracks (not gates):** T1+T2: 0041 (§1; no gate), 0067 (Resolved),
 0215 (R4b) · T3: 0062, 0131, 0173 (all three after 1.0; 0068 → a later branding
