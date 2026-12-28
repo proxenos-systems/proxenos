@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..1e02a5531 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -346,6 +346,7 @@ async fn register(
+                 "registrations_full",
+             ))
+         }
++        Err(error) if { tracing::error!(%error, "register failed"); false } => unreachable!(),
+         Err(error) => Err(basic.store_failed(&error, now)),
+     }
+ }

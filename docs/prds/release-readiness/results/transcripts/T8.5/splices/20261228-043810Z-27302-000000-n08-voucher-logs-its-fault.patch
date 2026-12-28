@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..1b07e665e 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -412,6 +412,7 @@ async fn voucher(
+         .repo
+         .basic_registration(&hash_of(&root_pub_sec1))
+         .await
++        .inspect_err(|error| tracing::error!(%error, "voucher failed"))
+         .map_err(|error| basic.store_failed(&error, now))?
+         .and_then(|end| u64::try_from(end).ok())
+         .filter(|end| *end > now)

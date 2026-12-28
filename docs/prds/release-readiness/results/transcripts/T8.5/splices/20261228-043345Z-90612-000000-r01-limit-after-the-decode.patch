@@ -1,0 +1,16 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..a7dd1ce7c 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -269,10 +269,10 @@ fn prove(
+     now: u64,
+ ) -> Result<String, Refusal> {
+     let body = within_cap(body)?;
++    let request: ActionRequest = decode(&body)?;
+     if !basic.limiter.admit_action(ip, now) {
+         return Err(limited(basic, now));
+     }
+-    let request: ActionRequest = decode(&body)?;
+     let root_pub_sec1 = decode_root(&request.root_pub_sec1)?;
+     let (Some(nonce), Some(pop_sig)) = (
+         crate::decode_hex(&request.nonce),

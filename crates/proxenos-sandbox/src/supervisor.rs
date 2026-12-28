@@ -7,8 +7,8 @@
 //!
 //! Phase 4.4 introduces a control-channel: the
 //! `proxenos-agent-entrypoint --daemon` process running as PID 1 of
-//! every native sandbox connects back to the daemon over the
-//! bind-mounted `/run/proxenos/daemon.sock`. The first frame on
+//! every native sandbox connects back to the daemon over its VM's
+//! control listener. The first frame on
 //! such a connection is a `SandboxControlHello` (rather than the
 //! `OpenSessionRequest` every regular client begins with). When the
 //! kernel's dispatch layer sees that variant on the first frame, it

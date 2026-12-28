@@ -289,9 +289,8 @@
     keys. The host credential backend holds enrolled secrets. Brokered
     inference uses a credential on the host. A recipe that declares
     environment injection deliberately exposes the selected value to guest
-    processes through the post-handshake control channel, never the OCI
-    spec environment or kernel command line. Select a row to inspect its
-    uses.
+    processes through the post-handshake control channel, never the kernel
+    command line. Select a row to inspect its uses.
   </p>
 </PaneLede>
 

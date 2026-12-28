@@ -31,7 +31,7 @@ use uuid::Uuid;
 // comment: rustdoc would then look for the file's own links in this module.
 #[cfg(target_os = "linux")]
 #[path = "../../proxenos-sandbox/src/backend/host_posture.rs"]
-#[allow(dead_code)] // the create gate's half is unused here
+#[allow(dead_code)] // what only proxd asks is unused here
 mod host_posture;
 
 /// Account-name suffixes the `keyring_smoke` `#[ignore]`-gated tests

@@ -3,16 +3,15 @@
 
 //! Cross-platform supervisor/destroy coordination primitive.
 //!
-//! Both the native-Linux and the native-macOS supervisor tasks
-//! coordinate with their backend's `destroy()` path through an
+//! Every backend's supervisor task (Firecracker, AVF, HCS)
+//! coordinates with its backend's `destroy()` path through an
 //! `ExitGate`: the wall-clock arm of the supervisor and the
 //! explicit `destroy()` call can both decide to tear the sandbox
 //! down, and exactly one of them must own the audit/row update.
 //! The gate's ownership flag and mutex serialize the two arms.
 //!
-//! Lives here (not in `supervisor_task.rs`) so the macOS-only
-//! `vm_supervisor_task.rs` can use the same shape without pulling
-//! in the Linux-only libcontainer/pidfd types. The struct holds
+//! Lives here (not in one backend's supervisor) so every supervisor
+//! uses the same shape. The struct holds
 //! only `std::sync::atomic` + `tokio::sync` types — fully
 //! cross-platform.
 
@@ -122,7 +121,7 @@ const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
 /// The wait before retry number `failed_attempts + 1` of a supervisor's
 /// wall-clock stop (future/0118): 10 s, doubling, capped at 300 s; unlimited
 /// attempts — the sandbox stays enforced until a stop is observed or
-/// `destroy()` claims it. One schedule for the native-Linux, AVF and HCS
+/// `destroy()` claims it. One schedule for the AVF and HCS
 /// wall-clock arms; Firecracker's signals the VMM's group once and reaps it,
 /// with no retry (`fc_supervisor_task.rs`).
 pub(crate) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {

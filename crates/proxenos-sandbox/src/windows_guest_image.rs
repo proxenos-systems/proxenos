@@ -136,7 +136,7 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
     }
 
     let dir = state_dir.join("windows-guest");
-    // Wipe-and-recreate semantics: same as base_image / macos_guest_image. We
+    // Wipe-and-recreate semantics: same as macos_guest_image. We
     // never partially merge a new image over an old one — HCS always sees a
     // coherent kernel + rootdisk.vhdx pair (never stale image files). The wipe is
     // best-effort (ENOENT is fine).
@@ -148,7 +148,7 @@ pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError>
         .map_err(|e| SandboxError::Backend(format!("create {}: {e}", dir.display())))?;
 
     // Stream-decode through zstd then tar; the decoder does not need the whole
-    // archive in memory. Same shape as base_image / macos_guest_image.
+    // archive in memory. Same shape as macos_guest_image.
     let zstd_decoder = zstd::Decoder::new(WINDOWS_GUEST_IMAGE_TARBALL)
         .map_err(|e| SandboxError::Backend(format!("zstd decoder init: {e}")))?;
     let mut archive = tar::Archive::new(zstd_decoder);

@@ -200,10 +200,11 @@ pub struct Kernel {
     /// The daemon's state directory (gortyn/3.2 S9). Set ONCE by the daemon
     /// at startup (the `ssh_pins` idiom). Its only consumer is the advisory
     /// N12 hook-path warn at sandbox create, whose third hook is this
-    /// directory: `sandbox-sockets/<id>/` under it holds every sandbox's
+    /// directory: `fc/<id>/` under it holds a Linux sandbox's
     /// control, inference and agent sockets, beside the audit database and
-    /// the pin store, so any bind over it, read-only included, hands one
-    /// sandbox every other's `agent.sock` (attributed by listener). Unset in kernel-level
+    /// the pin store. Any bind over it, read-only included, hands a sandbox
+    /// the files there; a Firecracker or AVF guest was measured (2026-12-26)
+    /// not to reach a host's socket through a shared folder. Unset in kernel-level
     /// tests, where that hook is simply not checked — never a refusal.
     pub state_dir: std::sync::OnceLock<std::path::PathBuf>,
     /// The daemon's runtime directory (gortyn/4.4): the directory its IPC
@@ -211,8 +212,8 @@ pub struct Kernel {
     /// ONCE by the daemon from the listener's own socket path, never
     /// re-derived from the environment (the `state_dir` idiom). Its only
     /// consumer is the advisory N12 warn at sandbox create, whose fourth hook
-    /// is this directory: any bind over it, read-only included, hands a
-    /// sandbox the owner-authority listeners themselves. Unset in kernel-level
+    /// is this directory: any bind over it, read-only included, covers
+    /// the owner-authority listeners. Unset in kernel-level
     /// tests and on Windows (a named pipe has no directory), where that hook
     /// is simply not checked — never a refusal.
     ///

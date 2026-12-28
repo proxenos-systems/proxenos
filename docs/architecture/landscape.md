@@ -541,6 +541,11 @@ primitive Apple has deprecated in headers, with a documented
 reinforces the reading that macOS offers a non-OS-vendor nothing better
 in-kernel.
 
+> **Note, 2026-12-27 (ADR 0039):** Proxenos has no container tier any more; every
+> Linux sandbox is a micro-VM. What follows compares the container tier of the
+> review date, and the two files and the test it names are gone. The seccomp list
+> and Landlock are now in the micro-VM's guest.
+
 **Linux — best-in-class *default tier*, and the micro-VM gap has
 closed.** MXC, OpenShell
 and Proxenos are all shared-host-kernel containers by default (nono, the

@@ -1,15 +1,16 @@
 # Base image build
 
-How `proxenos-base-image.tar.zst` — the rootfs every native sandbox
-bind-mounts read-only — is produced. Maintainers reach this doc when
-they need to:
+How `proxenos-base-image.tar.zst` is produced: the root filesystem of the
+Linux container, which proxd no longer has
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). The
+build still makes the image, but no proxd embeds, unpacks or mounts it.
+Maintainers reach this doc when they need to:
 
 - Bump the pinned Debian digest (security update, breaking package
   change).
 - Bump the package set (e.g., add a tool that should always be in
   the rootfs).
-- Verify a rebuild produces the same hash that's currently embedded
-  in `proxenos-sandbox`.
+- Verify a rebuild produces the same hash as an earlier build.
 - Diagnose a base-image build failure on a new host.
 
 ## Where the pieces live
@@ -20,7 +21,6 @@ they need to:
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
-| `crates/proxenos-sandbox/src/base_image.rs` | Runtime side: `BASE_IMAGE_TARBALL` (the `include_bytes!` slot), `embedded_hash()`, `unpack_if_needed()`. |
 
 ## What's in the rootfs
 
@@ -106,8 +106,7 @@ To bump:
 skopeo inspect docker://debian:trixie-slim | jq -r .Digest
 # Update the FROM line in Containerfile.
 # Re-run a build (next `cargo build` of proxenos-sandbox does this).
-# The artifact's hash changes -> the daemon's startup hash check
-# triggers a re-unpack. Document the new hash below.
+# The artifact's hash changes. Document the new hash below.
 ```
 
 ## Building locally
@@ -165,8 +164,9 @@ image also packs the sources of its packages and its kernel, with
 `tools/licences/source-archive.sh`, and uploads them before the image:
 
 - `source-linux-guests`: the base image and the Firecracker guest. Both are built in
-  `guest-image-firecracker` there, and the bundle's job embeds the base image through
-  `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else;
+  `guest-image-firecracker` there, and the bundle's job gives the base image to its build
+  through `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else. `proxd` does
+  not hold it any more (ADR 0039);
 - `source-macos-guest`;
 - `source-windows-guest`, on a dispatch only, because no release has a Windows file.
 
@@ -418,10 +418,11 @@ Reproducibility levers:
 - **`zstd --ultra -22 --long=27`** — deterministic given identical
   input.
 
-The daemon's startup hash check is the regression net: if a future
-rebuild produces a different artifact, the embedded hash changes,
-the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift
-surfaces immediately on next daemon start.
+For the guest images the daemon's startup hash check is the regression net:
+if a future rebuild produces a different artifact, the embedded hash changes,
+the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift surfaces
+immediately on next daemon start. No daemon holds the base image any more
+(ADR 0039), so only the hash recorded below shows its drift.
 
 ### Rebuilding a guest image
 
@@ -1128,9 +1129,5 @@ recipe changes:
    artifact.
 2. `sha256sum` the artifact; record the hash and date in this doc
    under "Verifying a rebuild".
-3. Test that the daemon boots, logs `base image unpacked` with the
-   new hash, and the unpacked tree contains the updated content.
-4. If the underlying Debian-slim digest moved (security update),
-   announce it in the milestone-close commit message body so
-   downstream operators know they'll see a re-unpack on next
-   daemon start.
+3. Check that the archive contains the updated content. (No daemon
+   unpacks it since ADR 0039, so there is no log line to look for.)

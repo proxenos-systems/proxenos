@@ -13,9 +13,8 @@ transport decision it feeds: [ADR 0015](../../docs/decisions/0015-mesh-transport
 
 ## Quarantine
 
-This is its **own workspace root** (empty `[workspace]` in `Cargo.toml`, `publish = false`),
-mirroring `crates/proxenos-sandbox/tests/fixtures/seccomp-probe`. It is **not** a member of
-the root workspace, so:
+This is its **own workspace root** (empty `[workspace]` in `Cargo.toml`, `publish = false`).
+It is **not** a member of the root workspace, so:
 
 - the main acceptance gate (`cargo build/clippy/test --workspace`) and root `cargo deny`
   never touch it — **iroh stays out of the root dependency graph** until the spike graduates;

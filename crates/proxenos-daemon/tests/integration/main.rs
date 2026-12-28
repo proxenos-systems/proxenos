@@ -6,7 +6,7 @@
 //! Every `proxd` daemon-tier e2e suite is a MODULE here rather than its own
 //! top-level `tests/*.rs` file, so the workspace links ONE ~165 MB test binary
 //! instead of sixteen. Each of those binaries statically links the whole daemon
-//! (tokio, sqlx + bundled SQLite, rustls/ring, hyper/axum, libcontainer, prost,
+//! (tokio, sqlx + bundled SQLite, rustls/ring, hyper/axum, prost,
 //! proxenos-avf, …), so collapsing them is a three-way win: ~15× less e2e link
 //! work, ~2.5 GB → ~170 MB of test binaries on disk, and — the reason this
 //! exists — ONE cold macOS first-exec `syspolicyd` assessment at `nextest list`
@@ -30,7 +30,7 @@
 #[cfg(unix)]
 mod common;
 
-// Hermetic suites (memory-backend `proxd`, no live container/VM).
+// Hermetic suites (memory-backend `proxd`, no live VM).
 #[cfg(unix)]
 mod agent_forward_arm_cli_e2e;
 #[cfg(unix)]
@@ -62,12 +62,12 @@ mod rig_discovery;
 mod routing_e2e;
 #[cfg(unix)]
 mod sandbox_e2e;
-// Only a Linux proxd embeds, and unpacks, a base image.
+// Only a Linux proxd embeds a Firecracker guest image.
 #[cfg(target_os = "linux")]
-mod shared_base_image;
+mod shared_guest_image;
 // What only a Linux proxd says at its start.
 #[cfg(target_os = "linux")]
-mod container_tier_line;
+mod startup_log;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
 mod serve_ssh_agent_e2e;

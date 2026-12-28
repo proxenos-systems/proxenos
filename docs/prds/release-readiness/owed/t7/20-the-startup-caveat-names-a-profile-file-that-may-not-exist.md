@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/20 — the startup caveat names a profile file that may not exist
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
@@ -10,6 +10,8 @@
 > `crates/proxenos-sandbox/src/backend/host_posture.rs:151-160`. The fix is a wording change for
 > the operator (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278, review round 1 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — by removal: the startup line
+> and the profile that it named are gone with the Linux container (ADR 0039).
 
 ## The gap
 

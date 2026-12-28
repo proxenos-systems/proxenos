@@ -17,15 +17,11 @@
 //! host outside every group is the literal `unlisted`, so a flood of refusals
 //! for sandbox-chosen names collapses into one line that names none of them.
 //!
-//! Where the file goes is the sandbox's [`EgressNotice`], built by its backend:
-//! the container tier's control directory, or a VM tier's tag-21 slot.
+//! How it reaches the guest is the sandbox's [`EgressNotice`], built by its
+//! backend: a slot that the control channel sends as tag 21.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(unix)]
-use std::time::Duration;
 
 use proxenos_audit::{
     NETWORK_DENIAL_GLOSS_MAX_BYTES, NETWORK_DENIAL_REASONS, network_denial_gloss,
@@ -46,12 +42,6 @@ pub const UNLISTED_GROUP: &str = "unlisted";
 /// The length of an `at=` value: RFC 3339, whole seconds, `Z` — the `time`
 /// crate formats a four-digit year only, so this is every value's length.
 pub(crate) const RFC3339_SECONDS_LEN: usize = "2026-01-01T00:00:00Z".len();
-
-/// How long [`EgressNotice::close`] waits for a notice being written. A write
-/// takes one blocking thread, and with the pool full it waits for one, which
-/// stalled name lookups can hold for minutes; a sandbox's teardown does not.
-#[cfg(unix)]
-const CLOSE_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(crate) const fn longest(items: &[&str]) -> usize {
     let mut max = 0;
@@ -171,7 +161,7 @@ fn record(keys: &mut Keys, key: NoticeKey, at: OffsetDateTime) {
         .or_insert(at);
 }
 
-/// The VM tiers' receiving end of an egress notice slot: the control
+/// The receiving end of an egress notice slot: the control
 /// channel's owner task sends each newest content as a tag-21 frame
 /// ([`crate::backend::control_channel::LiveControlChannel::spawn`]).
 /// The SSH notice's slot type: the owner task drains both through one
@@ -184,26 +174,12 @@ pub type EgressNoticeSlot = crate::agent::NoticeSlot;
 /// ([`super::EgressProxy::register_sandbox_policy`]). Every clone is the same
 /// sandbox's notice, and they share ONE key map behind ONE lock: the policy
 /// registry hands out a clone of the entry per CONNECT, and two concurrent
-/// refusals must never each render a file the other's write then loses.
+/// refusals must never each render a content the other's send then loses.
 #[derive(Clone)]
 pub struct EgressNotice(Arc<Target>);
 
 enum Target {
-    /// The container tier: the file in the sandbox's control directory,
-    /// `<state_dir>/sandbox-sockets/<id>`, which the guest sees read-only at
-    /// `/run/proxenos`. The lock covers the key map, the render, the compare
-    /// and the write of every publish. It is an async lock, taken BEFORE the
-    /// blocking thread that writes, so one sandbox's refusals hold at most one
-    /// such thread between them, however many wait
-    /// (owed/release-readiness/t13/53).
-    #[cfg(unix)]
-    ControlDir {
-        dir: std::path::PathBuf,
-        state: Arc<tokio::sync::Mutex<FileState>>,
-        /// Set by [`EgressNotice::close`], read under the lock.
-        closed: Arc<AtomicBool>,
-    },
-    /// The VM tiers: the latest-value slot the control channel's owner task
+    /// The latest-value slot the control channel's owner task
     /// drains as tag 21. The lock covers the key map, the render and the
     /// send.
     Slot {
@@ -218,27 +194,7 @@ enum Target {
     Undeliverable,
 }
 
-#[cfg(unix)]
-#[derive(Default)]
-struct FileState {
-    keys: Keys,
-    /// What the file holds, once a publish has written it.
-    last: Option<String>,
-}
-
 impl EgressNotice {
-    /// The container tier's notice: the file `egress-refusal` in `dir`, the
-    /// sandbox's control directory. The directory is never created here — a
-    /// sandbox whose directory is gone has no guest left to read it.
-    #[cfg(unix)]
-    pub fn control_dir(dir: std::path::PathBuf) -> Self {
-        Self(Arc::new(Target::ControlDir {
-            dir,
-            state: Arc::default(),
-            closed: Arc::default(),
-        }))
-    }
-
     /// A tier with nowhere to put the file (HCS today): refusals record
     /// nothing and point at no file.
     pub fn undeliverable() -> Self {
@@ -248,18 +204,15 @@ impl EgressNotice {
     /// Whether this sandbox's guest can read the notice file — what a
     /// refusal's status line reads to decide whether to point at it. A
     /// pointer to a file that never exists would send the agent looking for
-    /// nothing. False on an undeliverable notice, and on a closed one, which
-    /// writes no more.
+    /// nothing. False on an undeliverable notice.
     pub fn delivers(&self) -> bool {
         match &*self.0 {
-            #[cfg(unix)]
-            Target::ControlDir { closed, .. } => !closed.load(Ordering::Acquire),
             Target::Slot { .. } => true,
             Target::Undeliverable => false,
         }
     }
 
-    /// A VM tier's notice and the slot its control channel drains.
+    /// One sandbox's notice and the slot its control channel drains.
     pub fn slot() -> (Self, EgressNoticeSlot) {
         let (sender, receiver) = tokio::sync::watch::channel(None);
         (
@@ -272,15 +225,12 @@ impl EgressNotice {
     }
 
     /// Record a refusal of `(host, port)` for `reason` at the host clock's
-    /// now, and publish the whole file — returning once it is where the guest
-    /// reads it: renamed into the control directory (container), or set in
-    /// the slot (VM). The host is read only to find its group. `Ok(None)`:
-    /// nothing is written, because the notice is undeliverable or closed, or
-    /// the reason has no gloss (unreachable for a reason the proxy emits;
-    /// logged at ERROR). An error leaves the previous
-    /// file in place, and it is the caller's to log: the notice is
-    /// legibility, never a control, so a failed write never changes an
-    /// answer.
+    /// now, and publish the whole file — returning once it is set in the slot.
+    /// The host is read only to find its group. `Ok(None)`: nothing is
+    /// published, because the notice is undeliverable or the reason has no
+    /// gloss (unreachable for a reason the proxy emits; logged at ERROR). An
+    /// error would be the caller's to log: the notice is legibility, never a
+    /// control, so it never changes an answer.
     pub(crate) async fn refused(
         &self,
         host: &str,
@@ -321,116 +271,13 @@ impl EgressNotice {
                     Published::Coalesced
                 }))
             }
-            #[cfg(unix)]
-            Target::ControlDir { dir, state, closed } => {
-                // The lock is taken here, without a thread, and moved into the
-                // blocking half, which holds it for the record, the render,
-                // the compare, the write and the rename: a caller cancelled
-                // mid-publish cannot leave a half-published file, and no file
-                // is rendered outside the lock that orders its write.
-                let mut state = Arc::clone(state).lock_owned().await;
-                if closed.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                let (dir, closed) = (dir.clone(), Arc::clone(closed));
-                tokio::task::spawn_blocking(move || {
-                    // Read again: this may have queued for its thread until
-                    // after `close` stopped waiting for it.
-                    if closed.load(Ordering::Acquire) {
-                        return Ok(None);
-                    }
-                    state.publish(&dir, key).map(Some)
-                })
-                .await
-                .map_err(std::io::Error::other)?
-            }
         }
-    }
-
-    /// End a CONTAINER notice, so that its owner can remove the control
-    /// directory (owed/release-readiness/t13/54): from here on no publish
-    /// starts to write, and this returns once one that has started is done. It
-    /// waits `CLOSE_DEADLINE` at most; past that it WARNs, and only a write
-    /// that had started can still land. A VM slot needs no closing: its
-    /// content goes nowhere once the control channel is gone.
-    pub(crate) async fn close(&self) {
-        #[cfg(unix)]
-        if let Target::ControlDir { dir, state, closed } = &*self.0 {
-            // Before the lock, so a refusal that waits for the lock or for a
-            // blocking thread writes nothing.
-            closed.store(true, Ordering::Release);
-            if tokio::time::timeout(CLOSE_DEADLINE, state.lock())
-                .await
-                .is_err()
-            {
-                tracing::warn!(
-                    control_dir = %dir.display(),
-                    waited_secs = CLOSE_DEADLINE.as_secs(),
-                    "an egress refusal notice did not finish while its sandbox was torn down; \
-                     the control directory can stay until proxd's next start"
-                );
-            }
-        }
-    }
-
-    /// TEST SEAM (compiled only for this crate's tests and, through the
-    /// `test-seams` feature, a dependent's `[dev-dependencies]` — never a
-    /// release build, never a runtime knob). Hold this notice's writer: every
-    /// publish to a CONTAINER notice blocks, before its staging file even
-    /// exists, until the hold drops — for the pin that a refusal is not
-    /// answered while its notice is still being written. `None` for a VM
-    /// slot, which has no writer to hold. Panics if a publish is running.
-    #[cfg(all(unix, any(test, feature = "test-seams")))]
-    pub fn hold_writer(&self) -> Option<EgressNoticeWriterHold<'_>> {
-        match &*self.0 {
-            Target::ControlDir { state, .. } => Some(EgressNoticeWriterHold(
-                state.try_lock().expect("no publish is running"),
-            )),
-            Target::Slot { .. } | Target::Undeliverable => None,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl FileState {
-    /// The container tier's write, under the one lock: record `key` at now,
-    /// render the whole file, coalesce a byte-identical render, else publish
-    /// it through the control directory's shared writer.
-    fn publish(&mut self, dir: &std::path::Path, key: NoticeKey) -> std::io::Result<Published> {
-        record(&mut self.keys, key, OffsetDateTime::now_utc());
-        let content = render(&self.keys);
-        if self.last.as_deref() == Some(content.as_str()) {
-            return Ok(Published::Coalesced);
-        }
-        crate::agent::write_control_dir_file(dir, super::EGRESS_REFUSAL_FILENAME, &content)?;
-        self.last = Some(content);
-        Ok(Published::Replaced)
-    }
-}
-
-/// A held container-notice writer ([`EgressNotice::hold_writer`]).
-#[cfg(all(unix, any(test, feature = "test-seams")))]
-pub struct EgressNoticeWriterHold<'a>(
-    #[allow(dead_code, reason = "held for its Drop, never read")]
-    tokio::sync::MutexGuard<'a, FileState>,
-);
-
-#[cfg(all(unix, any(test, feature = "test-seams")))]
-impl std::fmt::Debug for EgressNoticeWriterHold<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EgressNoticeWriterHold")
-            .finish_non_exhaustive()
     }
 }
 
 impl std::fmt::Debug for EgressNotice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &*self.0 {
-            #[cfg(unix)]
-            Target::ControlDir { dir, .. } => f
-                .debug_struct("EgressNotice::ControlDir")
-                .field("dir", dir)
-                .finish_non_exhaustive(),
             Target::Slot { .. } => f.debug_struct("EgressNotice::Slot").finish_non_exhaustive(),
             Target::Undeliverable => f.write_str("EgressNotice::Undeliverable"),
         }
@@ -745,7 +592,7 @@ mod tests {
     }
 
     /// An undeliverable notice (HCS today) records nothing, and `delivers` is
-    /// false for it, the only open notice of which it is: the status line drops
+    /// false for it and true for a slot: the status line drops
     /// its pointer.
     #[tokio::test]
     async fn an_undeliverable_notice_records_nothing_and_points_nowhere() {
@@ -759,8 +606,6 @@ mod tests {
             None
         );
         assert!(EgressNotice::slot().0.delivers());
-        #[cfg(unix)]
-        assert!(EgressNotice::control_dir(std::path::PathBuf::from("/nonexistent")).delivers());
     }
 
     /// A reason off the registry writes nothing.
@@ -776,168 +621,71 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
-mod control_dir_tests {
+mod slot_tests {
     use super::*;
-    use crate::agent::{AGENT_REFUSAL_FILENAME, RefusalLine, RefusalNotice};
-    use crate::egress::EGRESS_REFUSAL_FILENAME;
+    use crate::agent::{RefusalLine, RefusalNotice};
 
-    fn read(dir: &std::path::Path, name: &str) -> String {
-        std::fs::read_to_string(dir.join(name)).unwrap()
-    }
-
-    fn dot_names(dir: &std::path::Path) -> Vec<String> {
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with('.'))
-            .collect()
-    }
-
-    /// The positive control for `dot_names`: the tests below assert it reads
-    /// empty ("no staging name is left"), which a helper that sees nothing
-    /// would pass vacuously. A planted staging name is listed; the notice
-    /// file beside it is not. Placed after the helper so its swept line
-    /// keeps its position.
-    #[test]
-    fn dot_names_sees_a_staging_name_and_ignores_the_rest() {
-        let dir = tempfile::tempdir().unwrap();
-        let staged = format!(".{EGRESS_REFUSAL_FILENAME}.0123abcd");
-        std::fs::write(dir.path().join(&staged), b"partial").unwrap();
-        std::fs::write(dir.path().join(EGRESS_REFUSAL_FILENAME), b"whole").unwrap();
-        assert_eq!(dot_names(dir.path()), [staged]);
-    }
-
-    /// The container tier: the file lands as `egress-refusal`, 0644, the
-    /// whole render; a byte-identical render is coalesced (inode unchanged);
-    /// a new key replaces the file with both lines. No staging name is left.
-    #[tokio::test]
-    async fn a_control_dir_egress_notice_writes_the_whole_file_and_coalesces() {
-        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-        let dir = tempfile::tempdir().unwrap();
-        let notice = EgressNotice::control_dir(dir.path().to_path_buf());
-        let file = dir.path().join(EGRESS_REFUSAL_FILENAME);
-        assert!(!file.exists(), "absent until the first refusal");
-        let ino = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap().ino();
-
-        loop {
-            assert!(
-                notice
-                    .refused("pypi.org", 443, "internal")
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
-            let first = ino(&file);
-            if notice.refused("pypi.org", 443, "internal").await.unwrap()
-                == Some(Published::Coalesced)
-            {
-                assert_eq!(
-                    ino(&file),
-                    first,
-                    "a byte-identical render is not rewritten"
-                );
-                break;
-            }
-        }
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o644);
-        let before = ino(&file);
-        assert_eq!(
-            notice
-                .refused("evil.example", 443, "destination_not_in_policy")
-                .await
-                .unwrap(),
-            Some(Published::Replaced)
-        );
-        assert_ne!(ino(&file), before, "a new key is a rename");
-        let content = read(dir.path(), EGRESS_REFUSAL_FILENAME);
-        assert_eq!(content.lines().count(), 2, "{content}");
-        assert!(content.lines().next().unwrap().contains(" group=python "));
-        assert!(content.lines().nth(1).unwrap().contains(" group=unlisted "));
-        assert!(
-            dot_names(dir.path()).is_empty(),
-            "{:?}",
-            dot_names(dir.path())
-        );
-    }
-
-    /// The writer never follows a link planted at `egress-refusal` (the
-    /// link's target is untouched, the name becomes a regular file) and never
-    /// creates its directory (a gone directory fails the publish, typed, and
-    /// nothing appears) — the SSH notice's
-    /// `a_control_dir_notice_never_follows_a_link_or_creates_its_directory`,
-    /// for the egress filename through the shared writer.
-    #[tokio::test]
-    async fn a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory() {
-        let parent = tempfile::tempdir().unwrap();
-        let dir = parent.path().join("control");
-        std::fs::create_dir(&dir).unwrap();
-        let victim = parent.path().join("victim");
-        std::fs::write(&victim, b"precious").unwrap();
-        std::os::unix::fs::symlink(&victim, dir.join(EGRESS_REFUSAL_FILENAME)).unwrap();
-
-        let notice = EgressNotice::control_dir(dir.clone());
-        notice.refused("pypi.org", 443, "internal").await.unwrap();
-        let meta = std::fs::symlink_metadata(dir.join(EGRESS_REFUSAL_FILENAME)).unwrap();
-        assert!(meta.file_type().is_file(), "{:?}", meta.file_type());
-        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
-
-        let gone = parent.path().join("gone");
-        let orphan = EgressNotice::control_dir(gone.clone());
-        assert!(orphan.refused("pypi.org", 443, "internal").await.is_err());
-        assert!(!gone.exists(), "the notice must never create the directory");
-    }
-
-    /// Acceptance 2(a): an SSH decline, then a burst of egress refusals in the
-    /// same control directory — `agent-refusal` still reads the decline
-    /// byte-identical. 2(b): egress refusals first, then the decline —
-    /// `agent-refusal` is the decline and `egress-refusal` keeps its lines.
-    /// Splice (the egress writer aimed at `AGENT_REFUSAL_FILENAME`): both
-    /// halves red.
+    /// Acceptance 2(a): an SSH decline, then a burst of egress refusals: the
+    /// guest gets the decline byte-identical as tag 18, whose file is
+    /// `agent-refusal`, and the egress lines as tag 21, whose file is
+    /// `egress-refusal`. 2(b): egress refusals first, then the decline: the
+    /// same. Splice (the channel sends the egress slot as tag 18): both halves
+    /// red.
     #[tokio::test]
     async fn the_egress_notice_never_replaces_the_ssh_notice_in_either_order() {
+        use proxenos_proto::sandbox_control::SandboxControlFrame;
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
         let decline = "proxenos-agent-refusal/1 at=2026-11-04T17:04:31Z reason=approval_declined \
              key=- timeout_secs=30 meaning=\"declined\"\n";
+        for decline_first in [true, false] {
+            let (ssh, ssh_slot) = RefusalNotice::slot();
+            let (egress, egress_slot) = EgressNotice::slot();
+            let line = RefusalLine::shared("approval_declined", decline.into());
+            if decline_first {
+                ssh.publish(line.clone()).await.unwrap();
+            }
+            for n in 0..50 {
+                let reason = NETWORK_DENIAL_REASONS[n % NETWORK_DENIAL_REASONS.len()];
+                egress
+                    .refused(&format!("h{n}.example"), 443, reason)
+                    .await
+                    .unwrap();
+            }
+            if !decline_first {
+                ssh.publish(line).await.unwrap();
+            }
 
-        // 2(a)
-        let dir = tempfile::tempdir().unwrap();
-        let ssh = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let egress = EgressNotice::control_dir(dir.path().to_path_buf());
-        ssh.publish(RefusalLine::shared("approval_declined", decline.into()))
-            .await
-            .unwrap();
-        for n in 0..50 {
-            let reason = NETWORK_DENIAL_REASONS[n % NETWORK_DENIAL_REASONS.len()];
-            egress
-                .refused(&format!("h{n}.example"), 443, reason)
+            let (daemon, mut guest) = crate::egress::notice_tests::conn_pair();
+            let _channel = crate::backend::control_channel::LiveControlChannel::spawn(
+                proxenos_types::SandboxId(uuid::Uuid::nil()),
+                daemon,
+                Some(ssh_slot),
+                Some(egress_slot),
+            );
+            let (mut agent_file, mut egress_file) = (None, None);
+            for _ in 0..2 {
+                let frame = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    guest.recv::<SandboxControlFrame>(),
+                )
                 .await
-                .unwrap();
+                .expect("the owner task sends both notices")
+                .unwrap()
+                .expect("the channel stays open");
+                match frame.body {
+                    Some(Body::AgentRefusalNotice(n)) => agent_file = Some(n.line),
+                    Some(Body::EgressRefusalNotice(n)) => egress_file = Some(n.content),
+                    other => panic!("decline first {decline_first}: {other:?}"),
+                }
+            }
+            assert_eq!(
+                agent_file.as_deref(),
+                Some(decline.as_bytes()),
+                "decline first: {decline_first}"
+            );
+            let egress_file = String::from_utf8(egress_file.expect("the egress notice")).unwrap();
+            assert_eq!(egress_file.lines().count(), NETWORK_DENIAL_REASONS.len());
         }
-        assert_eq!(read(dir.path(), AGENT_REFUSAL_FILENAME), decline);
-        assert_eq!(
-            read(dir.path(), EGRESS_REFUSAL_FILENAME).lines().count(),
-            NETWORK_DENIAL_REASONS.len()
-        );
-
-        // 2(b)
-        let dir = tempfile::tempdir().unwrap();
-        let ssh = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let egress = EgressNotice::control_dir(dir.path().to_path_buf());
-        egress
-            .refused("pypi.org", 443, "destination_not_in_policy")
-            .await
-            .unwrap();
-        egress
-            .refused("evil.example", 443, "dns_resolution_failed")
-            .await
-            .unwrap();
-        let lines = read(dir.path(), EGRESS_REFUSAL_FILENAME);
-        ssh.publish(RefusalLine::shared("approval_declined", decline.into()))
-            .await
-            .unwrap();
-        assert_eq!(read(dir.path(), AGENT_REFUSAL_FILENAME), decline);
-        assert_eq!(read(dir.path(), EGRESS_REFUSAL_FILENAME), lines);
-        assert_eq!(lines.lines().count(), 2, "{lines}");
     }
 
     /// The slot twin of acceptance 2: the two notices are separate slots, so
@@ -959,12 +707,11 @@ mod control_dir_tests {
     /// Two concurrent refusals with distinct keys, through two CLONES of one
     /// notice (the registry hands out a clone per CONNECT): both lines are in
     /// the file, in key order, whichever wrote first. Splice (a key map per
-    /// clone, or a render outside the write lock): one line is lost.
+    /// clone, or a render outside the lock): one line is lost.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_refusals_through_clones_keep_both_lines() {
         for _ in 0..50 {
-            let dir = tempfile::tempdir().unwrap();
-            let notice = EgressNotice::control_dir(dir.path().to_path_buf());
+            let (notice, slot) = EgressNotice::slot();
             let (a, b) = (notice.clone(), notice.clone());
             let one = tokio::spawn(async move { a.refused("pypi.org", 443, "internal").await });
             let two = tokio::spawn(async move {
@@ -973,142 +720,12 @@ mod control_dir_tests {
             });
             one.await.unwrap().unwrap();
             two.await.unwrap().unwrap();
-            let content = read(dir.path(), EGRESS_REFUSAL_FILENAME);
+            let content = slot.borrow().clone().unwrap();
             let groups: Vec<&str> = content
                 .lines()
                 .map(|l| l.split(' ').nth(2).unwrap())
                 .collect();
             assert_eq!(groups, ["group=python", "group=rust"], "{content}");
         }
-    }
-
-    /// owed/release-readiness/t13/53: refusals that wait for their sandbox's
-    /// notice take no blocking thread while they wait. The pool here has ONE,
-    /// so with the lock taken on that thread the first refusal would hold it
-    /// and the unrelated task would never run.
-    #[test]
-    fn refusals_waiting_for_the_writer_hold_no_blocking_thread() {
-        const REFUSALS: usize = 32;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .max_blocking_threads(1)
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let dir = tempfile::tempdir().unwrap();
-            let notice = EgressNotice::control_dir(dir.path().to_path_buf());
-            let hold = notice.hold_writer().expect("a container notice");
-            let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let publishes: Vec<_> = (0..REFUSALS)
-                .map(|_| {
-                    let (notice, started) = (notice.clone(), started.clone());
-                    tokio::spawn(async move {
-                        started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        notice.refused("pypi.org", 443, "internal").await
-                    })
-                })
-                .collect();
-            // On this one-thread runtime a started refusal has run to its
-            // first wait by the time this task runs again.
-            while started.load(std::sync::atomic::Ordering::SeqCst) < REFUSALS {
-                tokio::task::yield_now().await;
-            }
-            let other = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                tokio::task::spawn_blocking(|| ()),
-            )
-            .await;
-            // Released before the assert: a red must not leave the pool's
-            // thread blocked, or dropping the runtime would hang.
-            drop(hold);
-            for publish in publishes {
-                assert!(publish.await.unwrap().unwrap().is_some());
-            }
-            assert!(
-                other.is_ok(),
-                "a refusal held the only blocking thread while it waited"
-            );
-        });
-    }
-
-    /// `close` with the only blocking thread taken elsewhere: the refusal
-    /// holds the notice's lock and its write waits for that thread, so
-    /// `close` returns at its deadline. The write then gets its thread, and
-    /// writes nothing.
-    #[test]
-    fn close_stops_waiting_for_a_queued_write_and_the_write_writes_nothing() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .max_blocking_threads(1)
-            .start_paused(true)
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let dir = tempfile::tempdir().unwrap();
-            let notice = EgressNotice::control_dir(dir.path().to_path_buf());
-            // Dropping `release` frees the thread, on a panic too: dropping the
-            // runtime waits for it.
-            let (release, held) = std::sync::mpsc::channel::<()>();
-            let occupied = tokio::task::spawn_blocking(move || {
-                let _ = held.recv();
-            });
-            let refusal = tokio::spawn({
-                let notice = notice.clone();
-                async move { notice.refused("pypi.org", 443, "internal").await }
-            });
-            // On this one-thread runtime the refusal has run to its wait for
-            // the thread by the time this task runs again.
-            tokio::task::yield_now().await;
-            assert!(
-                matches!(&*notice.0, Target::ControlDir { state, .. } if state.try_lock().is_err()),
-                "instrument: the refusal holds the lock"
-            );
-
-            let closing = tokio::spawn({
-                let notice = notice.clone();
-                async move { notice.close().await }
-            });
-            tokio::task::yield_now().await;
-            tokio::time::advance(CLOSE_DEADLINE - Duration::from_millis(10)).await;
-            assert!(!closing.is_finished(), "close waits for the write");
-            tokio::time::advance(Duration::from_millis(20)).await;
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-            assert!(closing.is_finished(), "close stops waiting at its deadline");
-            assert!(!refusal.is_finished(), "instrument: the write is queued");
-
-            drop(release);
-            occupied.await.unwrap();
-            assert_eq!(refusal.await.unwrap().unwrap(), None);
-            assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
-        });
-    }
-
-    /// A held writer stalls a publish before its staging file exists;
-    /// dropping the hold lets it land. A slot has no writer to hold.
-    #[tokio::test]
-    async fn a_held_egress_writer_stalls_the_publish_until_released() {
-        let dir = tempfile::tempdir().unwrap();
-        let notice = EgressNotice::control_dir(dir.path().to_path_buf());
-        let hold = notice
-            .hold_writer()
-            .expect("a container notice has a writer");
-        let publishing = tokio::spawn({
-            let notice = notice.clone();
-            async move { notice.refused("pypi.org", 443, "internal").await }
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(
-            !publishing.is_finished(),
-            "the publish must wait for the writer"
-        );
-        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
-        drop(hold);
-        assert_eq!(
-            publishing.await.unwrap().unwrap(),
-            Some(Published::Replaced)
-        );
-        assert!(EgressNotice::slot().0.hold_writer().is_none());
     }
 }

@@ -135,7 +135,7 @@ fn unpack_archive(state_dir: &Path, archive: &[u8]) -> Result<UnpackOutcome, San
     }
 
     let dir = state_dir.join("firecracker-guest");
-    // Wipe-and-recreate: same as base_image / macos_guest_image. We never
+    // Wipe-and-recreate: same as macos_guest_image. We never
     // partially merge a new image over an old one — the backend always sees a
     // coherent kernel+rootdisk pair. The wipe is best-effort (ENOENT is fine).
     if dir.exists() {
@@ -147,7 +147,7 @@ fn unpack_archive(state_dir: &Path, archive: &[u8]) -> Result<UnpackOutcome, San
     set_mode(&dir, 0o700)?;
 
     // Stream-decode through zstd then tar; the decoder does not need the whole
-    // archive in memory. Same shape as base_image / macos_guest_image.
+    // archive in memory. Same shape as macos_guest_image.
     let zstd_decoder = zstd::Decoder::new(archive)
         .map_err(|e| SandboxError::Backend(format!("zstd decoder init: {e}")))?;
     let mut tar_archive = tar::Archive::new(zstd_decoder);
@@ -228,13 +228,17 @@ mod tests {
     /// entries — enough to drive the unpack core without the real (huge,
     /// Odin-built) guest image.
     fn synthetic_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        archive_with_mode(entries, 0o644)
+    }
+
+    fn archive_with_mode(entries: &[(&str, &[u8])], mode: u32) -> Vec<u8> {
         let mut tar_buf = Vec::new();
         {
             let mut builder = tar::Builder::new(&mut tar_buf);
             for (name, bytes) in entries {
                 let mut header = tar::Header::new_gnu();
                 header.set_size(bytes.len() as u64);
-                header.set_mode(0o644);
+                header.set_mode(mode);
                 header.set_cksum();
                 builder.append_data(&mut header, name, *bytes).unwrap();
             }
@@ -287,6 +291,44 @@ mod tests {
         assert!(matches!(outcome, UnpackOutcome::Unpacked { .. }));
         let kernel = std::fs::read(guest_image_paths(tmp.path()).kernel).unwrap();
         assert_eq!(kernel, b"fake-vmlinux-v2");
+    }
+
+    /// An unpack that was cut short leaves files and no `.hash`: it is done again.
+    #[test]
+    fn a_missing_hash_unpacks_again() {
+        let tmp = TempDir::new().unwrap();
+        unpack_archive(tmp.path(), &good_archive()).unwrap();
+        let kernel = guest_image_paths(tmp.path()).kernel;
+        let hash = tmp.path().join("firecracker-guest/.hash");
+        std::fs::remove_file(&hash).unwrap();
+        std::fs::write(&kernel, b"half a ker").unwrap();
+
+        let outcome = unpack_archive(tmp.path(), &good_archive()).unwrap();
+        assert!(matches!(outcome, UnpackOutcome::Unpacked { .. }));
+        assert_eq!(std::fs::read(&kernel).unwrap(), b"fake-vmlinux");
+        assert!(hash.exists());
+    }
+
+    /// The modes are the module's, whatever the archive says: the folder is the
+    /// daemon's alone, and the VMM's process can read both files.
+    #[cfg(unix)]
+    #[test]
+    fn the_unpacked_image_has_its_own_modes() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = TempDir::new().unwrap();
+        let entries: [(&str, &[u8]); 2] = [(KERNEL_NAME, b"k"), (ROOTDISK_NAME, b"r")];
+        unpack_archive(tmp.path(), &archive_with_mode(&entries, 0o600)).unwrap();
+        let dir = tmp.path().join("firecracker-guest");
+        let paths = guest_image_paths(tmp.path());
+        for (path, want) in [
+            (dir.clone(), 0o700),
+            (paths.kernel, 0o644),
+            (paths.rootdisk, 0o644),
+            (dir.join(".hash"), 0o600),
+        ] {
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, want, "{}", path.display());
+        }
     }
 
     #[test]

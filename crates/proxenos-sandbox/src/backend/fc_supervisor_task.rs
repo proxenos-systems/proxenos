@@ -91,8 +91,8 @@ pub(super) struct Context {
     pub pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
     /// Pending credential resolutions deferred to post-handshake
     /// delivery. Cleared here so an unobserved exit leaves none behind
-    /// (R20) — before this, only `destroy()` cleared them, on any of
-    /// the four backends.
+    /// (R20) — before this, only `destroy()` cleared them, on every
+    /// backend.
     pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// The VM tier's queued SSH client files (gortyn/3.3), cleared with the
     /// credentials so an unobserved exit before the handshake leaves none.
@@ -171,7 +171,7 @@ impl Outcome {
 
 /// Pure classification of a VMM exit (byzantion/8.4, ledger 14): OOM
 /// evidence from the cgroup's `memory.events` wins — even over exit-0
-/// (the youki posture: a fired ceiling kill IS the reason, whichever
+/// (a fired ceiling kill IS the reason, whichever
 /// process in the scope died first) — else the 8.1 arms stand:
 /// spontaneous exit without OOM evidence stays `Graceful` /
 /// `BackendError`. Evidence that was placed but could not be read
@@ -504,7 +504,7 @@ mod tests {
             classify_exit(sigkill(), OomEvidence::Observed(1), false),
             (TerminationReason::MemoryLimitExceeded, -1)
         );
-        // OOM evidence wins even over a clean exit (the youki posture).
+        // OOM evidence wins even over a clean exit.
         assert!(matches!(
             classify_exit(exit_code(0), OomEvidence::Observed(2), false),
             (TerminationReason::MemoryLimitExceeded, _)

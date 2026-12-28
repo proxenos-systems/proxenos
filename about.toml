@@ -143,13 +143,6 @@ path = "src/unicode_tables/LICENSE-UNICODE"
 license = "Unicode-DFS-2016"
 checksum = "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"
 
-# No licence field in its manifest; its LICENSE is MIT.
-[rust-criu.clarify]
-license = "MIT"
-[[rust-criu.clarify.files]]
-path = "LICENSE"
-checksum = "ca017e007a235b1e5defe0a571eacffc1e9be1c11f64b9a32c42d090636a794e"
-
 [sha1_smol.clarify]
 license = "BSD-3-Clause"
 [[sha1_smol.clarify.files]]

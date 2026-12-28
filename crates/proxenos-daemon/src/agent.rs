@@ -639,8 +639,7 @@ impl AgentBroker {
                 stamp_connection(&mut row, bind_attempt, tainted);
                 // gortyn/6.2 (P6-8, P6-9; the flow's step 9, Q07): a refusal's
                 // notice is where the guest reads it BEFORE the refusal is
-                // answered — the container's file renamed into place, a VM
-                // tier's slot set. `None` for a served request (an `audit`
+                // answered: its slot is set. `None` for a served request (an `audit`
                 // advisory collapse included), so nothing is written. An ask's
                 // refusal carries the timeout its row records (gortyn/6.4c).
                 let pending =

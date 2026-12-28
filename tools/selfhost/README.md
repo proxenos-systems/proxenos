@@ -131,7 +131,7 @@ it's avoided:
 | **IPC + discovery socket** (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) | the real `$XDG_RUNTIME_DIR` | sets `XDG_RUNTIME_DIR` to the tempdir | nextest never touches the real socket; the **smoke** also pins `XDG_RUNTIME_DIR`/`TMPDIR` to its throwaway dir so it can't hijack the running socket (`Listener::bind` removes-and-rebinds on `AddrInUse`) |
 | **Offload `:8645`** | binds it | `--backend memory`, no `--http-listen` → binds nothing | no collision; the smoke uses a throwaway port (`:8646`) |
 | **Keychain** (`proxenos` vs `proxenos-test`) | prod `proxenos`, but enrolls **no** keys (selfhost registers keyless backends only) | `--backend memory` (no keychain) / gated live tests use `proxenos-test` | no collision |
-| **systemd scopes** (`user.slice:proxenos:<id>`) | launches **no** sandboxes (routes inference only) → creates none | `native_linux` tests create per-UUID scopes | no name collision; the dogfood adds no scope pressure |
+| **systemd scopes** (`proxenos-vm-<id>.scope`, each in its own slice) | launches **no** sandboxes (routes inference only) → creates none | the live Firecracker tests create one per micro-VM | no name collision; the dogfood adds no scope pressure |
 
 The one collision the tool cannot dissolve is the **installed app's login-item
 proxd** (shares the real socket + `:8645`) — run one or the other (see above).
@@ -388,8 +388,7 @@ checkout, that is the command to run:
 ```
 
 **`update`** builds the current tree (with the empty-guest-image hatch by default —
-inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does;
-**on Linux that default does not boot** — set `SELFHOST_BASE_IMAGE`, see below), copies + signs
+inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does), copies + signs
 a stamped `proxd-<sha>`,
 **smoke-tests it in isolation** (a throwaway port + temp state + the default
 credential backend with its doctor skipped, so no keychain call:
@@ -419,48 +418,36 @@ hatch (both `PROXENOS_PREBUILT_*_IMAGE` → an empty placeholder), so `proxd` em
 rootfs and `sandbox create` fails. That's right for the offload tooling — which only
 needs inference routing — and it keeps the build a fast plain Rust compile.
 
-> **On Linux the hatch is not optional-but-degraded, it is fatal.** `main.rs` calls
-> `proxenos_sandbox::unpack_if_needed` **unconditionally at boot** on Linux, and that
-> function hard-errors on an empty archive (`embedded base-image archive is empty --
-> build.rs may have skipped the rootfs build`). The macOS and Windows guest-image
-> unpackers are conditional; the Linux one is not. So a hatch-built `proxd` fails
-> `smoke` on Linux and `install`/`update` abort — **`SELFHOST_BASE_IMAGE` is REQUIRED
-> on Linux, even for a routing-only daemon.** (Seen on Odin 2026-06-27 and again on
-> frigg 2026-07-26; each costs a full build cycle before the failure surfaces.)
-
 To dogfood the **real product** — launching agents in sandboxes — a Linux seat needs a
 `proxd` with the Firecracker guest in it. A bundle (`--from latest`) carries the guest and
-the VMM. A build from source takes the guest from its environment, beside the base image
-that `proxd` needs to start:
+the VMM. A build from source takes the guest from its environment:
 
 ```
-SELFHOST_BASE_IMAGE=/abs/path/to/proxenos-base-image.tar.zst \
 PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=/abs/path/to/proxenos-firecracker-guest.tar.zst \
   tools/selfhost/selfhost install        # (or update)
 ```
 
-- **The base image alone gives no sandbox on Linux:** every sandbox there is a micro-VM
+- **Every sandbox on Linux is a micro-VM**
   ([ADR 0039](../../docs/decisions/0039-every-sandbox-is-a-virtual-machine.md)). A source build
   also needs a `firecracker` binary (`PROXENOS_FIRECRACKER_BINARY`, `firecracker_binary` in
   `config.toml`, or `PATH`) and `/dev/kvm`. The guest comes from
   `assets/firecracker-guest/build.sh`.
-- **`SELFHOST_BASE_IMAGE`** (Linux) and **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) are
-  independent — pin only the one for your host. On macOS both are genuinely optional
-  (leave the guest knob unset and the daemon stays routing-only); on Linux the base
-  image is a boot prerequisite, per the note above.
-- **Where to get one without a rebuild:** any prior `cargo build -p proxenos-sandbox`
-  on that host already produced one at
-  `target/<profile>/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst` — copy it
+- **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) is optional: leave it unset and the daemon
+  stays routing-only. **`SELFHOST_BASE_IMAGE`** (Linux) names the former container's image;
+  `proxd` no longer holds or needs it, so leave it unset.
+- **Where to get the macOS guest without a rebuild:** any prior `cargo build -p proxenos-sandbox`
+  on that Mac already produced one at
+  `target/<profile>/build/proxenos-sandbox-*/out/proxenos-macos-guest.tar.zst` — copy it
   somewhere outside `target/` (`~/.cache/…`) and pin that. Check the size first: a tree
   whose last build used the hatch has a **0-byte** artifact in that path.
-- **Footgun:** the image must live **outside** the repo `target/` tree. build.rs's
+- **Footgun:** either guest image must live **outside** the repo `target/` tree. build.rs's
   `copy_prebuilt` copies the source onto `OUT_DIR/<artifact>`, so a same-tree source
   aliases the destination and is **truncated to 0 bytes** → an empty (broken) embedded
-  image. selfhost refuses a `target/`-tree path; stage a copy elsewhere and verify it
-  with `zstd -t`.
-- **Tradeoffs:** the stamped `proxd` grows from ~28 MB to ~123 MB (it now carries the
-  embedded rootfs), so `SELFHOST_KEEP=5` keeps ~0.6 GB of stamped copies; lower `KEEP`
-  if that's tight. The build is a fast **copy** of the staged image (no podman rebuild).
+  image. selfhost refuses a `target/`-tree path in `SELFHOST_MACOS_GUEST_IMAGE` and does not
+  check the Firecracker one; stage a copy elsewhere and verify it with `zstd -t`.
+- **Tradeoffs:** the stamped `proxd` grows by the size of the guest archive that it carries,
+  and `SELFHOST_KEEP` (5 by default) keeps that many stamped copies; lower it if that's
+  tight. The build is a fast **copy** of the staged image (no podman rebuild).
 - **Verification:** the isolated `smoke` only boots the daemon and checks `/v1/models`,
   so it can **not** see sandbox capability — that's provable only by an actual agent
   launch (`recipe launch …`). Don't run the live sandbox test suite while the daemon is
@@ -597,6 +584,6 @@ The endpoint asks for a key. To see it, for an app that uses the endpoint:
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
 | `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. A `behind` compare result is refused otherwise, including for a path or tag. A `diverged` result warns and installs; a failed comparison also warns and installs. `selfhost rollback` is the usual way back. |
-| `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image, which `proxd` needs to start on Linux. Gives no sandbox by itself ("Sandbox-capable mode"). Must live outside `target/`. |
+| `SELFHOST_BASE_IMAGE` | _(unset)_ | The former Linux container's image. `proxd` no longer holds or needs it; leave it unset. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |

@@ -106,7 +106,7 @@ lower=""
 if [ -z "$target_only" ]; then
     echo
     echo "== build caches =="
-    for d in target ee/target spikes/iroh-mesh/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target ios/mesh-cert-ffi/target macos/proxenos-factor-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
+    for d in target ee/target spikes/iroh-mesh/target ios/mesh-cert-ffi/target macos/proxenos-factor-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
              "$HOME/Library/Developer/CoreSimulator" "$HOME/Library/Developer/XCTestDevices" "$HOME/Library/Logs/CoreSimulator"; do
         if [ ! -d "$d" ]; then
             printf '  %-64s %8s\n' "$d" "absent"

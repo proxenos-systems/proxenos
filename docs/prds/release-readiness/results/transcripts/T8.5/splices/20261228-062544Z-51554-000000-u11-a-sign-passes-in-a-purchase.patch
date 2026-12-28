@@ -1,0 +1,18 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/subscribe.rs b/ee/crates/proxenos-entitlementd/src/subscribe.rs
+index 445270957..b6244876c 100644
+--- a/ee/crates/proxenos-entitlementd/src/subscribe.rs
++++ b/ee/crates/proxenos-entitlementd/src/subscribe.rs
+@@ -355,7 +355,12 @@ pub async fn subscribe(
+         _ => return refusal(StatusCode::BAD_REQUEST, "malformed_root_key"),
+     };
+     let (Some(nonce), Some(pop_sig)) = (
+-        hex::decode(&request.nonce).ok(),
++        request
++            .nonce
++            .as_bytes()
++            .chunks(2)
++            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
++            .collect::<Option<Vec<u8>>>(),
+         hex::decode(&request.pop_sig).ok(),
+     ) else {
+         return refusal(StatusCode::BAD_REQUEST, "malformed_request");

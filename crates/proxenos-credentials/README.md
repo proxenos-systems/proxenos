@@ -154,8 +154,8 @@ clean fix was available without rearchitecting.
 control-channel frame (tag 12 of
 `proto/sandbox_control.proto::SandboxControlFrame.body`).
 `backend.create()` walks `spec.env` once, separates
-`EnvValue::Literal` entries (which still flow into the OCI spec
-/ kernel cmdline) from `EnvValue::Credential` entries (which are
+`EnvValue::Literal` entries (which still flow into the
+kernel cmdline) from `EnvValue::Credential` entries (which are
 stashed in a per-sandbox `pending_credentials` map keyed by
 `SandboxId`). The broker is never called from `create()`. After
 the entrypoint's handshake completes, the backend resolves each
@@ -165,25 +165,27 @@ pending entry via `Broker::use_handle_from_sandbox`, builds a
 in-frame `String` values via `String::zeroize()` immediately
 after the connection's send returns successfully.
 
-The heap-scrub test (PRD line 833 mandate) is implemented as
-`credential_bytes_not_added_to_daemon_heap_by_create` in
-`crates/proxenos-sandbox/tests/native_linux.rs`. It enforces the
-create-time invariant by observing the broker rather than raw
-memory: it enrolls a credential, issues a handle, runs `create()`
-with that handle as an `EnvValue::Credential`, then re-fetches the
-handle and asserts `use_count == 0`. Because
-`use_handle_from_sandbox` (the SOLE path that decrypts a
-credential to plaintext) atomically increments `use_count`, an
-unchanged count proves the broker was never invoked during
-`create()` — i.e. no plaintext was ever produced in the daemon at
-create time (strictly stronger than observing the absence of
-bytes). An earlier `/proc/self/mem` differential-scan formulation
+The heap-scrub test (PRD line 833 mandate) is
+`create_neither_resolves_a_credential_nor_shows_it_to_the_vmm` in
+`crates/proxenos-sandbox/tests/integration/firecracker.rs`; until ADR 0039
+removed the Linux container it was
+`credential_bytes_not_added_to_daemon_heap_by_create`. It enforces the
+create-time invariant without a look at raw memory: it runs
+`create()` with an `EnvValue::Credential` whose handle does not
+exist. `use_handle_from_sandbox` (the SOLE path that decrypts a
+credential to plaintext) would refuse that handle and fail the
+create, so a create that succeeds never asked the broker, and no
+plaintext was produced in the daemon at create time. The test also
+checks that the credential waits for the handshake and that
+neither its name nor its handle is in what the VMM was sent. An
+earlier `/proc/self/mem` differential-scan formulation
 was rejected: scanning the live process's address space is racy
 under parallel-test memory churn AND deadlocks against the
 concurrent `clone()`/`mmap` activity of the other
-container-creating tests in the same test binary. The `split_env`
-unit tests cover the same deferral deterministically at the
-OCI-spec boundary.
+container-creating tests in the same test binary.
+`a_credential_waits_for_the_handshake_and_is_on_no_command_line`
+(`proxenos-sandbox`) covers the same deferral deterministically where the
+backends build the guest's environment (`guest_env_literals`).
 
 See [`docs/future/0001-oci-spec-env-zeroization.md`](../../docs/future/0001-oci-spec-env-zeroization.md)
 for the full option trade-offs and residual-window

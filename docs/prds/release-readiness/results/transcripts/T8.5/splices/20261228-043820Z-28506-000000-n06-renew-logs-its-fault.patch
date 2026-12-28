@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..a26809b98 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -366,6 +366,7 @@ async fn renew(
+     match basic.repo.renew_basic(&root, signed(now)).await {
+         Ok(Some(expires_at)) => Ok(done("renewed", Some(expires_at))),
+         Ok(None) => Err(refuse(StatusCode::NOT_FOUND, "not_registered")),
++        Err(error) if { tracing::error!(%error, "renew failed"); false } => unreachable!(),
+         Err(error) => Err(basic.store_failed(&error, now)),
+     }
+ }

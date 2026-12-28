@@ -1,8 +1,7 @@
 # proxenos-agent-entrypoint
 
-PID 1 of every native sandbox. The daemon launches this static binary
-inside the sandbox (the Linux container on the native-Linux backend, the
-guest VM on the macOS AVF backend — both boot Linux), where it applies
+PID 1 of every native sandbox. The daemon's guest images carry this static
+binary, and the guest boots it (every guest boots Linux), where it applies
 in-guest confinement, connects back to the daemon over the per-sandbox
 control channel, and either serves `exec_in` requests or one-shot-execs a
 command. It is `#[cfg(target_os = "linux")]`: a sandbox-internal program
@@ -11,8 +10,7 @@ green on macOS).
 
 > Defining property: **the entrypoint runs INSIDE the sandbox boundary
 > with no daemon authority** — its only byte-path to the daemon is the
-> per-sandbox control-channel listener (vsock on AVF, the bind-mounted UDS
-> on Linux), never a daemon session; credentials reach it only
+> per-sandbox control-channel listener (vsock, or HvSocket on Windows), never a daemon session; credentials reach it only
 > post-handshake (never baked into env/cmdline at rest); and it applies
 > confinement (mounts, then landlock) before any workload code runs.
 
@@ -52,12 +50,9 @@ This README is the per-crate quickstart.
     failure before the tunnel is ONE `proxenos-agent-entrypoint:` stderr
     line and exit `255` (the `proxenos-ssh` ProxyCommand contract);
     exit 0 once the tunnel was established, whichever side ends it.
-  - **Two transports / identity sources:** the **Linux** path takes
-    identity from env (`PROXENOS_SANDBOX_ID` / `_NONCE`) and connects to
-    the bind-mounted UDS `/run/proxenos/daemon.sock`; the **macOS AVF**
-    path takes identity from `/proc/cmdline` (`proxenos.sandbox_id=` /
-    `proxenos.nonce=`) and connects over `AF_VSOCK` to `(CID=2,
-    port=52000)`.
+  - **Identity and transport:** identity comes from `/proc/cmdline`
+    (`proxenos.sandbox_id=` / `proxenos.nonce=`), and the control channel is
+    `AF_VSOCK` to `(CID=2, port=52000)`.
   - `run_daemon()` — the control handshake (`SandboxControlHello` →
     `…Ready`, then `EntrypointHello`) and the inbound frame loop:
     `ExecRequest` (spawn a child + stream output), `SignalRequest`,
@@ -66,7 +61,7 @@ This README is the per-crate quickstart.
     `SshClientFiles` (tag 17, gortyn/3.3 — the VM tiers' `ssh_config`
     stanza + derived `known_hosts`, written under `/run/proxenos`:
     `known_hosts` FIRST, temp+rename at 0644, stop at the first failure).
-    On the VM transports `start_relays` also runs the SSH-agent relay arm
+    `start_relays` also runs the SSH-agent relay arm
     (`PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock` ↔ vsock 52007, the
     `AGENT_VSOCK_PORT` mirror of the daemon's `AGENT_PORT`) beside the
     egress and inference relays.
@@ -77,8 +72,7 @@ This README is the per-crate quickstart.
   - `mount_shares_from_cmdline()` — realizes the AVF backend's virtio-fs
     binds + tmpfs scratch from `proxenos.mount.<i>` / `proxenos.tmpfs.<i>`
     cmdline tokens, as PID 1, before any exec. Gated on
-    `transport=vsock`, so it is a strict no-op on the Linux container
-    path (libcontainer sets up that backend's mounts). In an HCS guest
+    `transport=vsock`. In an HCS guest
     with shared folders it runs after the hello (see `run()`).
 
 The binary is built **static-musl PIE** (`{x86_64,aarch64}-unknown-linux-musl`
@@ -96,9 +90,7 @@ guest images (`proxenos-sandbox`'s `build.rs`).
 2. **Fail closed on confinement.** `apply_landlock_from_env` refuses to
    proceed (returns `Err` → exit 64) if the ruleset is `NotEnforced` AND
    the rootfs is writable — a sandbox with neither layer would otherwise
-   serve execs unconfined — or the daemon set `PROXENOS_LANDLOCK_REQUIRED=1`
-   (a rootless container: its rootfs is read-only, docs/future/0277, but its
-   writable mounts rest on landlock). A mount failure likewise aborts.
+   serve execs unconfined. A mount failure likewise aborts.
    Never widen the boundary by treating a setup error as best-effort.
 3. **No credential bytes in env or cmdline at rest.** Credentials arrive
    ONLY via the post-handshake `CredentialEnv` control frame (tag 12),

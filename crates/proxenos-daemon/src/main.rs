@@ -21,8 +21,7 @@ mod stoa;
 // non-Mac stub answers "no factor" rather than being structurally absent.
 mod approval;
 // gortyn/3.2: the SSH-agent doors. Constructed on every Unix host (gortyn/3.3):
-// the container backend has consumed it since 3.2, the AVF and Firecracker
-// backends take it from their deps at 3.3. gortyn/8.1 (P8-6): COMPILED on every
+// the AVF and Firecracker backends take it from their deps. gortyn/8.1 (P8-6): COMPILED on every
 // platform — the upstream client, the one capability site, the row writer and
 // the forwarding door's driver; only the Unix listeners and the per-sandbox
 // door's ask-driving half are gated inside it. On Windows gortyn/8.2's serve
@@ -168,7 +167,7 @@ fn main() -> anyhow::Result<()> {
 /// holds the SSH port), but two: the writes of the kept member list and of the
 /// kept grant set. The library
 /// crates proxd links run blocking WRITES on the same pool too — the keyring's
-/// put and delete, the container door's refusal-notice write, Firecracker's
+/// put and delete, Firecracker's
 /// cgroup create, remove and sweep on Linux. Each write is awaited by its
 /// caller, so one is still running here only if the drain's 30 s timeout
 /// aborted that caller, and it then gets at most this bound.
@@ -1006,7 +1005,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     let mesh_dial_slot = proxenos_sandbox::egress::MeshDialSlot::default();
 
     // gortyn/3.2 + 3.3: the sandbox SSH-agent door, ONE broker handed to
-    // every Unix sandbox backend (the container backend, Firecracker, AVF)
+    // every Unix sandbox backend (Firecracker, AVF)
     // — the inference-sink injection pattern. Each backend's per-sandbox
     // listener attributes a connection by itself and pushes it here; the
     // broker re-checks the presence capability per request. `upstream`
@@ -1088,235 +1087,149 @@ async fn daemon_main() -> anyhow::Result<()> {
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
 
-    // Phase 4 / milestone 4.4a: native Linux sandbox backend.
-    // Composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
-    // sandbox-management RPCs. Its control-channel handshake is served
-    // by a per-sandbox, control-channel-only listener the backend owns
-    // (ADR 0007), not via the shared host socket.
+    // The Linux backend: Firecracker micro-VMs (byzantion/8.1, ADR 0023),
+    // composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
+    // sandbox-management RPCs. Each VM's control-channel handshake is served
+    // by a listener the backend owns (ADR 0007), not via the shared host
+    // socket. The startup probe decides whether the tier is OFFERED; either
+    // way the daemon logs its availability (the ADR-0008 observability
+    // contract). A `NativeVm` request on a tier-less host refuses
+    // `unavailable` naming the probe finding.
     #[cfg(target_os = "linux")]
-    let native_linux_registry = {
-        use proxenos_sandbox::backend::NativeLinuxBackend;
-        use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
-        use proxenos_sandbox::base_image::rootfs_path;
+    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = {
+        use proxenos_sandbox::backend::firecracker::{
+            FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
+            probe_kvm, probe_pidfd, probe_socket_path, tier_decision,
+        };
         use proxenos_sandbox::egress::EgressProxy;
-        use proxenos_sandbox::{Attribution, SandboxRegistry, SandboxRegistryImpl, SandboxStore};
+        use proxenos_sandbox::{Attribution, SandboxRegistryImpl, SandboxStore};
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
-
-        // Egress proxy (v1.0/3.4). Construct over the shared
-        // capability engine + audit log and the SAME Attribution the
-        // backend uses, so peer-PID attribution on the egress socket
-        // resolves to the originating sandbox. Bind before the backend
-        // so create() registers policies into a live proxy. The
-        // accept-loop JoinHandle is detached on drop — tokio keeps the
-        // task running for the daemon's lifetime.
-        let egress_socket_path = state_dir.join("egress.sock");
+        // Egress proxy (v1.0/3.4), over the shared capability engine and audit
+        // log. Each VM's own mux listener hands it that VM's connections.
         let egress = Arc::new(
-            EgressProxy::new(
-                capabilities.clone(),
-                audit.clone(),
-                attribution.clone(),
-                sandbox_store.clone(),
-            )
-            .with_mesh_dial(
-                mesh_dial_slot.clone(),
-                shutdown.clone(),
-                egress_work.clone(),
-            ),
+            EgressProxy::new(capabilities.clone(), audit.clone(), sandbox_store.clone())
+                .with_mesh_dial(
+                    mesh_dial_slot.clone(),
+                    shutdown.clone(),
+                    egress_work.clone(),
+                ),
         );
-        egress
-            .bind_uds(&egress_socket_path)
-            .await
-            .context("bind egress proxy socket")?;
+        // 4.7: the registry shares the backend's attribution. The
+        // sandbox-management IPC RPCs (4.8) are its only consumer.
+        let mut registry =
+            SandboxRegistryImpl::new(SandboxStore::new(store.pool().clone()), attribution.clone());
 
-        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+        // R3: an opened 9p fid can own two host fds. Admission derives a
+        // daemon-wide share capacity from the ACTUAL post-raise soft
+        // RLIMIT_NOFILE while preserving non-share headroom; a create that
+        // cannot reserve all of its shares refuses `unavailable`. Raise the
+        // soft limit toward that budget before constructing the tier.
+        proxenos_sandbox::backend::raise_nofile_soft_limit();
+        // env ▸ config.toml ▸ the VMM a Linux bundle ships beside this
+        // binary ▸ PATH (ADR 0023 decision 7, as built 2026-10-01).
+        let fc_binary = config::resolve_firecracker_binary(
+            std::env::var_os("PROXENOS_FIRECRACKER_BINARY"),
+            launch.firecracker_binary.as_deref(),
+            config::firecracker_beside_exe(),
+        );
+        // Guest artifacts come from the embedded, digest-pinned image
+        // (byzantion/8.2), unpacked below; the backend takes only their
+        // paths. There is no runtime path override: the embedded image is
+        // the only source, so a real sandbox always runs the guest that
+        // this build carries (an env override would run another).
+        let paths = proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
+        let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
             state_dir: state_dir.clone(),
-            rootfs_path: rootfs_path(&state_dir),
-            host_uid: rustix::process::getuid().as_raw(),
-            host_gid: rustix::process::getgid().as_raw(),
-            sandbox_socket_dir: state_dir.join("sandbox-sockets"),
             store: sandbox_store,
             audit: audit.clone(),
-            attribution: attribution.clone(),
+            attribution,
             broker: broker.clone(),
-            egress: Some(egress.clone()),
-            egress_socket_path: Some(egress_socket_path),
+            firecracker_binary: fc_binary.clone(),
+            guest_kernel: paths.kernel,
+            guest_rootdisk: paths.rootdisk,
+            // byzantion/8.4: the egress + inference data
+            // planes; the per-VM muxes feed them.
+            egress: Some(egress),
             inference: Some(inference_sink.clone()),
+            // gortyn/3.3: the agent door, fed by the `_52007` mux; the
+            // operator's trust stores, delivered over the control channel.
             agent: Some(agent_sink.clone()),
             operator_known_hosts: operator_known_hosts_sources(),
             seat_pins: Some(seat_pin_lookup(&ssh_pins)),
         }));
-        let report = backend
+        // Before the tier decision, and whatever it says: proxd ends no
+        // VMM when it stops, so one can outlive the run that started it,
+        // and a start without the tier would leave it running and its row
+        // ACTIVE. The pass needs neither `/dev/kvm` nor the Firecracker
+        // program (owed/release-readiness/t11/16).
+        let fc_report = fc
             .reconcile_at_startup()
             .await
-            .context("reconcile native sandbox backend on startup")?;
+            .context("reconcile firecracker sandbox backend on startup")?;
         tracing::info!(
-            probed = report.probed,
-            orphaned_terminated = report.orphaned_terminated,
-            "native sandbox backend reconcile complete"
+            probed = fc_report.probed,
+            orphaned_terminated = fc_report.orphaned_terminated,
+            "firecracker sandbox backend reconcile complete"
         );
-        // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
-        // if the embedded archive's hash differs from the on-disk
-        // `.hash`; the backend bind-mounts `${state_dir}/base-image/`
-        // into every sandbox it spawns. This runs only after reconcile's
-        // kill pass over the daemon-restart survivors: a pre-T7e survivor
-        // can chmod the tree, so it could re-lock a directory under the
-        // wipe, and a failed wipe stops startup before reconcile would
-        // ever kill it (owed/release-readiness/t7/02). Nothing above
-        // reads the tree; the backend takes only its path.
-        let unpack =
-            proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
+        // byzantion/8.2: unpack the bundled guest image (vmlinux +
+        // rootdisk.ext4) if the embedded archive's hash differs from the
+        // on-disk `.hash`. After the pass above, since a failure here ends
+        // the start, and then nothing would end the micro-VMs of the run
+        // before. A build without the image is `NotApplicable`, and the
+        // tier stays absent.
+        let unpack = proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
+            .context("unpack bundled Firecracker guest image")?;
         match &unpack {
             proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-                tracing::info!(hash = %hash, "base image unpacked");
+                tracing::info!(hash = %hash, "Firecracker guest image unpacked");
             }
             proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-                tracing::info!("base image up-to-date");
+                tracing::info!("Firecracker guest image up-to-date");
             }
             proxenos_sandbox::UnpackOutcome::NotApplicable => {
-                tracing::debug!("base image: not applicable on this target");
-            }
-        }
-        // 4.7: compose the registry over the same backend, a store on
-        // the shared pool, and the SAME attribution the backend
-        // registers PIDs into. The sandbox-management IPC RPCs (4.8)
-        // are its only consumer; nothing dispatches to it yet.
-        let mut registry = SandboxRegistryImpl::new(
-            backend.clone(),
-            SandboxStore::new(store.pool().clone()),
-            attribution.clone(),
-        );
-
-        // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
-        // first runtime two-backend composition. The startup probe
-        // decides whether the tier is OFFERED; either way the daemon
-        // logs its availability (the ADR-0008 observability contract).
-        // A `NativeVm` request on a tier-less host refuses `unavailable`
-        // naming the probe finding.
-        {
-            use proxenos_sandbox::backend::firecracker::{
-                FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
-                probe_kvm, probe_pidfd, probe_socket_path, tier_decision,
-            };
-            // R3: an opened 9p fid can own two host fds. Admission derives a
-            // daemon-wide share capacity from the ACTUAL post-raise soft
-            // RLIMIT_NOFILE while preserving non-share headroom; a create that
-            // cannot reserve all of its shares refuses `unavailable`. Raise the
-            // soft limit toward that budget before constructing the tier.
-            proxenos_sandbox::backend::raise_nofile_soft_limit();
-            // env ▸ config.toml ▸ the VMM a Linux bundle ships beside this
-            // binary ▸ PATH (ADR 0023 decision 7, as built 2026-10-01).
-            let fc_binary = config::resolve_firecracker_binary(
-                std::env::var_os("PROXENOS_FIRECRACKER_BINARY"),
-                launch.firecracker_binary.as_deref(),
-                config::firecracker_beside_exe(),
-            );
-            // Guest artifacts come from the embedded, digest-pinned image
-            // (byzantion/8.2), unpacked below; the backend takes only their
-            // paths. There is no runtime path override: the embedded image is
-            // the only source, so a real sandbox always runs the guest that
-            // this build carries (an env override would run another).
-            let paths = proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
-            let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
-                state_dir: state_dir.clone(),
-                store: Arc::new(SandboxStore::new(store.pool().clone())),
-                audit: audit.clone(),
-                attribution: attribution.clone(),
-                broker: broker.clone(),
-                firecracker_binary: fc_binary.clone(),
-                guest_kernel: paths.kernel,
-                guest_rootdisk: paths.rootdisk,
-                // byzantion/8.4: the egress + inference data
-                // planes — the SAME shared proxy + sink the
-                // youki backend gets (one policy registry, one
-                // endpoint dispatch; the per-VM muxes feed them).
-                egress: Some(egress),
-                inference: Some(inference_sink.clone()),
-                // gortyn/3.3: the same door the container backend
-                // gets, fed by the `_52007` mux; the same trust
-                // stores, delivered over the control channel.
-                agent: Some(agent_sink.clone()),
-                operator_known_hosts: operator_known_hosts_sources(),
-                seat_pins: Some(seat_pin_lookup(&ssh_pins)),
-            }));
-            // Before the tier decision, and whatever it says: proxd ends no
-            // VMM when it stops, so one can outlive the run that started it,
-            // and a start without the tier would leave it running and its row
-            // ACTIVE. The pass needs neither `/dev/kvm` nor the Firecracker
-            // program (owed/release-readiness/t11/16).
-            let fc_report = fc
-                .reconcile_at_startup()
-                .await
-                .context("reconcile firecracker sandbox backend on startup")?;
-            tracing::info!(
-                probed = fc_report.probed,
-                orphaned_terminated = fc_report.orphaned_terminated,
-                "firecracker sandbox backend reconcile complete"
-            );
-            // byzantion/8.2: unpack the bundled guest image (vmlinux +
-            // rootdisk.ext4) if the embedded archive's hash differs from the
-            // on-disk `.hash`. After the pass above, since a failure here ends
-            // the start, and then nothing would end the micro-VMs of the run
-            // before. A build without the image is `NotApplicable`, and the
-            // tier stays absent.
-            let unpack = proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
-                .context("unpack bundled Firecracker guest image")?;
-            match &unpack {
-                proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
-                    tracing::info!(hash = %hash, "Firecracker guest image unpacked");
-                }
-                proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-                    tracing::info!("Firecracker guest image up-to-date");
-                }
-                proxenos_sandbox::UnpackOutcome::NotApplicable => {
-                    tracing::debug!(
-                        "Firecracker guest image: empty embedded archive (built without \
-                         PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
-                    );
-                }
-            }
-            // What the placement of a VMM asks too (`fc_cgroup::no_placement`).
-            if rustix::process::geteuid().is_root() {
-                tracing::warn!(
-                    "proxd runs as root, which is not supported: only root could use it, and \
-                     its micro-VMs would run without a memory limit on the host. Run it as your \
-                     own user (the systemd --user unit that ships with it)."
+                tracing::debug!(
+                    "Firecracker guest image: empty embedded archive (built without \
+                     PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
                 );
             }
-            // The tier is OFFERED iff the probe passes AND the image unpacked;
-            // every check runs, so an ABSENT reason names each missing
-            // prerequisite (`future/0185`).
-            let image_ready = !matches!(unpack, proxenos_sandbox::UnpackOutcome::NotApplicable);
-            match tier_decision(
-                cfg!(target_arch = "x86_64"),
-                probe_kvm(),
-                probe_binary_version(&fc_binary),
-                probe_pidfd(),
-                probe_socket_path(&state_dir),
-                image_ready,
-            ) {
-                TierDecision::Offered => {
-                    tracing::info!("firecracker (micro-VM) tier OFFERED");
-                    registry = registry.with_firecracker(fc);
-                }
-                // WARN on every arm: an operator reads this line to learn why
-                // a `NativeVm` create refuses; the reason itself says whether
-                // the host has `/dev/kvm` at all.
-                TierDecision::Absent(reason) => {
-                    tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
-                    registry = registry.with_vm_tier_absent_reason(reason);
-                }
+        }
+        // What the placement of a VMM asks too (`fc_cgroup::no_placement`).
+        if rustix::process::geteuid().is_root() {
+            tracing::warn!(
+                "proxd runs as root, which is not supported: only root could use it, and \
+                 its micro-VMs would run without a memory limit on the host. Run it as your \
+                 own user (the systemd --user unit that ships with it)."
+            );
+        }
+        // The tier is OFFERED iff the probe passes AND the image unpacked;
+        // every check runs, so an ABSENT reason names each missing
+        // prerequisite (`future/0185`).
+        let image_ready = !matches!(unpack, proxenos_sandbox::UnpackOutcome::NotApplicable);
+        match tier_decision(
+            cfg!(target_arch = "x86_64"),
+            probe_kvm(),
+            probe_binary_version(&fc_binary),
+            probe_pidfd(),
+            probe_socket_path(&state_dir),
+            image_ready,
+        ) {
+            TierDecision::Offered => {
+                tracing::info!("firecracker (micro-VM) tier OFFERED");
+                registry = registry.with_firecracker(fc);
+            }
+            // WARN on every arm: an operator reads this line to learn why
+            // a `NativeVm` create refuses; the reason itself says whether
+            // the host has `/dev/kvm` at all.
+            TierDecision::Absent(reason) => {
+                tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
+                registry = registry.with_vm_tier_absent_reason(reason);
             }
         }
 
-        let registry: Arc<dyn SandboxRegistry> = Arc::new(registry);
-        registry
+        Some(Arc::new(registry))
     };
-
-    #[cfg(target_os = "linux")]
-    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> =
-        Some(native_linux_registry);
 
     // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Composed
     // behind `Kernel::sandbox_registry` (4.7). Each VM's control
@@ -1361,23 +1274,16 @@ async fn daemon_main() -> anyhow::Result<()> {
             let attribution = Arc::new(Attribution::new());
             let paths = guest_image_paths(&state_dir);
             // Egress proxy (v1.0/3.5). Constructed over the shared
-            // capability engine + audit log and the SAME Attribution the
-            // backend uses. Unlike the Linux daemon it is deliberately NOT
-            // `bind_uds`'d: macOS egress is vsock-only (ADR-0007), so
+            // capability engine + audit log. macOS egress is vsock-only (ADR-0007):
             // `create()` installs a per-VM listener on EGRESS_VSOCK_PORT
             // for each `DnsAllowList` sandbox and routes connections here.
             let egress = Arc::new(
-                EgressProxy::new(
-                    capabilities.clone(),
-                    audit.clone(),
-                    attribution.clone(),
-                    sandbox_store.clone(),
-                )
-                .with_mesh_dial(
-                    mesh_dial_slot.clone(),
-                    shutdown.clone(),
-                    egress_work.clone(),
-                ),
+                EgressProxy::new(capabilities.clone(), audit.clone(), sandbox_store.clone())
+                    .with_mesh_dial(
+                        mesh_dial_slot.clone(),
+                        shutdown.clone(),
+                        egress_work.clone(),
+                    ),
             );
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),
@@ -1423,8 +1329,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // arm above. Each UVM's control handshake is served by a per-UVM HvSocket
     // listener the backend owns (ADR 0007 / 0013); the egress (52001) +
     // inference (52002) data-planes are per-UVM HvSocket listeners installed in
-    // create(), so EgressProxy is passed WITHOUT bind_uds — HvSocket is the
-    // bind surface, exactly as macOS passes egress without a host UDS. proxd
+    // create(), and hand their connections to the EgressProxy. proxd
     // runs elevated for HcsCreateComputeSystem; the scoped control-service SDDL
     // adds "BA" (Builtin Admins) only under PROXENOS_WINDOWS_ALLOW_ADMIN_BIND=1
     // (the M12.5a/5b seam — 5b finalizes a dedicated service account).
@@ -1455,23 +1360,18 @@ async fn daemon_main() -> anyhow::Result<()> {
             let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
             let attribution = Arc::new(Attribution::new());
             let paths = guest_image_paths(&state_dir);
-            // NOT bind_uds'd — Windows egress is HvSocket-only (the per-UVM
+            // Windows egress is HvSocket-only (the per-UVM
             // 52001 listener installed in create()), the macOS pattern. The
             // `.mesh` slot is shared for uniformity only: HCS refuses a `.mesh`
             // destination at create (gortyn/5.1 P5-9), so no Windows sandbox
             // registers a policy that reaches the branch.
             let egress = Arc::new(
-                EgressProxy::new(
-                    capabilities.clone(),
-                    audit.clone(),
-                    attribution.clone(),
-                    sandbox_store.clone(),
-                )
-                .with_mesh_dial(
-                    mesh_dial_slot.clone(),
-                    shutdown.clone(),
-                    egress_work.clone(),
-                ),
+                EgressProxy::new(capabilities.clone(), audit.clone(), sandbox_store.clone())
+                    .with_mesh_dial(
+                        mesh_dial_slot.clone(),
+                        shutdown.clone(),
+                        egress_work.clone(),
+                    ),
             );
             // M12.5b: the control-service bind SDDL is finalized. The backend
             // appends the daemon's OWN user SID at create() time (the slice-A E1
@@ -1803,9 +1703,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // explanatory WARN for forensic clarity; the real listeners are
     // installed per-VM in `NativeMacOsVmBackend::create()` (4.5c).
     //
-    // On Linux this stays None for now — the Linux entrypoint
-    // connects via the bind-mounted UDS, not vsock; QEMU-based
-    // sandboxes (future milestone) would flip this to a real bind.
+    // On Linux this stays None: a Firecracker guest's vsock dial
+    // arrives on that VM's own mux socket, which the backend binds
+    // in `create()`.
     #[cfg(target_os = "macos")]
     let vsock_listener = match Listener::bind_vsock(2, 52000).await {
         Ok(l) => {
@@ -3692,40 +3592,6 @@ mod nofile_tests {
             }
             assert_eq!(set.map(|set| set.current), expected.map(Some), "{case}");
         }
-    }
-
-    /// The base-image wipe runs inside the Linux block, after the native
-    /// reconcile's kill pass over the daemon-restart survivors, so a survivor
-    /// cannot re-lock a directory under it (owed/release-readiness/t7/02).
-    #[test]
-    fn main_wipes_the_base_image_after_the_native_reconcile() {
-        let main = super::main_rs_code();
-        let body = &main[main.find("async fn daemon_main()").expect("main")..];
-        // Up to main's closing brace, so this test's own literals don't count.
-        let body = &body[..body.find("\n}\n").expect("the end of main")];
-        let linux = body
-            .find("let native_linux_registry = {")
-            .expect("main builds the native Linux backend");
-        let reconcile = body
-            .find(".context(\"reconcile native sandbox backend on startup\")")
-            .expect("main reconciles the native backend");
-        let unpack = body
-            .find("proxenos_sandbox::unpack_if_needed(&state_dir)")
-            .expect("main unpacks the base image");
-        assert_eq!(
-            body.matches("proxenos_sandbox::unpack_if_needed(").count(),
-            1,
-            "one base-image unpack"
-        );
-        // The block's closing `};` is the first at its own 4-space indent.
-        let linux_end = linux
-            + body[linux..]
-                .find("\n    };")
-                .expect("the native Linux block ends");
-        assert!(
-            linux < reconcile && reconcile < unpack && unpack < linux_end,
-            "the unpack follows the native reconcile, inside the Linux block"
-        );
     }
 
     /// The raise runs before the store opens and before the IPC listener

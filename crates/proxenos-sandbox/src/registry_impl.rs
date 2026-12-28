@@ -4,22 +4,19 @@
 //! [`SandboxRegistryImpl`] — milestone 4.7 composition of the host-OS
 //! native backend behind the [`SandboxRegistry`] trait.
 //!
-//! The per-target native backends are `cfg`-mutually-exclusive
-//! (`NativeLinuxBackend` on Linux, `NativeMacOsVmBackend` on macOS —
-//! plain text since each type exists only on its own target), so the
-//! registry holds the host-OS backend behind a per-target type
-//! alias rather than a
-//! `dyn` operations trait — trait-object dispatch would buy nothing
+//! Each target has exactly one backend, a VM one (ADR 0039):
+//! `FirecrackerBackend` on Linux, `NativeMacOsVmBackend` on macOS,
+//! `NativeWindowsVmBackend` on Windows — plain text since each type exists
+//! only on its own target. So the registry holds the concrete type rather than
+//! a `dyn` operations trait — trait-object dispatch would buy nothing
 //! and would force the macOS backend off its `self: &Arc<Self>`
 //! `create` receiver. Per CLAUDE.md "no premature abstraction".
 //!
-//! byzantion/8.1 (ADR 0023) makes Linux the FIRST runtime two-backend
-//! target: beside the youki `native` backend, an `Option`al
-//! `FirecrackerBackend` (absent when the daemon's startup probe finds
-//! no KVM / no pinned binary) carries the separate-kernel tier.
-//! Composition stays kind-keyed `match` dispatch at the call sites —
-//! both backends are concrete types, no `dyn`, per the PRD's ledger 3
-//! (revisit trigger: a third same-target backend).
+//! On Linux the backend is an `Option`: it is absent when the daemon's startup
+//! probe finds no KVM or no pinned binary (byzantion/8.1, ADR 0023), and a
+//! create then refuses `unavailable`. A row of a kind that this build has no
+//! backend for (a container that an earlier proxd made) is listed, and every
+//! operation on an active one is a `KindMismatch`.
 //!
 //! This module is gated to `any(target_os = "linux", target_os =
 //! "macos")`; a hypothetical port without a native backend gets no
@@ -41,16 +38,16 @@ use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
-use crate::backend::NativeLinuxBackend as NativeBackend;
+use crate::backend::FirecrackerBackend as NativeBackend;
 #[cfg(target_os = "macos")]
 use crate::backend::NativeMacOsVmBackend as NativeBackend;
 #[cfg(target_os = "windows")]
 use crate::backend::NativeWindowsVmBackend as NativeBackend;
 
-/// The concrete [`SandboxKind`] of this host's native backend, used for the
-/// [`SandboxError::KindMismatch`] `expected` field.
+/// The one [`SandboxKind`] this host's backend serves; any other is a
+/// [`SandboxError::KindMismatch`].
 #[cfg(target_os = "linux")]
-const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeLinux;
+const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeLinuxVm;
 #[cfg(target_os = "macos")]
 const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeMacOsVm;
 #[cfg(target_os = "windows")]
@@ -59,7 +56,7 @@ const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeWindowsVm;
 /// The single [`SandboxRegistry`] implementation: kind-based dispatch
 /// over the host-OS native backend, `get`/`list` over the shared
 /// [`SandboxStore`], and peer attribution over the shared
-/// [`Attribution`] (the same instance the backend registers PIDs
+/// [`Attribution`] (the same instance the backend registers guests
 /// into).
 ///
 /// Startup reconciliation is **not** on this surface — the daemon
@@ -67,13 +64,13 @@ const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeWindowsVm;
 /// registry is consulted (the orphan-all logic lives in the backend).
 #[derive(Debug)]
 pub struct SandboxRegistryImpl {
+    #[cfg(not(target_os = "linux"))]
     native: Arc<NativeBackend>,
-    /// The separate-kernel tier (byzantion/8.1): present iff the
-    /// daemon's startup probe passed AND guest artifacts resolved.
-    /// `None` = the tier is absent and `NativeVm` requests refuse
-    /// `unavailable`.
+    /// The Firecracker backend: present iff the daemon's startup probe
+    /// passed AND guest artifacts resolved. `None` = the tier is absent and
+    /// `NativeVm` requests refuse `unavailable`.
     #[cfg(target_os = "linux")]
-    vm: Option<Arc<crate::backend::FirecrackerBackend>>,
+    vm: Option<Arc<NativeBackend>>,
     /// The probe finding when the tier is absent, threaded into the
     /// refusal so the error names the missing prerequisite.
     #[cfg(target_os = "linux")]
@@ -85,10 +82,8 @@ pub struct SandboxRegistryImpl {
 impl SandboxRegistryImpl {
     /// Compose a registry over the host-OS `native` backend, a
     /// `store` cloned from the same pool the backend uses, and the
-    /// **same** `attribution` the backend registers sandbox PIDs into.
-    /// On Linux the micro-VM tier starts absent; the daemon wiring
-    /// adds it via `with_firecracker` (cfg-gated with the tier, so no
-    /// doc link on non-Linux builds) when the probe passes.
+    /// **same** `attribution` the backend registers its guests into.
+    #[cfg(not(target_os = "linux"))]
     pub fn new(
         native: Arc<NativeBackend>,
         store: SandboxStore,
@@ -96,9 +91,19 @@ impl SandboxRegistryImpl {
     ) -> Self {
         Self {
             native,
-            #[cfg(target_os = "linux")]
+            store,
+            attribution,
+        }
+    }
+
+    /// Compose a registry over a `store` cloned from the same pool the
+    /// backend uses, and the **same** `attribution` the backend registers its
+    /// guests into. The micro-VM tier starts absent; the daemon wiring adds it
+    /// via [`Self::with_firecracker`] when the probe passes.
+    #[cfg(target_os = "linux")]
+    pub fn new(store: SandboxStore, attribution: Arc<Attribution>) -> Self {
+        Self {
             vm: None,
-            #[cfg(target_os = "linux")]
             vm_absent_reason: None,
             store,
             attribution,
@@ -108,7 +113,7 @@ impl SandboxRegistryImpl {
     /// Offer the separate-kernel tier: `SandboxKindRequest::NativeVm`
     /// dispatches to this backend (byzantion/8.1).
     #[cfg(target_os = "linux")]
-    pub fn with_firecracker(mut self, vm: Arc<crate::backend::FirecrackerBackend>) -> Self {
+    pub fn with_firecracker(mut self, vm: Arc<NativeBackend>) -> Self {
         self.vm = Some(vm);
         self
     }
@@ -123,32 +128,39 @@ impl SandboxRegistryImpl {
     }
 
     /// Honor the trait's documented `KindMismatch` contract before
-    /// delegating to a native backend that only knows native
-    /// sandboxes: look the row up, return [`SandboxError::NotFound`]
-    /// for unknown ids and [`SandboxError::KindMismatch`] for WASM
-    /// sandboxes. (Unreachable until 4.6 can create WASM rows; wired
-    /// now so the registry is the layer that discriminates kind.)
-    /// Returns the row's kind so the Linux call sites can route
-    /// between the two resident backends (byzantion/8.1).
+    /// delegating to the backend: look the row up, return
+    /// [`SandboxError::NotFound`] for unknown ids and
+    /// [`SandboxError::KindMismatch`] for a row of any other kind than this
+    /// host's (a WASM one, or a container's from before ADR 0039).
     async fn ensure_native(
         &self,
         sandbox_id: SandboxId,
         operation: &'static str,
-    ) -> Result<SandboxKind, SandboxError> {
+    ) -> Result<(), SandboxError> {
         match self.store.get_sandbox(sandbox_id).await? {
             None => Err(SandboxError::NotFound),
-            Some(record) => match record.sandbox.kind {
-                kind @ (SandboxKind::NativeLinux
-                | SandboxKind::NativeLinuxVm
-                | SandboxKind::NativeMacOsVm
-                | SandboxKind::NativeWindowsVm) => Ok(kind),
-                SandboxKind::WasmInstance => Err(SandboxError::KindMismatch {
-                    operation,
-                    expected: HOST_NATIVE_KIND,
-                    actual: SandboxKind::WasmInstance,
-                }),
-            },
+            Some(record) if record.sandbox.kind == HOST_NATIVE_KIND => Ok(()),
+            Some(record) => Err(SandboxError::KindMismatch {
+                operation,
+                expected: HOST_NATIVE_KIND,
+                actual: record.sandbox.kind,
+            }),
         }
+    }
+
+    /// The backend for a row that [`Self::ensure_native`] let through.
+    #[cfg(not(target_os = "linux"))]
+    fn backend(&self) -> Result<&Arc<NativeBackend>, SandboxError> {
+        Ok(&self.native)
+    }
+
+    /// The backend for a row that [`Self::ensure_native`] let through. On a
+    /// tier-less daemon such a row has no live channel by construction (the
+    /// startup reconcile ends its VMM, also where it could not close the row),
+    /// so `NotFound` is the honest answer there.
+    #[cfg(target_os = "linux")]
+    fn backend(&self) -> Result<&Arc<NativeBackend>, SandboxError> {
+        self.vm.as_ref().ok_or(SandboxError::NotFound)
     }
 }
 
@@ -370,20 +382,8 @@ impl SandboxRegistry for SandboxRegistryImpl {
         command: ExecCommand,
         stop: ExecStop,
     ) -> Result<ExecutionReport, SandboxError> {
-        let _kind = self.ensure_native(sandbox_id, "exec_in").await?;
-        // byzantion/8.1: kind-keyed routing between the two resident
-        // Linux backends. A `NativeLinuxVm` row on a tier-less daemon
-        // has no live channel by construction (the startup reconcile ends
-        // its VMM, also where it could not close the row), so `NotFound`
-        // is the honest answer there.
-        #[cfg(target_os = "linux")]
-        if _kind == SandboxKind::NativeLinuxVm {
-            return match &self.vm {
-                Some(vm) => vm.exec_in_until(pass, sandbox_id, command, stop).await,
-                None => Err(SandboxError::NotFound),
-            };
-        }
-        self.native
+        self.ensure_native(sandbox_id, "exec_in").await?;
+        self.backend()?
             .exec_in_until(pass, sandbox_id, command, stop)
             .await
     }
@@ -394,15 +394,8 @@ impl SandboxRegistry for SandboxRegistryImpl {
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let _kind = self.ensure_native(sandbox_id, "attach_in").await?;
-        #[cfg(target_os = "linux")]
-        if _kind == SandboxKind::NativeLinuxVm {
-            return match &self.vm {
-                Some(vm) => vm.attach_in(pass, sandbox_id, command).await,
-                None => Err(SandboxError::NotFound),
-            };
-        }
-        self.native.attach_in(pass, sandbox_id, command).await
+        self.ensure_native(sandbox_id, "attach_in").await?;
+        self.backend()?.attach_in(pass, sandbox_id, command).await
     }
 
     async fn invoke_wasm(
@@ -424,15 +417,8 @@ impl SandboxRegistry for SandboxRegistryImpl {
         sandbox_id: SandboxId,
         signal: Signal,
     ) -> Result<(), SandboxError> {
-        let _kind = self.ensure_native(sandbox_id, "signal").await?;
-        #[cfg(target_os = "linux")]
-        if _kind == SandboxKind::NativeLinuxVm {
-            return match &self.vm {
-                Some(vm) => vm.signal(pass, sandbox_id, signal).await,
-                None => Err(SandboxError::NotFound),
-            };
-        }
-        self.native.signal(pass, sandbox_id, signal).await
+        self.ensure_native(sandbox_id, "signal").await?;
+        self.backend()?.signal(pass, sandbox_id, signal).await
     }
 
     async fn destroy(
@@ -441,30 +427,43 @@ impl SandboxRegistry for SandboxRegistryImpl {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        // Kind-agnostic + idempotent per the trait contract; unknown
-        // rows delegate to the host backend, which no-ops. On Linux a
-        // `NativeLinuxVm` row routes to the Firecracker backend
-        // (byzantion/8.1). The startup reconcile closes the rows of its
-        // kind with or without the tier, so on a tier-less daemon a closed
-        // row keeps the idempotent Ok(()). A row that is still ACTIVE there
-        // is one the reconcile could not close: nothing here can stop or
-        // observe its VMM, so that is an error, never a success.
-        #[cfg(target_os = "linux")]
-        if let Some(record) = self.store.get_sandbox(sandbox_id).await?
-            && record.sandbox.kind == SandboxKind::NativeLinuxVm
+        // Idempotent per the trait contract. A row of another kind than this
+        // host's has no backend here: a closed one keeps the Ok(()), and an
+        // ACTIVE one is an error, never a success, since nothing here can stop
+        // or observe it.
+        let record = self.store.get_sandbox(sandbox_id).await?;
+        if let Some(record) = &record
+            && record.sandbox.kind != HOST_NATIVE_KIND
         {
-            return match &self.vm {
-                Some(vm) => vm.destroy(pass, sandbox_id, reason).await,
-                None if record.sandbox.terminated_at.is_some() => Ok(()),
-                None => Err(SandboxError::TierUnavailable(format!(
-                    "sandbox {sandbox_id} is still listed as active, and without the \
-                     micro-VM tier ({}) this daemon cannot stop it; restart proxd, which \
-                     ends it at startup",
-                    self.vm_absent_reason.as_deref().unwrap_or("not offered")
-                ))),
+            return match record.sandbox.terminated_at {
+                Some(_) => Ok(()),
+                None => Err(SandboxError::KindMismatch {
+                    operation: "destroy",
+                    expected: HOST_NATIVE_KIND,
+                    actual: record.sandbox.kind,
+                }),
             };
         }
-        self.native.destroy(pass, sandbox_id, reason).await
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.native.destroy(pass, sandbox_id, reason).await
+        }
+        // The startup reconcile closes the rows of its kind with or without
+        // the tier, so on a tier-less daemon a closed row keeps the idempotent
+        // Ok(()). A row that is still ACTIVE there is one the reconcile could
+        // not close: the same error-never-a-success rule.
+        #[cfg(target_os = "linux")]
+        match (&self.vm, record) {
+            (_, None) => Ok(()),
+            (Some(vm), Some(_)) => vm.destroy(pass, sandbox_id, reason).await,
+            (None, Some(record)) if record.sandbox.terminated_at.is_some() => Ok(()),
+            (None, Some(_)) => Err(SandboxError::TierUnavailable(format!(
+                "sandbox {sandbox_id} is still listed as active, and without the \
+                 micro-VM tier ({}) this daemon cannot stop it; restart proxd, which \
+                 ends it at startup",
+                self.vm_absent_reason.as_deref().unwrap_or("not offered")
+            ))),
+        }
     }
 
     async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
@@ -485,15 +484,7 @@ impl SandboxRegistry for SandboxRegistryImpl {
             .collect())
     }
 
-    async fn attribute_connection(&self, pid: i32) -> Option<SandboxId> {
-        self.attribution.lookup_pid(pid).await
-    }
-
     async fn attribute_connection_vsock(&self, cid: u32) -> Option<SandboxId> {
-        // The youki backend attributes by PID and never populates the
-        // vsock map; since byzantion/8.1 the Firecracker backend
-        // registers CIDs here, so this returns `Some` on Linux for
-        // the first time (the ADR 0023 prediction — no trait change).
         self.attribution.lookup_vsock(cid).await
     }
 

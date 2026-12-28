@@ -1,0 +1,10 @@
+diff --git a/ee/crates/proxenos-entitlementd/migrations/0003_basic_registrations.sql b/ee/crates/proxenos-entitlementd/migrations/0003_basic_registrations.sql
+index 0921a469e..fa1507ba8 100644
+--- a/ee/crates/proxenos-entitlementd/migrations/0003_basic_registrations.sql
++++ b/ee/crates/proxenos-entitlementd/migrations/0003_basic_registrations.sql
+@@ -17,4 +17,4 @@ CREATE TABLE basic_registrations (
+     root_pub_hash TEXT    NOT NULL PRIMARY KEY,
+     -- Unix seconds, EXCLUSIVE: the registration is live while now < expires_at.
+     expires_at    INTEGER NOT NULL
+-) WITHOUT ROWID;
++);

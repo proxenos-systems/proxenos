@@ -7,7 +7,7 @@
 //! carries [`Mount::InferenceSocket`](crate::spec::Mount::InferenceSocket)
 //! gets:
 //!
-//! - **Constants** both backends and the recipe-side `proxenos://broker`
+//! - **Constants** the backends and the recipe-side `proxenos://broker`
 //!   translation agree on. One number — [`INFERENCE_PORT`] — names the
 //!   channel everywhere: it is the third per-VM vsock port on AVF
 //!   (alongside control 52000 + egress 52001) *and* the in-guest
@@ -16,8 +16,7 @@
 //! - **[`InferenceConnectionSink`]** — the seam the daemon injects into
 //!   the sandbox backends (the `EgressProxy`-injection precedent, same
 //!   arrow: sandbox ← daemon → endpoint). Backends accept channel
-//!   connections (Linux: the per-sandbox `inference.sock` UDS; AVF: the
-//!   per-VM vsock listener) and push them through the per-sandbox
+//!   connections on the per-VM listener and push them through the per-sandbox
 //!   [`InferenceChannelHandle`]; the daemon's implementation serves the
 //!   inference HTTP API over them with structural `sandbox:<id>`
 //!   attribution. The sink never sees the egress proxy and the egress
@@ -26,8 +25,7 @@
 //!
 //! There is **no handshake on the channel** — like the egress port, the
 //! guest never asserts an identity on it: the daemon attributes by the
-//! per-sandbox listener (the UDS file / the per-VM vsock listener), so
-//! there is no claim to bind (the v1.0/3.5 invariant's reasoning,
+//! per-VM listener, so there is no claim to bind (the v1.0/3.5 invariant's reasoning,
 //! verbatim).
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -56,12 +54,6 @@ pub const INFERENCE_QUEUE_DEPTH: usize = 16;
 /// `proxenos-agent-entrypoint` (which deliberately does not depend on
 /// this crate).
 pub const INFERENCE_GUEST_ADDR: &str = "127.0.0.1:52002";
-
-/// File name of the per-sandbox inference UDS on native-Linux. Bound
-/// inside the per-sandbox control directory, so the `DaemonSocket`
-/// directory bind carries it into the guest at
-/// `/run/proxenos/inference.sock` (the `egress.sock` precedent).
-pub const INFERENCE_SOCKET_FILENAME: &str = "inference.sock";
 
 /// Env var the backends inject (literal) when the channel is wired; its
 /// value is [`INFERENCE_GUEST_ADDR`]. Both gates the entrypoint's pump

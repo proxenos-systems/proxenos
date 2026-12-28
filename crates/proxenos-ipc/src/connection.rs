@@ -136,18 +136,14 @@ impl Connection {
         Ok(Self::from_parts(stream, peer))
     }
 
-    /// Wrap a server-side Unix stream accepted from a per-sandbox
-    /// control-channel listener — the Linux analogue of
-    /// [`Self::from_owned_vsock_fd`] (4.5c). Reads the connecting
-    /// peer's `SO_PEERCRED` into [`PeerInfo`]; `pid` is what the
-    /// backend's `accept_control_handshake` consults for its
-    /// peer-PID attribution check.
+    /// Wrap one end of a connected Unix stream, with the peer's
+    /// `SO_PEERCRED` in [`PeerInfo`]. Tests build a connection from a
+    /// socket pair with it; no listener of proxd calls it since the
+    /// Linux container tier went (ADR 0039).
     ///
     /// Unlike the daemon's shared [`crate::Listener`], this performs
-    /// **no** UID verification: a per-sandbox listener's origin is
-    /// structural (only the owning sandbox's bind-mount can reach the
-    /// socket — ADR 0007), and the handshake is authorized by the
-    /// `SandboxControlHello` nonce, not by peer UID.
+    /// **no** UID verification, so a listener must not serve a peer
+    /// through it without a check of its own.
     #[cfg(unix)]
     pub fn from_uds_server(stream: UnixStream) -> Result<Self, IpcError> {
         let peer = crate::peer::read_peer_info(&stream)?;

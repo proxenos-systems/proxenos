@@ -165,8 +165,7 @@ pub(crate) fn guest_env_literals(
         }
     }
 
-    // The proxy env the container tier's `oci_spec` puts in the OCI process
-    // env: `PROXENOS_EGRESS_PROXY` addresses the in-guest relay's loopback
+    // The proxy env: `PROXENOS_EGRESS_PROXY` addresses the in-guest relay's loopback
     // bind and gates its startup; the `http(s)_proxy` vars are what harness
     // HTTP clients read. Guest-loopback must NEVER route through the relay
     // (the v1.0/7.4 AVF flagship: claude honours `http_proxy` even for
@@ -211,7 +210,7 @@ pub(crate) fn guest_env_literals(
     }
     // gortyn/3.3: `PROXENOS_AGENT_LISTEN` gates the entrypoint's relay arm
     // and names the guest socket it binds; `SSH_AUTH_SOCK` points every exec
-    // child at it. Retain-then-push (the container tier's shape) so each
+    // child at it. Retain-then-push so each
     // name appears exactly once — a caller-supplied `SSH_AUTH_SOCK` was
     // already refused at the daemon door; this is belt-and-braces.
     if channels.agent {
@@ -243,12 +242,8 @@ pub(crate) fn guest_env_literals(
 /// surfaces are the tmpfs mounts and (byzantion/9.3) the writable-`Bind`
 /// 9p-share mountpoints.
 ///
-/// This deliberately does NOT reuse the container tier's
-/// `landlock::compute_paths`: that helper pushes `/run/proxenos` into the
-/// RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because on
-/// the container tier those are realized as real bind-mounts that CREATE
-/// the directory. On the micro-VM tier they are vsock channels, NOT
-/// filesystem mounts. Every path emitted here is one the FC guest actually
+/// `Mount::DaemonSocket` and `Mount::InferenceSocket` add nothing: they are
+/// vsock channels, NOT filesystem mounts. Every path emitted here is one the FC guest actually
 /// has at landlock time — a grant on a path the guest lacks would make the
 /// entrypoint's `PathFd::new` fail FATALLY (`exit 64`): `/` is the rootfs,
 /// each tmpfs is mounted (at a pre-baked guest mountpoint) before the
@@ -309,29 +304,25 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
 
 /// The Firecracker guest's `/tmp`. The rootdisk is read-only (`EROFS`), so
 /// without a tmpfs here nothing in the guest can create a file or socket in
-/// `/tmp` — tmux's server socket (`sandbox attach --tmux`) among them. The
-/// container tier mounts a `/tmp` tmpfs in its OCI spec; this is that
-/// tmpfs on this tier, mounted by the same pre-MAC prelude as the run dir.
+/// `/tmp` — tmux's server socket (`sandbox attach --tmux`) among them. It is
+/// mounted by the same pre-MAC prelude as the run dir.
 /// The AVF and HCS guests do not get one (AVF's tmux socket lives in its
 /// writable `/run`).
 pub(crate) const GUEST_TMP_DIR: &str = "/tmp";
 
-/// The `/tmp` tmpfs's `size=` on both Linux tiers (this tier's prelude
-/// token, the container tier's OCI mount): half the sandbox's memory,
+/// The `/tmp` tmpfs's `size=` in the prelude token: half the sandbox's memory,
 /// which is what the kernel gives an unsized tmpfs, with a 1 MiB floor
-/// (`size=0` would mean unlimited). Stated rather than assumed: here the
-/// guest's RAM bounds it, on the container tier the memory cgroup does,
-/// and there tmpfs pages outlive an OOM kill until destroy, so half the
-/// limit is all `/tmp` can hold onto. Allocated lazily, like every tmpfs.
+/// (`size=0` would mean unlimited). Stated rather than assumed: the
+/// guest's RAM bounds it. Allocated lazily, like every tmpfs.
 pub(crate) fn guest_tmp_tmpfs_bytes(memory_bytes: u64) -> u64 {
     (memory_bytes / 2).max(1 << 20)
 }
 
 /// Whether a spec mount (a tmpfs, or a Bind of either mode) is at or under
-/// `/tmp`. Then the platform's `/tmp` stays out of the landlock RW set on
-/// both Linux tiers: a `/tmp` rule would cover every mount beneath it
+/// `/tmp`. Then the platform's `/tmp` stays out of the Firecracker guest's
+/// landlock RW set: a `/tmp` rule would cover every mount beneath it
 /// (landlock rules are a union down the hierarchy), and each of those
-/// names its own path instead. On this tier the backend's `/tmp` tmpfs is
+/// names its own path instead. The backend's `/tmp` tmpfs is
 /// not added either: mounted after the spec's mounts, it would hide them.
 ///
 /// Lexical, by path component (`/tmpdata` is not under `/tmp`). It does

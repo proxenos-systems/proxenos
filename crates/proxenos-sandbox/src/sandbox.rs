@@ -22,7 +22,8 @@ use time::OffsetDateTime;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SandboxKind {
-    /// `youki`-managed OCI container on Linux or WSL2.
+    /// A Linux container, in stored rows only: the tier was removed (ADR
+    /// 0039), and nothing creates one.
     NativeLinux,
     /// Firecracker micro-VM on native Linux — the capability-scoped
     /// separate-kernel tier (byzantion/8.1, ADR 0023). Tier-named,
@@ -76,7 +77,7 @@ pub enum TerminationReason {
     /// (WASM-only).
     Epoch,
     /// The backend itself reported an internal failure that ended
-    /// the sandbox (e.g., libcontainer hook failed, VZ host failure).
+    /// the sandbox (e.g., a VZ host failure).
     BackendError(String),
     /// The daemon shut down while the sandbox was still alive; the
     /// supervisor cascade-terminated all live sandboxes.

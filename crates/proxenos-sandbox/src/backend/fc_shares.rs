@@ -2625,7 +2625,7 @@ mod tests {
 
     /// The landlock layer in isolation: a self-restricted thread reads an
     /// in-root file but is refused an out-of-root path. Gated on the ABI
-    /// probe, matching the youki-tier tests.
+    /// probe.
     #[test]
     fn landlock_confines_the_serving_thread() {
         if defer_without_landlock("landlock_confines_the_serving_thread") {
@@ -2812,6 +2812,22 @@ mod tests {
         std::fs::write(base.path().join("file"), b"x").unwrap();
         std::os::unix::fs::symlink(&folder, base.path().join("link")).unwrap();
         std::os::unix::fs::symlink(base.path(), base.path().join("above")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(base.path().join("socket")).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            base.path().join("pipe"),
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        let closed = base.path().join("closed");
+        std::fs::create_dir_all(closed.join("inner")).unwrap();
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
 
         let leads_to =
             format!("it is a link to {folder:?}. Proxenos does not follow this link. If you made");
@@ -2826,12 +2842,21 @@ mod tests {
             ("above/folder", Some(above.as_str())),
             ("missing", Some("cannot be opened")),
             ("file", Some("is not a folder")),
+            ("socket", Some("is not a folder")),
+            ("pipe", Some("is not a folder")),
+            ("/dev/null", Some("is not a folder")),
+            ("closed/inner", Some("cannot be opened")),
             ("link", Some(leads_to.as_str())),
             ("link/", Some(leads_to.as_str())),
             ("link/.", Some(leads_to.as_str())),
         ];
-        for (name, refusal) in cases {
-            let got = open_share_root(&base.path().join(name));
+        let got = cases.map(|(name, _)| open_share_root(&base.path().join(name)));
+        mode(0o700);
+        for ((name, refusal), got) in cases.into_iter().zip(got) {
+            // The mode of a folder does not stop root.
+            if name == "closed/inner" && rustix::process::geteuid().is_root() {
+                continue;
+            }
             match (refusal, got) {
                 (None, Ok(_)) => {}
                 (Some(why), Err(SandboxError::InvalidSpec(said))) => {

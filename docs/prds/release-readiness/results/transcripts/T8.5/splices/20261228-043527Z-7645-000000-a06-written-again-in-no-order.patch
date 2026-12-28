@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..ea2cb1692 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -201,7 +201,7 @@ impl SqliteSubscriptionRepo {
+             .await?;
+         // Held here and not in a temporary table, which SQLite may put in a file.
+         let rows: Vec<(String, i64)> = sqlx::query_as(
+-            "SELECT root_pub_hash, expires_at FROM basic_registrations ORDER BY root_pub_hash",
++            "SELECT root_pub_hash, expires_at FROM basic_registrations ORDER BY random()",
+         )
+         .fetch_all(&mut *tx)
+         .await?;

@@ -7,8 +7,7 @@
 # crate graduates on a keep decision (see
 # docs/spikes/context-delta-transport.md → "Graduation path").
 #
-# Quarantine pattern mirrors spikes/iroh-mesh (and before it
-# crates/proxenos-sandbox/tests/fixtures/seccomp-probe). Built explicitly:
+# Quarantine pattern mirrors spikes/iroh-mesh. Built explicitly:
 #
 #   cd spikes/context-delta && cargo build && cargo test
 #

@@ -37,12 +37,10 @@ message SandboxControlFrame {
     PtyResize pty_resize = 15;
     PtyClose pty_close = 16;
     // gortyn/3.3: the SSH client plumbing for the VM tiers, daemon ->
-    // entrypoint. The container tier gets the same two files by a
-    // read-only bind of its control directory; a VM has no such bind.
+    // entrypoint.
     SshClientFiles ssh_client_files = 17;
     // gortyn/6.2: the brokered agent's refusal notice for the VM
-    // tiers, daemon -> entrypoint. The container tier gets the same file
-    // through its read-only control-directory bind.
+    // tiers, daemon -> entrypoint.
     AgentRefusalNotice agent_refusal_notice = 18;
     // release-readiness harness image: before a stop's kill, the daemon
     // asks the entrypoint to `syncfs` every harness-image mount and waits,
@@ -55,8 +53,7 @@ message SandboxControlFrame {
     // entrypoint (HCS's guest has no writable run dir yet, so none is sent
     // there: owed/release-readiness/t13/52). Its own
     // tag, never tag 18's: one file per plane, so an egress refusal can never
-    // replace the SSH notice. The container tier gets the same file through
-    // its read-only control-directory bind.
+    // replace the SSH notice.
     EgressRefusalNotice egress_refusal_notice = 21;
     // Tags 22+ unallocated.
     //
@@ -169,7 +166,7 @@ message ShutdownRequest {}
 // Daemon → entrypoint: deliver credential-derived environment
 // variables AFTER the handshake (H.3 of v1-prelim-housekeeping
 // closes the oci_spec env zeroization gap by moving credential
-// values off the create-time OCI spec/AVF cmdline path and onto
+// values off the create-time cmdline path and onto
 // this post-handshake frame). The entrypoint applies each entry
 // via `setenv(2)` so children spawned through subsequent
 // `ExecRequest` frames inherit the credentials.
@@ -241,7 +238,7 @@ message PtyClose {
 // for the VM tiers — the `ssh_config` stanza that routes OpenSSH through
 // the egress proxy and the `known_hosts` DERIVED from the operator's
 // trust store (ADR 0037; `proxenos-sandbox/src/ssh_plumbing.rs` renders
-// both, byte-identical to the container tier's files). Sent once per
+// both). Sent once per
 // sandbox at the `CredentialEnv` point of the handshake — after
 // `CredentialEnv`, before the channel is exposed to `exec_in` — so every
 // exec sees the files or sees neither.
@@ -273,11 +270,11 @@ message SshClientFiles {
 // carries no text, so this file (and the pointer in a human-in-loop key's
 // comment) is how an agent in the sandbox learns why it was refused.
 //
-// `line` is the file's exact content, its trailing newline included —
-// byte-identical to the container tier's file: since future/0214 one line for
-// each (key, reason) refused, the newest first, where all keys without lines
-// of their own share one line per reason (docs/architecture/invariants.md; the
-// field keeps the name it had when the file held one line),
+// `line` is the file's exact content, its trailing newline included: since
+// future/0214 one line for each (key, reason) refused, the newest first, where
+// all keys without lines of their own share one line per reason
+// (docs/architecture/invariants.md; the field keeps the name it had when the
+// file held one line),
 // `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
 // fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every
 // field is a registered string or a fixed gloss; no guest byte but the
@@ -303,8 +300,7 @@ message AgentRefusalNotice {
 // 0644). The file is absent until the first egress refusal. Its own file, so
 // a background egress refusal never replaces the SSH notice.
 //
-// `content` is the file's exact content — byte-identical to the container
-// tier's file: one line per (host group, reason), each
+// `content` is the file's exact content: one line per (host group, reason), each
 // `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<host group id or
 // unlisted> reason=<registered> meaning="<fixed gloss>"`, newline-terminated,
 // in a fixed key order. Every field is a registered string, a closed group id

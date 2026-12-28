@@ -1,0 +1,13 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_store.rs b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+index 6c7e4f4a3..58a2aac3c 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_store.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_store.rs
+@@ -228,7 +228,7 @@ impl SqliteSubscriptionRepo {
+             return Err(StoreError::RegistrationsLost);
+         }
+         tx.commit().await?;
+-        Ok(self.truncate_wal().await)
++        Ok(true)
+     }
+ }
+ 

@@ -175,9 +175,6 @@ windows-service.workspace = true
 
 [dev-dependencies]
 proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
-# gortyn/6.2: the door-order pin holds a container refusal notice's writer
-# (P6-9); the seam exists only behind this dev-only feature.
-proxenos-sandbox = { workspace = true, features = ["test-seams"] }
 # gortyn/8.2: the key-holding seat's suites stand a process-owned pipe in for
 # the operator's agent on the Windows lane; the helper exists only behind this
 # dev-only feature.

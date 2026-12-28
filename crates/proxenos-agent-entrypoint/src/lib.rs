@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Proxenos agent entrypoint: PID 1 of every native-Linux sandbox.
+//! Proxenos agent entrypoint: PID 1 of every sandbox's Linux guest.
 //!
 //! The real logic lives in the `linux` module (Linux-only); `main.rs`
 //! is a thin shim that calls `run` (cfg-gated with the module, so no
@@ -26,27 +26,17 @@
 
 /// The canonical in-guest seccomp allow-list, by syscall NAME.
 ///
-/// This is the single source of truth for the allow-list *names* on the
-/// entrypoint side of the boundary. Two lockstep tests keep it honest:
+/// This is the single source of truth for the allow-list *names*. This
+/// crate's `seccomp_filter` tests (Linux-only) assert that the
+/// x86_64-resolvable subset plus the known-x86_64-absent names together
+/// account for exactly this list — so a name added here is either given a
+/// `libc::SYS_*` number or explicitly classified as x86_64-absent.
 ///
-/// - `proxenos-sandbox`'s `seccomp::tests` asserts this set equals the
-///   OCI-path allow-list `seccomp::allowed_syscalls()` — so the container
-///   tier (libseccomp via the OCI spec) and the micro-VM tier (this crate's
-///   in-guest `seccomp_filter`) can never drift apart.
-/// - This crate's own `seccomp_filter` tests (Linux-only) assert that the
-///   x86_64-resolvable subset plus the known-x86_64-absent names together
-///   account for exactly this list — so a name added here is either given a
-///   `libc::SYS_*` number or explicitly classified as x86_64-absent.
-///
-/// The names mirror `crates/proxenos-sandbox/src/backend/seccomp.rs`'s
-/// `allowed_syscalls()` verbatim (a name leaves only by a recorded
-/// tightening: future/0159 moved `clone` to the conditional rule both
-/// filters give it, keyed on [`CLONE_NAMESPACE_FLAGS`]; the lockstep test is
-/// the guard). The entrypoint applies this same allow-list itself inside a
-/// Firecracker micro-VM guest, where there is no OCI runtime to install the
-/// filter (byzantion/8.2, ADR 0023 decision 5 — the full in-guest MAC
-/// stack). On the container tier libcontainer/youki applies the equivalent
-/// filter from the OCI spec, so the entrypoint does NOT self-apply there.
+/// `clone` is not a name here: it has a conditional rule of its own, keyed on
+/// [`CLONE_NAMESPACE_FLAGS`] (future/0159). The entrypoint applies the list
+/// itself inside a Firecracker micro-VM guest, where there is no OCI runtime
+/// to install the filter (byzantion/8.2, ADR 0023 decision 5 — the full
+/// in-guest MAC stack).
 pub const SECCOMP_ALLOWLIST: &[&str] = &[
     "execve",
     "execveat",
@@ -335,7 +325,7 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 
 /// The seven `CLONE_NEW*` flags of legacy `clone(2)`: `NEWNS` (0x0002_0000),
 /// `NEWCGROUP`, `NEWUTS`, `NEWIPC`, `NEWUSER`, `NEWPID` and `NEWNET`
-/// (0x0200_0000 through 0x4000_0000). Both Linux seccomp filters allow
+/// (0x0200_0000 through 0x4000_0000). The in-guest seccomp filter allows
 /// `clone` only when its flags word has none of these bits, so `clone`
 /// cannot create a namespace where `unshare` and `setns` are already denied
 /// (future/0159; the mask moby's default profile applies to callers without
@@ -351,9 +341,7 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 /// A literal, because this item is all-targets and the crate's `libc`
 /// dependency is Linux-only; the in-guest filter's tests assert it equals
 /// the OR of the seven `libc::CLONE_NEW*` constants. The in-guest filter
-/// reads it; the container tier's OCI profile repeats it as a literal
-/// (`proxenos-sandbox` reaches this crate only through a dev edge), and the
-/// profile's tests bind that literal to this constant.
+/// reads it.
 pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
 
 /// The in-sandbox address of the egress relay — the loopback listener
@@ -367,16 +355,14 @@ pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
 pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
 /// The refusal notice's file name under the guest's `/run/proxenos`
-/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame on the
-/// VM tiers. The container tier's daemon writes the same name into the
-/// sandbox's control directory as `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`;
-/// the lockstep test there keeps the two from drifting.
+/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame in
+/// every guest. The daemon side defines the same name as
+/// `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`; the lockstep test there keeps the two from drifting.
 pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 
 /// The egress refusal notice's file name under the guest's `/run/proxenos`
-/// (`future/0214`): the entrypoint writes it there from a tag-21 frame on the
-/// VM tiers. The container tier's daemon writes the same name into the
-/// sandbox's control directory as
+/// (`future/0214`): the entrypoint writes it there from a tag-21 frame in
+/// every guest. The daemon side defines the same name as
 /// `proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME`; the lockstep test
 /// there keeps the two from drifting. Never the SSH notice's file.
 pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";

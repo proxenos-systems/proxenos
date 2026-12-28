@@ -32,8 +32,7 @@ The job `guest-image-macos-again` compares two builds of CI's own, on a dispatch
   release ships that guest yet.
 - A rebuild works only as long as its downloads are served, and nobody promises that for all of them.
 - Not covered: the signed macOS app, `proxd` and every other binary.
-- The release text names the command below and no longer podman (`rr-t9-163-snapshot-2`). Its paragraph on the old
-  container image stands only as long as a release carries that image, and goes with it.
+- The release text names the command below and no longer podman (`rr-t9-163-snapshot-2`).
 
 ## Candidate fix
 

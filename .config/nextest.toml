@@ -1,9 +1,10 @@
 # cargo-nextest configuration.
 #
 # The load-bearing piece is the `serial-sandboxes` test group. nextest runs
-# tests concurrently by default; the Linux real-container tests must never
-# create containers concurrently — concurrent rootless transient-scope creation
-# over the systemd-user dbus wedges ~1-in-6 runs (docs/future/0009). The in-file
+# tests concurrently by default; the live Linux tests must never create
+# sandboxes concurrently — concurrent rootless transient-scope creation over the
+# systemd-user dbus wedged ~1-in-6 runs of the former container tier
+# (docs/future/0009), and a micro-VM gets such a scope too. The in-file
 # process-global guards only serialize WITHIN one binary; this group serializes
 # ACROSS the whole run.
 #
@@ -19,10 +20,8 @@
 # which bounds the TOTAL concurrent microVMs host-wide — they span two binaries
 # (proxenos-sandbox + proxenos-daemon), so the in-process PROXENOS_TEST_VM_CONCURRENCY
 # semaphore alone can't prevent cross-binary oversubscription. The
-# proxenos-sandbox native_linux backend suite is likewise now a MODULE in that
-# crate's single `integration` binary (its file moved under tests/integration/),
-# so it too is keyed by the `^native_linux::` test-name prefix below, not the
-# old `binary(native_linux)` filter.
+# proxenos-sandbox live suites are likewise MODULES in that crate's single
+# `integration` binary, keyed by the test-name prefixes below.
 #
 # cargo-nextest is the supported runner for the workspace: one process per test.
 # Plain `cargo test` on a workspace crate is NOT a supported path — a shared test
@@ -39,12 +38,14 @@
 # The decliners: proxenos-ipc's `accept_resilience` lowers the PROCESS's
 # `RLIMIT_NOFILE`, which no in-process guard can make safe for the sibling
 # tests sharing that binary's threads — the stated exception: their claim IS
-# the effect (rr-process-4's boundary); proxenos-sandbox's eleven
+# the effect (rr-process-4's boundary); proxenos-sandbox's seven
 # descriptor-exhaustion pins (each lowers the process's `RLIMIT_NOFILE` the
 # same way; they print `needs nextest process isolation`) — the stated
 # exception: their claim IS the effect (rr-process-4's boundary);
 # proxenos-sandbox's `a_placed_vmm_is_bounded_at_once_and_leaves_no_socket_open`
 # counts the process's sockets — the stated exception: half its claim IS that count;
+# its `a_create_without_the_vmms_pidfd_leaves_nothing_behind` looks for a child that
+# is left, and every other test's child is one of the same process;
 # proxenos-daemon's hard-core-limit-0 warning tests
 # (`approval::declines_outside_nextest`) lower the process's hard core limit,
 # which nothing unprivileged raises again, or spend a once-per-process latch;
@@ -67,7 +68,7 @@ avf-vms = { max-threads = 4 }
 
 [profile.default]
 # Kill a genuinely hung test after 3 * 120s; fast tests finish far under this,
-# and the live AVF/container tests boot well within one period.
+# and the live VM tests boot well within one period.
 slow-timeout = { period = "120s", terminate-after = 3 }
 
 # The byzantion/9.6 9p-vs-tmpfs-vs-native benchmark runs two full FC launches +
@@ -92,7 +93,6 @@ test-group = "avf-vms"
 
 [[profile.default.overrides]]
 filter = """
-    (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
@@ -101,16 +101,11 @@ filter = """
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
     (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
-    (package(proxenos-hcs-helper) & test(/^stop_by_id::/)) |
-    (package(proxenos-sandbox) & test(/^base_image::/))
+    (package(proxenos-hcs-helper) & test(/^stop_by_id::/))
 """
 # `backend::fc_cgroup::` (future/0085): the per-VM slice tests share the
 # uid's `proxenos-vm.slice` tree with the live Firecracker tier, and the
 # sweep test stops every empty slice it finds — never beside a live VM exit.
-# `base_image::` (owed/release-readiness/t13/122): each unpacks the whole
-# bundled rootfs, as every Linux proxd start does before its socket binds. All
-# eight ran beside a live daemon test when its proxd missed the
-# rig's 30 s discovery wait (2026-12-08). Here none overlaps another member.
 test-group = "serial-sandboxes"
 
 [[profile.default.overrides]]
@@ -156,7 +151,6 @@ test-group = "avf-vms"
 
 [[profile.ci.overrides]]
 filter = """
-    (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-sandbox) & test(/^firecracker::/)) |
     (package(proxenos-sandbox) & test(/^backend::fc_cgroup::/)) |
     (package(proxenos-sandbox) & test(/^backend::firecracker::/)) |
@@ -165,8 +159,7 @@ filter = """
     (package(proxenos-daemon)  & test(/^windows_daemon_e2e::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
     (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/)) |
-    (package(proxenos-hcs-helper) & test(/^stop_by_id::/)) |
-    (package(proxenos-sandbox) & test(/^base_image::/))
+    (package(proxenos-hcs-helper) & test(/^stop_by_id::/))
 """
 test-group = "serial-sandboxes"
 

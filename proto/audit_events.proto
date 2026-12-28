@@ -191,7 +191,7 @@ message MountRecordProto {
 // AUDITED: kind = "sandbox.created"
 message SandboxCreatedPayload {
   string sandbox_id = 1;
-  string kind = 2;                       // discriminant: 'native_linux' | 'native_macos_vm' | 'wasm_instance'
+  string kind = 2;                       // discriminant: 'native_linux_vm' | 'native_macos_vm' | 'native_windows_vm' ('native_linux' in old rows only)
   string owner_user = 3;
   string owning_task = 4;                // empty for session-scoped sandboxes
   string authorizing_capability = 5;     // CapabilityId of the SandboxLifecycle cap
@@ -204,7 +204,11 @@ message SandboxCreatedPayload {
 // AUDITED: kind = "sandbox.create_failed"
 message SandboxCreateFailedPayload {
   string spec_kind = 1;                  // discriminant of SandboxKindRequest
-  string reason = 2;                     // 'oci_spec_invalid' | 'libcontainer_create' | 'libcontainer_start' | 'credential_injection' | 'mount_setup' | 'nonce_collision' | 'avf_config_invalid' | 'avf_start' | 'avf_listener_install' (4.5c)
+  string reason = 2;                     // 'fc_listener_bind' | 'fc_spawn' | 'fc_api' | 'avf_config_invalid' | 'avf_start' | 'avf_listener_install' | 'avf_egress_listener_install'
+                                         //   | 'avf_inference_listener_install' | 'avf_agent_listener_install' | 'hcs_create' | 'hvsocket_bind' | 'hvsocket_egress_bind'
+                                         //   | 'hvsocket_inference_bind' | 'hcs_start'
+                                         //   written by no code, never reused: 'oci_spec_invalid' | 'libcontainer_create' | 'libcontainer_start' | 'credential_injection'
+                                         //   | 'mount_setup' | 'nonce_collision' | 'nonce_mismatch'
   string detail = 3;                     // human-readable; not pattern-matched
   string authorizing_capability = 4;     // empty if cap check itself failed
 }
@@ -261,7 +265,7 @@ message SandboxUnexpectedTerminationPayload {
 // AUDITED: kind = "sandbox.orphan_reconciled"
 message SandboxOrphanReconciledPayload {
   string sandbox_id = 1;
-  string reason = 2;                     // 'pid_dead' (4.4) | 'daemon_restart' (4.5c, macOS — AVF VMs don't survive daemon restart) | 'metadata_inconsistent' (4.7) | 'backend_unreachable' (4.7)
+  string reason = 2;                     // 'daemon_restart'; written by no code, never reused: 'pid_dead' | 'backend_unreachable' | 'metadata_inconsistent' (reserved)
 }
 
 // =============================================================================

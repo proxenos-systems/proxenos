@@ -10,9 +10,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-/// Name inside the private sandbox control directory.
-pub const AGENT_SOCKET_FILENAME: &str = "agent.sock";
-/// The only agent socket path the Linux backend injects into its guest.
+/// The only agent socket path a backend injects into its guest.
 pub const AGENT_GUEST_SOCKET: &str = "/run/proxenos/agent.sock";
 /// The agent channel's one well-known number on the VM tiers (gortyn/3.3):
 /// the AVF per-VM vsock port and the Firecracker mux port the daemon
@@ -148,14 +146,12 @@ impl PlannedAgentChannel {
 }
 
 /// The refusal notice's name inside a sandbox's `/run/proxenos` (gortyn/6.2,
-/// P6-8 to P6-10). The container tier's control directory holds it on the
-/// host, bound read-only at `/run/proxenos`; a VM guest's entrypoint writes it
-/// onto its own tmpfs from a tag-18 frame.
+/// P6-8 to P6-10): the guest's entrypoint writes it onto its own tmpfs from a
+/// tag-18 frame.
 pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 
 /// Where the local agent door publishes ONE sandbox's refusal notice
-/// (gortyn/6.2). Built by the sandbox's backend at create — the one party that
-/// knows the tier — and handed to the daemon's door beside the [`AgentScope`]
+/// (gortyn/6.2). Built by the sandbox's backend at create and handed to the daemon's door beside the [`AgentScope`]
 /// ([`AgentConnectionSink::open`]), so the door needs no path, registry or
 /// backend handle of its own and `AgentScope` stays `Copy` and byte-unchanged.
 /// Every clone is the same sandbox's notice; no two sandboxes share one.
@@ -266,38 +262,16 @@ impl RefusalHistory {
     }
 }
 
-enum NoticeTarget {
-    /// The container tier (P6-9; the kickoff's Q4: the file, no frame): the
-    /// sandbox's control directory on the host,
-    /// `<state_dir>/sandbox-sockets/<id>`, which the guest sees read-only at
-    /// `/run/proxenos` — so the guest can read the notice and never write
-    /// it. The lock serializes the record, the compare, the write and the
-    /// rename of every publish to this sandbox.
-    #[cfg(unix)]
-    ControlDir {
-        dir: std::path::PathBuf,
-        file: std::sync::Mutex<NoticeFile>,
-    },
-    /// The VM tiers (P6-10; Q07): the per-sandbox latest-value slot the
-    /// control channel's owner task drains as tag 18. Setting it takes no
-    /// exec or PTY capacity, and repeated notices collapse to the newest
-    /// content. The lock covers the record and the send.
-    Slot {
-        history: std::sync::Mutex<RefusalHistory>,
-        sender: tokio::sync::watch::Sender<Option<Arc<str>>>,
-    },
+/// The per-sandbox latest-value slot (P6-10; Q07) that the control channel's
+/// owner task drains as tag 18. Setting it takes no exec or PTY capacity, and
+/// repeated notices collapse to the newest content. The lock covers the record
+/// and the send.
+struct NoticeTarget {
+    history: std::sync::Mutex<RefusalHistory>,
+    sender: tokio::sync::watch::Sender<Option<Arc<str>>>,
 }
 
-/// The container tier's file, as its writer knows it.
-#[cfg(unix)]
-#[derive(Debug, Default)]
-struct NoticeFile {
-    history: RefusalHistory,
-    /// What the file holds, once a publish has written it.
-    last: Option<String>,
-}
-
-/// The VM tiers' receiving end of a notice slot: the control channel's owner
+/// The receiving end of a notice slot: the control channel's owner
 /// task sends each newest value as a tag-18 frame
 /// ([`crate::backend::control_channel::LiveControlChannel::spawn`]).
 pub type NoticeSlot = tokio::sync::watch::Receiver<Option<Arc<str>>>;
@@ -312,21 +286,10 @@ pub enum Published {
 }
 
 impl RefusalNotice {
-    /// The container tier's notice: the file `agent-refusal` in `dir`, the
-    /// sandbox's control directory. The directory is never created here —
-    /// a sandbox whose directory is gone has no guest left to read it.
-    #[cfg(unix)]
-    pub fn control_dir(dir: std::path::PathBuf) -> Self {
-        Self(Arc::new(NoticeTarget::ControlDir {
-            dir,
-            file: std::sync::Mutex::default(),
-        }))
-    }
-
-    /// A VM tier's notice and the slot its control channel drains.
+    /// One sandbox's notice and the slot its control channel drains.
     pub fn slot() -> (Self, NoticeSlot) {
         let (sender, receiver) = tokio::sync::watch::channel(None);
-        let target = NoticeTarget::Slot {
+        let target = NoticeTarget {
             history: std::sync::Mutex::default(),
             sender,
         };
@@ -339,13 +302,10 @@ impl RefusalNotice {
     }
 
     /// Record a line and publish the notice file's whole content, returning once it
-    /// is where the guest reads it: renamed into the control directory
-    /// (container), or set in the slot (VM; the frame follows as soon as the
-    /// channel's shared connection is free — a slot is not a promise of zero
-    /// delay behind a frame already being written). An error leaves the
-    /// previous notice in place, and it is the door's to log: the notice is
-    /// legibility, never a control, so a failed write never changes an
-    /// answer.
+    /// is set in the slot (the frame follows as soon as the channel's shared
+    /// connection is free — a slot is not a promise of zero delay behind a frame
+    /// already being written). An error would be the door's to log: the notice
+    /// is legibility, never a control, so it never changes an answer.
     ///
     /// `make` builds the line from its `at`, which is read here, under the lock
     /// that orders the lines: of two refusals at once, the one filed last has
@@ -357,154 +317,35 @@ impl RefusalNotice {
         &self,
         make: impl FnOnce(time::OffsetDateTime) -> Option<RefusalLine> + Send + 'static,
     ) -> std::io::Result<Published> {
-        match &*self.0 {
-            NoticeTarget::Slot { history, sender } => {
-                let mut history = history
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let Some(line) = make(time::OffsetDateTime::now_utc()) else {
-                    return Ok(Published::Coalesced);
-                };
-                let content: Arc<str> = history.record(line).into();
-                let replaced = sender.send_if_modified(|current| {
-                    if current.as_deref() == Some(&*content) {
-                        false
-                    } else {
-                        *current = Some(content.clone());
-                        true
-                    }
-                });
-                Ok(if replaced {
-                    Published::Replaced
-                } else {
-                    Published::Coalesced
-                })
-            }
-            #[cfg(unix)]
-            NoticeTarget::ControlDir { .. } => {
-                // The blocking half owns the lock, the compare, the write and
-                // the rename together: a caller cancelled mid-publish (its
-                // connection torn down) cannot leave a half-published line or
-                // interleave with the next writer.
-                let target = Arc::clone(&self.0);
-                tokio::task::spawn_blocking(move || target.write_control_dir(make))
-                    .await
-                    .map_err(std::io::Error::other)?
-            }
-        }
-    }
-
-    /// TEST SEAM (compiled only for this crate's tests and, through the
-    /// `test-seams` feature, a dependent's `[dev-dependencies]` — never a
-    /// release build, never a runtime knob). Hold this notice's writer: every
-    /// publish to a CONTAINER notice blocks, before its staging file even
-    /// exists, until the hold drops — for the pin that a refusal is not
-    /// answered while its notice is still being written (P6-9). `None` for a
-    /// VM slot, which has no writer to hold.
-    #[cfg(all(unix, any(test, feature = "test-seams")))]
-    pub fn hold_writer(&self) -> Option<NoticeWriterHold<'_>> {
-        match &*self.0 {
-            NoticeTarget::ControlDir { file, .. } => Some(NoticeWriterHold(
-                file.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            )),
-            NoticeTarget::Slot { .. } => None,
-        }
-    }
-}
-
-/// A held container-notice writer ([`RefusalNotice::hold_writer`]).
-#[cfg(all(unix, any(test, feature = "test-seams")))]
-pub struct NoticeWriterHold<'a>(
-    #[allow(dead_code, reason = "held for its Drop, never read")]
-    std::sync::MutexGuard<'a, NoticeFile>,
-);
-
-#[cfg(all(unix, any(test, feature = "test-seams")))]
-impl std::fmt::Debug for NoticeWriterHold<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NoticeWriterHold").finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for RefusalNotice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &*self.0 {
-            #[cfg(unix)]
-            NoticeTarget::ControlDir { dir, .. } => f
-                .debug_struct("RefusalNotice::ControlDir")
-                .field("dir", dir)
-                .finish_non_exhaustive(),
-            NoticeTarget::Slot { .. } => f
-                .debug_struct("RefusalNotice::Slot")
-                .finish_non_exhaustive(),
-        }
-    }
-}
-
-impl NoticeTarget {
-    /// The container tier's write: record `make`'s line, coalesce byte-identical
-    /// content, else publish it as `agent-refusal`'s whole content through
-    /// [`write_control_dir_file`], all under the one lock. A line whose write
-    /// failed stays recorded, so the next publish carries it.
-    #[cfg(unix)]
-    fn write_control_dir(
-        &self,
-        make: impl FnOnce(time::OffsetDateTime) -> Option<RefusalLine>,
-    ) -> std::io::Result<Published> {
-        let Self::ControlDir { dir, file } = self else {
-            unreachable!("only a ControlDir notice is written to a directory");
-        };
-        let mut file = file
+        let mut history = self
+            .0
+            .history
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(line) = make(time::OffsetDateTime::now_utc()) else {
             return Ok(Published::Coalesced);
         };
-        let content = file.history.record(line);
-        if file.last.as_deref() == Some(content.as_str()) {
-            return Ok(Published::Coalesced);
-        }
-        write_control_dir_file(dir, AGENT_REFUSAL_FILENAME, &content)?;
-        file.last = Some(content);
-        Ok(Published::Replaced)
+        let content: Arc<str> = history.record(line).into();
+        let replaced = self.0.sender.send_if_modified(|current| {
+            if current.as_deref() == Some(&*content) {
+                false
+            } else {
+                *current = Some(content.clone());
+                true
+            }
+        });
+        Ok(if replaced {
+            Published::Replaced
+        } else {
+            Published::Coalesced
+        })
     }
 }
 
-/// A control-directory notice file's write, shared by the SSH notice
-/// (`agent-refusal`) and the egress notice
-/// ([`crate::egress::EGRESS_REFUSAL_FILENAME`]): publish `content` as
-/// `dir/filename`'s whole content — staged under a fresh random sibling name
-/// opened `O_CREAT | O_EXCL | O_NOFOLLOW` at 0644 (and `fchmod`ed, so the
-/// daemon's umask is irrelevant), then renamed over `filename`, which
-/// replaces whatever entry holds that name and never follows it. The
-/// directory is never created. A failure unlinks the staged name and leaves
-/// the previous file whole. The caller holds the lock that orders its
-/// writes.
-#[cfg(unix)]
-pub(crate) fn write_control_dir_file(
-    dir: &std::path::Path,
-    filename: &str,
-    content: &str,
-) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    let staged = dir.join(format!(".{filename}.{}", uuid::Uuid::new_v4().simple()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&staged)?;
-    let written = file
-        .write_all(content.as_bytes())
-        .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o644)));
-    drop(file);
-    if let Err(error) = written.and_then(|()| std::fs::rename(&staged, dir.join(filename))) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(error);
+impl std::fmt::Debug for RefusalNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefusalNotice").finish_non_exhaustive()
     }
-    Ok(())
 }
 
 /// The forwarding half of a create's agent gate: the mount's target/id pair,
@@ -534,21 +375,17 @@ pub fn plan_agent_forward(
 /// The SSH-agent create gate every Unix tier runs, in its ONE order (gortyn/4.6
 /// review F-98: it was three verbatim copies). `Ok(None)` = the spec asks for
 /// no channel. Otherwise, each refusal before any backend work:
-/// 1. `needs_control_dir` (the container tier only) and no `DaemonSocket`
-///    mount — its agent socket lives in the control-directory bind; a VM
-///    tier's `/run/proxenos` is its own tmpfs, so it passes `false`;
-/// 2. no sink, or a sink not `available` for this mount's plane — the text
+/// 1. no sink, or a sink not `available` for this mount's plane — the text
 ///    from [`agent_unavailable_refusal`];
-/// 3. an unresolved presence capability (re-checked per REQUEST by the daemon
+/// 2. an unresolved presence capability (re-checked per REQUEST by the daemon
 ///    door; here it only has to exist);
-/// 4. a forward half that is not a pair ([`plan_agent_forward`]).
+/// 3. a forward half that is not a pair ([`plan_agent_forward`]).
 ///
 /// The first agent mount is the one planned; the kernel's create door refuses
 /// a duplicate directive first.
 pub fn plan_agent_channel(
     spec: &crate::SandboxSpec,
     sink: Option<&dyn AgentConnectionSink>,
-    needs_control_dir: bool,
 ) -> Result<Option<PlannedAgentChannel>, SandboxError> {
     let Some((capability, forward_target, forward_capability)) =
         spec.mounts.iter().find_map(|mount| match mount {
@@ -566,11 +403,6 @@ pub fn plan_agent_channel(
     else {
         return Ok(None);
     };
-    if needs_control_dir && !spec.mounts.contains(&crate::Mount::DaemonSocket) {
-        return Err(SandboxError::FeatureUnsupported(
-            "agent socket requires the sandbox control directory".into(),
-        ));
-    }
     if sink.is_none_or(|sink| !sink.available(forward_target)) {
         return Err(SandboxError::ResourceUnavailable(
             agent_unavailable_refusal(forward_target).into(),
@@ -624,10 +456,10 @@ pub trait AgentConnectionSink: Send + Sync {
     )
 )]
 /// Per-sandbox SSH-agent accept loop (gortyn/3.2). Each accepted
-/// connection on the sandbox's `agent.sock` is pushed through the daemon's
+/// connection on the sandbox's agent mux is pushed through the daemon's
 /// `AgentChannelHandle`, which attributes it by THIS listener — the
 /// `AgentScope` was fixed at create; no handshake, no peer credential (the
-/// inference listener's reasoning, on UDS). The loop owns the handle;
+/// inference listener's reasoning). The loop owns the handle;
 /// `destroy()` aborts the task, dropping the handle, and the daemon-side
 /// serve tasks for this sandbox drain.
 ///
@@ -643,7 +475,7 @@ pub trait AgentConnectionSink: Send + Sync {
 /// before accept-into-serve. Transient accept faults preserve the listener
 /// and all held clients; the shared IPC reserve/backoff handles exhaustion.
 /// `open` makes the stream that the broker reads: a Firecracker guest's bytes
-/// come in pieces ([`crate::pieces`]), the container tier's plain.
+/// come in pieces ([`crate::pieces`]).
 pub(crate) async fn run_uds_agent_listener_loop(
     listener: tokio::net::UnixListener,
     handle: crate::agent::AgentChannelHandle,
@@ -805,63 +637,47 @@ mod forwarding_tests {
         };
 
         // No agent mount: nothing planned, whatever else is missing.
-        assert_eq!(plan_agent_channel(&spec(vec![]), None, true).unwrap(), None);
+        assert_eq!(plan_agent_channel(&spec(vec![]), None).unwrap(), None);
 
         let local = agent(Some(presence), None, None);
-        // 1. The container tier's control-directory precondition comes first
-        //    — before even a missing sink.
+        // 1. No sink, or a sink unavailable for this mount's plane.
         assert_eq!(
-            refusal(plan_agent_channel(&spec(vec![local.clone()]), None, true)),
-            "agent socket requires the sandbox control directory"
-        );
-        // ...and a VM tier has none.
-        assert_eq!(
-            refusal(plan_agent_channel(&spec(vec![local.clone()]), None, false)),
-            agent_unavailable_refusal(None)
-        );
-        let with_dir = |m: crate::Mount| spec(vec![crate::Mount::DaemonSocket, m]);
-        // 2. No sink, or a sink unavailable for this mount's plane.
-        assert_eq!(
-            refusal(plan_agent_channel(&with_dir(local.clone()), None, true)),
+            refusal(plan_agent_channel(&spec(vec![local.clone()]), None)),
             agent_unavailable_refusal(None)
         );
         assert_eq!(
             refusal(plan_agent_channel(
-                &with_dir(agent(Some(presence), Some(TARGET), Some(forward_cap))),
-                Some(&down),
-                true
+                &spec(vec![agent(Some(presence), Some(TARGET), Some(forward_cap))]),
+                Some(&down)
             )),
             agent_unavailable_refusal(Some(TARGET))
         );
-        // 3. The presence capability must be resolved — checked after the sink.
+        // 2. The presence capability must be resolved — checked after the sink.
         assert_eq!(
             refusal(plan_agent_channel(
-                &with_dir(agent(None, None, None)),
-                Some(&down),
-                true
+                &spec(vec![agent(None, None, None)]),
+                Some(&down)
             )),
             agent_unavailable_refusal(None)
         );
         assert_eq!(
             refusal(plan_agent_channel(
-                &with_dir(agent(None, None, None)),
-                Some(&up),
-                true
+                &spec(vec![agent(None, None, None)]),
+                Some(&up)
             )),
             "SSH-agent presence capability was not resolved"
         );
-        // 4. The forward half is a pair.
+        // 3. The forward half is a pair.
         assert!(
             refusal(plan_agent_channel(
-                &with_dir(agent(Some(presence), Some(TARGET), None)),
-                Some(&up),
-                true
+                &spec(vec![agent(Some(presence), Some(TARGET), None)]),
+                Some(&up)
             ))
             .contains("forwarding directive is not resolved")
         );
         // Both planes plan.
         assert_eq!(
-            plan_agent_channel(&with_dir(local), Some(&up), true).unwrap(),
+            plan_agent_channel(&spec(vec![local]), Some(&up)).unwrap(),
             Some(PlannedAgentChannel {
                 capability: presence,
                 forward: None
@@ -870,8 +686,7 @@ mod forwarding_tests {
         assert_eq!(
             plan_agent_channel(
                 &spec(vec![agent(Some(presence), Some(TARGET), Some(forward_cap))]),
-                Some(&up),
-                false
+                Some(&up)
             )
             .unwrap(),
             Some(PlannedAgentChannel {
@@ -959,7 +774,7 @@ mod tests {
     use uuid::Uuid;
 
     // ============================================================
-    // gortyn/6.2: the refusal notice's two targets.
+    // gortyn/6.2: the refusal notice.
     // ============================================================
 
     /// A refusal under the shared line of one reason: each one replaces the
@@ -975,12 +790,9 @@ mod tests {
 
     /// `future/0214`: a decline stays readable after a later refusal of
     /// another key, of another reason for the same key, and of a key that no
-    /// grant covers; the newest line is first. The same content reaches the
-    /// container tier's file and the VM tiers' slot.
+    /// grant covers; the newest line is first.
     #[tokio::test]
-    async fn a_decline_stays_readable_after_later_refusals_on_both_targets() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
+    async fn a_decline_stays_readable_after_later_refusals() {
         let (slot, receiver) = RefusalNotice::slot();
         let steps = [
             (
@@ -1008,15 +820,7 @@ mod tests {
             ),
         ];
         for (line, want) in steps {
-            assert_eq!(
-                file.publish(line.clone()).await.unwrap(),
-                Published::Replaced
-            );
             assert_eq!(slot.publish(line).await.unwrap(), Published::Replaced);
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
-                want
-            );
             assert_eq!(receiver.borrow().as_deref(), Some(want));
         }
     }
@@ -1126,198 +930,55 @@ mod tests {
         }
     }
 
-    fn inode(path: &std::path::Path) -> u64 {
-        use std::os::unix::fs::MetadataExt as _;
-        std::fs::symlink_metadata(path).unwrap().ino()
-    }
-
-    fn dot_names(dir: &std::path::Path) -> Vec<String> {
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with('.'))
-            .collect()
-    }
-
-    /// The container tier (P6-8, P6-9): a line lands as `agent-refusal`, a
-    /// regular file at 0644 with exactly those bytes; a BYTE-identical line
-    /// is coalesced — not rewritten, the inode unchanged — and any other
-    /// line replaces it (a rename: a new inode); a line equal to an OLDER
-    /// one is still a replacement (the latest wins, never a stale memory).
-    /// No staging name is ever left behind. Splices: dropping the compare
-    /// (every line rewritten) or comparing against the first line ever
-    /// written each turn this red.
-    #[tokio::test]
-    async fn a_control_dir_notice_coalesces_only_the_byte_identical_line() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let notice = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let file = dir.path().join(AGENT_REFUSAL_FILENAME);
-        assert!(!file.exists(), "absent until the first refusal");
-
-        let a = "proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=a\n";
-        let b = "proxenos-agent-refusal/1 at=2026-09-29T17:04:32Z reason=a\n";
-        assert_eq!(
-            notice.publish(shared(a)).await.unwrap(),
-            Published::Replaced
-        );
-        let first = inode(&file);
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o644);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
-
-        assert_eq!(
-            notice.publish(shared(a)).await.unwrap(),
-            Published::Coalesced
-        );
-        assert_eq!(
-            inode(&file),
-            first,
-            "a byte-identical line is not rewritten"
-        );
-
-        assert_eq!(
-            notice.publish(shared(b)).await.unwrap(),
-            Published::Replaced
-        );
-        assert_ne!(inode(&file), first, "a changed `at=` is a new line");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), b);
-
-        assert_eq!(
-            notice.publish(shared(a)).await.unwrap(),
-            Published::Replaced
-        );
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
-        assert!(
-            dot_names(dir.path()).is_empty(),
-            "{:?}",
-            dot_names(dir.path())
-        );
-    }
-
-    /// The writer never follows a link: a symlink planted at the notice's
-    /// name is replaced by the published file (rename acts on the entry),
-    /// and the link's target is untouched. And it never creates the
-    /// directory: with the control directory gone the publish fails, typed,
-    /// and nothing appears.
-    #[tokio::test]
-    async fn a_control_dir_notice_never_follows_a_link_or_creates_its_directory() {
-        let parent = tempfile::tempdir().unwrap();
-        let dir = parent.path().join("control");
-        std::fs::create_dir(&dir).unwrap();
-        let victim = parent.path().join("victim");
-        std::fs::write(&victim, b"precious").unwrap();
-        std::os::unix::fs::symlink(&victim, dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
-
-        let notice = RefusalNotice::control_dir(dir.clone());
-        notice.publish(shared("line\n")).await.unwrap();
-        let meta = std::fs::symlink_metadata(dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
-        assert!(meta.file_type().is_file(), "{:?}", meta.file_type());
-        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
-
-        let gone = parent.path().join("gone");
-        let orphan = RefusalNotice::control_dir(gone.clone());
-        assert!(orphan.publish(shared("line\n")).await.is_err());
-        assert!(!gone.exists(), "the notice must never create the directory");
-    }
-
-    /// A held writer (the P6-9 door-order pin's seam) stalls a publish
-    /// before its staging file even exists; dropping the hold lets it land.
-    #[tokio::test]
-    async fn a_held_writer_stalls_the_publish_until_released() {
-        let dir = tempfile::tempdir().unwrap();
-        let notice = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let hold = notice
-            .hold_writer()
-            .expect("a container notice has a writer");
-        let publishing = tokio::spawn({
-            let notice = notice.clone();
-            async move { notice.publish(shared("line\n")).await }
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(
-            !publishing.is_finished(),
-            "the publish must wait for the writer"
-        );
-        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
-        drop(hold);
-        assert_eq!(
-            publishing.await.unwrap().unwrap(),
-            Published::Replaced,
-            "released, the publish lands"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
-            "line\n"
-        );
-        assert!(RefusalNotice::slot().0.hold_writer().is_none());
-    }
-
     /// `future/0214`: a line's time is read under the lock that orders the
-    /// lines, on both targets. While that lock is held no refusal gets its
-    /// time; afterwards the times fall from the first line to the last. Each
-    /// refusal here takes the next number of one counter in place of a time.
+    /// lines. While that lock is held no refusal gets its time; afterwards the
+    /// times fall from the first line to the last. Each refusal here takes the
+    /// next number of one counter in place of a time.
     #[test]
     fn refusals_at_once_stand_in_the_order_of_their_times() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         const REFUSALS: usize = 24;
-        let dir = tempfile::tempdir().unwrap();
-        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let (slot, receiver) = RefusalNotice::slot();
-        for notice in [&file, &slot] {
-            let clock = Arc::new(AtomicUsize::new(0));
-            let started = std::sync::Barrier::new(REFUSALS + 1);
-            std::thread::scope(|scope| {
-                let (file_hold, slot_hold) = match &*notice.0 {
-                    NoticeTarget::ControlDir { file, .. } => (Some(file.lock().unwrap()), None),
-                    NoticeTarget::Slot { history, .. } => (None, Some(history.lock().unwrap())),
-                };
-                for reason in &proxenos_audit::AGENT_REQUEST_REASONS[..REFUSALS] {
-                    let (clock, started) = (Arc::clone(&clock), &started);
-                    scope.spawn(move || {
-                        let runtime = tokio::runtime::Builder::new_current_thread()
-                            .build()
-                            .unwrap();
-                        started.wait();
-                        let published = runtime.block_on(notice.publish_with(move |_| {
-                            let n = clock.fetch_add(1, Ordering::SeqCst);
-                            Some(RefusalLine::shared(reason, format!("{n}\n")))
-                        }));
-                        assert_eq!(published.unwrap(), Published::Replaced);
-                    });
-                }
-                started.wait();
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                let early = clock.load(Ordering::SeqCst);
-                drop((file_hold, slot_hold));
-                assert_eq!(early, 0, "a refusal got its time before its turn");
-            });
-        }
+        let (notice, receiver) = RefusalNotice::slot();
+        let clock = Arc::new(AtomicUsize::new(0));
+        let started = std::sync::Barrier::new(REFUSALS + 1);
+        std::thread::scope(|scope| {
+            let hold = notice.0.history.lock().unwrap();
+            for reason in &proxenos_audit::AGENT_REQUEST_REASONS[..REFUSALS] {
+                let (clock, started, notice) = (Arc::clone(&clock), &started, &notice);
+                scope.spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .unwrap();
+                    started.wait();
+                    let published = runtime.block_on(notice.publish_with(move |_| {
+                        let n = clock.fetch_add(1, Ordering::SeqCst);
+                        Some(RefusalLine::shared(reason, format!("{n}\n")))
+                    }));
+                    assert_eq!(published.unwrap(), Published::Replaced);
+                });
+            }
+            started.wait();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let early = clock.load(Ordering::SeqCst);
+            drop(hold);
+            assert_eq!(early, 0, "a refusal got its time before its turn");
+        });
         let want: String = (0..REFUSALS).rev().map(|n| format!("{n}\n")).collect();
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
-            want
-        );
         assert_eq!(receiver.borrow().as_deref(), Some(want.as_str()));
     }
 
-    /// A refusal that makes no line records and writes nothing.
+    /// A refusal that makes no line records and publishes nothing.
     #[tokio::test]
-    async fn no_line_files_nothing_on_either_target() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = RefusalNotice::control_dir(dir.path().to_path_buf());
-        let (slot, receiver) = RefusalNotice::slot();
-        for notice in [&file, &slot] {
-            assert_eq!(
-                notice.publish_with(|_| None).await.unwrap(),
-                Published::Coalesced
-            );
-        }
-        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    async fn no_line_files_nothing() {
+        let (notice, receiver) = RefusalNotice::slot();
+        assert_eq!(
+            notice.publish_with(|_| None).await.unwrap(),
+            Published::Coalesced
+        );
         assert!(receiver.borrow().is_none());
     }
 
-    /// The VM tiers' slot: the newest line always wins, a byte-identical one
+    /// The newest line always wins, a byte-identical one
     /// is coalesced (no change for the owner task to send), and lines set
     /// while nobody drains collapse to the last one.
     #[tokio::test]
@@ -1367,7 +1028,7 @@ mod tests {
 
         // Full queue: one slot, never drained.
         let dir = temp.path().join("full");
-        let path = dir.join(crate::agent::AGENT_SOCKET_FILENAME);
+        let path = dir.join("agent.sock");
         let listener = {
             std::fs::create_dir_all(&dir).unwrap();
             tokio::net::UnixListener::bind(&path).unwrap()
@@ -1423,7 +1084,7 @@ mod tests {
         // Door closed: a new listener gets its own first-refusal WARN even
         // though the previous listener already emitted its one warning.
         let dir = temp.path().join("closed");
-        let path = dir.join(crate::agent::AGENT_SOCKET_FILENAME);
+        let path = dir.join("agent.sock");
         let listener = {
             std::fs::create_dir_all(&dir).unwrap();
             tokio::net::UnixListener::bind(&path).unwrap()

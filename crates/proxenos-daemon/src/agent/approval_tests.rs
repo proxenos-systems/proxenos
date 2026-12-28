@@ -28,7 +28,7 @@ use proxenos_mesh_cert::{
     GrantRecordPayload, MeshRoot, VerifierPolicy, verify_grant_set,
 };
 use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
-use proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME;
+use proxenos_sandbox::agent::NoticeSlot;
 use proxenos_ssh_agent_broker::framing::encode_frame;
 use proxenos_ssh_agent_broker::generators::{
     KeyAlgorithm, TestKey, encode_session_bind, encode_sign_request,
@@ -248,7 +248,7 @@ struct Rig {
     root: MeshRoot,
     scope: AgentScope,
     notice: RefusalNotice,
-    notice_dir: std::path::PathBuf,
+    notice_slot: NoticeSlot,
     line: Arc<SandboxLine>,
     /// The upstream's keys, by the index tests name them with (the upstream
     /// lists them in the order its rig was built with).
@@ -421,8 +421,7 @@ impl Rig {
         )
         .unwrap();
         let pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path()));
-        let notice_dir = dir.path().join("control");
-        std::fs::create_dir(&notice_dir).unwrap();
+        let (notice, notice_slot) = RefusalNotice::slot();
         let broker = Arc::new(AgentBroker {
             pins: pins.clone(),
             shutdown: CancellationToken::new(),
@@ -452,8 +451,8 @@ impl Rig {
             audit,
         });
         Self {
-            notice: RefusalNotice::control_dir(notice_dir.clone()),
-            notice_dir,
+            notice,
+            notice_slot,
             line: Arc::new(SandboxLine::new()),
             broker,
             root,
@@ -641,7 +640,7 @@ impl Rig {
     }
 
     fn notice_file(&self) -> Option<String> {
-        std::fs::read_to_string(self.notice_dir.join(AGENT_REFUSAL_FILENAME)).ok()
+        self.notice_slot.borrow().as_deref().map(str::to_owned)
     }
 
     async fn entries(&self) -> Vec<proxenos_audit::AuditEntry> {
@@ -1382,7 +1381,7 @@ async fn eof_just_after_an_ok_is_an_approval_and_closes_eof() {
 }
 
 /// An ask nobody answers ends `approval_timeout` inside its bound, and its
-/// notice — on disk when the refusal is read (Q07) — carries the effective
+/// notice — published when the refusal is read (Q07) — carries the effective
 /// timeout its row records (6.2's slot: `timeout_secs=<n>`, never `-`, for
 /// an ask). Scaled: 15 "seconds" of 400 ms; the rows keep the config value.
 /// The 6 s bound covers the helper's start as well as the sheet: a freshly
@@ -1405,7 +1404,9 @@ async fn an_unanswered_ask_times_out_and_its_notice_carries_the_timeout() {
     client.write_all(&rig.login(1)).await.unwrap();
     let pid = rig.sheet_up(1).await;
     assert_eq!(reply(&mut client).await.kind(), 5, "refused at its bound");
-    let line = rig.notice_file().expect("on disk when the refusal is read");
+    let line = rig
+        .notice_file()
+        .expect("published when the refusal is read");
     assert_eq!(notice_field(&line, "reason"), "approval_timeout");
     assert_eq!(notice_field(&line, "timeout_secs"), "15");
     let denied = rig.denied().await;
@@ -1432,7 +1433,9 @@ async fn a_decline_stays_in_the_notice_through_a_flood_and_a_served_request() {
     let pid = rig.sheet_up(1).await;
     rig.answer(&pid, "declined");
     assert_eq!(reply(&mut client).await.kind(), 5, "declined");
-    let decline = rig.notice_file().expect("on disk when the refusal is read");
+    let decline = rig
+        .notice_file()
+        .expect("published when the refusal is read");
     let at = notice_field(&decline, "at");
     let key = rig.fp(2);
     assert_eq!(

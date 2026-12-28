@@ -204,9 +204,9 @@ pub trait Broker: Send + Sync + std::fmt::Debug {
     ) -> Result<Secret, CredentialError>;
 
     /// Same as [`Self::use_handle`] but records `calling_sandbox`
-    /// in the audit entry. Phase 4's sandbox supervisor calls this
-    /// when injecting credentials into container environments at
-    /// spawn time.
+    /// in the audit entry. A sandbox backend calls this after the
+    /// guest's handshake, for each credential that it then sends to
+    /// the guest over the control channel.
     async fn use_handle_from_sandbox(
         &self,
         id: HandleId,

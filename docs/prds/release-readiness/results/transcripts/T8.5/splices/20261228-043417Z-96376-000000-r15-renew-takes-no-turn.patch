@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..f0f0cb226 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -362,7 +362,6 @@ async fn renew(
+     let now = crate::routes::now_unix();
+     let ip = client_ip(&state, peer, &headers);
+     let root = prove(basic, RelayRegistrationAction::Renew, ip, body, now)?;
+-    let _turn = basic.take_turn().await?;
+     match basic.repo.renew_basic(&root, signed(now)).await {
+         Ok(Some(expires_at)) => Ok(done("renewed", Some(expires_at))),
+         Ok(None) => Err(refuse(StatusCode::NOT_FOUND, "not_registered")),
