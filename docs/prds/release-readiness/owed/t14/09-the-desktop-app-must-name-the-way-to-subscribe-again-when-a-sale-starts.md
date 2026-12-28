@@ -4,7 +4,7 @@
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** Before the first paid release of relay access.
-> **Filed:** 2026-12-27 — #1140's review; number assigned by the orchestrator
+> **Filed:** 2026-12-28 — #1140's review; number assigned by the orchestrator
 
 ## The gap
 
