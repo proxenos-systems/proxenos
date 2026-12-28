@@ -5,7 +5,7 @@
  * (byzantion/10.5a, contract resolution 3).
  *
  * The three arms surface in three DIFFERENT places, which is the whole point
- * of classifying rather than printing `gate_reason`: only `Entitlement` says
- * that the mesh has no access, so only it raises the pane's banner.
+ * of classifying rather than printing `gate_reason`: only `Entitlement` is
+ * a refusal over the voucher, so only it raises the pane's banner.
  */
 export type RelayGateClass = "none" | "entitlement" | "unauthorized" | "transient";

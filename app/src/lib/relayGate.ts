@@ -7,9 +7,11 @@
 
 import type { RelayGateClass } from "./bindings/RelayGateClass";
 
-/** The banner above the relay table, for the `entitlement` class only. */
+/** The banner above the relay table, for the `entitlement` class only. It says
+ * what the relays did, not what the mesh lacks: a mesh that has access is
+ * refused the same way while this machine holds no valid voucher. */
 export const NO_ACCESS_BANNER = {
-  lead: "This mesh has no access to these relays.",
+  lead: "These relays refused this mesh.",
   rest: "Use your own relay, or run LAN-only. This mesh keeps working on every path except these relays.",
 } as const;
 

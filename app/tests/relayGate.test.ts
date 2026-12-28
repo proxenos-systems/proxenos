@@ -21,8 +21,8 @@ describe("a refused relay", () => {
     for (const cls of CLASSES) expect(gateBadge(cls), cls).toBe(BADGES[cls]);
   });
 
-  test("raises a banner that says what is missing and what works", () => {
-    expect(NO_ACCESS_BANNER.lead).toBe("This mesh has no access to these relays.");
+  test("raises a banner that says what happened and what works", () => {
+    expect(NO_ACCESS_BANNER.lead).toBe("These relays refused this mesh.");
     expect(NO_ACCESS_BANNER.rest).toBe(
       "Use your own relay, or run LAN-only. This mesh keeps working on every path except these relays.",
     );

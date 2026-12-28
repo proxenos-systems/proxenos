@@ -118,8 +118,8 @@
   const effectiveByName = $derived(
     new Map(frame.effective.map((e) => [e.name, e])),
   );
-  /** The relays gated on ENTITLEMENT — the only class that says this mesh
-   * has no access (contract resolution 3). Both lists feed the banner: an
+  /** The relays gated on ENTITLEMENT — the only class that raises the
+   * banner (contract resolution 3). Both lists feed the banner: an
    * effective row and a bootstrap row carry the same classified gate. */
   const gatedRelays = $derived([
     ...frame.effective
@@ -232,9 +232,8 @@
 </p>
 <!-- The no-access banner (byzantion/10.5a). Always-mounted reserved slot
      (no-CLS), and reached ONLY by the entitlement class: an operator whose
-     real problem is a stale snapshot, or a rate-limit blip, must not be told
-     that the mesh has no access. Both of those render in the relay's Health
-     cell. -->
+     real problem is a stale snapshot, or a rate-limit blip, must not read it.
+     Both of those render in the relay's Health cell. -->
 <div class="no-access-slot">
   {#if gatedRelays.length > 0}
     <p class="gated-banner">
@@ -643,12 +642,12 @@
      does. Measured in a WKWebView at the configured 1100x720 window (the
      pane content box is 836px, the banner wraps at 814px): WebKit lays the
      13px/1.45 text on an 18px line box, so a banner is 18n + 18 px — 36 /
-     54 / 72 for one, two and three lines. The fixed copy already wraps to
-     two lines; a SECOND gated relay takes it to three. 76px covers three
-     with slack, and the 74.55px an engine that does not round the line box
-     down would produce. The affected list is unbounded, so three lines is
-     where the realistic cases stop (byzantion/10 audit P26). Measured with
-     the older copy, which was longer than the present one. */
+     54 / 72 for one, two and three lines. 76px covers three with slack, and
+     the 74.55px an engine that does not round the line box down would
+     produce. Three lines came from an older, longer copy (two lines, a third
+     with a SECOND gated relay). The present copy was not measured, so 76px
+     is an upper bound for one or two relays. The affected list is unbounded
+     (byzantion/10 audit P26). */
   .no-access-slot {
     min-height: 76px;
     max-width: 860px;

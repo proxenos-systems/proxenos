@@ -248,13 +248,13 @@ fn bootstrap_view(b: &proto::MeshRelayBootstrapProto) -> MeshRelayBootstrapView 
 /// authoritative for THAT class; the reason string is only consulted to tell
 /// an `unauthorized:` deny from an unrecognized failure. Anything the seat
 /// cannot classify is TRANSIENT — a rate-limit blip or a service outage must
-/// never render as "no access", because the seat has no evidence for that
-/// claim and a mesh with access would be the one reading it.
+/// never render as "no access" or as a refusal, because the seat has no
+/// evidence for either and a mesh with access would be the one reading it.
 fn classify_gate(gated: bool, reason: &str) -> (RelayGateClass, Option<&'static str>) {
     if gated {
         return (
             RelayGateClass::Entitlement,
-            Some("This mesh has no access to this relay."),
+            Some("This relay refused this mesh."),
         );
     }
     let reason = reason.trim();
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(ok.gate_label, None);
         assert_eq!(ok.gate_detail, None);
 
-        // `entitlement:` ⇒ the ONE class that says the mesh has no access.
+        // `entitlement:` ⇒ the ONE class that raises the banner.
         let gated = relay(true, "entitlement: voucher expired");
         assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
         assert!(gated.gate_label.is_some());
@@ -638,15 +638,15 @@ mod tests {
         );
 
         // Unrecognized ⇒ transient, and the copy is CAUSAL, never a claim
-        // about access the seat has no evidence for.
+        // about access, or of a refusal, that the seat has no evidence for.
         let blip = relay(false, "connection refused (os error 61)");
         assert_eq!(blip.gate_class, RelayGateClass::Transient);
         let label = blip.gate_label.unwrap();
         assert!(label.contains("retrying"));
-        for claim in ["access", "subscri"] {
+        for claim in ["access", "subscri", "refused this mesh"] {
             assert!(
                 !label.to_lowercase().contains(claim),
-                "a transient failure must never read as missing access: {label}"
+                "a transient failure must never read as a refusal: {label}"
             );
         }
 
@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
         assert_eq!(
             gated.gate_label.as_deref(),
-            Some("This mesh has no access to this relay.")
+            Some("This relay refused this mesh.")
         );
         assert_eq!(
             gated.gate_detail.as_deref(),
