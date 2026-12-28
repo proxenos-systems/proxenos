@@ -178,14 +178,17 @@ impl RecipeStore {
         id: &RecipeId,
         expected: &[u8],
     ) -> Result<(String, String), RecipeError> {
-        let row: Option<(String,)> = sqlx::query_as(
+        // Read to the end, not with `fetch_optional`: that stops at the first
+        // row, before SQLite commits, and a commit that fails after it is
+        // lost. `id` is the primary key, so there is at most one row.
+        let mut removed: Vec<(String,)> = sqlx::query_as(
             "DELETE FROM recipes WHERE id = ? AND descriptor_blob = ? RETURNING name",
         )
         .bind(id.0.to_string())
         .bind(expected)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await?;
-        match row {
+        match removed.pop() {
             Some((name,)) => Ok((name, crate::hash_of_encoded(expected))),
             None => Err(self.lost_race(id, STALE_REMOVE).await?),
         }

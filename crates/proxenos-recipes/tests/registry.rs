@@ -326,6 +326,36 @@ async fn remove_deletes_frees_name_and_emits() {
         .unwrap();
 }
 
+/// A remove whose commit fails is an error: the recipe stays listed, and no
+/// `recipe.removed` entry says otherwise. The commit fails here on a deferred
+/// foreign key, which SQLite checks only once the delete has run.
+#[tokio::test]
+async fn a_remove_that_does_not_commit_is_an_error() {
+    let (_tmp, store, audit, reg, actor) = open_registry().await;
+    let id = reg
+        .register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY); \
+         CREATE TABLE child (id INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED); \
+         CREATE TRIGGER fail_the_commit AFTER DELETE ON recipes \
+         BEGIN INSERT INTO child VALUES (1); END;",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    let removed = reg.remove_recipe(&id, actor).await;
+
+    assert!(
+        matches!(removed, Err(RecipeError::Storage(_))),
+        "{removed:?}"
+    );
+    assert!(reg.get_recipe(&id).await.unwrap().is_some());
+    assert_eq!(count_kind(&audit, "recipe.removed").await, 0);
+}
+
 #[tokio::test]
 async fn remove_unknown_is_not_found_and_emits_nothing() {
     let (_tmp, _store, audit, reg, actor) = open_registry().await;
