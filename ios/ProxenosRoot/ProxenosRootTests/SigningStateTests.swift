@@ -383,7 +383,8 @@ struct SignedFilesAcrossAStop {
     func aSaveErrorAfterTheRecordListsTheFiles(itemsSaved: Int) throws {
         let rig = Rig()
         let model = rig.model()
-        try model.review(Rig.request())
+        let request = Rig.request()
+        try model.review(request)
         rig.store.itemsSavedBeforeError = itemsSaved
         model.approveAndSign()
         #expect(model.lastError?.code == "BaselineStoreError.keychain")
@@ -394,7 +395,7 @@ struct SignedFilesAcrossAStop {
 
         rig.store.itemsSavedBeforeError = nil
         let asked = rig.signer.asked
-        try model.review(Rig.request())
+        try model.review(request)
         model.approveAndSign()
         #expect(model.lastError?.code == "CeremonyError.alreadySigned")
         #expect(rig.signer.asked == asked)

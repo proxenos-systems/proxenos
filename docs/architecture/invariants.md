@@ -6438,7 +6438,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   warns and refuses nothing, is never signed or exported, and its stored
   names never change. Where the history starts late, the review says that
   earlier keys are not on record whenever a new or changed endpoint or key
-  has no known holder. The first signing after a lost record adds nothing.
+  has no known holder. If such a value has a known holder in one role only,
+  the review names that one and does not say that an older holder in the
+  other role may be missing. The first signing after a lost record adds
+  nothing.
   The signer still owns epoch monotonicity against its own baseline
   (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
