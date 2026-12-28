@@ -13,7 +13,8 @@
 //! after mesh startup, so this module sees no iroh and no capability key.
 //!
 //! Ordering (the ratified shape): gate → outbound-readiness (a keyless seat
-//! refuses loudly NAMING the keyfile, producing no phantom audit) →
+//! refuses loudly NAMING the keyfile, producing no phantom audit) → the
+//! peer's id (any other text is `bad_request`, and leaves no row) →
 //! `mesh.stoa_requested` with REAL local actors (the delegation record —
 //! fail-closed: an append failure refuses the call; authority must not
 //! cross a node boundary unaudited) → the dial. Errors map onto the eight
@@ -63,6 +64,18 @@ pub(crate) async fn handle_query_peer_audit(
             request_id,
             error_codes::BAD_REQUEST,
             "peer_device_uuid is required",
+        )
+        .await?;
+        return Ok(());
+    }
+    // The text goes into a permanent row before the dial can say that nobody has it,
+    // so only a device's id gets that far.
+    if !proxenos_mesh_cert::is_canonical_device_uuid(&req.peer_device_uuid) {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "peer_device_uuid is not a device's uuid (lowercase, with hyphens)",
         )
         .await?;
         return Ok(());

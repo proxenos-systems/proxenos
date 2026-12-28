@@ -1478,6 +1478,11 @@ async fn a_future_expiry_session_grant_authorizes() {
 // (the mesh side is a stub PeerAuditDialer behind the kernel seam).
 // =============================================================================
 
+/// The devices of [`StubDialer`]: one that answers, one that refuses, one it does not know.
+const DEV_REMOTE: &str = "00000000-0000-4000-8000-00000000000a";
+const DEV_REFUSES: &str = "00000000-0000-4000-8000-00000000000b";
+const DEV_UNKNOWN: &str = "00000000-0000-4000-8000-00000000000c";
+
 fn query_peer_audit_frame(req_id: u64, device: &str) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
@@ -1526,10 +1531,10 @@ impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
             .unwrap()
             .push((peer_device_uuid.clone(), grant_payload, on_behalf_of));
         match peer_device_uuid.as_str() {
-            "dev-refuses" => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
+            DEV_REFUSES => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
                 "insufficient_grant".to_string(),
             )),
-            "dev-unknown" => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
+            DEV_UNKNOWN => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
                 peer_device_uuid,
             )),
             _ => Ok(proxenos_kernel::stoa::PeerAuditReply {
@@ -1640,6 +1645,65 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     h.shutdown().await;
 }
 
+/// The caller's text for the device goes into a permanent row, so only a device's id
+/// gets there. Anything else is refused without a dial and without a row, and the
+/// refusal does not repeat it.
+#[tokio::test]
+async fn query_peer_audit_refuses_a_text_that_is_no_device_id_and_leaves_no_row() {
+    let h = Harness::start().await;
+    let stub = Arc::new(StubDialer {
+        ready: Ok(()),
+        calls: std::sync::Mutex::new(vec![]),
+    });
+    h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+
+    let refused = [
+        "x".repeat(100_000),
+        "dev-remote".to_string(),
+        DEV_REMOTE.to_uppercase(),
+        DEV_REMOTE.replace('-', ""),
+        format!("{DEV_REMOTE}\n"),
+    ];
+    for (req_id, text) in (2..).zip(&refused) {
+        conn.send(&query_peer_audit_frame(req_id, text))
+            .await
+            .unwrap();
+        let msg = expect_error(&mut conn, req_id, error_codes::BAD_REQUEST).await;
+        assert!(!msg.contains(text.as_str()), "the text is repeated: {msg}");
+    }
+    assert!(stub.calls.lock().unwrap().is_empty(), "no dial happened");
+
+    conn.send(&query_audit_frame(9)).await.unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::QueryAudit(q)) => {
+            assert!(!q.entries.is_empty(), "the log itself was read");
+            assert!(
+                q.entries
+                    .iter()
+                    .all(|e| e.event_kind != "mesh.stoa_requested"),
+                "a refused text must not leave a row"
+            );
+        }
+        other => panic!("expected QueryAudit, got {other:?}"),
+    }
+    drop(conn);
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     use prost::Message as _;
@@ -1668,7 +1732,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     expect_error(&mut conn, 2, error_codes::BAD_REQUEST).await;
 
     // The happy path: origin-tagged entries straight through.
-    conn.send(&query_peer_audit_frame(3, "dev-remote"))
+    conn.send(&query_peer_audit_frame(3, DEV_REMOTE))
         .await
         .unwrap();
     let frame: proto::ServerFrame =
@@ -1680,7 +1744,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::QueryPeerAudit(r)) => {
-            assert_eq!(r.origin_device_uuid, "dev-remote");
+            assert_eq!(r.origin_device_uuid, DEV_REMOTE);
             assert_eq!(r.entries.len(), 1);
             assert_eq!(r.entries[0].id, "remote-1");
         }
@@ -1689,12 +1753,12 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
 
     // The serving seat's refusal maps to permission_denied with the
     // append-only reason in the message; an unknown peer maps to not_found.
-    conn.send(&query_peer_audit_frame(4, "dev-refuses"))
+    conn.send(&query_peer_audit_frame(4, DEV_REFUSES))
         .await
         .unwrap();
     let msg = expect_error(&mut conn, 4, error_codes::PERMISSION_DENIED).await;
     assert!(msg.contains("insufficient_grant"), "reason surfaced: {msg}");
-    conn.send(&query_peer_audit_frame(5, "dev-unknown"))
+    conn.send(&query_peer_audit_frame(5, DEV_UNKNOWN))
         .await
         .unwrap();
     expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
