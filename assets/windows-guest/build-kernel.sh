@@ -55,13 +55,16 @@ mkdir -p "$OUT_DIR"
 log() { echo "build-windows-kernel: $*" >&2; }
 
 # The release mode (PROXENOS_GUEST_RELEASE=1). An ordinary build reads no other file
-# of ours: the published archive of the kernel's sources holds this script without them.
+# of ours. A release build reads three, which lie in the folder above, or beside this
+# script in the archive of the kernel's sources that a release publishes.
 GUEST_RELEASE="" DEBIAN_SNAPSHOT="" APT_SNAPSHOT_SCRIPT=/dev/null
 if [[ -n "${PROXENOS_GUEST_RELEASE:-}" ]]; then
+    RELEASE_FILES="$SCRIPT_DIR/.."
+    [[ ! -e "$SCRIPT_DIR/guest-release.sh" ]] || RELEASE_FILES="$SCRIPT_DIR"
     # shellcheck source=assets/guest-release.sh
-    . "$SCRIPT_DIR/../guest-release.sh"
+    . "$RELEASE_FILES/guest-release.sh"
     guest_release_check
-    APT_SNAPSHOT_SCRIPT="$SCRIPT_DIR/../guest-apt-snapshot.sh"
+    APT_SNAPSHOT_SCRIPT="$RELEASE_FILES/guest-apt-snapshot.sh"
 fi
 
 # The kernel that this file builds with Debian's packages of assets/guest-snapshot,

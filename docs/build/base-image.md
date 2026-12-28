@@ -248,8 +248,8 @@ In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
 configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
 plus the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
 only a kernel whose sha matches the baseline. `release.yml` restores nothing:
-it builds the kernel on every tag, and a sha that differs from the baseline is
-a warning. With a real
+it builds the kernel on every tag, and a sha that differs from the baseline
+stops the run. With a real
 guest embedded, every proxd-spawning test would unpack ~540 MB into its own
 state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
 byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash
@@ -426,17 +426,23 @@ surfaces immediately on next daemon start.
 ### Rebuilding a guest image
 
 The macOS, the Firecracker and the Windows guest have a release mode, meant to
-give the same bytes from the same commit on another machine and another day. **No
-release and no CI job uses it yet** (`owed/release-readiness/t9/163`): the image in
-a release is still an ordinary build, so do not expect the two to match. The Linux
-container image has no such mode.
+give the same bytes from the same commit on another machine and another day.
+`release.yml` builds the macOS and the Firecracker guest in it, rebuilds both on fresh
+machines before there is a draft, and lists their hashes in the release's
+`guest-images.sha256`; no tag has run so yet (`owed/release-readiness/t9/163`). Each
+Monday `guest-rebuild.yml` rebuilds those of the newest release, and main's Windows
+guest, which no release carries. Every other build, a dev bundle's included, is an
+ordinary one, so do not expect it to match. The Linux container image has no such mode.
 
 ```bash
 git clone https://github.com/proxenos-systems/proxenos && cd proxenos
-git checkout <commit>
+git checkout <tag or commit>
 scripts/rebuild-guest-image.sh macos        # or: linux, windows
 scripts/rebuild-guest-image.sh macos --expect <sha256>
 ```
+
+At a release's tag, and without `--expect`, the command compares with that release's
+`guest-images.sha256`; not for `windows`, which no release has yet.
 
 It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
 podman 5.7.0 wrote images without what their last build step makes
@@ -468,8 +474,9 @@ for list in debian/$day/dists/trixie debian/$day/dists/trixie-updates \
 done
 ```
 
-The test table shows that other lists stop the build. No run shows a server that sends
-an older state.
+The test table shows that other lists stop the build. It does not see a plain
+`apt-get update` in place of the script's `update`: that still asks for the package day,
+but compares no sums. No run shows a server that sends an older state.
 
 **A new kernel sum.** A new kernel version, or another compiler in Debian, gives a
 self-built kernel another sha256. An ordinary build takes the live mirror's compiler, and
@@ -477,7 +484,7 @@ a release build that of the package day. So one commit moves all of these: the p
 with its three sums, to a day that has that compiler; `KERNEL_SHA256` in the guest's
 `build-kernel.sh`; every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line under
 `.github/workflows`; and the kernel's sum under "Verifying a rebuild" below. No test compares
-the copies, and one left behind can go unreported.
+the copies. One left behind in `release.yml` stops the next tag; another can go unreported.
 
 It never falls back: without Docker, without a valid day, or with a kernel already in
 the output folder it stops. Debian's own package source is back in the finished

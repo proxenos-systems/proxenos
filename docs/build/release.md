@@ -5,9 +5,9 @@
 
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
 app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
-environment. They build nothing. They start when both builds are done, wait for your approval,
-and only they can read the nine signing secrets. The run ends with a **draft** Release. No client
-sees anything until you publish it, because the updater endpoint
+environment. They build nothing. They start when both builds and both rebuilds of the guests are
+done, wait for your approval, and only they can read the nine signing secrets. The run ends with
+a **draft** Release. No client sees anything until you publish it, because the updater endpoint
 (`releases/latest/download/latest.json`) resolves only a published release.
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
@@ -31,11 +31,12 @@ and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
 AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of five things in release.yml: its licence wiring
+The first `vX.Y.Z-rc.N` tag is the first run of seven things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
-source archives (below), and its signing jobs, which are separate from the jobs that build, with the
-attestation of the `proxd` bundle in a job of its own (`attest-proxd`).
+source archives (below), its signing jobs, which are separate from the jobs that build, with the
+attestation of the `proxd` bundle in a job of its own (`attest-proxd`), its two jobs that rebuild the
+guest images and compare them, and its list of the guest images' hashes (`guest-images.sha256`).
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
@@ -55,6 +56,13 @@ Before a release PR, read kernel.org's newest release of the line that both `bui
 
 Before a release PR, read the table in Firecracker's `docs/RELEASE_POLICY.md` too. If the line we ship
 (v1.19) ends within three months, file an owed item for the move to a newer one.
+
+Before a release PR, set the package day of the guest images to a new one, with its three sums
+(`docs/build/base-image.md`, "A new package day"). A tag is refused when that day is more than 14
+days ago. Then run `scripts/rebuild-guest-image.sh linux` and
+`scripts/rebuild-guest-image.sh windows`: a new day can bring a compiler that gives another kernel.
+The build then stops and prints the kernel's sum, and "A new kernel sum" in the same document says
+what to change.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
@@ -108,9 +116,9 @@ secret or an organization secret shared with this repository.
 
 ## 1. Before approving the `desktop-release` deployment
 
-One review covers both signing jobs. It is asked for after the builds, which hold no secret. Give it
-within a day of the end of `build-app-macos`: the unsigned macOS app is kept no longer (§3), and the
-other build can end hours later.
+One review covers both signing jobs. It is asked for after the builds and the two
+rebuilds of the guests, which hold no secret. Give it within a day of the end of `build-app-macos`:
+the unsigned macOS app is kept no longer (§3), and the other build can end hours later.
 
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
@@ -136,10 +144,6 @@ Approve only if the last three lines print, and:
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
-Before you approve, open the run's `guest-image-firecracker` job too. A warning there means the
-Firecracker kernel differs from the committed sha256: reject the deployment, or approve it knowing the
-kernel is not the baseline.
-
 Check by hand that no advisory names `p9`, our vendored copy that the daily scan cannot see
 (`future/0172`): `gh api repos/RustSec/advisory-db/contents/crates/p9` must answer 404, and
 `gh api '/advisories?ecosystem=rust&affects=p9' --jq length` must print 0. If not, reject the
@@ -154,11 +158,12 @@ In a new, empty directory:
 
 The first line must print exactly one release, with `isDraft` true.
 
-1. **The assets.** There are exactly these thirteen: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
+1. **The assets.** There are exactly these fourteen: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
    `Proxenos.app.tar.gz.sig`, `Proxenos_<X.Y.Z>_amd64.AppImage`,
    `Proxenos_<X.Y.Z>_amd64.AppImage.tar.gz` and its `.sig`, the proxd bundle `.tar.zst` and its
-   `.sha256`, `latest.json`, and the four source archives `source-linux-guests-<X.Y.Z>.tar`,
-   `source-macos-guest-<X.Y.Z>.tar`, `source-runtimes-<X.Y.Z>.tar` and `source-appimage-<X.Y.Z>.tar`.
+   `.sha256`, `latest.json`, the four source archives `source-linux-guests-<X.Y.Z>.tar`,
+   `source-macos-guest-<X.Y.Z>.tar`, `source-runtimes-<X.Y.Z>.tar` and `source-appimage-<X.Y.Z>.tar`,
+   and `guest-images.sha256`.
 2. **`latest.json`.** Check three things:
    - its `version` is `<X.Y.Z>`;
    - each platform's `signature` equals the matching `.sig` file, byte for byte;
@@ -179,7 +184,26 @@ The first line must print exactly one release, with `isDraft` true.
    version that `Cargo.lock` pins, named in its header. A bump of that plugin re-checks it
    against the plugin's verify code before the next publish.
 4. **Step 1 again.** Re-run its checks: the tag must still point at `<sha>`.
-5. **The Linux guest boots.** On a Linux machine with `/dev/kvm`, in the download directory, with a checkout at `<sha>` in
+5. **The macOS guest, on a Mac.** On an Apple Silicon Mac with Docker, in a clean checkout at
+   `<sha>`, with the sha256 that `guest-images.sha256` gives for `proxenos-macos-guest.tar.zst`:
+
+       scripts/rebuild-guest-image.sh macos --expect <that sha256> --out "$HOME/macos-guest"
+       PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$HOME/macos-guest/proxenos-macos-guest.tar.zst" scripts/gate.sh avf
+
+   The first must end with `MATCHES`, the second with `GATE: PASSED (avf)`.
+
+   Then, in the download directory, check that the app carries the guest you have just rebuilt:
+
+       hdiutil attach -readonly -nobrowse -mountpoint "$PWD/dmg" Proxenos.dmg
+       python3 -c 'import sys; a, b = (open(p, "rb").read() for p in sys.argv[1:]); sys.exit("the first file is empty" if not a else None if a in b else "NOT the guest in this proxd")' \
+         "$HOME/macos-guest/proxenos-macos-guest.tar.zst" dmg/Proxenos.app/Contents/MacOS/proxd && echo "this proxd holds that guest"
+       hdiutil detach "$PWD/dmg"
+
+   It must print `this proxd holds that guest`.
+
+   It is the only rebuild on a machine that is not GitHub's, and no CI job boots this image. Delete
+   the folder afterwards.
+6. **The Linux guest boots.** On a Linux machine with `/dev/kvm`, in the download directory, with a checkout at `<sha>` in
    `$CHECKOUT`:
 
        mkdir -m 700 guest guest/bundle guest/home guest/state guest/run && zstd -dc proxd-linux-*.tar.zst | tar -C guest/bundle --strip-components=1 -xf -
@@ -189,7 +213,8 @@ The first line must print exactly one release, with `isDraft` true.
 
    It must stop with `backend doctor probe failed`. That is meant: the bus address leads nowhere, so this `proxd`
    unpacks its guest and ends before it can touch a seat on the same machine. `cat "$G/state/firecracker-guest/.hash"`
-   must print the Firecracker guest's sha256 from the draft's text. Then, in `$CHECKOUT`:
+   must print the sha256 that `guest-images.sha256` gives for `proxenos-firecracker-guest.tar.zst`. Then, in
+   `$CHECKOUT`:
 
        : > "$G/empty"
        PROXENOS_PREBUILT_BASE_IMAGE="$G/empty" PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
@@ -199,7 +224,7 @@ The first line must print exactly one release, with `isDraft` true.
          cargo nextest run --locked -p proxenos-sandbox --test integration -E 'test(/^firecracker::live_/)'
 
    Every test must pass, in about a minute once built. The AppImage carries the same guest archive in a `proxd` of its own; this check does not start that one.
-6. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+7. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
    draft stops here: it was the rehearsal.
 
 Publish only if every check passes:
@@ -230,6 +255,15 @@ worked out from the download action's source and not tried yet:
   still needed.
 - After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
   works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
+
+A rebuild job (`guest-image-again` or `guest-image-firecracker-again`) that says `DOES NOT MATCH` is
+no reason to re-run: two builds of one commit gave different bytes, so find out first which file
+differs. If it stopped at a download, **Re-run failed jobs** is enough if the rebuild ends
+and you approve within a day of the end of `build-app-macos`; otherwise use **Re-run all jobs**, as
+above.
+
+A run of which all jobs are started again more than 14 days after the package day stops at
+`tag-policy`. The way on is a new version with a newer day.
 
 What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
 failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
