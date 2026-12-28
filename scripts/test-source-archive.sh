@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# Hermetic table for tools/licences/source-archive.py (owed release-readiness
-# t13/72), which otherwise first runs when a release or a dispatched bundle is
-# built. It packs and checks a made-up archive with fakes in place of the
-# network: `debsnap`, `pull-lp-source`, `curl` and `dpkg-query` first on PATH,
-# and a `debian` module that reads a .dsc written as JSON. Then it damages the
-# archive, a manifest or a source and expects the refusal by name. The last rows
+# Hermetic table for tools/licences/source-archive.py and source-archive.sh (owed
+# release-readiness t13/72), which otherwise first run when a release or a
+# dispatched bundle is built. It packs and checks a made-up archive with fakes in
+# place of the network: `debsnap`, `pull-lp-source`, `curl` and `dpkg-query` first
+# on PATH, and a `debian` module that reads a .dsc written as JSON. Then it damages
+# the archive, a manifest or a source and expects the refusal by name. The last rows
 # run source-archive.sh, with a `docker` that packs here instead of in a container.
 #
-# It does not run git, the container or a real server: only a real fetch does.
+# It does not run git, the container, the run.sh that source-archive.sh writes for
+# it (its check and its mv) or a real server: only a real packing does.
 #
 # Run by ci.yml's agent-hooks job; panoptest's source-archive-table suite (expect
 # pass) and its discriminate-source-archive twin (expect fail) read the counts

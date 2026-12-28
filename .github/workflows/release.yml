@@ -788,6 +788,9 @@ jobs:
           done
           # For source-runtimes: the crates whose source we publish, each once.
           LC_ALL=C sort -u "$crates"/* >"$out/mpl-crates.jsonl"
+          # The packing accepts an empty list (a proxd bundle links no such crate); the app links some.
+          [ -s "$out/mpl-crates.jsonl" ] \
+            || { echo "::error::mpl-crates.jsonl is empty, but the desktop app links crates under the MPL-2.0"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
