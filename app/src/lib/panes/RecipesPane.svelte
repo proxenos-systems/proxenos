@@ -15,7 +15,12 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
-  import { noWorkspaceLine, unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
+  import {
+    noWorkspaceLine,
+    startingLine,
+    unknownRoleRefusal,
+    unknownScratchNotes,
+  } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -249,6 +254,17 @@
     const t = setInterval(() => (now = Date.now()), ms);
     return () => clearInterval(t);
   });
+
+  /** The running launches' clock: a second a step, only while one runs. */
+  let launchClock = $state(Date.now());
+  $effect(() => {
+    if (runningLaunches.length === 0) return;
+    launchClock = Date.now();
+    const t = setInterval(() => (launchClock = Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+  const hasSetup = (id: string) =>
+    (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
 
   /** Launch jobs that should auto-attach on completion (the
    * launch-and-attach flow). Plain Set: the effect below re-runs on
@@ -1139,8 +1155,7 @@
           <tr>
             <td class="mono">{l.name}</td>
             <td class="muted" colspan="4">
-              launching — creating the sandbox and running setup (a VM
-              boot plus npm install can take a minute)…
+              {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
             </td>
             <td></td>
           </tr>

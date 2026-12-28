@@ -19,8 +19,11 @@ export const jobs = $state({
   // carries no request): which pool a calibrate job belongs to.
   calibratingPool: {} as Record<string, string>,
   // Same for launches: which recipe (id + display name) a
-  // recipe_launch job was submitted for.
-  launchingRecipe: {} as Record<string, { recipeId: string; name: string }>,
+  // recipe_launch job was submitted for, and when.
+  launchingRecipe: {} as Record<
+    string,
+    { recipeId: string; name: string; startedAt: number }
+  >,
 });
 
 let listening = false;
@@ -51,7 +54,7 @@ export function trackLaunch(
   recipeId: string,
   name: string,
 ): void {
-  jobs.launchingRecipe[jobId] = { recipeId, name };
+  jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now() };
 }
 
 /** Drop a finished (or vanished) launch job's tracking. */
