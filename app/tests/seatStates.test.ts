@@ -2,18 +2,20 @@
 // Copyright 2026 Proxenos Systems PBC
 
 // What the Grants pane says about the other machines of the mesh (future/0102): the
-// answer to every word of proxd's, and that nothing reads as "has it" by mistake.
+// answer to every word of proxd's, and that nothing reads as "Synced" by mistake.
 
 import { describe, expect, it } from "vitest";
 import {
   answer,
+  blocks,
   cells,
   confirmedLine,
-  detail,
-  enforces,
   lastHeardText,
   lookHereFirst,
   notes,
+  raw,
+  remarks,
+  whatToDo,
 } from "../src/lib/seatStates";
 import type { MemberSignedStateView } from "../src/lib/bindings/MemberSignedStateView";
 import type { SignedArtifactStateView } from "../src/lib/bindings/SignedArtifactStateView";
@@ -39,69 +41,182 @@ function machine(over: Partial<MemberSignedStateView> = {}): MemberSignedStateVi
   };
 }
 
-/** Word, reason, the answer, the small type (every state here has the number 21). */
-const ANSWERS: [string, string | null, string, string][] = [
-  ["in_force", null, "Has it", "in_force · number 21"],
-  ["stale", null, "Has it", "stale · refuses everything · number 21"],
-  ["older", null, "Not yet", "older · number 21"],
-  ["none", null, "Not yet", "none · number 21"],
-  ["waiting", null, "Not yet", "waiting · number 21"],
-  ["newer", null, "Not yet", "newer · number 21"],
-  ["conflict", null, "Needs you", "conflict · number 21"],
-  ["not_saved", null, "Needs you", "not_saved · number 21"],
-  ["refused", "zero_refresh_interval", "Needs you", "refused: zero_refresh_interval · number 21"],
-  ["refused", null, "Needs you", "refused · number 21"],
-  ["too_large", null, "Needs you", "too_large · number 21"],
-  ["other_root", null, "Needs you", "other_root · number 21"],
-  ["proof_refused", "expired", "Needs you", "proof_refused: expired · number 21"],
-  [
-    "proof_refused",
-    "issuer_has_no_capability_key",
-    "Not known",
-    "proof_refused: issuer_has_no_capability_key · number 21",
-  ],
-  [
-    "not_confirmed",
-    "issuer_has_no_capability_key",
-    "Needs you",
-    "not_confirmed: issuer_has_no_capability_key · number 21",
-  ],
-  ["not_confirmed", "expired", "Needs you", "not_confirmed: expired · number 21"],
-  ["not_confirmed", null, "Not known", "not_confirmed · number 21"],
-  ["a_word_of_later", null, "Not known", "a_word_of_later · number 21"],
-  ["a_word_of_later", "expired", "Not known", "a_word_of_later: expired · number 21"],
-  ["", null, "Not known", "number 21"],
+/** Word, reason, the answer, and for a "Problem" what to do. */
+const ANSWERS: [string, string | null, string, string?][] = [
+  ["in_force", null, "Synced"],
+  ["stale", null, "Synced"],
+  ["older", null, "Pending"],
+  ["none", null, "Pending"],
+  ["waiting", null, "Pending"],
+  ["newer", null, "Newer"],
+  ["conflict", null, "Problem", "Sign a new grant set"],
+  ["not_saved", null, "Problem", "Check the disk on that machine"],
+  ["refused", "zero_refresh_interval", "Problem", "Copy the files to that machine"],
+  ["refused", null, "Problem", "Copy the files to that machine"],
+  ["too_large", null, "Problem", "Copy the files to that machine"],
+  ["other_root", null, "Problem", "Put both machines on the same mesh"],
+  ["proof_refused", "issuer_has_no_capability_key", "Unknown"],
+  ["not_confirmed", null, "Unknown"],
+  ["a_word_of_later", null, "Unknown"],
+  ["a_word_of_later", "expired", "Unknown"],
+  ["", null, "Unknown"],
 ];
 
-describe("a machine's two cells", () => {
-  it("each speak of their own file", () => {
-    const m = machine({ list: state("in_force"), set: state("older"), posture: "audit" });
+/** Every reason to refuse a proof (`REFUSAL_REASONS`, crates/proxenos-mesh/src/keryx.rs)
+ * and one of a later version: what to do where this machine refused, and where it was
+ * refused. */
+const PROOFS: [string, string, string][] = [
+  ["unsupported_version", "Update Proxenos on both machines", "Update Proxenos on both machines"],
+  ["malformed", "Check that machine", "Check the machine you are on"],
+  ["unknown_issuer", "Check that machine", "Check the machine you are on"],
+  ["bad_signature", "Remove that machine, then add it again", "Check the machine you are on"],
+  ["audience_mismatch", "Check that machine", "Check the machine you are on"],
+  ["not_yet_valid", "Check the clocks on both machines", "Check the clocks on both machines"],
+  ["expired", "Check the clocks on both machines", "Check the clocks on both machines"],
+  ["validity_window_exceeds_max", "Check that machine", "Check the machine you are on"],
+  ["refused_grant_kind", "Check that machine", "Check the machine you are on"],
+  ["insufficient_grant", "Check that machine", "Check the machine you are on"],
+  ["issuer_not_peer", "Check that machine", "Check the machine you are on"],
+  ["a_reason_of_later", "Check that machine", "Check the machine you are on"],
+];
+for (const [reason, there, here] of PROOFS) {
+  ANSWERS.push(["proof_refused", reason, "Problem", there]);
+  ANSWERS.push(["not_confirmed", reason, "Problem", here]);
+}
+// This machine has no key, so nobody can judge what it says.
+ANSWERS.push([
+  "not_confirmed",
+  "issuer_has_no_capability_key",
+  "Problem",
+  "Check the machine you are on",
+]);
+
+describe("a machine's row", () => {
+  it("holds one word a cell", () => {
+    const m = machine({ list: state("in_force"), set: state("not_saved"), posture: "audit" });
     expect(cells(m)).toEqual({
-      list: ["Has it", "in_force · number 21"],
-      set: ["Not yet", "older · number 21", "enforces: audit"],
+      list: { word: "Synced", tone: "on" },
+      set: { word: "Problem", tone: "malformed" },
+      enforcement: { word: "audit", tone: "unsupported" },
     });
+  });
+
+  it.each([
+    ["on", "on", "on"],
+    ["off", "off", "unsupported"],
+    [null, "Unknown", "off"],
+    ["a_word_of_later", "Unknown", "off"],
+  ])("at %s shows the setting %s in the badge colour of %s", (posture, word, tone) => {
+    expect(cells(machine({ posture })).enforcement).toEqual({ word, tone });
+  });
+});
+
+describe("the notes under the table", () => {
+  const texts = (over: Partial<MemberSignedStateView>) =>
+    notes(machine(over)).map(({ text, says }) => [text, says]);
+
+  it("are none for a machine in order", () => {
+    expect(notes(machine())).toEqual([]);
+    expect(notes(machine({ list: null, set: null, serves_signed_state: null }))).toEqual([]);
+  });
+
+  it.each([
+    [
+      "on",
+      "Its grant set is too old or dated in the future. It blocks everything that needs a grant.",
+    ],
+    [
+      "audit",
+      "Its grant set is too old or dated in the future. It blocks signing for other machines.",
+    ],
+    [
+      "off",
+      "Its grant set is too old or dated in the future. It blocks SSH logins and signing for other machines.",
+    ],
+    ["a_word_of_later", ""],
+    [null, ""],
+  ])("say what a machine at %s blocks by a stale set", (posture, text) => {
+    const m = machine({ posture, list: state("stale"), set: state("stale") });
+    expect(blocks(m)).toBe(text);
+    expect(cells(m).set).toEqual({ word: "Synced", tone: text === "" ? "on" : "unsupported" });
+    expect(notes(m)).toEqual(text === "" ? [] : [{ text, says: "", warn: true }]);
+  });
+
+  it("name the file where a new one must be signed", () => {
+    expect(texts({ list: state("conflict"), set: state("conflict") })).toEqual([
+      ["Sign a new member list.", "member list conflict · number 21"],
+      ["Sign a new grant set.", "grant set conflict · number 21"],
+    ]);
+  });
+
+  it("say once what is the same for both files", () => {
+    const both = { list: state("not_saved"), set: { ...state("not_saved"), seq: "8" } };
+    expect(texts({ list: state("proof_refused", "expired"), set: state("proof_refused", "expired") })).toEqual([
+      ["Check the clocks on both machines.", "proof_refused: expired · number 21"],
+    ]);
+    expect(texts(both)).toEqual([
+      ["Check the disk on that machine.", "member list not_saved · number 21, grant set not_saved · number 8"],
+    ]);
+  });
+
+  it("show a word that this app does not know", () => {
+    expect(texts({ set: state("a_word_of_later") })).toEqual([
+      ["", "grant set a_word_of_later · number 21"],
+    ]);
+  });
+
+  it("end with the remarks", () => {
+    const m = machine({ serves_signed_state: false, older_build_suspected: true });
+    expect(remarks(m)).toEqual([
+      "Sharing off. That machine does not give the member list or the grant set to other machines. A coordinator still gives out the member list.",
+      "Possibly an older Proxenos version.",
+    ]);
+    expect(notes(m).map(({ text }) => text)).toEqual(remarks(m));
   });
 });
 
 describe("what a cell says", () => {
-  it.each(ANSWERS)("%s, reason %s", (word, reason, text, small) => {
-    expect(answer(state(word, reason))).toBe(text);
-    expect(detail(state(word, reason))).toBe(small);
+  it.each(ANSWERS)("%s, reason %s", (word, reason, text, todo) => {
+    const given = state(word, reason);
+    expect(answer(given)).toBe(text);
+    expect(todo !== undefined).toBe(text === "Problem");
+    if (todo !== undefined) {
+      expect(whatToDo(given, "set")).toBe(todo);
+    expect(notes(machine({ set: given })).map((note) => note.text)).toContain(`${todo}.`);
+    }
   });
 
-  it("has a dash where neither machine has one, and no number where none was named", () => {
-    expect([answer(null), detail(null)]).toEqual(["—", ""]);
-    expect(detail({ ...state("none"), seq: null })).toBe("none");
+  it("has a dash where neither machine has one", () => {
+    expect([answer(null), raw(null)]).toEqual(["—", ""]);
+    expect(cells(machine({ list: null })).list).toEqual({ word: "—", tone: null });
   });
 
   it.each([
-    ["on", ""],
-    ["audit", "enforces: audit"],
-    ["off", "enforces: off"],
-    [null, "enforces: not known"],
-    ["a_word_of_later", "enforces: not known"],
-  ])("at %s: %s", (posture, text) => {
-    expect(enforces(machine({ posture }))).toBe(text);
+    ["in_force", "on"],
+    ["older", "audit"],
+    ["newer", "audit"],
+    ["conflict", "malformed"],
+    ["not_confirmed", "off"],
+    ["a_word_of_later", "off"],
+  ])("borrows for %s the badge colour of %s", (word, tone) => {
+    expect(cells(machine({ list: state(word) })).list.tone).toBe(tone);
+  });
+
+  it.each([
+    ["not_confirmed", "expired", "not_confirmed: expired · number 21"],
+    ["conflict", null, "conflict · number 21"],
+    ["a_word_of_later", "expired", "a_word_of_later: expired · number 21"],
+    ["not_confirmed", null, ""],
+    ["proof_refused", "issuer_has_no_capability_key", ""],
+    ["in_force", null, ""],
+    ["older", null, ""],
+    ["newer", null, ""],
+  ])("proxd's own words for %s, reason %s: %s", (word, reason, text) => {
+    expect(raw(state(word, reason))).toBe(text);
+  });
+
+  it("names no number where proxd names none", () => {
+    expect(raw({ ...state("other_root"), seq: null })).toBe("other_root");
   });
 });
 
@@ -168,16 +283,7 @@ describe("the rest of a row", () => {
   it("tells the last answer against the read's own time", () => {
     expect(lastHeardText(machine(), "1180")).toBe("3m earlier");
     expect(lastHeardText(machine({ last_exchange_at_unix: null }), "1180")).toBe(
-      "Not since proxd started",
+      "Not since start",
     );
-  });
-
-  it("notes what is known, and nothing where it is not", () => {
-    const keeps = "It does not hand on the member list or the grant set to other machines.";
-    const old = "Seems to run an older version of Proxenos.";
-    expect(notes(machine())).toEqual([]);
-    expect(notes(machine({ serves_signed_state: null }))).toEqual([]);
-    expect(notes(machine({ serves_signed_state: false }))).toEqual([keeps]);
-    expect(notes(machine({ serves_signed_state: null, older_build_suspected: true }))).toEqual([old]);
   });
 });

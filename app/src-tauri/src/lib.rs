@@ -361,9 +361,9 @@ mod frontend_tests {
         assert!(rule.contains("user-select: all"), "{rule}");
     }
 
-    /// PRD ux.md D5 (ruled 2026-10-13): the 109-word enforcement caveat
-    /// (gortyn/6.3, P6-14, the operator's 2026-10-05 sentence) became a matrix
-    /// read positively. Every claim the string made lives in a cell or in a
+    /// PRD ux.md D5 (ruled 2026-10-13, its words 2026-12-27): the 109-word
+    /// enforcement caveat (gortyn/6.3, P6-14, the operator's 2026-10-05
+    /// sentence) became a matrix, "Is a grant needed?". Every claim the string made lives in a cell or in a
     /// cell's (i): the twelve point × posture words, the human-in-the-loop row,
     /// and the audit ask still spending a use (P6-23) — so the vocabulary
     /// module is pinned cell by cell. Factor-neutral by ruling: no Grants
@@ -381,29 +381,29 @@ mod frontend_tests {
         };
         for (label, cells) in [
             (
-                "Inference egress",
+                "Use of hosted models",
                 "off: ALLOWED, audit: LOGGED, on: REQUIRED",
             ),
             (
-                "ssh admission",
+                "SSH logins from other machines",
                 "off: REQUIRED, audit: LOGGED, on: REQUIRED",
             ),
             (
-                "ssh signing, this seat's key",
+                "SSH signing for sandboxes on the machine",
                 "off: ALLOWED, audit: LOGGED, on: REQUIRED",
             ),
             (
-                "ssh signing, forwarded from a peer seat",
+                "SSH signing for other machines",
                 "off: REQUIRED, audit: REQUIRED, on: REQUIRED",
             ),
         ] {
             assert!(row(label).contains(cells), "{label}: {}", row(label));
         }
-        assert!(row("Human in the loop").contains("cells: HIL_CELLS"));
+        assert!(row("Asks you for approval").contains("cells: HIL_CELLS"));
         for word in [
-            "word: \"allowed\"",
-            "word: \"logged only\"",
-            "word: \"required\"",
+            "word: \"Not needed\"",
+            "word: \"Recorded only\"",
+            "word: \"Needed\"",
             "word: \"no ask\"",
             "word: \"logged, no ask\"",
             "word: \"ask\"",
@@ -415,7 +415,9 @@ mod frontend_tests {
         }
         let pane =
             std::fs::read_to_string(frontend_src().join("lib/panes/GrantsPane.svelte")).unwrap();
-        assert!(pane.contains("The set read back here is what those seats enforce."));
+        assert!(pane.contains(
+            "Where a grant is needed, a machine checks the grant set that is installed on it."
+        ));
         for (name, text) in [("grantPolicy.ts", &policy), ("GrantsPane.svelte", &pane)] {
             for factor in [
                 "Touch ID",

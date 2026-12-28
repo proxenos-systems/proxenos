@@ -50,11 +50,15 @@
     type MemberSignedStateView,
   } from "../ipc";
   import {
+    blocks,
     cells,
     confirmedLine,
+    enforcementTone,
     lastHeardText,
     lookHereFirst,
     notes,
+    remarks,
+    type Cell,
   } from "../seatStates";
 
   /** The last-good frame; null = never loaded for this session. */
@@ -291,11 +295,11 @@
   function postureGloss(posture: string): string {
     switch (posture) {
       case "off":
-        return "inference verdicts are not computed; serving SSH still requires a covering grant";
+        return "Only SSH logins from other machines and signing for them need a grant.";
       case "audit":
-        return "verdicts are computed and recorded — evaluation may consume a use when a counted grant supplies the verdict, but nothing is refused";
+        return "Decisions are recorded. Only signing for other machines is blocked without a grant. Limited-use grants are still counted down.";
       case "on":
-        return "verdicts are honoured";
+        return "Everything that needs a grant is blocked without one.";
       default:
         // The vocabulary is append-only; a value this build does not know
         // gets no gloss rather than a guessed one.
@@ -409,6 +413,10 @@
   }
 </script>
 
+{#snippet pill({ word, tone }: Cell)}
+  {#if tone === null}{word}{:else}<span class="badge {tone}">{word}</span>{/if}
+{/snippet}
+
 <!-- A human-in-the-loop record's mark (D5, ruled 2026-10-13): the words
      plus this seat's posture word from the matrix, and the same conditional
      gloss as that matrix cell plus the inventory sentence. An unknown
@@ -452,7 +460,7 @@
   </p>
 </PaneLede>
 
-<div class="status-slot">
+<div>
   {#if !daemon.status.connected}
     <p class="muted">Not connected to the daemon.</p>
     <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
@@ -460,9 +468,9 @@
     </button>
   {:else if frame}
     <dl class="facts">
-      <dt>Enforcement</dt>
+      <dt>Enforcement on this machine</dt>
       <dd>
-        <span class="badge posture {frame.posture}">{frame.posture}</span>
+        <span class="badge {enforcementTone(frame.posture)}">{frame.posture}</span>
         {#if postureGloss(frame.posture)}
           <span class="muted">— {postureGloss(frame.posture)}</span>
         {/if}
@@ -500,6 +508,9 @@
         <span class="muted">
           — {BigInt(frameAgeSecs) < 60n ? "just now" : `${durationLabel(frameAgeSecs)} ago`}
         </span>
+        {#if staleFrame}
+          <span class="warn-text">Refresh failed.</span>
+        {/if}
       </dd>
     </dl>
   {:else}
@@ -507,60 +518,8 @@
   {/if}
 </div>
 
-<!-- Always mounted, never conditional: gating it on a loaded frame would
-     shift everything below it the moment the first read lands, so it is
-     hidden (not removed) until a frame arrives. The matrix (PRD ux.md D5,
-     ruled 2026-10-13) carries every claim of the 109-word enforcement
-     string it replaced (gortyn/6.3, the operator's 2026-10-05 sentence),
-     read positively: what a covering grant IS at each posture. Two claims
-     live only in the human-in-the-loop cells' (i)s, so those are not
-     optional. Factor-neutral by ruling: no platform or factor is named. -->
-<div class="matrix-slot" class:invisible={!(daemon.status.connected && frame)}>
-  <table class="data policy">
-    <caption>A covering grant is …</caption>
-    <thead>
-      <tr>
-        <td></td>
-        {#each POSTURES as p (p)}
-          <th scope="col" class:here={frame?.posture === p}>
-            {p}{#if frame?.posture === p}<span class="here-tag">&nbsp;· this seat</span>{/if}
-          </th>
-        {/each}
-      </tr>
-    </thead>
-    <tbody>
-      {#each POLICY_ROWS as row (row.label)}
-        <tr>
-          <th scope="row">
-            {row.label}{#if row.info}<Info text={row.info} />{/if}
-          </th>
-          {#each POSTURES as p (p)}
-            {@const cell = row.cells[p]}
-            <td class:here={frame?.posture === p}>
-              <span class="badge {cell.tone}">{cell.word}</span>{#if cell.info}<Info
-                  text={cell.info}
-                />{/if}
-            </td>
-          {/each}
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-  <p class="note legend">
-    <span class="badge off">allowed</span> goes through; the grant plays no part ·
-    <span class="badge audit">logged only</span> checked and recorded, never blocks ·
-    <span class="badge on">required</span> no grant, no service.
-  </p>
-  <p class="note">The set read back here is what those seats enforce.</p>
-</div>
-
-<!-- Reserved lines (no-CLS: each always occupies its row). -->
+<!-- A reserved line (no-CLS: it always occupies its row). -->
 <p class="error error-slot" title={error ?? ""}>{error ?? ""}</p>
-<p class="note stale-slot">
-  {staleFrame && frame
-    ? `Refresh failed — showing the set as read ${durationLabel(frameAgeSecs)} ago.`
-    : ""}
-</p>
 
 {#if daemon.status.connected && frame}
   <!-- After a revocation "who has it?" comes first (future/0102). From proxd's memory:
@@ -582,34 +541,99 @@
           <th>Connected</th>
           <th>Member list</th>
           <th>Grant set</th>
-          <th>Last heard</th>
+          <th>
+            Enforcement<Info
+              text={'At audit and off, a machine does not fully enforce its grant set. See "What each setting does" below.'}
+            />
+          </th>
+          <th>Last heard<Info text="Since proxd on this machine started." /></th>
         </tr>
       </thead>
       <tbody>
         {#each frame.members as m (m.device_uuid)}
+          {@const cell = cells(m)}
           <tr>
             <td>
-              <span title={m.device_uuid}>{machineName(m)}</span>
-              {#each notes(m) as text (text)}
-                <div class="muted">{text}</div>
-              {/each}
+              <span title={m.device_uuid}>{machineName(m)}</span
+              >{#if remarks(m).length > 0}<Info text={remarks(m).join(" ")} />{/if}
             </td>
             <td>{m.connected ? "yes" : "no"}</td>
-            {#each ["list", "set"] as const as file (file)}
-              {@const [word, ...small] = cells(m)[file]}
-              <td>
-                {word}
-                {#each small as text, n (n)}
-                  <div class="muted">{text}</div>
-                {/each}
-              </td>
-            {/each}
+            <td>{@render pill(cell.list)}</td>
+            <td>
+              {@render pill(cell.set)}
+              {#if blocks(m)}<Info glyph="warning" text={blocks(m)} />{/if}
+            </td>
+            <td>{@render pill(cell.enforcement)}</td>
             <td class="muted">{lastHeardText(m, frame.evaluated_at_unix)}</td>
           </tr>
         {/each}
       </tbody>
     </table>
+    {@const noted = frame.members.filter((m) => notes(m).length > 0)}
+    {#if noted.length > 0}
+      <!-- In plain sight, not behind an (i): a person must act on some of it. -->
+      <h3>Notes</h3>
+      <dl class="facts notes">
+        {#each noted as m (m.device_uuid)}
+          <dt>{machineName(m)}</dt>
+          <dd>
+            {#each notes(m) as note (note.text + note.says)}
+              <div class:warn-text={note.warn}>
+                {note.text}
+                {#if note.says}<span class="muted">proxd says: {note.says}</span>{/if}
+              </div>
+            {/each}
+          </dd>
+        {/each}
+      </dl>
+    {/if}
   {/if}
+{/if}
+
+{#if daemon.status.connected && frame}
+  <!-- Rules, not live data: plain words, no pill and no mark for this machine, whose own
+       setting stands at the top. The matrix (PRD ux.md D5) says for each posture whether
+       a grant is needed. Two claims live only in the human-in-the-loop cells' (i)s,
+       so those are not optional. Factor-neutral by ruling: no platform or factor is
+       named. -->
+  <section class="reference">
+    <h2>What each setting does</h2>
+    <p class="note">Reference. This table does not change.</p>
+    <table class="data policy">
+      <caption>Is a grant needed?</caption>
+      <thead>
+        <tr>
+          <td></td>
+          {#each POSTURES as p (p)}
+            <th scope="col">{p}</th>
+          {/each}
+        </tr>
+      </thead>
+      <tbody>
+        {#each POLICY_ROWS as row (row.label)}
+          <tr>
+            <th scope="row">
+              {row.label}{#if row.info}<Info text={row.info} />{/if}
+            </th>
+            {#each POSTURES as p (p)}
+              {@const cell = row.cells[p]}
+              <td class="muted">
+                {cell.word}{#if cell.info}<Info text={cell.info} />{/if}
+              </td>
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    <p class="note legend">
+      <strong>Not needed:</strong> the use goes on without a grant.
+      <strong>Recorded only:</strong> the decision is recorded, nothing is blocked.
+      <strong>Needed:</strong> without a grant, the use is blocked.
+    </p>
+    <p class="note">
+      Where a grant is needed, a machine checks the grant set that is installed on it.
+    </p>
+  </section>
 {/if}
 
 {#if daemon.status.connected && frame && set}
@@ -1060,19 +1084,6 @@
     margin: 2px 0 12px;
   }
 
-  /* Reserved for the plane facts. Sized against the TALLEST WRAPPED state,
-     not the shortest and not the unwrapped one (finding P26).
-     Arithmetic: five rows at a 1.5 line-height, `gap: 6px` between them and
-     a 12px bottom margin is ~141px with every row on one line. The three
-     rows that can wrap at this pane's width — the `audit` posture gloss and
-     the two unresolved-identity strings — add ~21px each, so the worst case
-     is ~204px. Reserved at 220px rather than trimmed to fit, because a slot
-     that is too small shifts the whole page the moment a seat turns out to
-     be unresolved. */
-  .status-slot {
-    min-height: 220px;
-  }
-
   .facts {
     display: grid;
     grid-template-columns: max-content 1fr;
@@ -1095,60 +1106,101 @@
     margin: 0;
   }
 
-  /* Reserved lines, in `em` so they track their own font-size (the house
-     idiom — FleetPane reserves `1.5em` in six places). TWO lines each,
-     not one: a daemon error string is arbitrary length and wraps at this
-     pane's width, and a slot measured against the short copy is exactly
-     the P26 defect — everything below jumps the moment the state flips. */
-  .error-slot,
-  .stale-slot {
-    min-height: 3em;
-    margin: 0 0 4px;
-  }
-
   /* A grant id renders whole; it breaks inside the word rather than
      widening its cell, so a long id never shifts the columns beside it. */
   .id-whole {
     overflow-wrap: anywhere;
   }
 
-  /* proxd's reason words are long; whole, the longest push the table past a narrow
-     window. So a word may break, but the two answers' columns keep a width: for every
-     word in a wide window, for the usual ones ("not_confirmed") in a narrow one. */
-  .machines td .muted {
-    font-size: 12px;
+  /* Shares of the window, whatever the text: one short word a cell, so all rows have one
+     height. Only a long name wraps. */
+  .machines {
+    table-layout: fixed;
+  }
+
+  .machines td {
     overflow-wrap: anywhere;
   }
 
-  .machines td:nth-child(3),
-  .machines td:nth-child(4) {
-    min-width: 100px;
+  .machines th:first-child {
+    width: 29%;
   }
 
-  @media (min-width: 1000px) {
-    .machines td:nth-child(3),
-    .machines td:nth-child(4) {
-      min-width: 200px;
+  .machines th:last-child,
+  .machines td:last-child {
+    padding-right: 0;
+  }
+
+  .machines th:nth-child(2) {
+    width: 11.5%;
+  }
+
+  .machines th:nth-child(3),
+  .machines th:nth-child(4) {
+    width: 14%;
+  }
+
+  .machines th:nth-child(5) {
+    width: 16.5%;
+  }
+
+  .machines .badge {
+    white-space: nowrap;
+  }
+
+  @media (max-width: 849px) {
+    .machines th,
+    .machines td {
+      padding-right: 3px;
     }
 
-    .machines td:last-child {
-      min-width: 110px;
+    .machines th:first-child {
+      width: 17%;
+    }
+
+    .machines th:nth-child(2) {
+      width: 16.5%;
+    }
+
+    .machines th:nth-child(3),
+    .machines th:nth-child(4) {
+      width: 17.5%;
+    }
+
+    .machines th:nth-child(5) {
+      width: 19%;
     }
   }
 
-  /* Always mounted above the whole set, hidden until a frame lands, so
-     its height is the same in every state (no-CLS). */
-  .matrix-slot {
-    max-width: 760px;
+  h3 {
+    font-size: 13px;
+    margin: 14px 0 6px;
+  }
+
+  .notes {
+    max-width: none;
+    font-size: 13px;
+  }
+
+  .notes dt {
+    max-width: 16rem;
+    overflow-wrap: anywhere;
+  }
+
+  .notes .muted {
+    font-size: 12px;
+  }
+
+  .reference {
     margin: 0 0 10px;
   }
 
-  .invisible {
-    visibility: hidden;
+  .policy {
+    margin: 6px 0;
   }
 
-  .policy {
-    margin: 0 0 6px;
+  .policy td {
+    font-size: 12px;
   }
 
   .policy caption {
@@ -1163,23 +1215,8 @@
     text-align: left;
   }
 
-  /* This seat's posture column. A wash, not a colour of its own: the
-     cells keep their posture-badge tones. */
-  .policy .here {
-    background: var(--brand-wash);
-  }
-
-  .here-tag {
-    font-weight: normal;
-    color: var(--fg-muted);
-  }
-
   .legend {
     margin: 0 0 2px;
-  }
-
-  .legend .badge {
-    font-size: 11px;
   }
 
   .hil-mark {
@@ -1187,19 +1224,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-  }
-
-  /* Errors come from the daemon and are arbitrary length, so the slot is
-     reserved AND capped: `min-height` alone reserves without clamping, and
-     `overflow` alone does nothing to an auto-height block. Two lines, hard,
-     with the full text in `title`. */
-  .error-slot {
-    max-height: 3em;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
 
   .warn {
@@ -1222,8 +1246,7 @@
     margin: 6px 0 0;
   }
 
-  .keys,
-  .machines {
+  .keys {
     max-width: 1000px;
   }
 

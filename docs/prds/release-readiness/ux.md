@@ -405,6 +405,20 @@ app behavior checks; 0045's live reload remains deferred.
   evaluated and nothing asks"), not from the ruled string; the one line
   kept under the matrix is "The set read back here is what those seats
   enforce."
+  **Amended 2026-12-27 (operator, rr-keryx-4), words and place only; the
+  twelve cells say the same as before.** The matrix is a reference table,
+  "What each setting does", below the live table "Other machines": plain
+  words without colour, and nothing in it marks this seat's posture. It asks
+  "Is a grant needed?". The rows: Use of hosted models · SSH logins from
+  other machines · SSH signing for sandboxes on the machine · SSH signing
+  for other machines · Asks you for approval. The words: `Not needed` (was
+  `allowed`) · `Recorded only` (was `logged only`) · `Needed` (was
+  `required`); `no ask` · `logged, no ask` · `ask` stay. The line under it:
+  "Where a grant is needed, a machine checks the grant set that is installed
+  on it." This seat's posture stands at the top of the pane, green at on and
+  amber at audit and off, with one sentence or more on what is blocked; the
+  old one said for audit that nothing is refused, which was untrue for
+  signing for other machines.
 - **D5, the inert badge.** The stale "approval unavailable — inert" text
   goes at all three sites (the table badge's hover, `GrantsPane.svelte:641`;
   the card badge "needs a person — inert", `:689`; the card's warn

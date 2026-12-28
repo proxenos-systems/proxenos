@@ -377,7 +377,7 @@ table.data th {
    the clamp: a daemon error is arbitrary length, so a longer one is cut to
    that line with an ellipsis and its full text rides `title` at the call
    site (a reserve without a clamp still shifts on a wrapped error). Panes
-   add only their margins; Grants' scoped rule clamps at two lines. */
+   add only their margins. */
 .error-slot {
   min-height: 1.5em;
   display: -webkit-box;

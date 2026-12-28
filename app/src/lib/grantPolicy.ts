@@ -2,9 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 
 // The Grants pane's posture-policy vocabulary (PRD ux.md D5, ruled
-// 2026-10-13): the matrix, the human-in-the-loop badge and the Signing keys
-// column read the SAME words, so they live in one place. These are words
-// about what a posture does, never a verdict on a record or a report of
+// 2026-10-13, its words 2026-12-27): the matrix, the human-in-the-loop badge
+// and the Signing keys column read the SAME words, so they live in one place.
+// These are words about what a posture does, never a verdict on a record or a report of
 // whether this seat can ask (no factor-readiness read exists, CX-Q06), and
 // they name no factor or platform.
 
@@ -16,9 +16,9 @@ export type Posture = (typeof POSTURES)[number];
  * badges, and an optional (i). */
 export type PolicyCell = { word: string; tone: "off" | "audit" | "on"; info?: string };
 
-const ALLOWED: PolicyCell = { word: "allowed", tone: "off" };
-const LOGGED: PolicyCell = { word: "logged only", tone: "audit" };
-const REQUIRED: PolicyCell = { word: "required", tone: "on" };
+const ALLOWED: PolicyCell = { word: "Not needed", tone: "off" };
+const LOGGED: PolicyCell = { word: "Recorded only", tone: "audit" };
+const REQUIRED: PolicyCell = { word: "Needed", tone: "on" };
 
 /** The human-in-the-loop row's cells. The `off` text comes from the code
  * (`approval.rs`: posture off, signing is not evaluated and nothing asks),
@@ -43,27 +43,27 @@ export const HIL_CELLS: Record<Posture, PolicyCell> = {
 
 export type PolicyRow = { label: string; info?: string; cells: Record<Posture, PolicyCell> };
 
-/** The matrix, read positively: "A covering grant is …" at each posture. */
+/** The matrix: "Is a grant needed?" at each posture. */
 export const POLICY_ROWS: PolicyRow[] = [
   {
-    label: "Inference egress",
+    label: "Use of hosted models",
     cells: { off: ALLOWED, audit: LOGGED, on: REQUIRED },
   },
   {
-    label: "ssh admission",
+    label: "SSH logins from other machines",
     info: "Only on a seat that serves ssh: serving is the opt-in, the grant is the gate.",
     cells: { off: REQUIRED, audit: LOGGED, on: REQUIRED },
   },
   {
-    label: "ssh signing, this seat's key",
+    label: "SSH signing for sandboxes on the machine",
     cells: { off: ALLOWED, audit: LOGGED, on: REQUIRED },
   },
   {
-    label: "ssh signing, forwarded from a peer seat",
+    label: "SSH signing for other machines",
     cells: { off: REQUIRED, audit: REQUIRED, on: REQUIRED },
   },
   {
-    label: "Human in the loop",
+    label: "Asks you for approval",
     info: "An allowance supports runtime human approval under the conditions in each cell. These are posture-policy words, not per-record authorization or factor readiness.",
     cells: HIL_CELLS,
   },
