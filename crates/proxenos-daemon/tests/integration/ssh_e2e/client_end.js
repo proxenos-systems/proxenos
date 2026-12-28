@@ -9,7 +9,7 @@
 //             the answer; the client then stays open for another 8 s
 //   download  clients leave in the middle of a download, with bytes unread. Prints
 //             CONNECTS and how many ms each took to open its tunnel, "!" for one
-//             that got none
+//             that got none. A failed run prints the times known at the first error
 //   linger    one such client, which stands still for 5 s first
 //   upload    the destination reads nothing. One tunnel measures how much the whole
 //             path holds; then `COUNT` tunnels send amounts around that, so that the
@@ -76,26 +76,26 @@ async function farewell() {
 // closes.
 async function download(count = COUNT, still = 1000) {
   const took = [];
-  const clients = await Promise.allSettled(
-    Array.from({ length: count }, async () => {
-      const from = performance.now();
-      const ms = () => Math.round(performance.now() - from);
-      const socket = await open().catch((error) => {
-        took.push(`${ms()}!`);
-        throw error;
-      });
-      took.push(ms());
-      const first = new Promise((resolve) => socket.once("data", resolve));
-      socket.write("download");
-      await first;
-      socket.pause();
-      await sleep(still);
-      socket.destroy();
-    }),
-  );
-  console.log(`CONNECTS ${took.join(" ")}`);
-  const failed = clients.find((client) => client.status === "rejected");
-  if (failed) throw failed.reason;
+  const clients = Array.from({ length: count }, async () => {
+    const from = performance.now();
+    const ms = () => Math.round(performance.now() - from);
+    const socket = await open().catch((error) => {
+      took.push(`${ms()}!`);
+      throw error;
+    });
+    took.push(ms());
+    const first = new Promise((resolve) => socket.once("data", resolve));
+    socket.write("download");
+    await first;
+    socket.pause();
+    await sleep(still);
+    socket.destroy();
+  });
+  try {
+    await Promise.all(clients);
+  } finally {
+    console.log(`CONNECTS ${took.join(" ")}`);
+  }
 }
 
 // What the two ends of my connection to the relay still hold, from the

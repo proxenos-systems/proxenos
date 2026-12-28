@@ -17,7 +17,7 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
 - `the_33rd_unproven_dial_is_asked_to_prove_its_address_and_the_32nd_is_not`: "never: 32 dials decided".
 - 2026-12-23, a third test, in one full gate with no second gate beside it:
   `an_endpoint_whose_handshake_slots_are_all_held_says_so`, "never: the slots filled a second time". It uses the same
-  helper, `stalled_dialers`. The same code had passed a full gate that day. The test does not print how many handshakes
+  helper, `stalled_dialers`. The same code had passed a full gate that day. The test did not print how many handshakes
   had started. Other work ran on the Mac at the time.
 
 ## Bounds

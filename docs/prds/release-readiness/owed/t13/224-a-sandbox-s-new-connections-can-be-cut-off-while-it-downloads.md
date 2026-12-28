@@ -24,8 +24,9 @@ socket holds data and the guest takes it, so the answer to a new connect can wai
   passed on the second) and 161590329343 (both tries, red). The test ran in 232 jobs since 2026-12-24.
 - Seen in CI only, on virtual machines that run the guests nested, and only while the downloads ran. proxd saw each of
   these connections, and saw it end without a byte.
-- The two later jobs are those of one pull request (#1135). It touches none of the code on this way; whether it makes
-  the fault likelier is open. `retries = 1` in `.config/nextest.toml` can hide it.
+- The two later jobs are those of one pull request (#1135). It takes the container tier out of the relay's connect
+  function and of the egress proxy; read in the source, the vsock connect itself is the same. Whether it makes the
+  fault likelier is open. `retries = 1` in `.config/nextest.toml` can hide it.
 - A measurement on 2026-12-28 on a machine that runs the guests directly, not nested, showed no such wait: 450
   connects, also beside endless downloads, took 48 ms at most, and the downloads never held the front of the queue for
   long, because there the guest was slower than the VMM.
@@ -34,7 +35,8 @@ socket holds data and the guest takes it, so the answer to a new connect can wai
 
 ## Candidate fix
 
-1. Done with the pull request that files this item: the test prints how long each of its 24 connects took, on every
-   run, the passed ones too (`CLIENT-END CONNECTS`).
+1. Done with the pull request that files this item: the test prints how long each of its 24 connects took, on passed
+   runs too (`CLIENT-END CONNECTS`); a failed run prints the times known at the first error. Not cured, and older: if
+   the only fault is a connection that closes without an error, the script exits 0 and prints no such line.
 2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run for a while.
 3. Then decide what the relay does when a connect takes long, and what its client is told.
