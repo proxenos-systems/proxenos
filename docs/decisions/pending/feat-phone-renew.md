@@ -30,6 +30,6 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** When LLM Root has no readable record of the machines, "Renew certificates" told the person to import a request from a computer. The signing refuses that request too, because it names existing machines. May the sentence say what is possible instead, also where a machine is added? And may invariants.md say that the phone now prepares a renewal itself, and which protections hold on that path?
-- **Decision:** Yes, letter for letter: both sentences, and the paragraph on LLM Root as a third composer.
+- **Decision:** Yes, letter for letter: both sentences (the one for adding a machine comes with that feature), and the paragraph on LLM Root as a third composer.
 - **Why:** What was shown: the old sentence beside the new one, and the engine's refusal. The second half of the new sentence stands on the review screen already.
 - **Supersedes:** the first of the three refusals approved in rr-operator-3272

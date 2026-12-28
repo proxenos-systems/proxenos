@@ -95,8 +95,9 @@ struct ContentView: View {
                     .disabled(model.busy)
 
                     RenewRows {
-                        model.renew()
-                        showReview = model.request != nil
+                        // Not `request != nil`: after a refusal that may be
+                        // an earlier request, and its review must not open.
+                        showReview = model.renew()
                     }
                     .disabled(model.busy)
 
@@ -654,8 +655,10 @@ final class CeremonyModel {
 
     /// Prepares a renewal from this phone's records and opens its review, in
     /// the place of a request that is open. One that is refused before that
-    /// leaves the open request as it is, with the names typed into it.
-    func renew() {
+    /// leaves the open request as it is, with the names typed into it. True
+    /// when the renewal's own review opened.
+    @discardableResult
+    func renew() -> Bool {
         let prepared: CeremonyRequest
         do {
             lookForRoot()
@@ -663,12 +666,14 @@ final class CeremonyModel {
                 from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists)
         } catch {
             lastError = PresentedError(error)
-            return
+            return false
         }
         do {
             try review(prepared, from: .thisPhone)
+            return true
         } catch {
             refuse(error)
+            return false
         }
     }
 
