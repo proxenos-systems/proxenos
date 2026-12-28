@@ -4,12 +4,12 @@
 > **Kind:** hardening
 > **Blocking:** Not blocking. A mesh snapshot file that is there but cannot
 > be read (macOS or Linux permissions, an I/O fault, a Windows lock that
-> never lifts) is silent at every poll: no WARN and no
-> `mesh.snapshot_rejected` row. proxd keeps the installed membership, so a
-> snapshot that removes a member takes no effect, and the first sign is the
-> next restart refusing to start. The grant set's poller reports the same
-> case (the gortyn/phase-8 Astra round, operator ruling 2026-10-16); the
-> snapshot's does not.
+> never lifts) gets no `mesh.snapshot_rejected` row, only one WARN after two
+> failed polls in a row (since future/0102). proxd keeps the installed
+> membership, so a snapshot that removes a member takes no effect, and while
+> the file cannot be read, a restart refuses to start. The grant set's poller
+> writes a row for the same case (the gortyn/phase-8 Astra round, operator
+> ruling 2026-10-16); the snapshot's does not.
 > **Trigger:** work on the mesh supervisor's snapshot tick or on the shared
 > `RefusalLatch`, a snapshot found delivered unreadable on a seat, or the
 > R27 emission-bound work (`future/0077`).

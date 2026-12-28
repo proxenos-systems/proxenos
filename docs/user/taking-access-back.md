@@ -16,7 +16,8 @@ it.
    numbers that the phone showed on its button when you signed. If the phone
    showed no grant set number, the grant set did not change. If a number is
    lower, copy that file again. If it stays lower, proxd's log says why. If the
-   log says nothing, the file is not where proxd reads it.
+   log says nothing, the file there is still the old one, or it is not where
+   proxd reads it.
 4. Then look at **Grants**, **Other machines**. It shows who has the same files
    as this machine. A machine that is off gets them when it is back and another
    one is on. Until then the old permission can still work **there**.
